@@ -70,8 +70,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.preferences.AuthPreferences
-import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.GeminiTheme
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.isSystemInDarkThemeRobust
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -148,6 +148,7 @@ private fun ManageSpaceScreen(
     onBack: () -> Unit,
     onFactoryReset: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -282,10 +283,10 @@ private fun ManageSpaceScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(ClaudeTerracotta.copy(alpha = 0.15f)),
+                                .background(windowColors.primary.copy(alpha = 0.15f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Storage, contentDescription = null, tint = ClaudeTerracotta, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Default.Storage, contentDescription = null, tint = windowColors.primary, modifier = Modifier.size(22.dp))
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
@@ -294,7 +295,7 @@ private fun ManageSpaceScreen(
                                 if (isCalculating) L.settings.manageSpaceActivity.calculatingStorage else Formatter.formatFileSize(context, totalDataBytes),
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = ClaudeTerracotta
+                                color = windowColors.primary
                             )
                         }
                     }
@@ -462,7 +463,7 @@ private fun ManageSpaceScreen(
                             text = "iknowwhatiamdoing", // typed back and compared: never translated  // i18n: keep (compared with what the user types)
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            color = ClaudeTerracotta,
+                            color = windowColors.primary,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )

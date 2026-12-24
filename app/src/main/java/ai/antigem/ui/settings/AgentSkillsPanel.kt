@@ -59,8 +59,7 @@ import ai.antigem.data.skills.AgentSkillDto
 import ai.antigem.data.skills.AgentSkillsClient
 import ai.antigem.data.skills.RepoSkillsInspectResponse
 import ai.antigem.domain.model.AgentKind
-import ai.antigem.theme.QuotaAmber
-import ai.antigem.theme.QuotaRed
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.claude.ClaudeCard
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
@@ -100,6 +99,7 @@ private fun pluginHint(agent: AgentKind, kinds: List<String>): String? {
  */
 @Composable
 fun AgentSkillsPanel(agent: AgentKind, accent: Color, onChanged: () -> Unit = {}) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     var skills by remember { mutableStateOf<List<AgentSkillDto>?>(null) }
     var dir by remember { mutableStateOf("") }
@@ -225,7 +225,7 @@ fun AgentSkillsPanel(agent: AgentKind, accent: Color, onChanged: () -> Unit = {}
                                 fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f))
                             when {
                                 s.sameSource -> Text(L.settings.agentSkills.alreadyAddedAddingItAgainUpdates, fontSize = 11.sp, color = accent)
-                                s.exists -> Text(L.settings.agentSkills.aDifferentSkillNamedIdIs(s.id), fontSize = 11.sp, color = QuotaAmber)
+                                s.exists -> Text(L.settings.agentSkills.aDifferentSkillNamedIdIs(s.id), fontSize = 11.sp, color = windowColors.warning)
                             }
                         }
                     }
@@ -339,7 +339,7 @@ fun AgentSkillsPanel(agent: AgentKind, accent: Color, onChanged: () -> Unit = {}
                             busy.remove(s.id)
                         }
                     }) { Icon(Icons.Outlined.Refresh, L.settings.agentSkills.updateFromGithub, tint = accent) }
-                    IconButton(onClick = { confirmRemove = s }) { Icon(Icons.Outlined.Delete, L.common.remove, tint = QuotaRed.copy(alpha = 0.85f)) }
+                    IconButton(onClick = { confirmRemove = s }) { Icon(Icons.Outlined.Delete, L.common.remove, tint = windowColors.danger.copy(alpha = 0.85f)) }
                 }
             }
         }
@@ -365,7 +365,7 @@ fun AgentSkillsPanel(agent: AgentKind, accent: Color, onChanged: () -> Unit = {}
                             .onFailure { toast(it.message ?: L.settings.agentSkills.couldNotRemoveName(s.name), ok = false) }
                         busy.remove(s.id)
                     }
-                }) { Text(L.common.remove, color = QuotaRed) }
+                }) { Text(L.common.remove, color = windowColors.danger) }
             },
             dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text(L.common.cancel) } }
         )

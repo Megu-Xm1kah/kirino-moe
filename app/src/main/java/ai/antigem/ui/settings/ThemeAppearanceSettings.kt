@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.sp
 import ai.antigem.i18n.L
 import ai.antigem.theme.AppTheme
 import ai.antigem.theme.BuiltInThemes
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.SurfaceKind
 import ai.antigem.theme.SurfaceStyle
 import ai.antigem.theme.ThemeAppearance
@@ -581,21 +581,22 @@ fun ThemeAppearanceSettings(
 
 @Composable
 private fun AppearanceChoice(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Text(
         text = label,
         fontSize = 12.5.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         color = when {
             !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-            selected -> ClaudeTerracotta
+            selected -> windowColors.primary
             else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
         },
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) ClaudeTerracotta.copy(alpha = 0.14f) else Color.Transparent)
+            .background(if (selected) windowColors.primary.copy(alpha = 0.14f) else Color.Transparent)
             .border(
                 1.dp,
-                if (selected) ClaudeTerracotta.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                if (selected) windowColors.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
                 RoundedCornerShape(14.dp)
             )
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
@@ -613,6 +614,7 @@ private fun AppearanceSlider(
     enabled: Boolean = true,
     onChange: (Float?) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -633,7 +635,7 @@ private fun AppearanceSlider(
                     L.settings.themeAppearance.clearOverride,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = ClaudeTerracotta,
+                    color = windowColors.primary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onChange(null) }
@@ -646,7 +648,7 @@ private fun AppearanceSlider(
             onValueChange = { if (enabled) onChange(it.coerceIn(range.start, range.endInclusive)) },
             valueRange = range,
             enabled = enabled,
-            colors = SliderDefaults.colors(thumbColor = ClaudeTerracotta, activeTrackColor = ClaudeTerracotta),
+            colors = SliderDefaults.colors(thumbColor = windowColors.primary, activeTrackColor = windowColors.primary),
             modifier = Modifier.fillMaxWidth()
         )
     }

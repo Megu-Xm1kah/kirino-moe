@@ -38,8 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.i18n.L
 import ai.antigem.theme.AppTheme
-import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.LocalThemeScope
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.ThemeManager
 import ai.antigem.theme.ThemeOverrides
 import ai.antigem.ui.settings.search.SearchableSetting
@@ -284,15 +284,16 @@ private fun OverrideRow(
 
 @Composable
 private fun PickerItem(label: String, selected: Boolean, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Text(
         text = label,
         fontSize = 13.sp,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-        color = if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
+        color = if (selected) windowColors.primary else MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) ClaudeTerracotta.copy(alpha = 0.14f) else Color.Transparent)
+            .background(if (selected) windowColors.primary.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp)
     )

@@ -40,7 +40,7 @@ import coil.compose.AsyncImage
 import ai.antigem.data.daemon.ProjectItem
 import ai.antigem.data.github.GitHubManager
 import ai.antigem.data.github.GitHubManager.Login
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.bouncyVerticalScroll
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.search.SearchableSetting
@@ -52,6 +52,7 @@ import ai.antigem.ui.settings.search.searchableSetting
  */
 @Composable
 fun GitHubScreen(cardBg: Color, cardBorder: BorderStroke, onOpenProject: (ProjectItem) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     LaunchedEffect(Unit) {
         GitHubManager.init(context)
@@ -73,10 +74,10 @@ fun GitHubScreen(cardBg: Color, cardBorder: BorderStroke, onOpenProject: (Projec
         state.message?.let { msg ->
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = (if (state.isError) MaterialTheme.colorScheme.error else QuotaGreen).copy(alpha = 0.1f)
+                color = (if (state.isError) MaterialTheme.colorScheme.error else windowColors.success).copy(alpha = 0.1f)
             ) {
                 Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(msg, fontSize = 12.5.sp, color = if (state.isError) MaterialTheme.colorScheme.error else QuotaGreen, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+                    Text(msg, fontSize = 12.5.sp, color = if (state.isError) MaterialTheme.colorScheme.error else windowColors.success, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
                     IconButton(onClick = GitHubManager::clearMessage) { Icon(Icons.Default.Close, L.common.dismiss, Modifier.size(18.dp)) }
                 }
             }
@@ -108,6 +109,7 @@ fun GitHubScreen(cardBg: Color, cardBorder: BorderStroke, onOpenProject: (Projec
 
 @Composable
 private fun GitHubStatusCard(state: GitHubManager.State, cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     val account = state.account
     val onSurfaceDim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
@@ -119,8 +121,8 @@ private fun GitHubStatusCard(state: GitHubManager.State, cardBg: Color, cardBord
                 )
             } else {
                 val (icon, tint) = when {
-                    state.ghInstalled == false -> Icons.Outlined.Download to Amber
-                    state.signedIn -> Icons.Outlined.AccountCircle to QuotaGreen
+                    state.ghInstalled == false -> Icons.Outlined.Download to windowColors.warning
+                    state.signedIn -> Icons.Outlined.AccountCircle to windowColors.success
                     else -> Icons.Outlined.AccountTree to onSurfaceDim
                 }
                 Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
@@ -147,7 +149,7 @@ private fun GitHubStatusCard(state: GitHubManager.State, cardBg: Color, cardBord
                 Text(subtitle, fontSize = 12.sp, color = onSurfaceDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (GitHubManager.remote) Pill("SERVER", MaterialTheme.colorScheme.primary)
-                    account?.plan?.let { Pill(it.uppercase(), QuotaGreen) }
+                    account?.plan?.let { Pill(it.uppercase(), windowColors.success) }
                 }
             }
             if (state.refreshing) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp).semantics { contentDescription = L.common.loading }, strokeWidth = 2.dp)
@@ -266,6 +268,7 @@ private fun Busy(text: String, onCancel: (() -> Unit)?) {
 
 @Composable
 private fun AccountCard(state: GitHubManager.State, cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val account = state.account
     var confirmLogout by remember { mutableStateOf(false) }
@@ -274,7 +277,7 @@ private fun AccountCard(state: GitHubManager.State, cardBg: Color, cardBorder: B
             .fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(L.common.account, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
-                Pill("SIGNED IN", QuotaGreen)
+                Pill("SIGNED IN", windowColors.success)
             }
             if (account == null) {
                 Hint(state.accountError ?: L.settings.gitHub.loadingAccountDetails)
@@ -414,6 +417,7 @@ private fun ReposCard(state: GitHubManager.State, cardBg: Color, cardBorder: Bor
 
 @Composable
 private fun RepoRow(repo: GitHubManager.Repo, ownLogin: String?, onClone: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
@@ -425,7 +429,7 @@ private fun RepoRow(repo: GitHubManager.Repo, ownLogin: String?, onClone: () -> 
                     if (repo.owner.equals(ownLogin, true)) repo.name else repo.fullName,
                     fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
                 )
-                if (repo.isPrivate) Pill(L.common.private, Amber)
+                if (repo.isPrivate) Pill(L.common.private, windowColors.warning)
                 if (repo.isFork) Pill(L.settings.gitHub.fork, MaterialTheme.colorScheme.primary)
                 if (repo.isArchived) Pill(L.settings.gitHub.archived, dim)
             }

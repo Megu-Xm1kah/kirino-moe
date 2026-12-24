@@ -82,6 +82,8 @@ import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AndroidLocalBridgeServer
 import ai.antigem.data.remote.KirinoMcpAccess
 import ai.antigem.i18n.L
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -123,24 +125,22 @@ internal fun activeKirinoGroups(allowed: Set<String>, sectionTitles: Map<String,
         .sortedByDescending { it.value.size }
         .map { (server, _) -> kirinoGroupTitle(server, sectionTitles) }
 
-private val TierRead = ai.antigem.theme.AppColors.accentTeal
-private val TierWrite = ai.antigem.theme.AppColors.warning
-
 /** One idea, one colored pill: what a tool does, where, and whether it is private. */
 @Composable
 private fun ToolTags(tool: KirinoMcpAccess.Tool) {
+    val windowColors = LocalWindowColors.current
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        TagPill(if (tool.readOnly) "Reads" else "Writes", if (tool.readOnly) TierRead else TierWrite)
-        TagPill((tool.surface ?: "app").replaceFirstChar { it.uppercase() }, surfaceColor(tool.surface ?: "app"))
+        TagPill(if (tool.readOnly) "Reads" else "Writes", if (tool.readOnly) windowColors.accentTeal else windowColors.warning)
+        TagPill((tool.surface ?: "app").replaceFirstChar { it.uppercase() }, surfaceColor(tool.surface ?: "app", windowColors))
         if (tool.sensitive) TagPill("Private", MaterialTheme.colorScheme.error)
     }
 }
 
 /** The color of a surface, so the same word has the same color everywhere. */
-private fun surfaceColor(surface: String): Color = when (surface) {
-    "chats" -> ai.antigem.theme.AppColors.accentPink
-    "screen" -> ai.antigem.theme.AppColors.accentAlt
-    else -> ai.antigem.theme.AppColors.accentIndigo
+private fun surfaceColor(surface: String, colors: ThemeColors): Color = when (surface) {
+    "chats" -> colors.accentPink
+    "screen" -> colors.accentAlt
+    else -> colors.accentIndigo
 }
 
 @Composable
@@ -430,6 +430,7 @@ private fun KirinoGroupCard(
     onGroupToggle: (Boolean) -> Unit,
     onToolToggle: (String, Boolean) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val tools = group.tools
     val state = when {
         group.enabled == 0 -> ToggleableState.Off
@@ -481,11 +482,11 @@ private fun KirinoGroupCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     val reads = tools.count { it.readOnly }
-                    if (reads > 0) TagPill("Reads", TierRead, reads)
-                    if (tools.size > reads) TagPill("Writes", TierWrite, tools.size - reads)
+                    if (reads > 0) TagPill("Reads", windowColors.accentTeal, reads)
+                    if (tools.size > reads) TagPill("Writes", windowColors.warning, tools.size - reads)
                     tools.groupBy { it.surface ?: "app" }.entries.sortedBy { it.key }
                         .forEach { (surface, list) ->
-                            TagPill(surface.replaceFirstChar { it.uppercase() }, surfaceColor(surface), list.size)
+                            TagPill(surface.replaceFirstChar { it.uppercase() }, surfaceColor(surface, windowColors), list.size)
                         }
                     val hidden = tools.count { it.sensitive }
                     if (hidden > 0) TagPill("Private", MaterialTheme.colorScheme.error, hidden)
@@ -537,7 +538,8 @@ private fun OrchestratorTemplateCard(
     modifier: Modifier = Modifier
 ) {
     val labels = L.settings.kirinoMcp
-    val accent = ai.antigem.theme.AppColors.accentIndigo
+    val windowColors = LocalWindowColors.current
+    val accent = windowColors.accentIndigo
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -579,7 +581,7 @@ private fun OrchestratorTemplateCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         TagPill(labels.orchestrator, accent)
-                        TagPill(labels.recommended, ai.antigem.theme.AppColors.accentTeal)
+                        TagPill(labels.recommended, windowColors.accentTeal)
                     }
                     Spacer(Modifier.height(2.dp))
                     Text(

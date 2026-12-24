@@ -43,7 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.i18n.L
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.ThemeAppearance
 import ai.antigem.theme.ThemeFontImport
 import ai.antigem.theme.ThemeFonts
@@ -262,17 +262,18 @@ private fun FontSelectorCard(
 
 @Composable
 private fun FontChoice(label: String, selected: Boolean, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Text(
         text = label,
         fontSize = 12.5.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        color = if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+        color = if (selected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) ClaudeTerracotta.copy(alpha = 0.14f) else Color.Transparent)
+            .background(if (selected) windowColors.primary.copy(alpha = 0.14f) else Color.Transparent)
             .border(
                 1.dp,
-                if (selected) ClaudeTerracotta.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                if (selected) windowColors.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
                 RoundedCornerShape(14.dp)
             )
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)

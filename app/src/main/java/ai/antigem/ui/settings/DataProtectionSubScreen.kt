@@ -48,6 +48,7 @@ internal fun DataProtectionSubScreen(
     cardBg: Color,
     cardBorder: BorderStroke
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isAdminActive by remember { mutableStateOf(AntiGemDeviceAdminReceiver.isAdminActive(context)) }
@@ -84,8 +85,8 @@ internal fun DataProtectionSubScreen(
         // Banner info
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = ai.antigem.theme.AppColors.success.copy(alpha = 0.1f),
-            border = BorderStroke(1.dp, ai.antigem.theme.AppColors.success.copy(alpha = 0.3f)),
+            color = windowColors.success.copy(alpha = 0.1f),
+            border = BorderStroke(1.dp, windowColors.success.copy(alpha = 0.3f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -96,7 +97,7 @@ internal fun DataProtectionSubScreen(
                 Icon(
                     imageVector = Icons.Outlined.Security,
                     contentDescription = null,
-                    tint = ai.antigem.theme.AppColors.success,
+                    tint = windowColors.success,
                     modifier = Modifier.size(26.dp)
                 )
                 Column {
@@ -132,14 +133,14 @@ internal fun DataProtectionSubScreen(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = if (isAdminActive) QuotaGreen.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.15f),
+                        color = if (isAdminActive) windowColors.success.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.15f),
                         modifier = Modifier.size(38.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (isAdminActive) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                                 contentDescription = null,
-                                tint = if (isAdminActive) QuotaGreen else Color.Gray,
+                                tint = if (isAdminActive) windowColors.success else Color.Gray,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -154,7 +155,7 @@ internal fun DataProtectionSubScreen(
                         Text(
                             text = if (isAdminActive) L.settings.dialog.statusProtectedDeviceAdminActive else L.settings.dialog.statusInactiveOptional,
                             fontSize = 12.sp,
-                            color = if (isAdminActive) QuotaGreen else Color.Gray,
+                            color = if (isAdminActive) windowColors.success else Color.Gray,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -197,7 +198,7 @@ internal fun DataProtectionSubScreen(
                         },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = QuotaGreen)
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.success)
                     ) {
                         Icon(Icons.Outlined.Security, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -279,14 +280,14 @@ internal fun DataProtectionSubScreen(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = if (isShieldEnabled) GeminiBlue.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.15f),
+                        color = if (isShieldEnabled) windowColors.info.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.15f),
                         modifier = Modifier.size(38.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Outlined.CleaningServices,
                                 contentDescription = null,
-                                tint = if (isShieldEnabled) GeminiBlue else Color.Gray,
+                                tint = if (isShieldEnabled) windowColors.info else Color.Gray,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
