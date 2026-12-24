@@ -37,7 +37,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -1493,9 +1492,3 @@ private fun TerminalTextInputBox(
         }
     }
 }
-
-private val ThemeColors.terminalIsLight: Boolean
-    get() = terminalBg.luminance() > 0.5f
-
-internal fun ThemeColors.onTerminal(onDark: Color, lightAlpha: Float = 1f): Color =
-    if (terminalIsLight) terminalFg.copy(alpha = onDark.alpha * lightAlpha) else onDark
