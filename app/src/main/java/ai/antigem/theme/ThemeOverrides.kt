@@ -109,7 +109,10 @@ object ThemeOverrides {
             ?: fallback
     }
 
-    /** Moves a chat's override to its confirmed id (draft -> persisted session, Codex adoption, rekey). */
+    /**
+     * Moves a chat's override to its confirmed id (draft -> persisted session, Codex adoption, rekey). An existing
+     * override under [newId] is kept on each side it already has; the move is a no-op when [oldId] has no override.
+     */
     fun remapChat(oldId: String, newId: String): Boolean {
         val from = oldId.trim()
         val to = newId.trim()
@@ -119,8 +122,8 @@ object ThemeOverrides {
             val moved = current[from] ?: return false
             val existing = current[to]
             val merged = if (existing == null) moved else Entry(
-                lightId = moved.lightId ?: existing.lightId,
-                darkId = moved.darkId ?: existing.darkId
+                lightId = existing.lightId ?: moved.lightId,
+                darkId = existing.darkId ?: moved.darkId
             )
             val next = current.toMutableMap()
             next.remove(from)

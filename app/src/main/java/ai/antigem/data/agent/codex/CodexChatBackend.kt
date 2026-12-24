@@ -1307,6 +1307,8 @@ class CodexChatBackend(
         // an empty chat's persisted draft follows too, so the temporary id leaves no ghost in the sidebar
         ai.antigem.data.chat.PendingChatDrafts.init(application)
         ai.antigem.data.chat.PendingChatDrafts.remap(tempId, threadId)
+        // the chat's theme override follows it to the permanent thread id
+        ai.antigem.theme.ThemeOverrides.remapChat(tempId, threadId)
         ai.antigem.data.chat.ChatMcp.remapId(tempId, threadId)
         publishConversations()
     }
@@ -1351,6 +1353,8 @@ class CodexChatBackend(
         // an empty chat's persisted draft follows too, so the old id leaves no ghost in the sidebar
         ai.antigem.data.chat.PendingChatDrafts.init(application)
         ai.antigem.data.chat.PendingChatDrafts.remap(oldId, newId)
+        // the chat's theme override follows it to the new thread id
+        ai.antigem.theme.ThemeOverrides.remapChat(oldId, newId)
         ai.antigem.data.chat.ChatMcp.remapId(oldId, newId)
         publishConversations()
     }

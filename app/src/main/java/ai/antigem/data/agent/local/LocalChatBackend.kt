@@ -365,11 +365,16 @@ class LocalChatBackend(
     private fun sendNow(content: String, attachments: List<ChatAttachment>, conv: Conversation) {
         val text = content.trim()
         val images = attachments.filter { it.isImage }
+        val persistentId = if (conv.id.startsWith(NEW_PREFIX)) CHAT_PREFIX + conv.id.removePrefix(NEW_PREFIX) else conv.id
         val base = chat ?: LocalChat(
-            id = if (conv.id.startsWith(NEW_PREFIX)) CHAT_PREFIX + conv.id.removePrefix(NEW_PREFIX) else conv.id,
+            id = persistentId,
             title = text.lineSequence().firstOrNull()?.take(48)?.takeIf { it.isNotBlank() } ?: L.agent.localChatBackend.image,
             modelId = _selectedModelId.value
         )
+        // the fresh chat's theme override follows it from its temporary id to its saved id
+        if (conv.id.startsWith(NEW_PREFIX) && base.id == persistentId) {
+            ai.antigem.theme.ThemeOverrides.remapChat(conv.id, base.id)
+        }
         val withUser = base.copy(
             messages = base.messages + LocalMessage(id = UUID.randomUUID().toString(), role = "user", content = text),
             updatedAt = now(), modelId = _selectedModelId.value
