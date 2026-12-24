@@ -264,7 +264,7 @@ internal class CompanionWindowController(
  * connect from [CompanionWindowController.open], on an explicit tap or settings action.
  */
 @Composable
-fun rememberCompanionWindowController(lifecycleOwner: LifecycleOwner): CompanionWindowController {
+internal fun rememberCompanionWindowController(lifecycleOwner: LifecycleOwner): CompanionWindowController {
     val context = LocalContext.current
     val factory = remember(context) { CompanionBackendFactory(context) }
     val scope = rememberCoroutineScope()
@@ -331,7 +331,7 @@ private fun mascotPriority(state: String): Int {
  * dialogs) exactly where the previous mascot mount was.
  */
 @Composable
-fun CompanionWindowHost(
+internal fun CompanionWindowHost(
     controller: CompanionWindowController,
     chatViewModel: ChatViewModel,
     chatBottomAreaTop: State<Float?>,

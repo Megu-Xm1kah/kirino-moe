@@ -77,6 +77,7 @@ import kotlinx.coroutines.withContext
 import ai.antigem.BuildConfig
 import ai.antigem.data.updater.AppUpdateManager
 import ai.antigem.data.updater.AppUpdateInfo
+import ai.antigem.companion.chat.LocalOpenCompanion
 import ai.antigem.ui.updater.AppUpdateDialog
 import ai.antigem.data.local.LocalServerManager
 import ai.antigem.data.local.LocalServerStatus
@@ -245,6 +246,7 @@ internal fun SettingsDialog(
     fun returnToSection(section: SettingsSection) = navigator.returnToSection(section)
     fun leave(go: () -> Unit) = navigator.leave(go)
     fun closeSearch() = navigator.closeSearch()
+    val outerOpenCompanion = LocalOpenCompanion.current
     // Hoisted so the main list keeps its position while a sub-section is open
     val mainMenuScrollState = rememberScrollState()
     // the field (text and cursor) and the results' scroll: kept here, as the search screen goes away while a result is open
@@ -577,12 +579,19 @@ internal fun SettingsDialog(
 
                     SettingsSection.LANGUAGE -> LanguageScreen(onOpenTexts = { navigator.languageTextsId = it; openSection(SettingsSection.LANGUAGE_TEXTS) })
                     SettingsSection.LANGUAGE_TEXTS -> LanguageTextsScreen(navigator.languageTextsId, onOpen = { navigator.languageTextsId = it })
-                    SettingsSection.THEMES -> ThemesSubScreen(
-                        themeMode = deps.themeMode,
-                        cardBg = cardBg,
-                        cardBorder = cardBorder,
-                        onSetThemeMode = deps.onSetThemeMode
-                    )
+                    SettingsSection.THEMES -> {
+                        val openCompanion: (() -> Unit)? = outerOpenCompanion?.let { open ->
+                            { leave { deps.onDismiss(); open() } }
+                        }
+                        CompositionLocalProvider(LocalOpenCompanion provides openCompanion) {
+                            ThemesSubScreen(
+                                themeMode = deps.themeMode,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                onSetThemeMode = deps.onSetThemeMode
+                            )
+                        }
+                    }
 
                     SettingsSection.APPEARANCE -> AppearanceSubScreen(
                         chatFontScale = deps.chatFontScale,
