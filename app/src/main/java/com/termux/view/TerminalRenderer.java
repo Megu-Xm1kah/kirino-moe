@@ -86,8 +86,9 @@ public final class TerminalRenderer {
         final int cursorRow = mEmulator.getCursorRow();
         final boolean cursorVisible = mEmulator.shouldCursorBeVisible();
         final TerminalBuffer screen = mEmulator.getScreen();
-        final int[] palette = (drawPalette != null && drawPalette.length >= TextStyle.NUM_INDEXED_COLORS)
-            ? drawPalette : mEmulator.mColors.mCurrentColors;
+        final int[] emulatorPalette = mEmulator.mColors.mCurrentColors;
+        final int[] palette = (drawPalette != null && drawPalette.length >= emulatorPalette.length)
+            ? drawPalette : emulatorPalette;
         final int cursorShape = mEmulator.getCursorStyle();
 
         if (reverseVideo)

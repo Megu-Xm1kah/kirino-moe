@@ -46,6 +46,7 @@ fun LocalServerOutputDialog(
 ) {
     val context = LocalContext.current
     val scopedPalette = ThemeTerminal.rememberScopedPalette()
+    val terminalPaletteVersion = ThemeTerminal.version
     val status by LocalServerManager.status.collectAsState()
     val serverSession by LocalServerManager.serverSession.collectAsState()
     val isDark = isAppInDarkTheme() || isSystemInDarkTheme()
@@ -259,7 +260,7 @@ fun LocalServerOutputDialog(
                             factory = { ctx ->
                                 TerminalView(ctx, null).apply {
                                     setTextSize(terminalTextSize)
-                                    setScopedPalette(scopedPalette)
+                                    setScopedPalette(scopedPalette, terminalPaletteVersion)
                                     isFocusable = false
                                     isFocusableInTouchMode = false
                                     addReadOutputA11yAction { a11yTranscript = it }
@@ -318,7 +319,7 @@ fun LocalServerOutputDialog(
                             update = { tv ->
                                 currentTerminalView = tv
                                 tv.setTextSize(terminalTextSize)
-                                tv.setScopedPalette(scopedPalette)
+                                tv.setScopedPalette(scopedPalette, terminalPaletteVersion)
                                 tv.setTerminalSizeListener { cols, rows, widthPx, heightPx ->
                                     currentSession.updateSize(cols, rows, widthPx, heightPx)
                                 }

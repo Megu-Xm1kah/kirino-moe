@@ -62,6 +62,7 @@ fun IdeExecutionRunnerSheet(
     val context = LocalContext.current
     val density = LocalDensity.current
     val scopedPalette = ThemeTerminal.rememberScopedPalette()
+    val terminalPaletteVersion = ThemeTerminal.version
     val terminalBg = LocalWindowColors.current.terminalBg
 
     var sessionKey by remember { mutableStateOf(request.id) }
@@ -301,7 +302,7 @@ fun IdeExecutionRunnerSheet(
                         factory = { ctx ->
                             TerminalView(ctx, null).apply {
                                 setTextSize(terminalTextSize)
-                                setScopedPalette(scopedPalette)
+                                setScopedPalette(scopedPalette, terminalPaletteVersion)
                                 isFocusable = true
                                 isFocusableInTouchMode = true
                                 addReadOutputA11yAction { a11yTranscript = it }
@@ -395,7 +396,7 @@ fun IdeExecutionRunnerSheet(
                         update = { tv ->
                             currentTerminalView = tv
                             tv.setTextSize(terminalTextSize)
-                            tv.setScopedPalette(scopedPalette)
+                            tv.setScopedPalette(scopedPalette, terminalPaletteVersion)
                             tv.setTerminalInputListener(object : TerminalView.TerminalInputListener {
                                 override fun onTerminalInput(text: String) {
                                     ptySession.write(text)

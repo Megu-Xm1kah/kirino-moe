@@ -673,7 +673,7 @@ fun LocalTerminalContent(
                             TerminalView(ctx, null).apply {
                                 setTopPadding(if (customSession != null) 0 else statusBarHeightPx)
                                 setTextSize(terminalTextSize)
-                                setScopedPalette(scopedPalette)
+                                setScopedPalette(scopedPalette, terminalThemeVersion)
                                 isFocusable = true
                                 isFocusableInTouchMode = true
                                 addReadOutputA11yAction { a11yTranscript = it }
@@ -862,7 +862,7 @@ fun LocalTerminalContent(
                         update = { tv ->
                             tv.setTopPadding(if (customSession != null) 0 else statusBarHeightPx)
                             tv.setTextSize(terminalTextSize)
-                            tv.setScopedPalette(scopedPalette)
+                            tv.setScopedPalette(scopedPalette, terminalThemeVersion)
                             if (tv.currentSession != activeSession.terminalSession) {
                                 tv.attachSession(activeSession.terminalSession)
                                 activeSession.terminalSession.emulator?.setCursorStyle()

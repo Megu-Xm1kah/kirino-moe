@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import com.termux.terminal.TerminalColors
 import com.termux.terminal.TextStyle
 
 /**
@@ -46,7 +47,9 @@ object ThemeTerminal {
      * slots are foreground, background and cursor.
      */
     fun scopedOverrides(colors: ThemeColors): IntArray {
-        val out = IntArray(TextStyle.NUM_INDEXED_COLORS)
+        // Use the dependency's actual array size, not an internal length constant.
+        val out = TerminalColors().mCurrentColors
+        java.util.Arrays.fill(out, 0)
         val ansi = colors.ansi
         val count = minOf(ansi.size, 16)
         for (i in 0 until count) out[i] = ansi[i]

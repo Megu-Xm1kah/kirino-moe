@@ -65,30 +65,47 @@ public final class TerminalView extends View {
      * Optional per-view palette overrides (0 = leave the emulator/global default). Only read while drawing; never
      * written into the emulator/session or the static TerminalColors.COLOR_SCHEME.
      */
+    private final TerminalColors mGlobalDefaults = new TerminalColors();
+    private int mGlobalDefaultsVersion = Integer.MIN_VALUE;
     private int[] mScopedPaletteOverrides;
     private int[] mScopedDrawPalette;
 
     /** Sets (or clears, with null) this view's per-window draw palette overrides. */
     public void setScopedPalette(int[] overrides) {
+        setScopedPalette(overrides, mGlobalDefaultsVersion == Integer.MIN_VALUE ? 0 : mGlobalDefaultsVersion);
+    }
+
+    /**
+     * Sets (or clears, with null) this view's per-window draw palette overrides and refreshes the per-view snapshot of
+     * global defaults when [globalPaletteVersion] changes. Only public TerminalColors APIs are used.
+     */
+    public void setScopedPalette(int[] overrides, int globalPaletteVersion) {
+        boolean changed = false;
+        if (mGlobalDefaultsVersion != globalPaletteVersion) {
+            mGlobalDefaults.reset();
+            mGlobalDefaultsVersion = globalPaletteVersion;
+            changed = true;
+        }
         if (overrides == null) {
             if (mScopedPaletteOverrides == null) return;
             mScopedPaletteOverrides = null;
             invalidate();
             return;
         }
-        if (mScopedPaletteOverrides == null || mScopedPaletteOverrides.length != TextStyle.NUM_INDEXED_COLORS) {
-            mScopedPaletteOverrides = new int[TextStyle.NUM_INDEXED_COLORS];
+        final int paletteLength = mGlobalDefaults.mCurrentColors.length;
+        if (mScopedPaletteOverrides == null || mScopedPaletteOverrides.length != paletteLength) {
+            mScopedPaletteOverrides = new int[paletteLength];
+            changed = true;
         }
-        int count = Math.min(overrides.length, mScopedPaletteOverrides.length);
-        boolean changed = false;
+        final int count = Math.min(overrides.length, paletteLength);
         for (int i = 0; i < count; i++) {
             if (mScopedPaletteOverrides[i] != overrides[i]) {
                 changed = true;
                 break;
             }
         }
-        if (!changed && count == mScopedPaletteOverrides.length) return;
-        for (int i = 0; i < mScopedPaletteOverrides.length; i++) {
+        if (!changed && count == paletteLength) return;
+        for (int i = 0; i < paletteLength; i++) {
             mScopedPaletteOverrides[i] = i < count ? overrides[i] : 0;
         }
         invalidate();
@@ -101,9 +118,11 @@ public final class TerminalView extends View {
     private int[] scopedPaletteForDraw() {
         if (mScopedPaletteOverrides == null || mEmulator == null) return null;
         final int[] current = mEmulator.mColors.mCurrentColors;
-        final int[] global = TerminalColors.COLOR_SCHEME.mDefaultColors;
-        if (mScopedDrawPalette == null) mScopedDrawPalette = new int[TextStyle.NUM_INDEXED_COLORS];
-        final int count = Math.min(current.length, mScopedDrawPalette.length);
+        final int[] global = mGlobalDefaults.mCurrentColors;
+        if (mScopedDrawPalette == null || mScopedDrawPalette.length != current.length) {
+            mScopedDrawPalette = new int[current.length];
+        }
+        final int count = current.length;
         for (int i = 0; i < count; i++) {
             final int override = i < mScopedPaletteOverrides.length ? mScopedPaletteOverrides[i] : 0;
             final int globalAt = i < global.length ? global[i] : 0;
