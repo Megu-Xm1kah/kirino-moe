@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "id": "gemini-chan",
+  "frameWidth": 128,
+  "frameHeight": 128,
+  "anchorX": 64,
+  "anchorY": 120,
+  "states": {
+    "idle": {
+      "sheet": "idle.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "drag": {
+      "sheet": "drag.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "landing": {
+      "sheet": "landing.png",
+      "frames": 4,
+      "fps": 10,
+      "loop": false
+    },
+    "thinking": {
+      "sheet": "thinking.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "working": {
+      "sheet": "working.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "waiting": {
+      "sheet": "waiting.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "success": {
+      "sheet": "success.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": false
+    },
+    "error": {
+      "sheet": "error.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": false
+    },
+    "approval": {
+      "sheet": "approval.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    }
+  }
+}
