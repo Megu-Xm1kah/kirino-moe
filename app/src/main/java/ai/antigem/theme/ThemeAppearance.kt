@@ -172,44 +172,112 @@ data class SurfaceStyle(
 }
 
 /**
- * Per-surface appearance of a theme: the chat, the sidebar and the terminal can each override their wallpaper,
- * fade, zoom, offset, vignette, material (opacity, blur, border, corner radius) and ambient effect. A null surface
- * (and a null field inside it) inherits the theme's normal look.
+ * Appearance of a theme: the chat, the sidebar and the terminal can each override their wallpaper, fade, zoom,
+ * offset, vignette, material (opacity, blur, border, corner radius) and ambient effect; the root also holds
+ * typography (uiFont, monoFont), density and bubbleStyle. A null surface or null field inherits the theme's normal
+ * look.
  */
 data class ThemeAppearance(
     val chat: SurfaceStyle? = null,
     val sidebar: SurfaceStyle? = null,
-    val terminal: SurfaceStyle? = null
+    val terminal: SurfaceStyle? = null,
+    /**
+     * UI font: one of [FONT_PRESETS] or "font:<safe local asset id>" (letters, digits, '_' and '-', at most 64
+     * characters; never a raw path). Null inherits the theme's default.
+     */
+    val uiFont: String? = null,
+    /**
+     * Monospace font: one of [FONT_PRESETS] or "font:<safe local asset id>" (letters, digits, '_' and '-', at most 64
+     * characters; never a raw path). Null inherits the theme's default.
+     */
+    val monoFont: String? = null,
+    /** Spacing density: one of [DENSITIES] ("compact", "normal", "cozy"). Null inherits the theme's default. */
+    val density: String? = null,
+    /** Chat bubble style: one of [BUBBLE_STYLES] ("solid", "glass", "outlined", "gradient"). Null inherits the theme's default. */
+    val bubbleStyle: String? = null
 ) {
-    /** Whether every surface is null (inherits the theme's normal look). */
-    fun isEmpty(): Boolean = chat == null && sidebar == null && terminal == null
+    /** Whether every surface and root field is null (inherits the theme's normal look). */
+    fun isEmpty(): Boolean =
+        chat == null && sidebar == null && terminal == null && uiFont == null && monoFont == null &&
+            density == null && bubbleStyle == null
 
-    /** This appearance with every surface bounded and empty surfaces turned into null. */
+    /** This appearance with every field validated/bounded and empty surfaces turned into null. */
     fun bounded(): ThemeAppearance = ThemeAppearance(
         chat = chat?.bounded()?.takeUnless { it.isEmpty() },
         sidebar = sidebar?.bounded()?.takeUnless { it.isEmpty() },
-        terminal = terminal?.bounded()?.takeUnless { it.isEmpty() }
+        terminal = terminal?.bounded()?.takeUnless { it.isEmpty() },
+        uiFont = uiFont?.let { normalizeFont(it) },
+        monoFont = monoFont?.let { normalizeFont(it) },
+        density = density?.let { normalizeDensity(it) },
+        bubbleStyle = bubbleStyle?.let { normalizeBubbleStyle(it) }
     )
 
-    /** Only the surfaces that are set, under the same keys as this class's properties ("chat", "sidebar", "terminal"). */
+    /** Only the fields that are set, under the same keys as this class's properties. */
     fun toJson(): JSONObject = JSONObject().apply {
         chat?.takeUnless { it.isEmpty() }?.let { put(KEY_CHAT, it.toJson()) }
         sidebar?.takeUnless { it.isEmpty() }?.let { put(KEY_SIDEBAR, it.toJson()) }
         terminal?.takeUnless { it.isEmpty() }?.let { put(KEY_TERMINAL, it.toJson()) }
+        uiFont?.let { put(KEY_UI_FONT, it) }
+        monoFont?.let { put(KEY_MONO_FONT, it) }
+        density?.let { put(KEY_DENSITY, it) }
+        bubbleStyle?.let { put(KEY_BUBBLE_STYLE, it) }
     }
 
     companion object {
         const val KEY_CHAT = "chat"
         const val KEY_SIDEBAR = "sidebar"
         const val KEY_TERMINAL = "terminal"
+        const val KEY_UI_FONT = "uiFont"
+        const val KEY_MONO_FONT = "monoFont"
+        const val KEY_DENSITY = "density"
+        const val KEY_BUBBLE_STYLE = "bubbleStyle"
 
-        /** Reads appearance from JSON, clamped to bounds; null when no surface has any field set. */
+        const val FONT_PREFIX = "font:"
+        val FONT_PRESETS = listOf("default", "sans", "serif", "monospace")
+        val DENSITIES = listOf("compact", "normal", "cozy")
+        val BUBBLE_STYLES = listOf("solid", "glass", "outlined", "gradient")
+
+        /** A safe local font asset id: starts alphanumeric, then letters, digits, '_' or '-', at most 64 chars. */
+        private val SAFE_FONT_ID = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+
+        /**
+         * A font value in its stored form: one of [FONT_PRESETS] or "font:<safe local asset id>", or null when it
+         * is not one of those. Raw paths and anything outside the safe id are rejected.
+         */
+        fun normalizeFont(value: String?): String? {
+            val v = value?.trim().orEmpty()
+            if (v.isEmpty()) return null
+            val lower = v.lowercase()
+            if (lower in FONT_PRESETS) return lower
+            if (!lower.startsWith(FONT_PREFIX)) return null
+            val id = v.substring(FONT_PREFIX.length)
+            return if (SAFE_FONT_ID.matches(id)) FONT_PREFIX + id else null
+        }
+
+        /** A density value in its stored form: one of [DENSITIES], or null when it is not one of those. */
+        fun normalizeDensity(value: String?): String? =
+            value?.trim()?.lowercase()?.takeIf { it in DENSITIES }
+
+        /** A bubble style in its stored form: one of [BUBBLE_STYLES], or null when it is not one of those. */
+        fun normalizeBubbleStyle(value: String?): String? =
+            value?.trim()?.lowercase()?.takeIf { it in BUBBLE_STYLES }
+
+        private fun string(o: JSONObject, keys: List<String>, normalize: (String?) -> String?): String? {
+            val key = keys.firstOrNull { o.has(it) && !o.isNull(it) } ?: return null
+            return normalize(o.optString(key))
+        }
+
+        /** Reads appearance from JSON, validated/clamped; null when no field is set. */
         fun fromJson(o: JSONObject?): ThemeAppearance? {
             if (o == null) return null
             val appearance = ThemeAppearance(
                 chat = SurfaceStyle.fromJson(o.optJSONObject(KEY_CHAT)),
                 sidebar = SurfaceStyle.fromJson(o.optJSONObject(KEY_SIDEBAR)),
-                terminal = SurfaceStyle.fromJson(o.optJSONObject(KEY_TERMINAL))
+                terminal = SurfaceStyle.fromJson(o.optJSONObject(KEY_TERMINAL)),
+                uiFont = string(o, listOf(KEY_UI_FONT, "ui_font")) { normalizeFont(it) },
+                monoFont = string(o, listOf(KEY_MONO_FONT, "mono_font")) { normalizeFont(it) },
+                density = string(o, listOf(KEY_DENSITY)) { normalizeDensity(it) },
+                bubbleStyle = string(o, listOf(KEY_BUBBLE_STYLE, "bubble_style")) { normalizeBubbleStyle(it) }
             ).bounded()
             return appearance.takeUnless { it.isEmpty() }
         }

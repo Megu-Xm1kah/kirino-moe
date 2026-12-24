@@ -21,7 +21,9 @@ object ThemeMcp {
         "A theme can also style the chat, the sidebar and the terminal separately with appearance: each surface takes wallpaper (a drawn id from " +
         "theme_wallpapers, art:<id>, image or none), fade 0 to 1, zoom 1 to 4, offsetX/offsetY -1 to 1 (normalized across the available crop, 0 centers), " +
         "vignette 0 to 1, material controls opacity 0 to 1, blurDp 0 to 32, borderDp 0 to 4, cornerDp 0 to 48, and ambient " +
-        "(none, stars, dust, sparkles or aurora). Omitted fields inherit the theme's normal look on create and keep their previous value on update; " +
+        "(none, stars, dust, sparkles or aurora). Alongside chat/sidebar/terminal, appearance takes uiFont and monoFont (default, sans, serif, " +
+        "monospace, or font:<safe local asset id>; never raw paths), density (compact, normal or cozy) and bubbleStyle (solid, glass, outlined or gradient). " +
+        "Omitted fields inherit the theme's normal look on create and keep their previous value on update; " +
         "the literal wallpaper \"none\" explicitly turns a surface's wallpaper off and ambient \"none\" explicitly turns ambient off, while null clears the override " +
         "and makes it inherit again (pass null for a field, a surface or the whole appearance in theme_update to clear it)."
 
@@ -66,7 +68,8 @@ object ThemeMcp {
     }
 
     private val appearanceProp = "appearance" to prop("object",
-        "Per-surface look overrides under appearance: {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, borderDp, cornerDp, ambient}. " +
+        "Appearance overrides under appearance: surfaces {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, borderDp, cornerDp, ambient}, " +
+            "plus root fields uiFont, monoFont, density and bubbleStyle. " +
             "Omitted fields keep their value on update (or inherit the theme's normal look on create); null clears a field, null for a surface clears that surface, " +
             "null for appearance clears all of it. A wallpaper or ambient of \"none\" is kept as \"none\" (explicitly off), not cleared."
     ).apply {
@@ -74,6 +77,10 @@ object ThemeMcp {
             put("chat", surfaceStyleSchema("Chat surface"))
             put("sidebar", surfaceStyleSchema("Sidebar surface"))
             put("terminal", surfaceStyleSchema("Terminal surface"))
+            put("uiFont", prop("string", "UI font: default, sans, serif, monospace, or font:<safe local asset id> (letters, digits, _ and -, max 64 chars; never a raw path). null clears it and inherits the theme's default; omitted on update keeps the previous choice"))
+            put("monoFont", prop("string", "Monospace font: default, sans, serif, monospace, or font:<safe local asset id> (letters, digits, _ and -, max 64 chars; never a raw path). null clears it and inherits the theme's default; omitted on update keeps the previous choice"))
+            put("density", prop("string", "Spacing density: compact, normal or cozy. null clears it and inherits the theme's default; omitted on update keeps the previous choice", ThemeAppearance.DENSITIES))
+            put("bubbleStyle", prop("string", "Chat bubble style: solid, glass, outlined or gradient. null clears it and inherits the theme's default; omitted on update keeps the previous choice", ThemeAppearance.BUBBLE_STYLES))
         })
     }
 
@@ -165,17 +172,48 @@ object ThemeMcp {
         var chat = current?.chat
         var sidebar = current?.sidebar
         var terminal = current?.terminal
+        var uiFont = current?.uiFont
+        var monoFont = current?.monoFont
+        var density = current?.density
+        var bubbleStyle = current?.bubbleStyle
         val keys = o.keys()
         while (keys.hasNext()) {
             val raw = keys.next()
-            when (val surfaceKey = raw.trim().lowercase()) {
-                ThemeAppearance.KEY_CHAT -> chat = surfaceAfter(surfaceKey, raw, o, chat, problems)
-                ThemeAppearance.KEY_SIDEBAR -> sidebar = surfaceAfter(surfaceKey, raw, o, sidebar, problems)
-                ThemeAppearance.KEY_TERMINAL -> terminal = surfaceAfter(surfaceKey, raw, o, terminal, problems)
-                else -> problems += "unknown appearance surface \"$raw\" (use chat, sidebar or terminal)"
+            when (val key = raw.trim().lowercase()) {
+                ThemeAppearance.KEY_CHAT -> chat = surfaceAfter(key, raw, o, chat, problems)
+                ThemeAppearance.KEY_SIDEBAR -> sidebar = surfaceAfter(key, raw, o, sidebar, problems)
+                ThemeAppearance.KEY_TERMINAL -> terminal = surfaceAfter(key, raw, o, terminal, problems)
+                "uifont", "ui_font" -> uiFont = stringAfter(raw, o, "appearance.uiFont", uiFont,
+                    "default, sans, serif, monospace or font:<safe local asset id>", { ThemeAppearance.normalizeFont(it) }, problems)
+                "monofont", "mono_font" -> monoFont = stringAfter(raw, o, "appearance.monoFont", monoFont,
+                    "default, sans, serif, monospace or font:<safe local asset id>", { ThemeAppearance.normalizeFont(it) }, problems)
+                "density" -> density = stringAfter(raw, o, "appearance.density", density,
+                    ThemeAppearance.DENSITIES.joinToString(", "), { ThemeAppearance.normalizeDensity(it) }, problems)
+                "bubblestyle", "bubble_style" -> bubbleStyle = stringAfter(raw, o, "appearance.bubbleStyle", bubbleStyle,
+                    ThemeAppearance.BUBBLE_STYLES.joinToString(", "), { ThemeAppearance.normalizeBubbleStyle(it) }, problems)
+                else -> problems += "unknown appearance key \"$raw\" (use chat, sidebar, terminal, uiFont, monoFont, density or bubbleStyle)"
             }
         }
-        return ThemeAppearance(chat = chat, sidebar = sidebar, terminal = terminal).bounded().takeUnless { it.isEmpty() }
+        return ThemeAppearance(
+            chat = chat, sidebar = sidebar, terminal = terminal,
+            uiFont = uiFont, monoFont = monoFont, density = density, bubbleStyle = bubbleStyle
+        ).bounded().takeUnless { it.isEmpty() }
+    }
+
+    /**
+     * A string field of appearance: JSON null clears it, a valid value (normalized by [normalize]) sets it, anything
+     * else is reported and leaves it as it was ([current]).
+     */
+    private fun stringAfter(
+        rawKey: String, o: JSONObject, label: String, current: String?, allowed: String,
+        normalize: (String?) -> String?, problems: MutableList<String>
+    ): String? {
+        if (o.isNull(rawKey)) return null
+        val given = o.optString(rawKey).trim()
+        val normalized = normalize(given)
+        if (normalized != null) return normalized
+        problems += "$label \"$given\" is not one of $allowed"
+        return current
     }
 
     /** Applies one surface object of "appearance" on top of [current]; JSON null clears the surface. */
