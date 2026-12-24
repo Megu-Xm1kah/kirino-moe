@@ -126,19 +126,25 @@ class CompanionStore internal constructor(
         withProfileLock(id) { ctx -> readConfigLocked(ctx, id) }
     }
 
-    /** Writes `config.json` atomically without touching the persona or memory. */
+    /**
+     * Writes `config.json` atomically without touching the persona or memory. Changing the
+     * profile's `harness` or `model` invalidates the `sessions/active.json` metadata binding
+     * (never backend conversations); pack/privacy-only edits preserve it.
+     */
     suspend fun writeConfig(id: String, config: CompanionConfig) = withContext(Dispatchers.IO) {
         validateCompanionId(id)
         withProfileLock(id) { ctx ->
-            val file = configFile(id)
-            writeTextLocked(ctx, file, encodeConfig(file, config), MAX_CONFIG_BYTES)
+            val oldConfig = readConfigLocked(ctx, id)
+            writeConfigWithBindingInvalidationLocked(ctx, id, oldConfig, config)
         }
     }
 
     /**
      * Swaps only the harness and model of an existing profile. The current pack, schema version
      * and every privacy field (including disabled memory categories) are preserved. Runs under
-     * the same per-profile lock as context reads and other config writes.
+     * the same per-profile lock as context reads and other config writes. A harness/model change
+     * invalidates the `sessions/active.json` metadata binding (never backend conversations);
+     * rewriting the same harness/model preserves it.
      *
      * Rejects an absent profile with [CompanionStorageException] and blank, control-character,
      * overlong or edge-whitespace [harness]/[model] values with [IllegalArgumentException].
@@ -158,10 +164,9 @@ class CompanionStore internal constructor(
                 if (!Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS)) {
                     throw CompanionStorageException("Companion path is not a directory: ${dir.path}")
                 }
-                val file = configFile(id)
                 val current = readConfigLocked(ctx, id) ?: CompanionConfig()
                 val updated = current.copy(harness = harness, model = model)
-                writeTextLocked(ctx, file, encodeConfig(file, updated), MAX_CONFIG_BYTES)
+                writeConfigWithBindingInvalidationLocked(ctx, id, current, updated)
                 updated
             }
         }
@@ -246,6 +251,8 @@ class CompanionStore internal constructor(
      * first; the two production files are then replaced as one journaled transaction. Replacing an
      * existing profile keeps both files consistent on failure or cancellation: the previous data is
      * restored, or an unfinished transaction is recovered/fails closed on the next locked access.
+     * Changing `harness` or `model` also invalidates the session-binding metadata (never backend
+     * conversations); unrelated persona, pack and privacy changes preserve it.
      */
     suspend fun saveProfileSettings(
         expected: CompanionProfile?,
@@ -794,6 +801,50 @@ class CompanionStore internal constructor(
         }
     }
 
+    /**
+     * Writes a config while invalidating the metadata session binding only when harness/model
+     * actually changes. Binding invalidation is committed before the config replacement; if the
+     * config write fails, the binding metadata is restored best-effort.
+     */
+    private fun writeConfigWithBindingInvalidationLocked(
+        ctx: CoroutineContext,
+        id: String,
+        oldConfig: CompanionConfig?,
+        newConfig: CompanionConfig
+    ) {
+        val file = configFile(id)
+        val text = encodeConfig(file, newConfig)
+        val brainChanged = oldConfig == null ||
+            oldConfig.harness != newConfig.harness ||
+            oldConfig.model != newConfig.model
+        if (!brainChanged) {
+            writeTextLocked(ctx, file, text, MAX_CONFIG_BYTES)
+            return
+        }
+        val bindingFile = sessionBindingFile(id)
+        val bindingBackup = readTextLocked(ctx, bindingFile, MAX_SESSION_BINDING_BYTES)
+        if (bindingBackup != null) {
+            deleteFileLocked(ctx, bindingFile)
+        }
+        try {
+            writeTextLocked(ctx, file, text, MAX_CONFIG_BYTES)
+        } catch (e: Throwable) {
+            if (bindingBackup != null) {
+                try {
+                    writeTextLocked(
+                        EmptyCoroutineContext,
+                        bindingFile,
+                        bindingBackup,
+                        MAX_SESSION_BINDING_BYTES
+                    )
+                } catch (restoreError: Throwable) {
+                    e.addSuppressed(restoreError)
+                }
+            }
+            throw e
+        }
+    }
+
     /** Updates an existing complete profile if and only if it still matches [expected]. */
     private fun saveExistingProfileLocked(
         ctx: CoroutineContext,
@@ -834,12 +885,25 @@ class CompanionStore internal constructor(
         val backupPersona = File(txnDir, PROFILE_TRANSACTION_PERSONA_BACKUP)
         val backupConfig = File(txnDir, PROFILE_TRANSACTION_CONFIG_BACKUP)
         val journal = File(txnDir, PROFILE_TRANSACTION_JOURNAL)
+        val brainChanged = currentConfig.harness != desired.config.harness ||
+            currentConfig.model != desired.config.model
+        var bindingBackup: String? = null
+        var bindingInvalidated = false
         try {
             ctx.ensureActive()
             writeTextLocked(ctx, stagePersona, desired.persona, MAX_PERSONA_BYTES)
             writeTextLocked(ctx, stageConfig, configText, MAX_CONFIG_BYTES)
             writeTextLocked(ctx, backupPersona, currentPersona, MAX_PERSONA_BYTES)
             writeTextLocked(ctx, backupConfig, currentConfigText, MAX_CONFIG_BYTES)
+            if (brainChanged) {
+                val bindingFile = sessionBindingFile(id)
+                val existingBinding = readTextLocked(ctx, bindingFile, MAX_SESSION_BINDING_BYTES)
+                if (existingBinding != null) {
+                    bindingBackup = existingBinding
+                    bindingInvalidated = true
+                    deleteFileLocked(ctx, bindingFile)
+                }
+            }
             ctx.ensureActive()
             writeTextLocked(ctx, journal, "prepared\n", 64)
             ctx.ensureActive()
@@ -861,10 +925,25 @@ class CompanionStore internal constructor(
             }
             return true
         } catch (e: Throwable) {
+            var profileRecovered = false
             try {
                 recoverProfileTransactionLocked(EmptyCoroutineContext, id)
+                profileRecovered = true
             } catch (recoveryError: Throwable) {
                 e.addSuppressed(recoveryError)
+            }
+            val backup = bindingBackup
+            if (profileRecovered && bindingInvalidated && backup != null) {
+                try {
+                    writeTextLocked(
+                        EmptyCoroutineContext,
+                        sessionBindingFile(id),
+                        backup,
+                        MAX_SESSION_BINDING_BYTES
+                    )
+                } catch (restoreError: Throwable) {
+                    e.addSuppressed(restoreError)
+                }
             }
             throw e
         }

@@ -10,6 +10,7 @@ const val MAX_SESSION_BINDING_FIELD_LENGTH = 512
 /**
  * Metadata-only pointer from one companion profile to an explicitly created companion session.
  * Only opaque identifiers belong here: never transcripts, status, persona, secrets or user content.
+ * Store-mediated harness/model changes invalidate this metadata (never backend conversations).
  */
 @Serializable
 data class CompanionSessionBinding(

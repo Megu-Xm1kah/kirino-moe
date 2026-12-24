@@ -114,24 +114,22 @@ class CompanionSessionBindingTest {
             switched.disabledMemoryCategories
         )
 
-        // Stale metadata is not returned and is not deleted by a read.
+        // The brain change invalidates the metadata binding so stale metadata is not returned.
         assertNull(store.readSessionBinding("gemini-chan"))
         val file = bindingFile("gemini-chan")
-        assertTrue(file.isFile)
-        assertTrue(file.readText().contains("conv-old"))
-        val beforeStaleAttempt = file.readText()
+        assertFalse(file.exists())
 
         val newBinding = CompanionSessionBinding("codex", "gpt-next", "host-1", "conv-new")
         val mismatch = expectFailure {
             store.compareAndSetSessionBinding("gemini-chan", null, oldBinding)
         }
         assertTrue(mismatch is IllegalStateException)
-        assertEquals(beforeStaleAttempt, file.readText())
+        assertFalse(file.exists())
 
         assertFalse(
             store.compareAndSetSessionBinding("gemini-chan", oldBinding, newBinding)
         )
-        assertEquals(beforeStaleAttempt, file.readText())
+        assertFalse(file.exists())
 
         assertTrue(
             store.compareAndSetSessionBinding("gemini-chan", null, newBinding)
@@ -283,5 +281,156 @@ class CompanionSessionBindingTest {
             } is CompanionStorageException
         )
         assertEquals(before, outside.readText())
+    }
+
+    @Test fun switchAtoBtoADoesNotReviveOldBindingAcrossRestart() = runBlocking {
+        createProfile("gemini-chan", harness = "harness-A", model = "model-A", pack = "pack-A")
+        val oldBinding = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-A")
+        assertTrue(store.compareAndSetSessionBinding("gemini-chan", null, oldBinding))
+        val sessionsDir = path(".antigem/companions/gemini-chan/$COMPANION_SESSIONS_DIR")
+        val backendFile = File(sessionsDir, "backend-conversation.json").apply {
+            writeText("keep-backend-conversation")
+        }
+
+        val switchedToB = store.updateBrain("gemini-chan", "harness-B", "model-B")
+        assertEquals("pack-A", switchedToB.pack)
+        assertEquals(
+            setOf(CompanionMemoryCategory.PREFERENCES),
+            switchedToB.disabledMemoryCategories
+        )
+        assertNull(store.readSessionBinding("gemini-chan"))
+        assertFalse(bindingFile("gemini-chan").exists())
+        assertTrue(backendFile.isFile)
+        assertEquals("keep-backend-conversation", backendFile.readText())
+
+        val switchedBackToA = store.updateBrain("gemini-chan", "harness-A", "model-A")
+        assertEquals("pack-A", switchedBackToA.pack)
+        assertEquals(
+            setOf(CompanionMemoryCategory.PREFERENCES),
+            switchedBackToA.disabledMemoryCategories
+        )
+        assertNull(store.readSessionBinding("gemini-chan"))
+        assertFalse(bindingFile("gemini-chan").exists())
+        assertEquals("keep-backend-conversation", backendFile.readText())
+
+        val restarted = CompanionStore(home)
+        assertNull(restarted.readSessionBinding("gemini-chan"))
+        assertFalse(bindingFile("gemini-chan").exists())
+
+        val freshBinding = CompanionSessionBinding(
+            "harness-A",
+            "model-A",
+            "host-A",
+            "conv-fresh"
+        )
+        assertTrue(restarted.compareAndSetSessionBinding("gemini-chan", null, freshBinding))
+        assertEquals(freshBinding, restarted.readSessionBinding("gemini-chan"))
+    }
+
+    @Test fun unrelatedConfigEditsPreserveBinding() = runBlocking {
+        createProfile("gemini-chan", harness = "harness-A", model = "model-A", pack = "pack-A")
+        val binding = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-A")
+        assertTrue(store.compareAndSetSessionBinding("gemini-chan", null, binding))
+
+        val currentConfig = store.readConfig("gemini-chan")!!
+        store.writeConfig(
+            "gemini-chan",
+            currentConfig.copy(
+                pack = "pack-B",
+                disabledMemoryCategories = setOf(CompanionMemoryCategory.ONGOING)
+            )
+        )
+        assertEquals(binding, store.readSessionBinding("gemini-chan"))
+
+        store.setMemoryCategoryDisabled(
+            "gemini-chan",
+            CompanionMemoryCategory.RELATIONSHIPS,
+            true
+        )
+        assertEquals(binding, store.readSessionBinding("gemini-chan"))
+
+        val current = store.readProfile("gemini-chan")!!
+        val desired = current.copy(
+            persona = "Updated persona",
+            config = current.config.copy(
+                pack = "pack-C",
+                disabledMemoryCategories = setOf(CompanionMemoryCategory.ONGOING)
+            )
+        )
+        assertTrue(store.saveProfileSettings(current, desired))
+        assertEquals(binding, store.readSessionBinding("gemini-chan"))
+
+        // Same harness/model via updateBrain is not a brain change.
+        store.updateBrain("gemini-chan", "harness-A", "model-A")
+        assertEquals(binding, store.readSessionBinding("gemini-chan"))
+    }
+
+    @Test fun writeConfigAndSaveProfileSettingsInvalidateOnBrainChange() = runBlocking {
+        createProfile("gemini-chan", harness = "harness-A", model = "model-A", pack = "pack-A")
+        val bindingA = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-A")
+        assertTrue(store.compareAndSetSessionBinding("gemini-chan", null, bindingA))
+
+        val configA = store.readConfig("gemini-chan")!!
+        store.writeConfig(
+            "gemini-chan",
+            configA.copy(harness = "harness-B", model = "model-B")
+        )
+        assertNull(store.readSessionBinding("gemini-chan"))
+        assertFalse(bindingFile("gemini-chan").exists())
+
+        store.writeConfig("gemini-chan", configA)
+        assertNull(store.readSessionBinding("gemini-chan"))
+        assertFalse(bindingFile("gemini-chan").exists())
+
+        val freshA = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-fresh-A")
+        assertTrue(store.compareAndSetSessionBinding("gemini-chan", null, freshA))
+        assertEquals(freshA, store.readSessionBinding("gemini-chan"))
+
+        val current = store.readProfile("gemini-chan")!!
+        val desiredB = current.copy(
+            persona = "Persona B",
+            config = current.config.copy(harness = "harness-B", model = "model-B")
+        )
+        assertTrue(store.saveProfileSettings(current, desiredB))
+        assertNull(store.readSessionBinding("gemini-chan"))
+        assertFalse(bindingFile("gemini-chan").exists())
+
+        val currentB = store.readProfile("gemini-chan")!!
+        val backToA = currentB.copy(
+            config = currentB.config.copy(harness = "harness-A", model = "model-A")
+        )
+        assertTrue(store.saveProfileSettings(currentB, backToA))
+        assertNull(store.readSessionBinding("gemini-chan"))
+        assertFalse(bindingFile("gemini-chan").exists())
+    }
+
+    @Test fun failedBrainChangeRestoresProfileAndBindingMetadata() = runBlocking {
+        createProfile("gemini-chan", harness = "harness-A", model = "model-A", pack = "pack-A")
+        val bindingA = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-A")
+        assertTrue(store.compareAndSetSessionBinding("gemini-chan", null, bindingA))
+        val current = store.readProfile("gemini-chan")!!
+
+        val failingStore = CompanionStore(home) { target ->
+            if (target.name == COMPANION_CONFIG_FILE) {
+                throw CompanionStorageException("injected failure after binding invalidation")
+            }
+        }
+        val desiredB = current.copy(
+            persona = "Persona B",
+            config = current.config.copy(
+                harness = "harness-B",
+                model = "model-B",
+                pack = "pack-B"
+            )
+        )
+        val failure = expectFailure {
+            failingStore.saveProfileSettings(current, desiredB)
+        }
+        assertTrue(failure is CompanionStorageException)
+
+        assertEquals(current, store.readProfile("gemini-chan"))
+        assertEquals(bindingA, store.readSessionBinding("gemini-chan"))
+        assertTrue(bindingFile("gemini-chan").isFile)
+        assertFalse(path(".antigem/companions/gemini-chan/$PROFILE_TRANSACTION_DIR").exists())
     }
 }
