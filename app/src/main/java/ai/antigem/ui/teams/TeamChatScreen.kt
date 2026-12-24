@@ -1,5 +1,6 @@
 package ai.antigem.ui.teams
 
+import ai.antigem.theme.LocalWindowColors
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -112,8 +113,6 @@ import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ThinkingPreference
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.i18n.L
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.QuotaGreen
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.components.ChatInputBar
 import ai.antigem.ui.components.MessageBubble
@@ -336,6 +335,7 @@ private fun HoldsDialog(chatId: String, onDismiss: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true, modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     val company by TeamCore.company.collectAsState()
     val version by TeamCore.version.collectAsState()
     val speakingMap by ChatEngine.speaking.collectAsState()
@@ -531,7 +531,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                         // pinged, not working yet: a small waiting dot
                         if (m.id in pingedIds && m.id !in activeIds) Box(
                             Modifier.align(Alignment.BottomEnd).size(5.dp).clip(RoundedCornerShape(3.dp))
-                                .background(ai.antigem.theme.AppColors.warning)
+                                .background(windowColors.warning)
                         )
                     }
                 }
@@ -852,6 +852,7 @@ private fun ChatMessage.isStepOnly() =
 /** A run of a member's steps (thoughts and tool calls) folded into one card, like the normal chat's step pill. */
 @Composable
 private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: () -> Unit, live: Boolean = false, durationMs: Long? = null) {
+    val windowColors = LocalWindowColors.current
     if (messages.isEmpty()) return
     val thoughts = messages.count { it.thoughtText != null }
     val toolCalls = messages.sumOf { it.toolCalls.size }
@@ -878,9 +879,9 @@ private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (live) {
                     // the working dot, like the chat's live step pill
-                    Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(ClaudeTerracotta))
+                    Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(windowColors.primary))
                 } else {
-                    Icon(Icons.Default.DoneAll, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Default.DoneAll, contentDescription = null, tint = windowColors.success, modifier = Modifier.size(14.dp))
                 }
                 Spacer(Modifier.width(6.dp))
                 Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
@@ -901,6 +902,7 @@ private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: 
 /** A completed thought-only step group: a small "✓ 6.7s" line, expanding to the thought when tapped. */
 @Composable
 private fun CompactStepChip(messages: List<ChatMessage>, open: Boolean, onToggle: () -> Unit, thoughts: Int, durationMs: Long?) {
+    val windowColors = LocalWindowColors.current
     val hasThought = messages.any { it.thoughtText != null }
     val rotation by animateFloatAsState(if (open) 180f else 0f, label = "compactStepsChevron")
     val haptic = LocalHapticFeedback.current
@@ -919,7 +921,7 @@ private fun CompactStepChip(messages: List<ChatMessage>, open: Boolean, onToggle
                 .padding(horizontal = 6.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.DoneAll, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(12.dp))
+            Icon(Icons.Default.DoneAll, contentDescription = null, tint = windowColors.success, modifier = Modifier.size(12.dp))
             Spacer(Modifier.width(4.dp))
             Text(
                 durationMs?.takeIf { it > 0 }?.let { formatDuration(it) }

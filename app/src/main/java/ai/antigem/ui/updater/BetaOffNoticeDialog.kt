@@ -1,5 +1,6 @@
 package ai.antigem.ui.updater
 
+import ai.antigem.theme.LocalWindowColors
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -7,7 +8,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.font.FontWeight
 import ai.antigem.BuildConfig
-import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.i18n.L
 
 /**
@@ -16,6 +16,7 @@ import ai.antigem.i18n.L
  */
 @Composable
 fun BetaOffNoticeDialog(onDismiss: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     AlertDialog(
         // shown once: only OK (or Back) closes it, a stray tap outside must not hide it for good
         onDismissRequest = onDismiss,
@@ -23,7 +24,7 @@ fun BetaOffNoticeDialog(onDismiss: () -> Unit) {
         title = { Text(L.updater.betaOffNotice.betaUpdatesTurnedOff) },
         text = { Text(L.updater.betaOffNotice.youreNowOnTheStableVersion(BuildConfig.VERSION_NAME)) },
         confirmButton = {
-            Button(onClick = onDismiss, colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)) {
+            Button(onClick = onDismiss, colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)) {
                 Text(L.common.ok, fontWeight = FontWeight.Bold)
             }
         }

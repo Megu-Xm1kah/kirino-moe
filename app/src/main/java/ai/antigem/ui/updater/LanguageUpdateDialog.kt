@@ -1,5 +1,6 @@
 package ai.antigem.ui.updater
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 import ai.antigem.i18n.LanguageRepo
 import ai.antigem.i18n.LanguageUpdateCheck
@@ -51,6 +52,7 @@ private enum class Step { ASK, UPDATING, DONE, FAILED }
  */
 @Composable
 fun LanguageUpdateDialog(offer: LanguageUpdateCheck.Offer, onNotNow: () -> Unit, onDone: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     // updated from the Language page, or switched away, while the app's own update dialog was open: nothing to ask
     val wanted = remember(offer) { LanguageUpdateCheck.stillWanted(offer) }
     if (!wanted) {
@@ -84,8 +86,8 @@ fun LanguageUpdateDialog(offer: LanguageUpdateCheck.Offer, onNotNow: () -> Unit,
 
     val primary = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val success = ai.antigem.theme.AppColors.success
-    val danger = ai.antigem.theme.AppColors.danger
+    val success = windowColors.success
+    val danger = windowColors.danger
 
     Dialog(
         onDismissRequest = { if (!busy) { if (step == Step.DONE) onDone() else onNotNow() } },
