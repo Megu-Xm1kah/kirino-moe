@@ -74,7 +74,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import ai.antigem.AppViewMode
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import ai.antigem.i18n.L
@@ -147,6 +147,7 @@ fun FloatingSwitcherWidget(
     bottomAreaTopPx: () -> Float? = { null },
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     // Every dp of the widget (pill, panel, icons, gaps) follows the chosen size; positions stay in px
     val baseDensity = LocalDensity.current
     val density = remember(baseDensity, scale) {
@@ -436,7 +437,7 @@ fun FloatingSwitcherWidget(
                     Icon(
                         imageVector = if (positionLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                         contentDescription = label,
-                        tint = if (positionLocked) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                        tint = if (positionLocked) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -650,7 +651,7 @@ fun FloatingSwitcherWidget(
                                     tapOpensOverview -> L.components.floatingSwitcherWidget.openPageOverview
                                     else -> L.components.floatingSwitcherWidget.expandSwitcher
                                 },
-                                tint = ClaudeTerracotta,
+                                tint = windowColors.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -726,10 +727,11 @@ private fun FloatingSwitcherItemButton(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     Surface(
         shape = CircleShape,
-        color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.20f) else Color.Transparent,
-        border = if (isSelected) BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.5f)) else null,
+        color = if (isSelected) windowColors.primary.copy(alpha = 0.20f) else Color.Transparent,
+        border = if (isSelected) BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.5f)) else null,
         modifier = modifier
             .size(36.dp)
             .clip(CircleShape)
@@ -745,7 +747,7 @@ private fun FloatingSwitcherItemButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                tint = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                 modifier = Modifier.size(20.dp)
             )
         }

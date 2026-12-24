@@ -3,7 +3,7 @@ package ai.antigem.ui.components
 import ai.antigem.data.debug.PerfMeter
 import ai.antigem.data.debug.PerfProcess
 import ai.antigem.i18n.L
-import ai.antigem.theme.AppColors
+import ai.antigem.theme.LocalWindowColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -58,6 +58,7 @@ private fun mb(bytes: Long): String = if (bytes >= 1L shl 30) "%.1f GB".format(b
  */
 @Composable
 fun PerfMeterOverlay() {
+    val windowColors = LocalWindowColors.current
     val s by PerfMeter.sample.collectAsState()
     var open by rememberSaveable { mutableStateOf(false) }
 
@@ -70,15 +71,15 @@ fun PerfMeterOverlay() {
 
     val total = s.cpuApp + s.cpuOthers
     val cpuColor = when {
-        total >= 50f -> AppColors.danger
-        total >= 20f -> AppColors.warning
-        else -> AppColors.editorText
+        total >= 50f -> windowColors.danger
+        total >= 20f -> windowColors.warning
+        else -> windowColors.editorText
     }
 
     Box(Modifier.fillMaxSize().zIndex(9998f)) {
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = AppColors.editorPanel.copy(alpha = 0.93f),
+            color = windowColors.editorPanel.copy(alpha = 0.93f),
             border = BorderStroke(1.dp, cpuColor.copy(alpha = 0.45f)),
             shadowElevation = 6.dp,
             modifier = Modifier
@@ -106,11 +107,12 @@ fun PerfMeterOverlay() {
 
 @Composable
 private fun ProcessPanel(processes: List<PerfProcess>, app: Float, others: Float, cores: Int, onClose: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val config = LocalConfiguration.current
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = AppColors.editorPanel.copy(alpha = 0.97f),
-        border = BorderStroke(1.dp, AppColors.editorText.copy(alpha = 0.12f)),
+        color = windowColors.editorPanel.copy(alpha = 0.97f),
+        border = BorderStroke(1.dp, windowColors.editorText.copy(alpha = 0.12f)),
         shadowElevation = 10.dp,
         modifier = Modifier
             .statusBarsPadding()
@@ -123,19 +125,19 @@ private fun ProcessPanel(processes: List<PerfProcess>, app: Float, others: Float
                 Column(Modifier.weight(1f)) {
                     Text(
                         L.components.perfMeter.processes(processes.size),
-                        fontSize = 14.sp, fontWeight = FontWeight.Bold, color = AppColors.editorText
+                        fontSize = 14.sp, fontWeight = FontWeight.Bold, color = windowColors.editorText
                     )
                     Text(
                         "${L.components.perfMeter.app} ${pct(app)} · ${L.components.perfMeter.others} ${pct(others)}",
-                        fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = AppColors.editorMuted
+                        fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = windowColors.editorMuted
                     )
                 }
-                TextButton(onClick = { PerfMeter.switchTo(false) }) { Text(L.components.perfMeter.turnOff, color = AppColors.danger) }
+                TextButton(onClick = { PerfMeter.switchTo(false) }) { Text(L.components.perfMeter.turnOff, color = windowColors.danger) }
                 TextButton(onClick = onClose) { Text(L.common.close) }
             }
             Text(
                 L.components.perfMeter.note(cores),
-                fontSize = 10.5.sp, lineHeight = 14.sp, color = AppColors.editorMuted,
+                fontSize = 10.5.sp, lineHeight = 14.sp, color = windowColors.editorMuted,
                 modifier = Modifier.padding(vertical = 6.dp)
             )
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -147,30 +149,31 @@ private fun ProcessPanel(processes: List<PerfProcess>, app: Float, others: Float
 
 @Composable
 private fun ProcessRow(p: PerfProcess) {
+    val windowColors = LocalWindowColors.current
     // the whole command on a tap (long ones are cut to two lines)
     var full by remember { mutableStateOf(false) }
     val cpuColor = when {
-        p.cpu >= 25f -> AppColors.danger
-        p.cpu >= 5f -> AppColors.warning
-        else -> AppColors.editorText
+        p.cpu >= 25f -> windowColors.danger
+        p.cpu >= 5f -> windowColors.warning
+        else -> windowColors.editorText
     }
     Column(Modifier.fillMaxWidth().clickable { full = !full }.padding(vertical = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 p.name + if (p.isApp) " (${L.components.perfMeter.thisApp})" else "",
-                fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = AppColors.editorText,
+                fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = windowColors.editorText,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
             )
-            Text("${p.pid}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = AppColors.editorMuted)
+            Text("${p.pid}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = windowColors.editorMuted)
             Spacer(Modifier.width(10.dp))
-            Text(mb(p.rssBytes), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = AppColors.editorMuted)
+            Text(mb(p.rssBytes), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = windowColors.editorMuted)
             Spacer(Modifier.width(10.dp))
             Text(pct(p.cpu), fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = cpuColor)
         }
         Text(
             p.command,
             fontSize = 10.5.sp, lineHeight = 13.sp, fontFamily = FontFamily.Monospace,
-            color = AppColors.editorText.copy(alpha = 0.7f),
+            color = windowColors.editorText.copy(alpha = 0.7f),
             maxLines = if (full) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis
         )
     }

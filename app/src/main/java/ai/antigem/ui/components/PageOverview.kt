@@ -8,8 +8,7 @@ import ai.antigem.data.notes.NotesRepository
 import ai.antigem.data.run.RunManager
 import ai.antigem.data.run.RunStatus
 import ai.antigem.domain.model.Conversation
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.browser.BrowserSessionManager
 import android.app.Activity
 import android.graphics.Bitmap
@@ -473,6 +472,7 @@ fun PageOverview(
 /** The header's layout switch: Large cards, Fit screen, List. */
 @Composable
 private fun LayoutSwitch(selected: String, onSelect: (String) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val talkBackOn = rememberTalkBackOn()
     Row(
         modifier = Modifier
@@ -489,7 +489,7 @@ private fun LayoutSwitch(selected: String, onSelect: (String) -> Unit) {
                     .a11yMinTouchTarget(talkBackOn)
                     .size(34.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (isSelected) ClaudeTerracotta.copy(alpha = 0.16f) else Color.Transparent)
+                    .background(if (isSelected) windowColors.primary.copy(alpha = 0.16f) else Color.Transparent)
                     // selectable: TalkBack says which layout is on (same tap and ripple as clickable)
                     .selectable(selected = isSelected, role = Role.RadioButton) { if (!isSelected) onSelect(id) },
                 contentAlignment = Alignment.Center
@@ -497,7 +497,7 @@ private fun LayoutSwitch(selected: String, onSelect: (String) -> Unit) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    tint = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -739,12 +739,13 @@ private fun PageCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val shot = PageSnapshots.shots[page.mode]
     val shape = RoundedCornerShape(14.dp)
     Surface(
         shape = shape,
-        color = AppColors.card,
-        border = if (isCurrent) BorderStroke(2.dp, ClaudeTerracotta)
+        color = windowColors.card,
+        border = if (isCurrent) BorderStroke(2.dp, windowColors.primary)
         else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
         modifier = modifier
             .fillMaxWidth()
@@ -789,7 +790,7 @@ private fun PageCard(
                 Icon(
                     imageVector = page.icon,
                     contentDescription = null,
-                    tint = if (isCurrent) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                    tint = if (isCurrent) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -862,12 +863,13 @@ private fun FitPageCard(
     onClick: () -> Unit,
     modifier: Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val shot = PageSnapshots.shots[page.mode]
     val shape = RoundedCornerShape(12.dp)
     Surface(
         shape = shape,
-        color = AppColors.card,
-        border = if (isCurrent) BorderStroke(2.dp, ClaudeTerracotta)
+        color = windowColors.card,
+        border = if (isCurrent) BorderStroke(2.dp, windowColors.primary)
         else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
         modifier = modifier
             .clip(shape)
@@ -910,7 +912,7 @@ private fun FitPageCard(
                     Icon(
                         imageVector = page.icon,
                         contentDescription = null,
-                        tint = if (isCurrent) ClaudeTerracotta else Color.White,
+                        tint = if (isCurrent) windowColors.primary else Color.White,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
@@ -938,11 +940,12 @@ private fun PageRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val shape = RoundedCornerShape(12.dp)
     Surface(
         shape = shape,
-        color = AppColors.card,
-        border = if (isCurrent) BorderStroke(2.dp, ClaudeTerracotta)
+        color = windowColors.card,
+        border = if (isCurrent) BorderStroke(2.dp, windowColors.primary)
         else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
         modifier = modifier
             .fillMaxWidth()
@@ -961,7 +964,7 @@ private fun PageRow(
             Icon(
                 imageVector = page.icon,
                 contentDescription = null,
-                tint = if (isCurrent) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                tint = if (isCurrent) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                 modifier = Modifier.size(22.dp)
             )
             Spacer(modifier = Modifier.width(14.dp))
@@ -986,20 +989,21 @@ private fun PageRow(
 /** A page's status text, green with a dot while it is working / running. */
 @Composable
 private fun StatusLine(status: PageStatus, fontSize: TextUnit, normalColor: Color, modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         if (status.live) {
             Box(
                 modifier = Modifier
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(AppColors.success)
+                    .background(windowColors.success)
             )
             Spacer(modifier = Modifier.width(5.dp))
         }
         Text(
             text = status.text,
             fontSize = fontSize,
-            color = if (status.live) AppColors.success else normalColor,
+            color = if (status.live) windowColors.success else normalColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

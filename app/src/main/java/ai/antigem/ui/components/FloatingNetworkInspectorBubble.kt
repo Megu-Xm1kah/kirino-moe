@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import ai.antigem.data.remote.inspector.NetworkInspectorManager
+import ai.antigem.theme.LocalWindowColors
 import kotlin.math.roundToInt
 import ai.antigem.i18n.L
 
@@ -42,6 +43,7 @@ fun FloatingNetworkInspectorBubble(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val logs by NetworkInspectorManager.logs.collectAsState()
     val activeStreams by NetworkInspectorManager.activeStreamsCount.collectAsState()
     val errorCount = remember(logs) { logs.count { !it.isSuccess } }
@@ -74,7 +76,7 @@ fun FloatingNetworkInspectorBubble(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp),
                 tonalElevation = 8.dp,
-                border = BorderStroke(1.2.dp, ai.antigem.theme.AppColors.info.copy(alpha = 0.6f)),
+                border = BorderStroke(1.2.dp, windowColors.info.copy(alpha = 0.6f)),
                 shadowElevation = 8.dp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(20.dp))
@@ -90,13 +92,13 @@ fun FloatingNetworkInspectorBubble(
                         modifier = Modifier
                             .size(24.dp)
                             .clip(CircleShape)
-                            .background(ai.antigem.theme.AppColors.info.copy(alpha = 0.15f)),
+                            .background(windowColors.info.copy(alpha = 0.15f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Language,
                             contentDescription = L.components.floatingNetworkInspectorBubble.networkInspector,
-                            tint = ai.antigem.theme.AppColors.info,
+                            tint = windowColors.info,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -114,7 +116,7 @@ fun FloatingNetworkInspectorBubble(
                     if (activeStreams > 0) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = ai.antigem.theme.AppColors.success.copy(alpha = 0.18f)
+                            color = windowColors.success.copy(alpha = 0.18f)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
@@ -125,13 +127,13 @@ fun FloatingNetworkInspectorBubble(
                                     modifier = Modifier
                                         .size(5.dp)
                                         .clip(CircleShape)
-                                        .background(ai.antigem.theme.AppColors.success)
+                                        .background(windowColors.success)
                                 )
                                 Text(
                                     text = "$activeStreams stream",
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ai.antigem.theme.AppColors.success
+                                    color = windowColors.success
                                 )
                             }
                         }
@@ -141,13 +143,13 @@ fun FloatingNetworkInspectorBubble(
                     if (errorCount > 0) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = ai.antigem.theme.AppColors.danger.copy(alpha = 0.18f)
+                            color = windowColors.danger.copy(alpha = 0.18f)
                         ) {
                             Text(
                                 text = "$errorCount err",
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = ai.antigem.theme.AppColors.danger,
+                                color = windowColors.danger,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                             )
                         }
