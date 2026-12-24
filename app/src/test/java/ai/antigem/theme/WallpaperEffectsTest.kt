@@ -118,4 +118,26 @@ class WallpaperEffectsTest {
         val alphas = blurred.map { (it ushr 24) and 0xFF }
         assertEquals(listOf(255, 255, 255, 255, 255), alphas)
     }
+
+    @Test
+    fun inPlaceBlurMatchesNonMutatingBlurAndPreservesBothInputs() {
+        val source = intArrayOf(
+            0xFF102030.toInt(), 0xFF406080.toInt(), 0xFF90A0B0.toInt(), 0xFFC0D0E0.toInt(),
+            0xFF203040.toInt(), 0xFF506070.toInt(), 0xFF8090A0.toInt(), 0xFFB0C0D0.toInt(),
+            0xFF304050.toInt(), 0xFF607080.toInt(), 0xFF708090.toInt(), 0xFFA0B0C0.toInt()
+        )
+        val untouched = source.copyOf()
+        val expected = gaussianBlurArgb(source, width = 4, height = 3, radius = 1, passes = 2)
+        assertArrayEquals(untouched, source)
+
+        val inPlace = source.copyOf()
+        val scratch = IntArray(inPlace.size)
+        gaussianBlurArgbInPlace(inPlace, scratch, width = 4, height = 3, radius = 1, passes = 2)
+        assertArrayEquals(expected, inPlace)
+        assertArrayEquals(untouched, source)
+
+        val noOp = source.copyOf()
+        gaussianBlurArgbInPlace(noOp, scratch, width = 4, height = 3, radius = 0, passes = 2)
+        assertArrayEquals(untouched, noOp)
+    }
 }

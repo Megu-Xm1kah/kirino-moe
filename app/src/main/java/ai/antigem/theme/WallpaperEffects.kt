@@ -248,22 +248,45 @@ private fun applySoftwareGaussianBlur(image: ImageBitmap, radius: Int) {
     val w = image.width
     val h = image.height
     if (w <= 0 || h <= 0 || radius <= 0) return
+    // This pixel buffer is owned by the caller: blur it in place with a single scratch buffer instead of
+    // allocating a second full-screen copy through gaussianBlurArgb.
     val pixels = IntArray(w * h)
     image.readPixels(pixels)
-    val blurred = gaussianBlurArgb(pixels, w, h, radius)
-    image.asAndroidBitmap().setPixels(blurred, 0, w, 0, 0, w, h)
+    val scratch = IntArray(pixels.size)
+    gaussianBlurArgbInPlace(pixels, scratch, w, h, radius)
+    image.asAndroidBitmap().setPixels(pixels, 0, w, 0, 0, w, h)
 }
 
-/** Three box-blur passes (a close Gaussian approximation) over ARGB pixels, with clamped edges. */
+/**
+ * Three box-blur passes (a close Gaussian approximation) over ARGB pixels, with clamped edges.
+ * Non-mutating contract: [pixels] is left untouched and the blurred result is a new array.
+ */
 internal fun gaussianBlurArgb(pixels: IntArray, width: Int, height: Int, radius: Int, passes: Int = 3): IntArray {
     if (width <= 0 || height <= 0 || radius <= 0 || pixels.isEmpty()) return pixels.copyOf()
-    var current = pixels.copyOf()
-    val scratch = IntArray(pixels.size)
+    val result = pixels.copyOf()
+    val scratch = IntArray(result.size)
+    gaussianBlurArgbInPlace(result, scratch, width, height, radius, passes)
+    return result
+}
+
+/**
+ * Blurs [pixels] in place using the caller-owned [scratch] buffer. Used by the offscreen cached-wallpaper path
+ * where [pixels] is already an owned copy; [gaussianBlurArgb] keeps its non-mutating contract for other callers.
+ */
+internal fun gaussianBlurArgbInPlace(
+    pixels: IntArray,
+    scratch: IntArray,
+    width: Int,
+    height: Int,
+    radius: Int,
+    passes: Int = 3
+) {
+    if (width <= 0 || height <= 0 || radius <= 0 || pixels.isEmpty()) return
+    require(scratch.size >= width * height) { "scratch buffer must hold width * height pixels" }
     repeat(passes.coerceAtLeast(1)) {
-        boxBlurHorizontal(current, scratch, width, height, radius)
-        boxBlurVertical(scratch, current, width, height, radius)
+        boxBlurHorizontal(pixels, scratch, width, height, radius)
+        boxBlurVertical(scratch, pixels, width, height, radius)
     }
-    return current
 }
 
 private fun boxBlurHorizontal(src: IntArray, dst: IntArray, width: Int, height: Int, radius: Int) {
