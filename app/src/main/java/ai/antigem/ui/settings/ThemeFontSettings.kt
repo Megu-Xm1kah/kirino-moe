@@ -20,14 +20,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,15 +43,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.i18n.L
-import ai.antigem.theme.AppTheme
 import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.ThemeAppearance
 import ai.antigem.theme.ThemeFontImport
 import ai.antigem.theme.ThemeFonts
-import ai.antigem.theme.ThemeManager
-import ai.antigem.theme.ThemeTokens
-import ai.antigem.theme.themeHasArt
 import ai.antigem.ui.settings.search.SearchableSetting
+import ai.antigem.ui.settings.search.searchableSetting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,22 +58,22 @@ private enum class FontSlot { UI, CODE }
 /**
  * Settings → Themes: the UI font and code font of the theme on screen.
  *
- * Choices are staged locally and only written when Save is tapped (Save is explicit). Saving a custom theme keeps
- * every unrelated appearance field; saving a built-in theme opens a named custom copy dialog so the original and
- * the Light/Dark/Auto mode stay intact. Local fonts are imported through the Android document picker, streamed and
- * validated by [ThemeFontImport], and listed for both selectors.
+ * The choices edit the shared appearance draft owned by [ThemeGallery]; nothing is written until Save is tapped.
+ * Local fonts are imported through the Android document picker, streamed and validated by [ThemeFontImport], and
+ * listed for both selectors.
  */
 @Composable
-fun ThemeFontSettings(cardBg: Color) {
+fun ThemeFontSettings(
+    cardBg: Color,
+    appearance: ThemeAppearance,
+    onUpdate: ((ThemeAppearance) -> ThemeAppearance) -> Unit,
+    dirty: Boolean,
+    onSave: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val activeTheme = ThemeManager.current
-    val savedUiFont = activeTheme.appearance?.uiFont
-    val savedMonoFont = activeTheme.appearance?.monoFont
-
-    // Keyed by the active theme so selecting another theme or saving resets the staged choices.
-    var uiFont by remember(activeTheme) { mutableStateOf(savedUiFont) }
-    var monoFont by remember(activeTheme) { mutableStateOf(savedMonoFont) }
+    val uiFont = appearance.uiFont
+    val monoFont = appearance.monoFont
 
     var localFonts by remember { mutableStateOf<List<String>>(emptyList()) }
     var localFontsVersion by remember { mutableIntStateOf(0) }
@@ -99,7 +93,9 @@ fun ThemeFontSettings(cardBg: Color) {
             when (result) {
                 is ThemeFontImport.Result.Success -> {
                     localFontsVersion++
-                    if (target == FontSlot.UI) uiFont = result.value else monoFont = result.value
+                    onUpdate { app ->
+                        if (target == FontSlot.UI) app.copy(uiFont = result.value) else app.copy(monoFont = result.value)
+                    }
                     Toast.makeText(context, L.settings.themeFonts.imported, Toast.LENGTH_SHORT).show()
                 }
                 is ThemeFontImport.Result.Failure -> {
@@ -113,50 +109,6 @@ fun ThemeFontSettings(cardBg: Color) {
         // OpenDocument grants access only to the one document the user picks; the file is validated after streaming.
         fontPicker.launch(arrayOf("*/*"))
     }
-
-    val dirty = uiFont != savedUiFont || monoFont != savedMonoFont
-
-    fun appearanceWithFonts(t: AppTheme): ThemeAppearance? {
-        val base = t.appearance ?: ThemeAppearance()
-        return base.copy(uiFont = uiFont, monoFont = monoFont).takeUnless { it.isEmpty() }
-    }
-
-    fun saveActiveCustomTheme() {
-        val t = activeTheme
-        if (t.builtIn) return
-        ThemeManager.saveCustom(t.copy(appearance = appearanceWithFonts(t)))
-        Toast.makeText(context, L.settings.themeFonts.saved, Toast.LENGTH_SHORT).show()
-    }
-
-    fun createCustomCopy(name: String) {
-        val t = activeTheme
-        // Keep every color and wallpaper of the built-in theme, plus every unrelated appearance field.
-        val wallpaper = when {
-            t.wallpaper == AppTheme.WALLPAPER_IMAGE -> AppTheme.WALLPAPER_IMAGE
-            t.wallpaper != null -> t.wallpaper
-            t.builtIn && themeHasArt(t.id) -> AppTheme.WALLPAPER_ART + t.id
-            else -> null
-        }
-        val colors = ThemeManager.resolvedColors(t).filterKeys { it in ThemeTokens.keys }
-        val copy = ThemeManager.saveCustom(
-            AppTheme(
-                id = ThemeManager.newId(name),
-                name = name.take(40),
-                dark = t.dark,
-                about = t.about,
-                base = t.id,
-                colors = colors,
-                wallpaper = wallpaper,
-                wallpaperFade = t.wallpaperFade,
-                appearance = appearanceWithFonts(t)
-            )
-        )
-        // Make the copy show for its side without changing the Light/Dark/Auto mode.
-        ThemeManager.select(copy, switchMode = false)
-        Toast.makeText(context, L.settings.themeFonts.copyCreated, Toast.LENGTH_SHORT).show()
-    }
-
-    var showCopyDialog by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column {
@@ -182,11 +134,28 @@ fun ThemeFontSettings(cardBg: Color) {
                 title = L.settings.themeFonts.uiFont,
                 hint = L.settings.themeFonts.uiFontHint,
                 selected = uiFont,
-                onSelect = { uiFont = it },
+                onSelect = { value -> onUpdate { it.copy(uiFont = value) } },
                 localFonts = localFonts,
-                importing = importing,
-                onImport = { pickFont(FontSlot.UI) },
-                cardBg = cardBg
+                cardBg = cardBg,
+                importAction = {
+                    SearchableSetting(
+                        SettingsSection.THEMES,
+                        L.settings.themeFonts.importUiFont,
+                        hint = L.settings.themeFonts.importHint,
+                        keywords = "font import ttf otf ui"
+                    ) {
+                        OutlinedButton(
+                            onClick = { pickFont(FontSlot.UI) },
+                            enabled = !importing,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                if (importing) L.settings.themeFonts.importing else L.settings.themeFonts.importUiFont,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                    }
+                }
             )
         }
         SearchableSetting(
@@ -199,11 +168,28 @@ fun ThemeFontSettings(cardBg: Color) {
                 title = L.settings.themeFonts.monoFont,
                 hint = L.settings.themeFonts.monoFontHint,
                 selected = monoFont,
-                onSelect = { monoFont = it },
+                onSelect = { value -> onUpdate { it.copy(monoFont = value) } },
                 localFonts = localFonts,
-                importing = importing,
-                onImport = { pickFont(FontSlot.CODE) },
-                cardBg = cardBg
+                cardBg = cardBg,
+                importAction = {
+                    SearchableSetting(
+                        SettingsSection.THEMES,
+                        L.settings.themeFonts.importCodeFont,
+                        hint = L.settings.themeFonts.importHint,
+                        keywords = "font import ttf otf code monospace"
+                    ) {
+                        OutlinedButton(
+                            onClick = { pickFont(FontSlot.CODE) },
+                            enabled = !importing,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                if (importing) L.settings.themeFonts.importing else L.settings.themeFonts.importCodeFont,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                    }
+                }
             )
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -215,24 +201,19 @@ fun ThemeFontSettings(cardBg: Color) {
             )
             Spacer(Modifier.width(8.dp))
             Button(
-                onClick = { if (activeTheme.builtIn) showCopyDialog = true else saveActiveCustomTheme() },
+                onClick = onSave,
                 enabled = dirty && !importing,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.searchableSetting(
+                    SettingsSection.THEMES,
+                    L.settings.themeFonts.save,
+                    hint = L.settings.themeFonts.saveHint,
+                    keywords = "fonts typography save apply"
+                )
             ) {
                 Text(L.settings.themeFonts.save, fontSize = 13.sp)
             }
         }
-    }
-
-    if (showCopyDialog) {
-        CustomFontCopyDialog(
-            theme = activeTheme,
-            onDismiss = { showCopyDialog = false },
-            onCreate = { name ->
-                createCustomCopy(name)
-                showCopyDialog = false
-            }
-        )
     }
 }
 
@@ -244,9 +225,8 @@ private fun FontSelectorCard(
     selected: String?,
     onSelect: (String?) -> Unit,
     localFonts: List<String>,
-    importing: Boolean,
-    onImport: () -> Unit,
-    cardBg: Color
+    cardBg: Color,
+    importAction: @Composable () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -275,16 +255,7 @@ private fun FontSelectorCard(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onImport,
-                enabled = !importing,
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text(
-                    if (importing) L.settings.themeFonts.importing else L.settings.themeFonts.importFont,
-                    fontSize = 12.5.sp
-                )
-            }
+            importAction()
         }
     }
 }
@@ -306,47 +277,6 @@ private fun FontChoice(label: String, selected: Boolean, onClick: () -> Unit) {
             )
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp)
-    )
-}
-
-@Composable
-private fun CustomFontCopyDialog(theme: AppTheme, onDismiss: () -> Unit, onCreate: (String) -> Unit) {
-    var name by remember(theme.id) { mutableStateOf(L.settings.themeFonts.copyDefaultName(theme.name)) }
-    var showNameError by remember(theme.id) { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(L.settings.themeFonts.builtInCopyTitle, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    L.settings.themeFonts.builtInCopyBody(theme.name),
-                    fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
-                )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(60); if (it.isNotBlank()) showNameError = false },
-                    label = { Text(L.settings.themeFonts.copyNameLabel) },
-                    singleLine = true,
-                    isError = showNameError,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (showNameError) {
-                    Text(
-                        L.settings.themeFonts.nameRequired,
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val trimmed = name.trim()
-                if (trimmed.isBlank()) showNameError = true else onCreate(trimmed)
-            }) { Text(L.settings.themeFonts.createCopy) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(L.common.cancel) } }
     )
 }
 

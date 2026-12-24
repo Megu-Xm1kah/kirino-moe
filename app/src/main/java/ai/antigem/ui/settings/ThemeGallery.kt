@@ -28,9 +28,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.theme.AppTheme
 import ai.antigem.theme.BuiltInThemes
+import ai.antigem.theme.ThemeAppearance
 import ai.antigem.theme.ThemeManager
+import ai.antigem.theme.ThemeTokens
 import ai.antigem.theme.themeCardWallpaper
+import ai.antigem.theme.themeHasArt
 import ai.antigem.i18n.L
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import ai.antigem.ui.settings.search.searchTarget
 import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.components.LocalTalkBackOn
@@ -42,17 +47,70 @@ import ai.antigem.ui.components.a11yMinTouchTarget
  */
 @Composable
 fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> Unit) {
+    val context = LocalContext.current
     val lightId = ThemeManager.lightId
     val darkId = ThemeManager.darkId
     val custom = ThemeManager.customThemes
     val all = remember(custom) { ThemeManager.all() }
     var toDelete by remember { mutableStateOf<AppTheme?>(null) }
 
+    // One draft for fonts and all other appearance controls so saving one never drops the other's unsaved choices.
+    val activeTheme = ThemeManager.current
+    val savedAppearance = activeTheme.appearance ?: ThemeAppearance()
+    var appearanceDraft by remember(activeTheme) { mutableStateOf(savedAppearance) }
+    var showCopyDialog by remember { mutableStateOf(false) }
+    val appearanceDirty = appearanceDraft != savedAppearance
+    val fontsDirty = appearanceDraft.uiFont != savedAppearance.uiFont || appearanceDraft.monoFont != savedAppearance.monoFont
+
     fun pick(t: AppTheme) {
         // a fixed mode switches to the picked theme's side so it shows at once; Auto keeps following the system
         ThemeManager.select(t, switchMode = false)
         val wantMode = if (t.dark) "DARK" else "LIGHT"
         if (themeMode != "SYSTEM" && themeMode != wantMode) onSetThemeMode(wantMode)
+    }
+
+    fun updateDraft(transform: (ThemeAppearance) -> ThemeAppearance) {
+        appearanceDraft = transform(appearanceDraft).bounded()
+    }
+
+    fun saveDraft() {
+        val t = activeTheme
+        if (t.builtIn) {
+            showCopyDialog = true
+            return
+        }
+        val appearance = appearanceDraft.bounded().takeUnless { it.isEmpty() }
+        ThemeManager.saveCustom(t.copy(appearance = appearance))
+        Toast.makeText(context, L.settings.themeAppearance.saved, Toast.LENGTH_SHORT).show()
+    }
+
+    fun createCustomCopy(name: String) {
+        val t = activeTheme
+        // Keep every color and wallpaper of the built-in theme, plus every unrelated appearance field.
+        val wallpaper = when {
+            t.wallpaper == AppTheme.WALLPAPER_IMAGE -> AppTheme.WALLPAPER_IMAGE
+            t.wallpaper != null -> t.wallpaper
+            t.builtIn && themeHasArt(t.id) -> AppTheme.WALLPAPER_ART + t.id
+            else -> null
+        }
+        val colors = ThemeManager.resolvedColors(t).filterKeys { it in ThemeTokens.keys }
+        val copy = ThemeManager.saveCustom(
+            AppTheme(
+                id = ThemeManager.newId(name),
+                name = name.take(40),
+                dark = t.dark,
+                about = t.about,
+                base = t.id,
+                colors = colors,
+                wallpaper = wallpaper,
+                wallpaperFade = t.wallpaperFade,
+                appearance = appearanceDraft.bounded().takeUnless { it.isEmpty() }
+            )
+        )
+        // Make the copy show for its side without changing the Light/Dark/Auto mode.
+        ThemeManager.select(copy, switchMode = false)
+        Toast.makeText(context, L.settings.themeFonts.copyCreated, Toast.LENGTH_SHORT).show()
+        showCopyDialog = false
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -72,7 +130,22 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
             GalleryHeader(L.settings.themeGallery.darkTheme, L.settings.themeGallery.usedInDarkModeAndBy)
         }
         ThemeGrid(all.filter { it.dark }, darkId, cardBg, ::pick) { toDelete = it }
-        ThemeFontSettings(cardBg)
+        ThemeFontSettings(
+            cardBg = cardBg,
+            appearance = appearanceDraft,
+            onUpdate = { transform -> updateDraft(transform) },
+            dirty = fontsDirty,
+            onSave = { saveDraft() }
+        )
+        ThemeAppearanceSettings(
+            cardBg = cardBg,
+            theme = activeTheme,
+            appearance = appearanceDraft,
+            onUpdate = { transform -> updateDraft(transform) },
+            dirty = appearanceDirty,
+            onSave = { saveDraft() },
+            onReset = { appearanceDraft = ThemeAppearance() }
+        )
         Text(
             L.settings.themeGallery.makeYourOwnAddTheTheme,
             fontSize = 11.5.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
@@ -86,6 +159,14 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
             text = { Text(L.settings.themeGallery.thisCustomThemeIsRemovedIf) },
             confirmButton = { TextButton(onClick = { ThemeManager.deleteCustom(t.id); toDelete = null }) { Text(L.common.delete) } },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text(L.common.cancel) } }
+        )
+    }
+
+    if (showCopyDialog) {
+        AppearanceCopyDialog(
+            theme = activeTheme,
+            onDismiss = { showCopyDialog = false },
+            onCreate = { name -> createCustomCopy(name) }
         )
     }
 }
