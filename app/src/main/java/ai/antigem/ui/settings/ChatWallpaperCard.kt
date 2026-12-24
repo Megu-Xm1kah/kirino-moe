@@ -9,9 +9,6 @@ import ai.antigem.theme.SurfaceKind
 import ai.antigem.theme.hasThemeWallpaper
 import ai.antigem.theme.surfaceAmbient
 import ai.antigem.theme.themeWallpaperPreview
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,14 +63,13 @@ fun ChatWallpaperCard(cardBg: Color) {
     val scope = rememberCoroutineScope()
     val mode = ChatWallpaper.mode
     val chatAmbient = AmbientEffects.hasAmbient(SurfaceKind.CHAT)
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) scope.launch {
+    val choosePicture = rememberWallpaperPicker { uri ->
+        scope.launch {
             if (!ChatWallpaper.setPicture(context, uri)) {
                 android.widget.Toast.makeText(context, L.settings.chatWallpaper.couldNotOpen, android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }
-    fun choosePicture() = pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
 
     Surface(
         shape = RoundedCornerShape(12.dp),
