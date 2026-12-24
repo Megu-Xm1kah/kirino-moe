@@ -75,6 +75,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import ai.antigem.AppViewMode
 import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.LocalWindowTheme
+import ai.antigem.theme.componentMaterial
+import ai.antigem.theme.componentOverride
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import ai.antigem.i18n.L
@@ -148,6 +151,7 @@ fun FloatingSwitcherWidget(
     modifier: Modifier = Modifier
 ) {
     val windowColors = LocalWindowColors.current
+    val hasComponentStyle = LocalWindowTheme.current.appearance?.componentOverride("switcher") != null
     // Every dp of the widget (pill, panel, icons, gaps) follows the chosen size; positions stay in px
     val baseDensity = LocalDensity.current
     val density = remember(baseDensity, scale) {
@@ -612,10 +616,15 @@ fun FloatingSwitcherWidget(
                 // second, smaller circle behind the arrow
                 Surface(
                     shape = handleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)),
+                    color = if (hasComponentStyle) Color.Transparent else MaterialTheme.colorScheme.surface,
+                    border = if (hasComponentStyle) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)),
                     shadowElevation = 8.dp,
-                    modifier = Modifier.alpha(pillAlpha)
+                    modifier = Modifier
+                        .alpha(pillAlpha)
+                        .then(
+                            if (hasComponentStyle) Modifier.componentMaterial("switcher", handleShape, MaterialTheme.colorScheme.surface)
+                            else Modifier
+                        )
                 ) {
                     if (!isExpanded) {
                         // Collapsed Compact Pill with the chosen icon (by default not an arrow, so it can't be mistaken for

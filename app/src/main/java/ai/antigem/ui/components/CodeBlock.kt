@@ -254,6 +254,7 @@ fun CodeBlock(
 ) {
     val context = LocalContext.current
     val windowColors = LocalWindowColors.current
+    val hasComponentStyle = LocalWindowTheme.current.appearance?.componentOverride("code") != null
     val palette = remember(windowColors) { CodePalette.of(windowColors) }
     var isCopied by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) } // 0 = Code, 1 = Preview
@@ -313,15 +314,19 @@ fun CodeBlock(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(windowColors.codeBg)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .then(
+                if (hasComponentStyle) Modifier.componentMaterial("code", RoundedCornerShape(12.dp), windowColors.codeBg)
+                else Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(windowColors.codeBg)
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            )
     ) {
         // Header Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(windowColors.codeBg.copy(alpha = 0.95f))
+                .then(if (hasComponentStyle) Modifier else Modifier.background(windowColors.codeBg.copy(alpha = 0.95f)))
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -570,7 +575,7 @@ fun CodeBlock(
                         // TalkBack: "Expanded" / "Collapsed"
                         .semantics { stateDescription = if (isExpanded) L.components.a11y.expanded else L.components.a11y.collapsed }
                         .clickable(role = Role.Button) { toggleExpand() },
-                    color = windowColors.codeBg.copy(alpha = 0.7f)
+                    color = if (hasComponentStyle) Color.Transparent else windowColors.codeBg.copy(alpha = 0.7f)
                 ) {
                     Row(
                         modifier = Modifier
