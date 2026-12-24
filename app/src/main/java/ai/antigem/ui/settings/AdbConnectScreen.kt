@@ -40,15 +40,13 @@ import ai.antigem.data.adb.AdbConnectManager.Pairing
 import ai.antigem.data.adb.DeviceAccess
 import ai.antigem.data.adb.RootShell
 import ai.antigem.data.adb.ShizukuShell
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.settings.search.searchableSetting
-
-internal val Amber: androidx.compose.ui.graphics.Color get() = ai.antigem.theme.AppColors.warning
 
 @Composable
 fun AdbConnectScreen(cardBg: Color, cardBorder: BorderStroke) {
@@ -101,6 +99,7 @@ private fun ModePicker(mode: DeviceAccess.Mode, cardBg: Color, cardBorder: Borde
 /** ADB mode: the terminal's adb, connected to this phone over Wireless debugging. */
 @Composable
 private fun AdbSection(cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val state by AdbConnectManager.state.collectAsState()
 
@@ -140,10 +139,10 @@ private fun AdbSection(cardBg: Color, cardBorder: BorderStroke) {
         state.message?.let { msg ->
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = (if (state.isError) MaterialTheme.colorScheme.error else QuotaGreen).copy(alpha = 0.1f)
+                color = (if (state.isError) MaterialTheme.colorScheme.error else windowColors.success).copy(alpha = 0.1f)
             ) {
                 Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(msg, fontSize = 12.5.sp, color = if (state.isError) MaterialTheme.colorScheme.error else QuotaGreen, modifier = Modifier.weight(1f))
+                    Text(msg, fontSize = 12.5.sp, color = if (state.isError) MaterialTheme.colorScheme.error else windowColors.success, modifier = Modifier.weight(1f))
                     IconButton(onClick = AdbConnectManager::clearMessage) { Icon(Icons.Default.Close, L.common.dismiss, Modifier.size(18.dp)) }
                 }
             }
@@ -152,7 +151,7 @@ private fun AdbSection(cardBg: Color, cardBorder: BorderStroke) {
         // Step 1: adb in the terminal
         SearchableSetting(SettingsSection.ADB_CONNECT, L.settings.adbConnect.installAdb, keywords = "platform tools terminal") {
             StepCard(1, L.settings.adbConnect.installAdb, if (installed) L.common.installed else if (state.adbBroken != null) L.settings.adbConnect.broken else null, cardBg, cardBorder,
-                badgeColor = if (installed) QuotaGreen else MaterialTheme.colorScheme.error) {
+                badgeColor = if (installed) windowColors.success else MaterialTheme.colorScheme.error) {
                 when {
                     state.adbInstalled == null -> Hint(L.settings.adbConnect.checkingTheTerminalForAdb)
                     installed && !state.installing -> Mono(state.adbVersion ?: "adb")
@@ -212,10 +211,10 @@ private fun AdbSection(cardBg: Color, cardBorder: BorderStroke) {
 
         // Step 3: one-time pairing through the notification
         SearchableSetting(SettingsSection.ADB_CONNECT, L.settings.adbConnect.pairThisDevice, keywords = "pairing code adb") {
-            StepCard(3, L.settings.adbConnect.pairThisDevice, if (state.pairedOnce) L.settings.adbConnect.paired else L.settings.adbConnect.once, cardBg, cardBorder, badgeColor = if (state.pairedOnce) QuotaGreen else Amber) {
+            StepCard(3, L.settings.adbConnect.pairThisDevice, if (state.pairedOnce) L.settings.adbConnect.paired else L.settings.adbConnect.once, cardBg, cardBorder, badgeColor = if (state.pairedOnce) windowColors.success else windowColors.warning) {
                 PairingSteps()
                 if (!notificationsOn) {
-                    Surface(shape = RoundedCornerShape(10.dp), color = Amber.copy(alpha = 0.12f)) {
+                    Surface(shape = RoundedCornerShape(10.dp), color = windowColors.warning.copy(alpha = 0.12f)) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(L.settings.adbConnect.notificationsAreOffForAntigemThe, fontSize = 12.sp)
                             TextButton(onClick = {
@@ -306,7 +305,7 @@ private fun AdbSection(cardBg: Color, cardBorder: BorderStroke) {
                     }
                     if (state.autoWireless && !state.secureSettings) {
                         Text(L.settings.adbConnect.thePermissionIsGoneItIs,
-                            fontSize = 12.sp, color = Amber)
+                            fontSize = 12.sp, color = windowColors.warning)
                     }
                     if (state.autoWireless && state.secureSettings) WirelessIdleOffChoice(state.wirelessIdleOffMin)
                 }
@@ -316,7 +315,7 @@ private fun AdbSection(cardBg: Color, cardBorder: BorderStroke) {
                     state.devices.forEach { device ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(device.serial, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
-                            Pill(device.state, if (device.state == "device") QuotaGreen else Amber)
+                            Pill(device.state, if (device.state == "device") windowColors.success else windowColors.warning)
                             IconButton(onClick = { AdbConnectManager.disconnect(device.serial) }) {
                                 Icon(Icons.Outlined.LinkOff, L.common.disconnect, Modifier.size(18.dp))
                             }
@@ -340,6 +339,7 @@ private fun AdbSection(cardBg: Color, cardBorder: BorderStroke) {
 /** Shizuku mode: commands go through the Shizuku app, as the shell user (or root when Shizuku runs as root). */
 @Composable
 private fun ShizukuSection(cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val status by ShizukuShell.status.collectAsState()
     // Shizuku can be started, stopped or allowed while the user is away in its app
@@ -352,12 +352,12 @@ private fun ShizukuSection(cardBg: Color, cardBorder: BorderStroke) {
     // a Shizuku service started by another app (e.g. FolkPatch's built-in one) works without the Shizuku app
     val serviceWithoutApp = !status.installed && status.running
     val (icon, tint, title, subtitle) = when {
-        !status.installed && !status.running -> Quad(Icons.Outlined.Download, Amber, L.settings.adbConnect.shizukuNotInstalled, L.settings.adbConnect.installItBelowToGetStarted)
-        status.appOff -> Quad(Icons.Outlined.PowerSettingsNew, Amber, L.settings.adbConnect.shizukuAppOff, L.settings.adbConnect.shizukuAppOffHint)
-        !status.running -> Quad(Icons.Outlined.PowerSettingsNew, Amber, L.settings.adbConnect.shizukuNotRunning, L.settings.adbConnect.startItInTheShizukuApp)
+        !status.installed && !status.running -> Quad(Icons.Outlined.Download, windowColors.warning, L.settings.adbConnect.shizukuNotInstalled, L.settings.adbConnect.installItBelowToGetStarted)
+        status.appOff -> Quad(Icons.Outlined.PowerSettingsNew, windowColors.warning, L.settings.adbConnect.shizukuAppOff, L.settings.adbConnect.shizukuAppOffHint)
+        !status.running -> Quad(Icons.Outlined.PowerSettingsNew, windowColors.warning, L.settings.adbConnect.shizukuNotRunning, L.settings.adbConnect.startItInTheShizukuApp)
         status.tooOld -> Quad(Icons.Outlined.ErrorOutline, MaterialTheme.colorScheme.error, L.settings.adbConnect.shizukuTooOld, L.settings.adbConnect.updateShizukuV11OrNewer)
-        !status.granted -> Quad(Icons.Outlined.Lock, Amber, L.settings.adbConnect.permissionNeeded, L.settings.adbConnect.allowAntigemBelow)
-        else -> Quad(Icons.Outlined.PhonelinkSetup, QuotaGreen, L.common.ready, L.settings.adbConnect.commandsRunAsUserlabelShizukuVersion(status.userLabel, status.version))
+        !status.granted -> Quad(Icons.Outlined.Lock, windowColors.warning, L.settings.adbConnect.permissionNeeded, L.settings.adbConnect.allowAntigemBelow)
+        else -> Quad(Icons.Outlined.PhonelinkSetup, windowColors.success, L.common.ready, L.settings.adbConnect.commandsRunAsUserlabelShizukuVersion(status.userLabel, status.version))
     }
     HeaderCard(icon, tint, title, subtitle, cardBg, cardBorder) { ShizukuShell.refresh() }
 
@@ -406,10 +406,11 @@ private fun ShizukuSection(cardBg: Color, cardBorder: BorderStroke) {
 /** Root mode: commands go through the phone's su. */
 @Composable
 private fun RootSection(cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     val state by RootShell.state.collectAsState()
     val (icon, tint, title, subtitle) = when (state.check) {
-        RootShell.Check.GRANTED -> Quad(Icons.Outlined.PhonelinkSetup, QuotaGreen, L.settings.adbConnect.rootGranted, L.settings.adbConnect.commandsRunAsRootThroughSu)
+        RootShell.Check.GRANTED -> Quad(Icons.Outlined.PhonelinkSetup, windowColors.success, L.settings.adbConnect.rootGranted, L.settings.adbConnect.commandsRunAsRootThroughSu)
         RootShell.Check.CHECKING -> Quad(Icons.Outlined.Sync, MaterialTheme.colorScheme.primary, L.common.checking, L.settings.adbConnect.answerYourRootManagersPrompt)
         RootShell.Check.DENIED -> Quad(Icons.Outlined.Block, MaterialTheme.colorScheme.error, L.settings.adbConnect.rootDenied, L.settings.adbConnect.allowAntigemInYourRootManager)
         RootShell.Check.NO_SU -> Quad(Icons.Outlined.ErrorOutline, MaterialTheme.colorScheme.error, L.settings.adbConnect.noSu, L.settings.adbConnect.thisPhoneIsntRooted)
@@ -431,7 +432,7 @@ private fun RootSection(cardBg: Color, cardBorder: BorderStroke) {
     SearchableSetting(SettingsSection.ADB_CONNECT, L.settings.adbConnect.allowAntigemRoot, keywords = "su magisk superuser") {
         StepCard(1, L.settings.adbConnect.allowAntigemRoot, if (state.check == RootShell.Check.GRANTED) L.settings.adbConnect.granted else null, cardBg, cardBorder) {
             Hint(L.settings.adbConnect.tapCheckRootYourRootManager)
-            state.message?.let { Text(it, fontSize = 12.sp, color = if (state.check == RootShell.Check.GRANTED) QuotaGreen else MaterialTheme.colorScheme.error) }
+            state.message?.let { Text(it, fontSize = 12.sp, color = if (state.check == RootShell.Check.GRANTED) windowColors.success else MaterialTheme.colorScheme.error) }
             Button(enabled = state.check != RootShell.Check.CHECKING, onClick = { scope.launch { RootShell.check() } }) {
                 Text(if (state.check == RootShell.Check.GRANTED) L.common.checkAgain else L.settings.adbConnect.checkRoot)
             }
@@ -513,11 +514,12 @@ private fun HeaderCard(
 
 @Composable
 private fun StatusCard(state: AdbConnectManager.State, cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     val connected = state.connectedDevice
     val (icon, tint, title, subtitle) = when {
         state.adbBroken != null -> Quad(Icons.Outlined.ErrorOutline, MaterialTheme.colorScheme.error, L.settings.adbConnect.adbCantStart, L.settings.adbConnect.tapRepairAdbBelow)
-        state.adbInstalled == false -> Quad(Icons.Outlined.Download, Amber, L.settings.adbConnect.adbNotInstalled, L.settings.adbConnect.installItBelowToGetStarted)
-        connected != null -> Quad(Icons.Outlined.PhonelinkSetup, QuotaGreen, L.settings.adbConnect.connected, connected.serial)
+        state.adbInstalled == false -> Quad(Icons.Outlined.Download, windowColors.warning, L.settings.adbConnect.adbNotInstalled, L.settings.adbConnect.installItBelowToGetStarted)
+        connected != null -> Quad(Icons.Outlined.PhonelinkSetup, windowColors.success, L.settings.adbConnect.connected, connected.serial)
         state.busy != null -> Quad(Icons.Outlined.Sync, MaterialTheme.colorScheme.primary, L.common.connecting, state.busy)
         else -> Quad(Icons.Outlined.PhonelinkErase, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), L.settings.adbConnect.notConnected,
             if (state.pairedOnce) L.settings.adbConnect.turnOnWirelessDebuggingToConnect else L.settings.adbConnect.pairOnceThenConnect)
@@ -548,16 +550,18 @@ internal fun StepCard(
     badge: String?,
     cardBg: Color,
     cardBorder: BorderStroke,
-    badgeColor: Color = QuotaGreen,
+    badgeColor: Color = Color.Unspecified,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val done = badge != null && badgeColor == QuotaGreen
+    val windowColors = LocalWindowColors.current
+    val badgeTint = if (badgeColor == Color.Unspecified) windowColors.success else badgeColor
+    val done = badge != null && badgeTint == windowColors.success
     Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(26.dp).clip(CircleShape)
-                        .background(if (done) QuotaGreen else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                        .background(if (done) windowColors.success else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (done) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
@@ -565,7 +569,7 @@ internal fun StepCard(
                 }
                 Spacer(Modifier.width(12.dp))
                 Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                badge?.let { Pill(it, badgeColor) }
+                badge?.let { Pill(it, badgeTint) }
             }
             content()
         }
@@ -574,6 +578,7 @@ internal fun StepCard(
 
 @Composable
 private fun PairingSteps() {
+    val windowColors = LocalWindowColors.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         listOf(
             L.settings.adbConnect.tapStartPairingANotificationAppears,
@@ -582,19 +587,20 @@ private fun PairingSteps() {
         ).forEachIndexed { i, text -> Hint("${i + 1}. $text") }
         Text(
             L.settings.adbConnect.stayInSettingsWhileYouDo,
-            fontSize = 12.sp, color = Amber, fontWeight = FontWeight.Medium
+            fontSize = 12.sp, color = windowColors.warning, fontWeight = FontWeight.Medium
         )
     }
 }
 
 @Composable
 private fun PairingStatus(pairing: Pairing, host: String) {
+    val windowColors = LocalWindowColors.current
     val (text, color) = when (pairing) {
         Pairing.Idle -> return
         Pairing.Searching -> L.settings.adbConnect.waitingForThePairingDialog to MaterialTheme.colorScheme.primary
         is Pairing.Ready -> L.settings.adbConnect.pairingDialogFoundOnPortPort(pairing.port) to MaterialTheme.colorScheme.primary
         is Pairing.InProgress -> L.settings.adbConnect.pairingWithHostPort(host, pairing.port) to MaterialTheme.colorScheme.primary
-        Pairing.Paired -> L.settings.adbConnect.pairedYouWontNeedToDo to QuotaGreen
+        Pairing.Paired -> L.settings.adbConnect.pairedYouWontNeedToDo to windowColors.success
         is Pairing.Failed -> pairing.message to MaterialTheme.colorScheme.error
     }
     Surface(shape = RoundedCornerShape(10.dp), color = color.copy(alpha = 0.1f)) {
@@ -637,14 +643,15 @@ private fun ManualPairing(enabled: Boolean) {
 
 @Composable
 internal fun CheckRow(label: String, on: Boolean) {
+    val windowColors = LocalWindowColors.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             if (on) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null,
-            tint = if (on) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), modifier = Modifier.size(18.dp)
+            tint = if (on) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), modifier = Modifier.size(18.dp)
         )
         Spacer(Modifier.width(8.dp))
         Text(label, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        Text(if (on) L.common.on else L.common.off, fontSize = 12.sp, color = if (on) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+        Text(if (on) L.common.on else L.common.off, fontSize = 12.sp, color = if (on) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
     }
 }
 
@@ -666,13 +673,14 @@ internal fun Mono(text: String) = Surface(shape = RoundedCornerShape(8.dp), colo
 
 @Composable
 internal fun LogBox(lines: List<String>) {
+    val windowColors = LocalWindowColors.current
     val scroll = rememberScrollState()
     LaunchedEffect(lines.size) { scroll.animateScrollTo(scroll.maxValue) }
     Box(
         Modifier.fillMaxWidth().heightIn(max = 180.dp).clip(RoundedCornerShape(8.dp))
-            .background(ai.antigem.theme.AppColors.terminalBg).verticalScroll(scroll).padding(10.dp)
+            .background(windowColors.terminalBg).verticalScroll(scroll).padding(10.dp)
     ) {
-        Text(lines.joinToString("\n"), fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = ai.antigem.theme.AppColors.onTerminal(ai.antigem.theme.AppColors.editorText), lineHeight = 14.sp)
+        Text(lines.joinToString("\n"), fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = windowColors.onTerminal(windowColors.editorText), lineHeight = 14.sp)
     }
 }
 

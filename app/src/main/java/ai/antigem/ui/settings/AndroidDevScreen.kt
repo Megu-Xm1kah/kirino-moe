@@ -34,7 +34,7 @@ import ai.antigem.data.adb.AdbConnectManager
 import ai.antigem.data.androiddev.AndroidDevManager
 import ai.antigem.data.androiddev.AndroidDevManager.Component
 import ai.antigem.data.androiddev.AndroidDevManager.Framework
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.bouncyVerticalScroll
 import ai.antigem.ui.components.mergedIntoRow
 import kotlinx.coroutines.delay
@@ -55,6 +55,7 @@ fun AndroidDevScreen(
     cardBorder: BorderStroke,
     onOpenAdbConnect: () -> Unit,
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     // the poll only runs while the page is on screen (composition survives the app going to the background)
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -92,9 +93,9 @@ fun AndroidDevScreen(
         IntroCard(state, cardBg, cardBorder)
 
         state.message?.let { msg ->
-            Surface(shape = RoundedCornerShape(12.dp), color = (if (state.isError) MaterialTheme.colorScheme.error else QuotaGreen).copy(alpha = 0.1f)) {
+            Surface(shape = RoundedCornerShape(12.dp), color = (if (state.isError) MaterialTheme.colorScheme.error else windowColors.success).copy(alpha = 0.1f)) {
                 Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(msg, fontSize = 12.5.sp, color = if (state.isError) MaterialTheme.colorScheme.error else QuotaGreen, modifier = Modifier.weight(1f))
+                    Text(msg, fontSize = 12.5.sp, color = if (state.isError) MaterialTheme.colorScheme.error else windowColors.success, modifier = Modifier.weight(1f))
                     IconButton(onClick = AndroidDevManager::clearMessage) { Icon(Icons.Default.Close, L.common.dismiss, Modifier.size(18.dp)) }
                 }
             }
@@ -121,7 +122,7 @@ fun AndroidDevScreen(
                     else -> null
                 },
                 cardBg, cardBorder,
-                badgeColor = if (state.filesUpdate != null) Amber else QuotaGreen
+                badgeColor = if (state.filesUpdate != null) windowColors.warning else windowColors.success
             ) {
                 Hint(L.settings.androidDev.theSetupScriptAndroidSetupSh)
                 DevSourceRow(state.source, enabled = !busy)
@@ -167,7 +168,7 @@ fun AndroidDevScreen(
         }
 
         SearchableSetting(SettingsSection.ANDROID_DEV, L.settings.androidDev.installOnThisPhone, hint = L.settings.androidDev.theInstallButtonsAboveOpenAndroids, keywords = "adb apk device") {
-            DevInfoCard(L.settings.androidDev.installOnThisPhone, cardBg, cardBorder, pill = if (adb.connectedDevice != null) "adb connected" to QuotaGreen else L.common.optional to MaterialTheme.colorScheme.primary) {
+            DevInfoCard(L.settings.androidDev.installOnThisPhone, cardBg, cardBorder, pill = if (adb.connectedDevice != null) "adb connected" to windowColors.success else L.common.optional to MaterialTheme.colorScheme.primary) {
                 Hint(L.settings.androidDev.theInstallButtonsAboveOpenAndroids)
                 val device = adb.connectedDevice
                 if (device != null) Mono("adb connected: ${device.serial}") else OutlinedButton(onClick = onOpenAdbConnect) { Text(L.common.setUpAdbConnect) }
@@ -217,6 +218,7 @@ fun AndroidDevScreen(
 
 @Composable
 private fun IntroCard(state: AndroidDevManager.State, cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -224,8 +226,8 @@ private fun IntroCard(state: AndroidDevManager.State, cardBg: Color, cardBorder:
                 Spacer(Modifier.width(10.dp))
                 Text(L.settings.androidDev.buildAndroidAppsOnThisPhone, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 when {
-                    state.anyReady -> Pill(L.common.ready, QuotaGreen)
-                    state.installed.isNotEmpty() -> Pill(L.common.partlySetUp, Amber)
+                    state.anyReady -> Pill(L.common.ready, windowColors.success)
+                    state.installed.isNotEmpty() -> Pill(L.common.partlySetUp, windowColors.warning)
                     else -> Pill(L.settings.androidDev.notSetUp, MaterialTheme.colorScheme.primary)
                 }
             }
@@ -267,6 +269,7 @@ private fun DevSourceRow(source: String, enabled: Boolean) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InstallStep(state: AndroidDevManager.State, cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     val busy = state.busy
     // What the user wants to build; starts with Kotlin / Java (everything needs it)
     val frameworks = remember { mutableStateListOf(Framework.KOTLIN) }
@@ -279,7 +282,7 @@ private fun InstallStep(state: AndroidDevManager.State, cardBg: Color, cardBorde
         2, L.common.install,
         if (readyCount > 0) L.settings.androidDev.readycountOfEntriescountReady(readyCount, Framework.entries.size) else null,
         cardBg, cardBorder,
-        badgeColor = if (readyCount > 0) QuotaGreen else Amber
+        badgeColor = if (readyCount > 0) windowColors.success else windowColors.warning
     ) {
         Hint(L.settings.androidDev.pickWhatYouWantToBuild)
         val facts = listOfNotNull(
@@ -330,17 +333,18 @@ private fun InstallStep(state: AndroidDevManager.State, cardBg: Color, cardBorde
 
 @Composable
 private fun FrameworkRow(f: Framework, state: AndroidDevManager.State, checked: Boolean, busy: Boolean, onCheck: (Boolean) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val ready = state.ready(f)
     val missing = AndroidDevManager.componentsFor(f).filter { it !in state.installed }
     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.03f)) {
         Row(Modifier.fillMaxWidth().clickable(enabled = !busy && !ready) { onCheck(!checked) }.semantics { if (!ready) { role = Role.Checkbox; toggleableState = ToggleableState(checked) } }.padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.Top) {
-            if (ready) Icon(Icons.Outlined.CheckCircle, L.common.ready, tint = QuotaGreen, modifier = Modifier.padding(12.dp).size(22.dp))
+            if (ready) Icon(Icons.Outlined.CheckCircle, L.common.ready, tint = windowColors.success, modifier = Modifier.padding(12.dp).size(22.dp))
             else Checkbox(checked = checked, enabled = !busy, onCheckedChange = onCheck, modifier = Modifier.mergedIntoRow())
             Column(Modifier.weight(1f).padding(top = 10.dp, end = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(f.label, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
                 Text(
                     if (ready) L.common.ready else "${f.size} · needs ${missing.joinToString(", ") { it.label }}",
-                    fontSize = 11.5.sp, color = if (ready) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                    fontSize = 11.5.sp, color = if (ready) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                 )
                 Text(f.description, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
             }
@@ -351,6 +355,7 @@ private fun FrameworkRow(f: Framework, state: AndroidDevManager.State, checked: 
 /** One part: a checkbox when [onCheck] is set (extras), else install / reinstall only. */
 @Composable
 private fun PartRow(c: Component, state: AndroidDevManager.State, checked: Boolean, busy: Boolean, onCheck: ((Boolean) -> Unit)?) {
+    val windowColors = LocalWindowColors.current
     val installed = c in state.installed
     val running = state.installing == c
     var expanded by remember { mutableStateOf(false) }
@@ -358,7 +363,7 @@ private fun PartRow(c: Component, state: AndroidDevManager.State, checked: Boole
         Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(horizontal = 6.dp, vertical = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when {
-                    installed -> Icon(Icons.Outlined.CheckCircle, L.common.installed, tint = QuotaGreen, modifier = Modifier.padding(12.dp).size(22.dp))
+                    installed -> Icon(Icons.Outlined.CheckCircle, L.common.installed, tint = windowColors.success, modifier = Modifier.padding(12.dp).size(22.dp))
                     onCheck != null -> Checkbox(checked = checked, enabled = !busy, onCheckedChange = onCheck)
                     else -> Icon(Icons.Outlined.RadioButtonUnchecked, L.common.notInstalled, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), modifier = Modifier.padding(12.dp).size(22.dp))
                 }
@@ -387,7 +392,7 @@ private fun PartRow(c: Component, state: AndroidDevManager.State, checked: Boole
                 Text(c.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f), modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
                 val missing = c.needs.filter { it !in state.installed }
                 if (missing.isNotEmpty() && !installed) {
-                    Text(L.settings.androidDev.alsoInstallsValue(missing.joinToString(", ") { it.label }), fontSize = 11.5.sp, color = Amber, modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
+                    Text(L.settings.androidDev.alsoInstallsValue(missing.joinToString(", ") { it.label }), fontSize = 11.5.sp, color = windowColors.warning, modifier = Modifier.padding(start = 12.dp, bottom = 8.dp))
                 }
             }
         }
@@ -396,6 +401,7 @@ private fun PartRow(c: Component, state: AndroidDevManager.State, checked: Boole
 
 @Composable
 private fun TestBuildRow(f: Framework, state: AndroidDevManager.State, busy: Boolean) {
+    val windowColors = LocalWindowColors.current
     val running = state.task == "test-${f.key}"
     val apk = state.testApks[f.key]
     val ready = state.ready(f)
@@ -410,7 +416,7 @@ private fun TestBuildRow(f: Framework, state: AndroidDevManager.State, busy: Boo
                         !ready -> L.settings.androidDev.installItFirst
                         else -> "~/${AndroidDevManager.PROJECTS_DIR}/hello-${f.key}"
                     },
-                    fontSize = 11.5.sp, color = if (apk != null && !running) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                    fontSize = 11.5.sp, color = if (apk != null && !running) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                 )
             }
             if (running) {
