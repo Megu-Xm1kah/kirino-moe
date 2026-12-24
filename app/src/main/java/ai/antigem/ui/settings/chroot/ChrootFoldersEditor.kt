@@ -1,11 +1,10 @@
 package ai.antigem.ui.settings.chroot
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.data.local.LocalEnvironmentManager
 import ai.antigem.data.local.StoragePaths
 import ai.antigem.data.local.chroot.ChrootBind
 import ai.antigem.data.local.chroot.ChrootManager
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,6 +60,7 @@ import ai.antigem.ui.settings.search.searchableSetting
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChrootFoldersEditor(user: String, binds: List<ChrootBind>, onChange: (List<ChrootBind>) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     var adding by remember { mutableStateOf(false) }
     var source by remember { mutableStateOf("") }
@@ -87,7 +87,7 @@ internal fun ChrootFoldersEditor(user: String, binds: List<ChrootBind>, onChange
     }
 
     Text(
-        L.settings.chrootFoldersEditor.sharedFolders, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground,
+        L.settings.chrootFoldersEditor.sharedFolders, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = windowColors.onBackground,
         modifier = Modifier.searchableSetting(
             SettingsSection.UBUNTU_CHROOT, L.settings.chrootFoldersEditor.sharedFolders, hint = L.settings.chrootFoldersEditor.foldersOfThePhoneYoursOr,
             keywords = "bind mount phone directories"
@@ -95,17 +95,17 @@ internal fun ChrootFoldersEditor(user: String, binds: List<ChrootBind>, onChange
     )
     ChrootNote(L.settings.chrootFoldersEditor.foldersOfThePhoneYoursOr)
     Spacer(Modifier.height(4.dp))
-    if (binds.isEmpty()) Text(L.settings.chrootFoldersEditor.noneYet, fontSize = 12.sp, color = AppColors.textSecondary)
+    if (binds.isEmpty()) Text(L.settings.chrootFoldersEditor.noneYet, fontSize = 12.sp, color = windowColors.textSecondary)
     binds.forEach { b ->
         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(b.target, fontSize = 12.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground)
-                    if (b.readOnly) { Spacer(Modifier.width(6.dp)); ChrootTag("read-only", AppColors.info) }
+                    Text(b.target, fontSize = 12.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = windowColors.onBackground)
+                    if (b.readOnly) { Spacer(Modifier.width(6.dp)); ChrootTag("read-only", windowColors.info) }
                 }
-                Text("← ${b.source}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = AppColors.textSecondary)
+                Text("← ${b.source}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = windowColors.textSecondary)
             }
-            TextButton(onClick = { onChange(binds - b) }) { Text(L.common.remove, color = AppColors.danger, fontSize = 12.sp) }
+            TextButton(onClick = { onChange(binds - b) }) { Text(L.common.remove, color = windowColors.danger, fontSize = 12.sp) }
         }
     }
 
@@ -122,10 +122,10 @@ internal fun ChrootFoldersEditor(user: String, binds: List<ChrootBind>, onChange
     }
 
     val home = LocalEnvironmentManager.getHomeDir(context).absolutePath
-    Surface(shape = RoundedCornerShape(12.dp), color = AppColors.surface, border = BorderStroke(1.dp, AppColors.border.copy(alpha = 0.5f)),
+    Surface(shape = RoundedCornerShape(12.dp), color = windowColors.surface, border = BorderStroke(1.dp, windowColors.border.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(Modifier.padding(12.dp)) {
-            Text(L.settings.chrootFoldersEditor.n1TheFolderOnThePhone, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground)
+            Text(L.settings.chrootFoldersEditor.n1TheFolderOnThePhone, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = windowColors.onBackground)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AssistChip(onClick = { choose(home, "/home/$user/antigem_home") }, label = { Text(L.settings.chrootFoldersEditor.antigemHome) })
                 AssistChip(onClick = { choose("${StoragePaths.primary}/Download") }, label = { Text(L.common.download) })
@@ -137,7 +137,7 @@ internal fun ChrootFoldersEditor(user: String, binds: List<ChrootBind>, onChange
             }
             // Android's own folders, at the same place inside Ubuntu (the system ones read-only)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(L.settings.chrootFoldersEditor.android, fontSize = 11.5.sp, color = AppColors.textSecondary, modifier = Modifier.padding(end = 6.dp))
+                Text(L.settings.chrootFoldersEditor.android, fontSize = 11.5.sp, color = windowColors.textSecondary, modifier = Modifier.padding(end = 6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("/system" to true, "/vendor" to true, "/apex" to true, "/product" to true, "/data/local/tmp" to false).forEach { (p, ro) ->
                         AssistChip(onClick = { choose(p, readOnlyDefault = ro) }, label = { Text(p, fontFamily = FontFamily.Monospace, fontSize = 12.sp) })
@@ -146,14 +146,14 @@ internal fun ChrootFoldersEditor(user: String, binds: List<ChrootBind>, onChange
             }
             OutlinedTextField(source, { choose(it) }, label = { Text(L.settings.chrootFoldersEditor.phoneFolderAnyPath) }, singleLine = true,
                 modifier = Modifier.fillMaxWidth())
-            pickError?.let { ChrootNote(it, AppColors.warning) }
+            pickError?.let { ChrootNote(it, windowColors.warning) }
             Spacer(Modifier.height(8.dp))
-            Text(L.settings.chrootFoldersEditor.n2WhereItShowsUpInside, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground)
+            Text(L.settings.chrootFoldersEditor.n2WhereItShowsUpInside, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = windowColors.onBackground)
             OutlinedTextField(target, { target = it.trim(); targetEdited = true }, label = { Text(L.settings.chrootFoldersEditor.pathInsideUbuntu) }, singleLine = true,
                 placeholder = { Text("/home/$user/photos or /mnt/photos") }, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.toggleRowSemantics(readOnly, { readOnly = it }, role = Role.Checkbox)) {
-                Checkbox(readOnly, { readOnly = it }, colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta), modifier = Modifier.mergedIntoRow())
-                Text(L.settings.chrootFoldersEditor.readOnlyUbuntuCanReadBut, fontSize = 12.sp, color = AppColors.onBackground)
+                Checkbox(readOnly, { readOnly = it }, colors = CheckboxDefaults.colors(checkedColor = windowColors.primary), modifier = Modifier.mergedIntoRow())
+                Text(L.settings.chrootFoldersEditor.readOnlyUbuntuCanReadBut, fontSize = 12.sp, color = windowColors.onBackground)
             }
             val src = source.trim().trimEnd('/')
             val dst = target.trim().trimEnd('/')
@@ -164,12 +164,12 @@ internal fun ChrootFoldersEditor(user: String, binds: List<ChrootBind>, onChange
                 else -> ChrootManager.bindTargetProblem(dst, user)
                     ?: if (binds.any { it.target.trimEnd('/') == dst }) L.settings.chrootFoldersEditor.somethingIsAlreadySharedAtDst(dst) else null
             }
-            if (problem != null) ChrootNote(problem, AppColors.warning)
+            if (problem != null) ChrootNote(problem, windowColors.warning)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                 Button(
                     onClick = { onChange(binds + ChrootBind(src, dst, readOnly)); adding = false },
                     enabled = problem == null,
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta), shape = RoundedCornerShape(10.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary), shape = RoundedCornerShape(10.dp)
                 ) { Text(L.common.add) }
                 TextButton(onClick = { adding = false }) { Text(L.common.cancel) }
             }

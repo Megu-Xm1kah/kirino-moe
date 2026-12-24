@@ -1,8 +1,7 @@
 package ai.antigem.ui.settings.chroot
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.data.updater.AppUpdateManager
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.ClaudeTerracotta
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -67,6 +66,7 @@ private const val RELEASES_PAGE = "https://github.com/antigem/antigem/releases/l
  */
 @Composable
 fun ChrootBuildScreen(onClose: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val manager = remember { AppUpdateManager(context) }
@@ -102,22 +102,22 @@ fun ChrootBuildScreen(onClose: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         // header, like the chroot setup page
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { if (!busy) onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, L.common.back, tint = AppColors.onBackground) }
+            IconButton(onClick = { if (!busy) onClose() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, L.common.back, tint = windowColors.onBackground) }
             Column(Modifier.weight(1f)) {
-                Text(L.common.ubuntuChrootRoot, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppColors.onBackground)
-                Text(L.settings.chrootBuild.needsTheChrootBuildOfAntigem, fontSize = 11.5.sp, color = AppColors.textSecondary)
+                Text(L.common.ubuntuChrootRoot, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = windowColors.onBackground)
+                Text(L.settings.chrootBuild.needsTheChrootBuildOfAntigem, fontSize = 11.5.sp, color = windowColors.textSecondary)
             }
         }
-        HorizontalDivider(color = AppColors.border.copy(alpha = 0.5f))
+        HorizontalDivider(color = windowColors.border.copy(alpha = 0.5f))
 
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = chrootColumnSpacing
         ) {
-            ChrootSection(L.settings.chrootBuild.theChrootBuild, L.settings.chrootBuild.thisIsTheNormalBuildOf, Icons.Outlined.Storage, AppColors.success) {
+            ChrootSection(L.settings.chrootBuild.theChrootBuild, L.settings.chrootBuild.thisIsTheNormalBuildOf, Icons.Outlined.Storage, windowColors.success) {
                 Text(
                     L.settings.chrootBuild.onARootedPhoneAgentsCan,
-                    fontSize = 12.5.sp, lineHeight = 17.sp, color = AppColors.onBackground
+                    fontSize = 12.5.sp, lineHeight = 17.sp, color = windowColors.onBackground
                 )
                 Spacer(Modifier.height(8.dp))
                 ChrootNote(L.settings.chrootBuild.theSameAppWithTheSame)
@@ -128,40 +128,40 @@ fun ChrootBuildScreen(onClose: () -> Unit) {
             when (val s = step) {
                 ChrootBuildStep.Idle -> Unit
                 ChrootBuildStep.Looking -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = ClaudeTerracotta)
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = windowColors.primary)
                     Spacer(Modifier.width(10.dp))
-                    Text(L.settings.chrootBuild.lookingForTheChrootBuildOn, fontSize = 12.5.sp, color = AppColors.onBackground)
+                    Text(L.settings.chrootBuild.lookingForTheChrootBuildOn, fontSize = 12.5.sp, color = windowColors.onBackground)
                 }
                 is ChrootBuildStep.Downloading -> Column {
                     Text(
                         if (s.total > 0) L.settings.chrootBuild.downloadingTheChrootBuildMbOf(mb(s.done), mb(s.total)) else L.settings.chrootBuild.downloadingTheChrootBuildMb(mb(s.done)),
-                        fontSize = 12.5.sp, color = AppColors.onBackground
+                        fontSize = 12.5.sp, color = windowColors.onBackground
                     )
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(
                         progress = { s.progress },
                         modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-                        color = ClaudeTerracotta
+                        color = windowColors.primary
                     )
                 }
                 is ChrootBuildStep.Downloaded -> ChrootNote(
                     if (s.opened) L.settings.chrootBuild.downloadedConfirmTheUpdateInAndroids
                     else L.settings.chrootBuild.downloadedAllowAntigemToInstallApps,
-                    if (s.opened) AppColors.success else AppColors.warning
+                    if (s.opened) windowColors.success else windowColors.warning
                 )
-                is ChrootBuildStep.Failed -> ChrootNote(s.message, AppColors.danger)
+                is ChrootBuildStep.Failed -> ChrootNote(s.message, windowColors.danger)
             }
         }
 
         // actions
-        HorizontalDivider(color = AppColors.border.copy(alpha = 0.5f))
+        HorizontalDivider(color = windowColors.border.copy(alpha = 0.5f))
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val s = step
             Button(
                 onClick = { if (s is ChrootBuildStep.Downloaded) install(s.file) else start() },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
             ) {
                 Text(
                     when (s) {
