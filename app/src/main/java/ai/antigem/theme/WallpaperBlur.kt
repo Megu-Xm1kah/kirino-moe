@@ -91,7 +91,7 @@ private fun Modifier.blurredWallpaperMaterial(
     val layer = rememberGraphicsLayer()
     val position = remember { mutableStateOf(Offset.Zero) }
     val window = LocalWindowInfo.current.containerSize
-    val rootArea = if (surface == SurfaceKind.CHAT) sharedWallpaperArea(window) else IntSize.Zero
+    val rootArea = if (surface == SurfaceKind.CHAT) window else IntSize.Zero
     return this
         .onGloballyPositioned { coords -> position.value = coords.positionInRoot() }
         .drawWithCache {

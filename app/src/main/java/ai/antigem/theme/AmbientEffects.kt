@@ -11,7 +11,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
@@ -80,7 +79,7 @@ object AmbientEffects {
 
     /** Whether [surface] asks for an ambient effect right now. */
     @Composable
-    fun hasAmbient(surface: SurfaceKind): Boolean = effectOf(ThemeManager.current, surface) != null
+    fun hasAmbient(surface: SurfaceKind): Boolean = effectOf(LocalWindowTheme.current, surface) != null
 
     /** The fixed particle layout for [effect] (the same every time for a given effect). */
     private fun sceneFor(effect: String): AmbientScene {
@@ -121,9 +120,10 @@ object AmbientEffects {
 @Composable
 fun Modifier.surfaceAmbient(
     surface: SurfaceKind,
-    base: Color = MaterialTheme.colorScheme.background
+    base: Color = LocalWindowColors.current.background
 ): Modifier {
-    val effect = AmbientEffects.effectOf(ThemeManager.current, surface) ?: return this
+    val theme = LocalWindowTheme.current
+    val effect = AmbientEffects.effectOf(theme, surface) ?: return this
     val inspection = LocalInspectionMode.current
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val reducedMotion = rememberReducedMotion()
@@ -141,9 +141,10 @@ fun Modifier.surfaceAmbient(
         )
     } else null
     val scene = remember(effect) { AmbientEffects.sceneFor(effect) }
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    val tertiary = MaterialTheme.colorScheme.tertiary
+    val colors = LocalWindowColors.current
+    val primary = colors.primary
+    val secondary = colors.secondary
+    val tertiary = colors.tertiary
     return this.drawBehind {
         // Read inside drawBehind: each frame invalidates only this draw node, never its content.
         val phase = phaseState?.value ?: 0f

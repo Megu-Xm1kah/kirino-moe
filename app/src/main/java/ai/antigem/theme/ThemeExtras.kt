@@ -1,6 +1,5 @@
 package ai.antigem.theme
 
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -112,7 +111,7 @@ fun themeHasWallpaper(t: AppTheme): Boolean = artFor(t) != null || t.wallpaper =
 @Composable
 fun hasSurfaceWallpaper(surface: SurfaceKind): Boolean {
     if (ChatWallpaper.mode == ChatWallpaper.Mode.NONE) return false
-    val theme = ThemeManager.current
+    val theme = LocalWindowTheme.current
     val framing = SurfaceWallpaper.framingOf(SurfaceWallpaper.styleOf(theme, surface))
     val override = framing.wallpaper?.trim()?.takeIf { it.isNotEmpty() }
     if (override == null) {
@@ -140,7 +139,7 @@ fun hasThemeWallpaper(): Boolean = hasSurfaceWallpaper(SurfaceKind.CHAT)
  * wallpaper is drawn behind the whole screen ([themeWallpaper]), else the theme's background.
  */
 @Composable
-fun chatPartBackground(): Color = if (hasThemeWallpaper()) Color.Transparent else MaterialTheme.colorScheme.background
+fun chatPartBackground(): Color = if (hasThemeWallpaper()) Color.Transparent else LocalWindowColors.current.background
 
 /**
  * The wallpaper behind the whole chat screen: the user's picture under its fade, or the theme's drawn art on its
@@ -154,27 +153,17 @@ fun chatPartBackground(): Color = if (hasThemeWallpaper()) Color.Transparent els
  */
 @Composable
 fun Modifier.themeWallpaper(): Modifier {
-    // the app window's size: every user of the shared picture asks for this size, so they all share one
-    val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
-    androidx.compose.runtime.SideEffect {
-        val old = PageWallpaperCache.areaSize.value
-        // only a new width (the phone turned, split screen, unfolded) or a taller window changes it: a window the
-        // keyboard made shorter (Android 7–10 may resize it) keeps the full-size picture, its bottom under the keyboard,
-        // instead of drawing it again on every keyboard open and close
-        if (window.width > 0 && window.height > 0 && (window.width != old.width || window.height > old.height)) {
-            PageWallpaperCache.areaSize.value = window
-        }
-    }
+    val background = LocalWindowColors.current.background
     val hasWallpaper = hasThemeWallpaper()
     val key = if (hasWallpaper) sharedWallpaperKey(SurfaceKind.CHAT) else null
     val ambient = surfaceAmbient(SurfaceKind.CHAT)
     if (key != null && PageWallpaperCache.imageFor(key) != null) {
-        return drawSharedWallpaper(MaterialTheme.colorScheme.background, 1f, key).then(ambient)
+        return drawSharedWallpaper(background, 1f, key).then(ambient)
     }
     return when {
         hasWallpaper -> themeWallpaperPreview().then(ambient)
         AmbientEffects.hasAmbient(SurfaceKind.CHAT) ->
-            this.background(MaterialTheme.colorScheme.background).then(ambient)
+            this.background(background).then(ambient)
         else -> themeWallpaperPreview()
     }
 }
@@ -185,9 +174,11 @@ fun Modifier.themeWallpaper(): Modifier {
  * redrawing what is in front of it never draws it again.
  */
 @Composable
-fun Modifier.themeWallpaperPreview(): Modifier =
-    wallpaper(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.onBackground, artFade = 0f, pictureBoost = 0f, contrast = 7f, screenSized = false)
+fun Modifier.themeWallpaperPreview(): Modifier {
+    val colors = LocalWindowColors.current
+    return wallpaper(colors.background, colors.onBackground, artFade = 0f, pictureBoost = 0f, contrast = 7f, screenSized = false)
         ?.let { this.then(it) } ?: this
+}
 
 /**
  * The terminal's background: the same wallpaper as the chat but more faded (small, dense text in programs' own colors
@@ -201,7 +192,7 @@ fun Modifier.themeWallpaperPreview(): Modifier =
 fun Modifier.terminalWallpaper(base: Color): Modifier {
     val ambient = surfaceAmbient(SurfaceKind.TERMINAL, base)
     if (!ChatWallpaper.inTerminal) return this.background(base).then(ambient)
-    val theme = ThemeManager.current
+    val theme = LocalWindowTheme.current
     val framing = SurfaceWallpaper.framingOf(SurfaceWallpaper.styleOf(theme, SurfaceKind.TERMINAL))
     if (!framing.customized) {
         // the pages' shared picture, faded 45 % toward the terminal's color (no picture of its own: ~10 MB less)
@@ -263,7 +254,7 @@ private fun resolveSurface(theme: AppTheme, surface: SurfaceKind, user: Wallpape
  */
 @Composable
 private fun wallpaper(base: Color, text: Color, artFade: Float, pictureBoost: Float, contrast: Float, screenSized: Boolean): Modifier? {
-    val theme = ThemeManager.current
+    val theme = LocalWindowTheme.current
     val mode = ChatWallpaper.mode
     if (mode == ChatWallpaper.Mode.NONE) return null
     val source = resolveSurface(theme, SurfaceKind.CHAT, ChatWallpaper.userImage)
@@ -434,8 +425,6 @@ private object PageWallpaperCache {
     private val renderSlots = kotlinx.coroutines.sync.Semaphore(MAX_CONCURRENT_RENDERS)
     /** Bumped whenever a picture is added or trimmed, as Compose state: what shows one draws again. */
     val version = androidx.compose.runtime.mutableIntStateOf(0)
-    /** The app window's size, set by the chat ([themeWallpaper]): the size every user asks for. Zero until known. */
-    val areaSize = androidx.compose.runtime.mutableStateOf(IntSize.Zero)
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
 
     /** The finished picture for [key], if it is still kept. */
@@ -546,12 +535,6 @@ internal fun sharedWallpaperImage(key: String): ImageBitmap? = PageWallpaperCach
 /** Changes whenever a shared picture is ready or the cache is trimmed; read it in draw to redraw. */
 internal fun sharedWallpaperVersion(): Int = PageWallpaperCache.version.intValue
 
-/** The window size the chat wallpaper was drawn for, or [fallback] before the chat has published it. */
-internal fun sharedWallpaperArea(fallback: IntSize): IntSize {
-    val area = PageWallpaperCache.areaSize.value
-    return if (area.width > 0 && area.height > 0) area else fallback
-}
-
 /**
  * The chat's wallpaper behind a whole page other than the chat (Notes, Private Space, the Network inspector, Files) and
  * behind the sidebar, following Settings → Chat wallpaper (None: nothing). The page's own background and top bar then
@@ -560,7 +543,8 @@ internal fun sharedWallpaperArea(fallback: IntSize): IntSize {
  */
 @Composable
 fun Modifier.pageWallpaper(dense: Boolean = false): Modifier =
-    if (!hasThemeWallpaper()) this else sharedWallpaper(MaterialTheme.colorScheme.background, if (dense) 0.55f else 1f, SurfaceKind.CHAT)
+    if (!hasThemeWallpaper()) this
+    else sharedWallpaper(LocalWindowColors.current.background, if (dense) 0.55f else 1f, SurfaceKind.CHAT)
 
 /**
  * The sidebar's wallpaper: follows [SurfaceKind.SIDEBAR]'s appearance (and falls back to the chat's shared wallpaper
@@ -569,7 +553,7 @@ fun Modifier.pageWallpaper(dense: Boolean = false): Modifier =
 @Composable
 fun Modifier.sidebarWallpaper(): Modifier =
     if (!hasSurfaceWallpaper(SurfaceKind.SIDEBAR)) this
-    else sharedWallpaper(MaterialTheme.colorScheme.background, 1f, SurfaceKind.SIDEBAR)
+    else sharedWallpaper(LocalWindowColors.current.background, 1f, SurfaceKind.SIDEBAR)
 
 /**
  * The wallpaper for any surface ([SurfaceKind]), drawn at [alpha] over [base]. A reusable entry point for the sidebar
@@ -578,7 +562,7 @@ fun Modifier.sidebarWallpaper(): Modifier =
 @Composable
 fun Modifier.surfaceWallpaper(
     surface: SurfaceKind,
-    base: Color = MaterialTheme.colorScheme.background,
+    base: Color = LocalWindowColors.current.background,
     alpha: Float = 1f
 ): Modifier =
     if (!hasSurfaceWallpaper(surface)) this.background(base)
@@ -596,11 +580,12 @@ private fun Modifier.sharedWallpaper(paint: Color, alpha: Float, surface: Surfac
  */
 @Composable
 internal fun sharedWallpaperKey(surface: SurfaceKind): String? {
-    val theme = ThemeManager.current
+    val theme = LocalWindowTheme.current
     val mode = ChatWallpaper.mode
     if (mode == ChatWallpaper.Mode.NONE) return null
-    val base = MaterialTheme.colorScheme.background
-    val text = MaterialTheme.colorScheme.onBackground
+    val colors = LocalWindowColors.current
+    val base = colors.background
+    val text = colors.onBackground
     val source = resolveSurface(theme, surface, ChatWallpaper.userImage)
     val picture = source.picture
     val image = source.image
@@ -613,10 +598,8 @@ internal fun sharedWallpaperKey(surface: SurfaceKind): String? {
     } else (framing.fade ?: 0f)
     val art = source.art
     val density = androidx.compose.ui.platform.LocalDensity.current
-    // the app window's size (from the chat); a window without the chat (the Network inspector on its own) its own
-    val published = PageWallpaperCache.areaSize.value
-    val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
-    val area = if (published.width > 0 && published.height > 0) published else window
+    // this window's size: a different window size gets its own key instead of reusing another window's picture
+    val area = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     val key = if ((image == null && art == null) || area.width <= 0 || area.height <= 0) null
     else "${theme.id}|${theme.wallpaper}|$mode|${System.identityHashCode(image)}|$fade|${base.value}|${area.width}x${area.height}|${density.density}${framing.keyPart()}"
     androidx.compose.runtime.LaunchedEffect(key) {

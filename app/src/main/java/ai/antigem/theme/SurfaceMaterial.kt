@@ -124,17 +124,17 @@ object SurfaceMaterial {
         if (opacity == null) color else color.copy(alpha = color.alpha * opacity.coerceIn(0f, 1f))
 }
 
-/** The current theme's chat bubble material and density (remembered per theme). */
+/** The current window theme's chat bubble material and density (remembered per theme). */
 @Composable
 fun rememberChatBubbleMaterial(): ChatBubbleMaterial {
-    val theme = ThemeManager.current
+    val theme = LocalWindowTheme.current
     return remember(theme) { SurfaceMaterial.chatOf(theme) }
 }
 
-/** The current theme's material for [surface] (remembered per theme and surface). */
+/** The current window theme's material for [surface] (remembered per theme and surface). */
 @Composable
 fun rememberSurfaceMaterial(surface: SurfaceKind): SurfaceMaterialSpec {
-    val theme = ThemeManager.current
+    val theme = LocalWindowTheme.current
     return remember(theme, surface) { SurfaceMaterial.materialOf(theme, surface) }
 }
 
