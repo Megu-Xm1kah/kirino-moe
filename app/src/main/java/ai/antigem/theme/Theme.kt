@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import android.app.UiModeManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
@@ -84,6 +85,15 @@ fun isSystemInDarkThemeRobust(): Boolean {
     }
 }
 
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
+}
+
 @Composable
 fun GeminiTheme(
     darkTheme: Boolean = isSystemInDarkThemeRobust(),
@@ -91,20 +101,24 @@ fun GeminiTheme(
     content: @Composable () -> Unit
 ) {
     val view = LocalView.current
-    val activity = view.context as? Activity
-    val isSecondaryWindow = activity is ai.antigem.ui.bubble.FloatingChatActivity
-    // the light or dark theme the user picked (Settings → Themes, or theme_mcp); only the main window updates the
-    // global dark state, so a secondary window can never overwrite it
-    if (!isSecondaryWindow) ThemeManager.setEffectiveDark(darkTheme)
+    val activity = view.context.findActivity()
+    val isPrimaryWindow = activity is ai.antigem.MainActivity
+    val isFloatingWindow = activity is ai.antigem.ui.bubble.FloatingChatActivity
+    // Only the primary window publishes the global dark side, global default terminal colors and global state.
+    // Scoped / secondary windows resolve their own theme and never write any global value.
+    if (isPrimaryWindow) ThemeManager.setEffectiveDark(darkTheme)
+    val fallbackTheme = ThemeManager.themeFor(darkTheme)
     // this window's theme: its chat/project overrides (if any), else the global theme for this side
-    val activeTheme = ThemeOverrides.resolve(scope, darkTheme, ThemeManager.themeFor(darkTheme))
+    val activeTheme = ThemeOverrides.resolve(scope, darkTheme, fallbackTheme)
     val colorScheme = ThemeManager.schemeOf(activeTheme)
     // the resolved colors for this explicit theme, without swapping any global singleton
     val themeColors = ThemeManager.colorsOf(activeTheme)
-    // the terminal emulator takes its colors from the theme too
-    SideEffect { ThemeTerminal.apply(themeColors) }
+    if (isPrimaryWindow) {
+        val globalColors = ThemeManager.colorsOf(fallbackTheme)
+        SideEffect { ThemeTerminal.apply(globalColors) }
+    }
 
-    if (!view.isInEditMode && activity != null && !isSecondaryWindow) {
+    if (!view.isInEditMode && activity != null && !isFloatingWindow) {
         SideEffect {
             val window = activity.window
             // Transparent, not the theme colour: the app paints its own background behind the status bar
