@@ -3,7 +3,6 @@ package ai.antigem.companion.chat
 import ai.antigem.companion.profile.CompanionSessionBinding
 import ai.antigem.data.agent.codex.CodexChatBackend
 import ai.antigem.data.agent.codex.CodexPending
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -147,10 +146,8 @@ class CodexCompanionBackend internal constructor(
     private inline fun safely(block: () -> Unit) {
         try {
             block()
-        } catch (e: CancellationException) {
-            throw e
         } catch (_: Exception) {
-            // cleanup is best effort; no raw backend error is exposed
+            // cleanup is best effort and must not stop the remaining teardown steps
         }
     }
 }

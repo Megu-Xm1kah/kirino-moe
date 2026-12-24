@@ -1,5 +1,6 @@
 package ai.antigem.companion.chat
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.imeAnimationTarget
@@ -330,6 +331,7 @@ private fun mascotPriority(state: String): Int {
  * status dialog. It is composed above the normal screens (under the switcher, overview and app
  * dialogs) exactly where the previous mascot mount was.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CompanionWindowHost(
     controller: CompanionWindowController,

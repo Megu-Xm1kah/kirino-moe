@@ -386,7 +386,8 @@ class CompanionBackendFactory(context: Context) {
             approvalHandlerAvailable = approvalHandlerAvailable,
             profileGuard = profileGuard,
             // This adapter creates its conversation with its final server id and never trusts automatic remaps.
-            isIdAdoption = { _, _ -> false }
+            isIdAdoption = { _, _ -> false },
+            modelReady = backend.modelReady
         )
         val companionBackend = CodexCompanionBackend(
             companionId = id,
@@ -399,7 +400,7 @@ class CompanionBackendFactory(context: Context) {
             profileGuard = profileGuard
         )
         if (!profileGuard.isCurrent()) {
-            safely { companionBackend.close() }
+            cleanup { companionBackend.close() }
             releaseBackend(backend, backendScope)
             return CompanionBackendResult.Unavailable(CompanionUnavailableReason.PROFILE_CHANGED)
         }
@@ -408,10 +409,18 @@ class CompanionBackendFactory(context: Context) {
 
     private fun releaseBackend(backend: CodexChatBackend, scope: CoroutineScope) {
         try {
-            safely { backend.stop() }
-            safely { backend.detach() }
+            cleanup { backend.stop() }
+            cleanup { backend.detach() }
         } finally {
             scope.cancel()
+        }
+    }
+
+    private inline fun cleanup(block: () -> Unit) {
+        try {
+            block()
+        } catch (_: Exception) {
+            // cleanup must not stop the remaining release steps
         }
     }
 

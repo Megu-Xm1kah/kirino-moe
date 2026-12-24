@@ -218,6 +218,15 @@ class CodexChatBackend(
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
     private val _selectedModelId = MutableStateFlow(isolatedModelId ?: prefs.model.value)
     override val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+    /**
+     * Companion isolation: true once the fixed model is selected and present in the loaded model list.
+     * Ordinary chats (no isolation) are always ready.
+     */
+    val modelReady: StateFlow<Boolean> =
+        combine(_selectedModelId, _availableModels) { selected, models ->
+            val fixed = isolatedModelId
+            fixed == null || (selected == fixed && models.any { it.id == fixed })
+        }.stateIn(backendScope, SharingStarted.Eagerly, !isIsolated)
     private val _efforts = MutableStateFlow<List<String>>(emptyList())
     /** Reasoning efforts the selected model supports. */
     val efforts: StateFlow<List<String>> = _efforts.asStateFlow()
