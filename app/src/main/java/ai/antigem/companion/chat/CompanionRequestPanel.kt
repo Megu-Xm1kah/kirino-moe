@@ -68,7 +68,9 @@ internal data class CompanionApprovalSpec(
     val target: String? = null,
     val preview: String? = null,
     val fields: List<CompanionRequestField> = emptyList(),
-    val reason: String? = null
+    val reason: String? = null,
+    /** False for an unknown action or when the parsed details are too thin for informed consent. */
+    val allowAllowed: Boolean = true
 )
 
 internal data class CompanionQuestionOption(val label: String, val description: String?)
@@ -79,7 +81,8 @@ internal data class CompanionQuestionSpec(
     val header: String?,
     val options: List<CompanionQuestionOption>,
     val multiSelect: Boolean,
-    val isSecret: Boolean
+    val isSecret: Boolean,
+    val required: Boolean
 )
 
 /**
@@ -157,22 +160,25 @@ internal fun companionApprovalSpec(request: CodexPending): CompanionApprovalSpec
                         cwdField,
                         command?.let { CompanionRequestField(L.settings.companionSheet.command, it) }
                     ),
-                    reason = reason
+                    reason = reason,
+                    allowAllowed = address != null
                 )
             } else {
                 CompanionApprovalSpec(
                     title = L.settings.companionSheet.runCommand,
                     preview = command?.let { "$ $it" },
                     fields = listOfNotNull(cwdField),
-                    reason = reason
+                    reason = reason,
+                    allowAllowed = command != null
                 )
             }
         }
         "item/fileChange/requestApproval", "applyPatchApproval" -> {
             val files = filePathsOf(p)
+            val grantRoot = p.str("grantRoot")?.trim()?.takeIf { it.isNotEmpty() }
             CompanionApprovalSpec(
                 title = L.settings.companionSheet.changeFiles,
-                target = p.str("grantRoot")?.trim()?.takeIf { it.isNotEmpty() },
+                target = grantRoot,
                 fields = if (files.isEmpty()) {
                     emptyList()
                 } else {
@@ -184,7 +190,8 @@ internal fun companionApprovalSpec(request: CodexPending): CompanionApprovalSpec
                         )
                     )
                 },
-                reason = reason
+                reason = reason,
+                allowAllowed = files.isNotEmpty() || grantRoot != null
             )
         }
         "item/permissions/requestApproval" -> {
@@ -197,22 +204,25 @@ internal fun companionApprovalSpec(request: CodexPending): CompanionApprovalSpec
                     cwdField,
                     permissions?.let { CompanionRequestField(L.settings.companionSheet.permissions, it) }
                 ),
-                reason = reason
+                reason = reason,
+                allowAllowed = permissions != null
             )
         }
         "mcpServer/elicitation/request" -> {
-            val title = p.str("title")?.trim()?.takeIf { it.isNotEmpty() }
-                ?: L.settings.companionSheet.connectToTool
+            val titleFromRequest = p.str("title")?.trim()?.takeIf { it.isNotEmpty() }
+            val title = titleFromRequest ?: L.settings.companionSheet.connectToTool
             val server = p.str("serverName")?.trim()?.takeIf { it.isNotEmpty() }
+            val url = p.str("url")?.trim()?.takeIf { it.isNotEmpty() }
             val message = p.str("message")?.trim()?.takeIf { it.isNotEmpty() }
                 ?: p.str("description")?.trim()?.takeIf { it.isNotEmpty() }
             CompanionApprovalSpec(
                 title = title,
-                target = p.str("url")?.trim()?.takeIf { it.isNotEmpty() },
+                target = url,
                 fields = listOfNotNull(
                     server?.let { CompanionRequestField(L.settings.companionSheet.server, it) }
                 ),
-                reason = message ?: reason
+                reason = message ?: reason,
+                allowAllowed = titleFromRequest != null || server != null || url != null || message != null
             )
         }
         else -> CompanionApprovalSpec(
@@ -222,7 +232,8 @@ internal fun companionApprovalSpec(request: CodexPending): CompanionApprovalSpec
                 request.method.trim().takeIf { it.isNotEmpty() }
                     ?.let { CompanionRequestField(L.settings.companionSheet.request, it) }
             ),
-            reason = reason
+            reason = reason,
+            allowAllowed = false
         )
     }
 }
@@ -240,13 +251,15 @@ internal fun companionQuestionSpecs(request: CodexPending): List<CompanionQuesti
             q.bool("multiSelect") == true ||
             q.bool("is_multi_select") == true
         val isSecret = q.bool("isSecret") == true || q.bool("secret") == true
+        val required = q.bool("required") != false
         CompanionQuestionSpec(
             id = id,
             prompt = prompt,
             header = header?.takeIf { it != prompt },
             options = options,
             multiSelect = multiSelect,
-            isSecret = isSecret
+            isSecret = isSecret,
+            required = required
         )
     }
 }
@@ -303,12 +316,12 @@ internal fun CompanionRequestPanel(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         approvals.forEach { request ->
-            key("approval", request.key) {
+            key("approval", requests, request) {
                 CompanionApprovalCard(requests, request, enabled)
             }
         }
         questions.forEach { request ->
-            key("question", request.key) {
+            key("question", requests, request) {
                 CompanionQuestionCard(requests, request, enabled)
             }
         }
@@ -323,13 +336,14 @@ private fun CompanionApprovalCard(
 ) {
     val windowColors = LocalWindowColors.current
     val talkBackOn = rememberTalkBackOn()
-    val spec = remember(request.key, request.method, request.params) { companionApprovalSpec(request) }
-    var submitting by remember(request.key) { mutableStateOf(false) }
-    var failed by remember(request.key) { mutableStateOf(false) }
+    val spec = remember(requests, request) { companionApprovalSpec(request) }
+    // Keyed by the full request and owner: reusing a request key in another thread/turn/params or backend resets.
+    var submitting by remember(requests, request) { mutableStateOf(false) }
+    var failed by remember(requests, request) { mutableStateOf(false) }
     val canAct = enabled && !submitting
 
     fun dispatch(allow: Boolean) {
-        if (!canAct) return
+        if (!canAct || (allow && !spec.allowAllowed)) return
         submitting = true
         failed = false
         val accepted = try {
@@ -421,6 +435,14 @@ private fun CompanionApprovalCard(
                     color = windowColors.textSecondary
                 )
             }
+            if (!spec.allowAllowed) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = L.settings.companionSheet.detailsUnavailable,
+                    fontSize = 11.5.sp,
+                    color = windowColors.warning
+                )
+            }
             if (failed) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -447,7 +469,7 @@ private fun CompanionApprovalCard(
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = { dispatch(true) },
-                    enabled = canAct,
+                    enabled = canAct && spec.allowAllowed,
                     modifier = Modifier.a11yMinTouchTarget(talkBackOn),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
@@ -468,13 +490,18 @@ private fun CompanionQuestionCard(
 ) {
     val windowColors = LocalWindowColors.current
     val talkBackOn = rememberTalkBackOn()
-    val specs = remember(request.key, request.params) { companionQuestionSpecs(request) }
-    // Keyed by request.key: a new question set or a new session never inherits stale selections or text.
-    var selections by remember(request.key) { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
-    var drafts by remember(request.key) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var submitting by remember(request.key) { mutableStateOf(false) }
-    var failed by remember(request.key) { mutableStateOf(false) }
+    val specs = remember(requests, request) { companionQuestionSpecs(request) }
+    // Keyed by the full request and owner: a new question set, thread/turn or backend never inherits stale state.
+    var selections by remember(requests, request) { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
+    var drafts by remember(requests, request) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var submitting by remember(requests, request) { mutableStateOf(false) }
+    var failed by remember(requests, request) { mutableStateOf(false) }
     val canAct = enabled && !submitting
+
+    fun isAnswered(spec: CompanionQuestionSpec): Boolean =
+        selections[spec.id].orEmpty().isNotEmpty() || drafts[spec.id].orEmpty().isNotBlank()
+
+    val canSubmitAnswers = specs.isNotEmpty() && specs.all { !it.required || isAnswered(it) }
 
     fun buildAnswers(): Map<String, List<String>> = buildMap {
         for (spec in specs) {
@@ -639,8 +666,8 @@ private fun CompanionQuestionCard(
                 }
                 Spacer(Modifier.width(8.dp))
                 Button(
-                    onClick = { dispatch(buildAnswers()) },
-                    enabled = canAct && buildAnswers().isNotEmpty(),
+                    onClick = { if (canSubmitAnswers) dispatch(buildAnswers()) },
+                    enabled = canAct && canSubmitAnswers,
                     modifier = Modifier.a11yMinTouchTarget(talkBackOn),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
