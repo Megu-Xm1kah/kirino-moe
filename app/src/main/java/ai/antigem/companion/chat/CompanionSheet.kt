@@ -37,10 +37,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,15 +50,28 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.i18n.L
 import ai.antigem.theme.LocalWindowColors
-import ai.antigem.theme.ThemeColors
 import ai.antigem.ui.components.MarkdownContent
 import ai.antigem.ui.components.a11yMinTouchTarget
 import ai.antigem.ui.components.rememberSheetStateFullUnderTalkBack
 import ai.antigem.ui.components.rememberTalkBackOn
+import kotlinx.coroutines.CancellationException
+
+/**
+ * Optional caller-owned draft holder for [CompanionSheet].
+ *
+ * Kept in memory only (never saved across process death). Callers that want the draft to survive the sheet closing
+ * should create one instance per [CompanionSession], keep it, and pass it again; the sheet itself uses a private
+ * session-keyed holder when this is null.
+ */
+@Stable
+class CompanionDraftHolder(initialText: String = "") {
+    var text by mutableStateOf(initialText)
+}
 
 /**
  * The companion conversation in an accessible, expandable Material3 bottom sheet.
@@ -66,21 +80,50 @@ import ai.antigem.ui.components.rememberTalkBackOn
  * [CompanionSession.send] accepts it. Nothing is sent automatically, and the backend's approval controls are not
  * surfaced here.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CompanionSheet(session: CompanionSession, onDismiss: () -> Unit) {
+    CompanionSheet(session, null, onDismiss)
+}
+
+/**
+ * Same as [CompanionSheet] with an optional memory-only [draftHolder] scoped by the caller to [session].
+ */
+@Composable
+fun CompanionSheet(session: CompanionSession, draftHolder: CompanionDraftHolder?, onDismiss: () -> Unit) {
+    // Everything below is recreated per session, so error/draft/list state from a previous session never flashes.
+    key(session) {
+        val localDraft = remember { CompanionDraftHolder() }
+        CompanionSheetContent(session, draftHolder ?: localDraft, onDismiss)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CompanionSheetContent(
+    session: CompanionSession,
+    draftHolder: CompanionDraftHolder,
+    onDismiss: () -> Unit
+) {
     val windowColors = LocalWindowColors.current
-    val messages by session.messages.collectAsState()
-    val streaming by session.streaming.collectAsState()
-    val canSend by session.canSend.collectAsState()
-    val problem by session.problem.collectAsState()
-    var draft by rememberSaveable { mutableStateOf("") }
+    val messages by session.messages.collectAsStateWithLifecycle()
+    val streaming by session.streaming.collectAsStateWithLifecycle()
+    val canSend by session.canSend.collectAsStateWithLifecycle()
+    val problem by session.problem.collectAsStateWithLifecycle()
+
+    // Only user/assistant text is shown: raw tool, system and summary messages never reach the UI or scroll logic.
+    val visibleMessages = messages.filter {
+        (it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT) && it.content.isNotBlank()
+    }
     val listState = rememberLazyListState()
     val talkBackOn = rememberTalkBackOn()
     val sheetState = rememberSheetStateFullUnderTalkBack()
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(visibleMessages.size) {
+        if (visibleMessages.isEmpty()) return@LaunchedEffect
+        // Follow new messages only while already near the bottom; reading history never gets yanked down.
+        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+        val nearBottom = lastVisible == null || lastVisible >= visibleMessages.size - 2
+        if (nearBottom) listState.animateScrollToItem(visibleMessages.lastIndex)
     }
 
     ModalBottomSheet(
@@ -149,7 +192,7 @@ fun CompanionSheet(session: CompanionSession, onDismiss: () -> Unit) {
                 contentPadding = PaddingValues(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (messages.isEmpty()) {
+                if (visibleMessages.isEmpty()) {
                     item(key = "empty") {
                         Text(
                             text = L.settings.companionSheet.empty,
@@ -159,7 +202,7 @@ fun CompanionSheet(session: CompanionSession, onDismiss: () -> Unit) {
                         )
                     }
                 }
-                items(messages, key = { it.id }) { message ->
+                items(visibleMessages, key = { it.id }) { message ->
                     CompanionMessageRow(message)
                 }
                 if (streaming) {
@@ -187,8 +230,8 @@ fun CompanionSheet(session: CompanionSession, onDismiss: () -> Unit) {
                 verticalAlignment = Alignment.Bottom
             ) {
                 OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
+                    value = draftHolder.text,
+                    onValueChange = { draftHolder.text = it },
                     modifier = Modifier.weight(1f),
                     placeholder = {
                         Text(
@@ -219,12 +262,18 @@ fun CompanionSheet(session: CompanionSession, onDismiss: () -> Unit) {
                         )
                     }
                 } else {
-                    val outgoing = draft.trim()
+                    val outgoing = draftHolder.text.trim()
                     FilledIconButton(
                         onClick = {
                             if (canSend && outgoing.isNotEmpty()) {
-                                val accepted = runCatching { session.send(outgoing) }.getOrDefault(false)
-                                if (accepted) draft = ""
+                                val accepted = try {
+                                    session.send(outgoing)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    false
+                                }
+                                if (accepted) draftHolder.text = ""
                             }
                         },
                         enabled = canSend && outgoing.isNotEmpty(),
@@ -243,7 +292,7 @@ fun CompanionSheet(session: CompanionSession, onDismiss: () -> Unit) {
 
 @Composable
 private fun CompanionMessageRow(message: ChatMessage) {
-    val windowColors: ThemeColors = LocalWindowColors.current
+    val windowColors = LocalWindowColors.current
     when (message.role) {
         MessageRole.USER -> {
             Row(
@@ -275,22 +324,6 @@ private fun CompanionMessageRow(message: ChatMessage) {
                 )
             }
         }
-        else -> {
-            if (message.content.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = windowColors.surface,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = message.content,
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.sp,
-                        color = windowColors.textSecondary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-                }
-            }
-        }
+        else -> Unit
     }
 }
