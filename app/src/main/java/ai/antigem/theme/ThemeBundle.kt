@@ -1,19 +1,17 @@
 package ai.antigem.theme
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.net.Uri
-import androidx.compose.ui.graphics.asAndroidBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -41,6 +39,10 @@ object ThemeBundle {
     const val FORMAT = "kirino-theme-bundle"
     const val VERSION = 1
     private const val BUFFER_BYTES = 16 * 1024
+    /** Imports are serialized so ids and private files can never race each other. */
+    private val importMutex = Mutex()
+    /** Ids ever allocated in this process, including rolled-back ones (an async cleanup must never hit a new import). */
+    private val usedThemeIds = HashSet<String>()
 
     /** Writes a portable `.kirinotheme` archive to the document URI [uri]. Does not change app state. */
     suspend fun exportTo(context: Context, theme: AppTheme, uri: Uri): Result<Unit> {
@@ -74,13 +76,11 @@ object ThemeBundle {
                     throw ThemeBundleException("A surface of \"${theme.name}\" references the theme image, but the theme has no own wallpaper picture")
                 }
                 val wallpaperBytes = if (theme.wallpaper == AppTheme.WALLPAPER_IMAGE) {
-                    val picture = ChatWallpaper.themeThumbnail(theme)
-                        ?: throw ThemeBundleException("The theme's own wallpaper picture is missing or unreadable")
-                    val out = ByteArrayOutputStream()
-                    if (!picture.asAndroidBitmap().compress(Bitmap.CompressFormat.JPEG, 92, out)) {
-                        throw ThemeBundleException("Couldn't encode the theme's wallpaper")
-                    }
-                    out.toByteArray()
+                    val picture = themeWallpaperFile(appContext, theme.id, createParent = false)
+                    if (!picture.isFile) throw ThemeBundleException("The theme's own wallpaper picture is missing or unreadable")
+                    val bytes = ThemeBundleAssets.readBoundedBytes(picture, ThemeBundleAssets.MAX_WALLPAPER_BYTES, "The theme's wallpaper")
+                    ThemeBundleAssets.validateWallpaperBytes(bytes, "The theme's wallpaper")
+                    bytes
                 } else null
 
                 val manifest = JSONObject().apply {
@@ -138,14 +138,18 @@ object ThemeBundle {
 
     /**
      * Imports a `.kirinotheme` archive from [uri] as a new custom theme copy and returns it. Never auto-selects it;
-     * rolls back every created font/wallpaper/theme file if validation, storage or cancellation interrupts the import.
+     * imports are serialized, ids are unique, and every created font/wallpaper/theme file is rolled back synchronously
+     * if validation, storage or cancellation interrupts the import.
      */
-    suspend fun importFrom(context: Context, uri: Uri): Result<AppTheme> {
+    suspend fun importFrom(context: Context, uri: Uri): Result<AppTheme> =
+        importMutex.withLock { importLocked(context, uri) }
+
+    private suspend fun importLocked(context: Context, uri: Uri): Result<AppTheme> {
         val appContext = context.applicationContext ?: context
         var stagingDir: File? = null
         val createdFonts = ArrayList<File>()
         var createdThemeId: String? = null
-        var wallpaperId: String? = null
+        var createdWallpaperFile: File? = null
         try {
             val staging = withContext(Dispatchers.IO) {
                 val dir = File(appContext.cacheDir, "theme_bundle_import_${UUID.randomUUID()}")
@@ -174,15 +178,18 @@ object ThemeBundle {
             val preparedTheme = parsed.theme.copy(appearance = remapFonts(parsed.theme.appearance, fontMap))
 
             val newId = allocateThemeId(appContext, preparedTheme.name)
-            val wallpaperFile = parsed.wallpaper
-            if (wallpaperFile != null) {
-                // Marked before the call so a failure or cancellation still rolls the picture back.
-                wallpaperId = newId
-                val error = withContext(Dispatchers.IO) {
-                    ChatWallpaper.saveThemeImage(newId, wallpaperFile.absolutePath)
+            val wallpaperBytes = parsed.wallpaper
+            if (wallpaperBytes != null) {
+                withContext(Dispatchers.IO) {
+                    val target = themeWallpaperFile(appContext, newId, createParent = true)
+                    // Exclusive creation: never overwrite an existing (possibly unrelated) picture.
+                    if (!target.createNewFile()) {
+                        throw ThemeBundleException("Theme wallpaper \"$newId\" already exists")
+                    }
+                    // Owned from this point; rollback deletes only this file (never an existing file from a race).
+                    createdWallpaperFile = target
+                    ThemeBundleAssets.writeBytes(target, wallpaperBytes)
                 }
-                currentCoroutineContext().ensureActive()
-                if (error != null) throw ThemeBundleException("Couldn't save the bundle's wallpaper: $error")
             }
 
             val saved = withContext(Dispatchers.Main.immediate) {
@@ -196,16 +203,41 @@ object ThemeBundle {
             }
             return Result.success(saved)
         } catch (e: CancellationException) {
-            rollback(createdThemeId, wallpaperId, createdFonts)
+            rollback(createdThemeId, createdWallpaperFile, createdFonts)
             throw e
         } catch (e: Throwable) {
-            rollback(createdThemeId, wallpaperId, createdFonts)
+            rollback(createdThemeId, createdWallpaperFile, createdFonts)
             return Result.failure(e)
         } finally {
             stagingDir?.let { dir ->
                 withContext(NonCancellable + Dispatchers.IO) { ThemeBundleAssets.deleteTree(dir) }
             }
         }
+    }
+
+    /**
+     * W2's [ChatWallpaper.bundleWallpaperFile] gives the private theme picture location without IO. This checks that
+     * it stays inside the app's private filesDir and optionally creates its parent for a new import.
+     */
+    private fun themeWallpaperFile(context: Context, themeId: String, createParent: Boolean): File {
+        val raw = ChatWallpaper.bundleWallpaperFile(themeId)
+            ?: throw ThemeBundleException("Theme wallpaper storage is unavailable")
+        val parent = raw.parentFile ?: throw ThemeBundleException("Theme wallpaper storage is unavailable")
+        val parentCanonical = if (createParent) {
+            if (!parent.exists() && !parent.mkdirs()) throw ThemeBundleException("Couldn't prepare private theme wallpaper storage")
+            parent.canonicalFile
+        } else {
+            parent.canonicalFile
+        }
+        val basePrefix = context.filesDir.canonicalFile.path + File.separator
+        if (!parentCanonical.path.startsWith(basePrefix)) {
+            throw ThemeBundleException("Unsafe theme wallpaper storage location")
+        }
+        val target = File(parentCanonical, raw.name).canonicalFile
+        if (target.parentFile != parentCanonical || !target.path.startsWith(basePrefix)) {
+            throw ThemeBundleException("Unsafe theme wallpaper storage location")
+        }
+        return target
     }
 
     // ------------------------------------------------------------------------------------------------ export helpers
@@ -266,7 +298,7 @@ object ThemeBundle {
     // ------------------------------------------------------------------------------------------------ import helpers
 
     private data class ParsedFont(val file: File, val extension: String)
-    private data class ParsedBundle(val theme: AppTheme, val fonts: Map<String, ParsedFont>, val wallpaper: File?)
+    private data class ParsedBundle(val theme: AppTheme, val fonts: Map<String, ParsedFont>, val wallpaper: ByteArray?)
 
     private fun parseBundle(entries: Map<String, File>): ParsedBundle {
         val manifestFile = entries[ThemeBundleAssets.ENTRY_MANIFEST]
@@ -361,8 +393,10 @@ object ThemeBundle {
         if (!topImage && wallpaperEntry != null) {
             throw ThemeBundleException("The bundle includes a wallpaper the theme does not use")
         }
-        val wallpaperFile = wallpaperEntry?.let { entry ->
-            entries.getValue(entry).also { ThemeBundleAssets.validateWallpaper(it) }
+        val wallpaperBytes = wallpaperEntry?.let { entry ->
+            val bytes = ThemeBundleAssets.readBoundedBytes(entries.getValue(entry), ThemeBundleAssets.MAX_WALLPAPER_BYTES, "The bundled wallpaper")
+            ThemeBundleAssets.validateWallpaperBytes(bytes, "The bundled wallpaper")
+            bytes
         }
 
         val fonts = LinkedHashMap<String, ParsedFont>()
@@ -378,7 +412,7 @@ object ThemeBundle {
             base = null,
             colors = resolved
         )
-        return ParsedBundle(finalTheme, fonts, wallpaperFile)
+        return ParsedBundle(finalTheme, fonts, wallpaperBytes)
     }
 
     /**
@@ -465,32 +499,43 @@ object ThemeBundle {
 
     private suspend fun allocateThemeId(context: Context, name: String): String {
         var attempt = 0
-        while (attempt < 20) {
+        while (attempt < 32) {
             val candidate = withContext(Dispatchers.Main.immediate) {
-                if (attempt == 0) ThemeManager.newId(name)
-                else ThemeManager.newId("$name ${UUID.randomUUID().toString().take(4)}")
+                ThemeManager.newId(candidateName(name, attempt))
             }
-            val stamp = withContext(Dispatchers.IO) {
-                runCatching { ChatWallpaper.themeImageStamp(candidate) }.getOrDefault(0L)
+            if (candidate in usedThemeIds) {
+                attempt++
+                continue
             }
-            if (stamp == 0L) return candidate
+            val free = withContext(Dispatchers.IO) {
+                runCatching {
+                    !themeWallpaperFile(context, candidate, createParent = false).exists()
+                }.getOrDefault(false)
+            }
+            if (free) {
+                usedThemeIds += candidate
+                return candidate
+            }
             attempt++
         }
         throw ThemeBundleException("Couldn't allocate a unique theme id")
     }
 
-    private suspend fun rollback(savedThemeId: String?, wallpaperId: String?, fontFiles: List<File>) {
+    private fun candidateName(name: String, attempt: Int): String =
+        if (attempt == 0) name else "$name ${UUID.randomUUID().toString().take(4)}"
+
+    private suspend fun rollback(savedThemeId: String?, createdWallpaperFile: File?, fontFiles: List<File>) {
         if (savedThemeId != null) {
+            // ThemeManager.deleteCustom removes the custom theme, resets light/dark ids only if this id was
+            // selected (imports are never selected), persists, and for "image" themes schedules
+            // ChatWallpaper.deleteThemeImage. The id is kept in usedThemeIds so that async cleanup can never
+            // hit a later import, and our own wallpaper file is deleted synchronously below.
             withContext(NonCancellable + Dispatchers.Main.immediate) {
                 runCatching { ThemeManager.deleteCustom(savedThemeId) }
             }
         }
-        if (wallpaperId != null) {
-            withContext(NonCancellable + Dispatchers.Main.immediate) {
-                runCatching { ChatWallpaper.deleteThemeImage(wallpaperId) }
-            }
-        }
         withContext(NonCancellable + Dispatchers.IO) {
+            createdWallpaperFile?.let { runCatching { it.delete() } }
             fontFiles.forEach { runCatching { it.delete() } }
         }
     }

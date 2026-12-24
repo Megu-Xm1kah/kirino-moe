@@ -10,6 +10,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -168,23 +169,82 @@ internal object ThemeBundleAssets {
         }
     }
 
-    /** Validates a bundled picture's decoded bounds without decoding its pixels. */
-    fun validateWallpaper(file: File) {
-        if (!file.isFile || file.length() <= 0L) throw ThemeBundleException("The bundled wallpaper is empty")
-        if (file.length() > MAX_WALLPAPER_BYTES) throw ThemeBundleException("The bundled wallpaper is too large")
+    /** Reads a private file into memory with a hard byte cap (call off the main thread). */
+    fun readBoundedBytes(file: File, maxBytes: Long, label: String): ByteArray {
+        if (!file.isFile || !file.canRead()) throw ThemeBundleException("$label is missing or unreadable")
+        val length = file.length()
+        if (length <= 0L) throw ThemeBundleException("$label is empty")
+        if (length > maxBytes) throw ThemeBundleException("$label is too large (max ${maxBytes / (1024 * 1024)} MB)")
+        val out = ByteArrayOutputStream(length.toInt())
+        file.inputStream().use { input ->
+            val buffer = ByteArray(BUFFER_BYTES)
+            var total = 0L
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (n == 0) continue
+                total += n
+                if (total > maxBytes) throw ThemeBundleException("$label is too large (max ${maxBytes / (1024 * 1024)} MB)")
+                out.write(buffer, 0, n)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    /**
+     * Validates a theme picture: JPEG format, bounded dimensions, and a bounded decode (so a corrupt picture is
+     * rejected without allocating its full size). Used on both export and import.
+     */
+    fun validateWallpaperBytes(bytes: ByteArray, label: String) {
+        if (bytes.size <= 4) throw ThemeBundleException("$label is empty or too short")
+        if (bytes.size.toLong() > MAX_WALLPAPER_BYTES) throw ThemeBundleException("$label is too large")
+        if (bytes[0] != 0xFF.toByte() || bytes[1] != 0xD8.toByte()) {
+            throw ThemeBundleException("$label is not a JPEG picture")
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         try {
-            file.inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         } catch (_: Throwable) {
-            throw ThemeBundleException("The bundled wallpaper is not a readable picture")
+            throw ThemeBundleException("$label is not a readable picture")
         }
         val width = bounds.outWidth
         val height = bounds.outHeight
-        if (width <= 0 || height <= 0) throw ThemeBundleException("The bundled wallpaper is not a readable picture")
+        if (width <= 0 || height <= 0) throw ThemeBundleException("$label is not a readable picture")
+        val mime = bounds.outMimeType
+        if (mime != null && !mime.equals("image/jpeg", ignoreCase = true)) {
+            throw ThemeBundleException("$label is not a JPEG picture")
+        }
         if (width > MAX_WALLPAPER_SIDE || height > MAX_WALLPAPER_SIDE ||
             width.toLong() * height.toLong() > MAX_WALLPAPER_PIXELS
         ) {
-            throw ThemeBundleException("The bundled wallpaper is too large ($width x $height)")
+            throw ThemeBundleException("$label is too large ($width x $height)")
+        }
+        var sample = 1
+        while (maxOf(width, height) / (sample * 2) >= 256) sample *= 2
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+        }
+        val decoded = try {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        } catch (_: Throwable) {
+            null
+        } ?: throw ThemeBundleException("$label could not be decoded")
+        decoded.recycle()
+    }
+
+    /** Writes [bytes] into an already exclusively created private file, cancellation-checked per chunk. */
+    suspend fun writeBytes(file: File, bytes: ByteArray) {
+        FileOutputStream(file).use { out ->
+            var offset = 0
+            while (offset < bytes.size) {
+                currentCoroutineContext().ensureActive()
+                val n = minOf(BUFFER_BYTES, bytes.size - offset)
+                out.write(bytes, offset, n)
+                offset += n
+            }
+            out.flush()
+            out.fd.sync()
         }
     }
 
