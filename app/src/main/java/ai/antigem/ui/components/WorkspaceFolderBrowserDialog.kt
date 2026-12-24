@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import ai.antigem.data.daemon.IdeApiClient
 import ai.antigem.data.daemon.ProjectItem
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.launch
 import java.io.File
 import ai.antigem.i18n.L
@@ -43,6 +43,7 @@ fun WorkspaceFolderBrowserDialog(
     onSelectFolder: (ProjectItem) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     var currentPath by remember { mutableStateOf(initialPath?.takeIf { it.isNotBlank() } ?: "~") }
     var parentPath by remember { mutableStateOf("") }
@@ -150,7 +151,7 @@ fun WorkspaceFolderBrowserDialog(
                         Icon(
                             imageVector = Icons.Default.CreateNewFolder,
                             contentDescription = L.components.workspaceFolderBrowser.newFolder,
-                            tint = ClaudeTerracotta
+                            tint = windowColors.primary
                         )
                     }
                 }
@@ -174,7 +175,7 @@ fun WorkspaceFolderBrowserDialog(
                             ) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(32.dp).semantics { contentDescription = L.common.loading },
-                                    color = ClaudeTerracotta,
+                                    color = windowColors.primary,
                                     strokeWidth = 2.5.dp
                                 )
                             }
@@ -234,7 +235,7 @@ fun WorkspaceFolderBrowserDialog(
                                             Icon(
                                                 imageVector = Icons.Default.Folder,
                                                 contentDescription = null,
-                                                tint = ClaudeTerracotta,
+                                                tint = windowColors.primary,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                             Spacer(modifier = Modifier.width(10.dp))
@@ -277,7 +278,7 @@ fun WorkspaceFolderBrowserDialog(
                         },
                         modifier = Modifier.weight(1.4f),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                         enabled = !isLoading && errorMessage == null && currentPath.isNotBlank() && currentPath != "~"
                     ) {
                         Icon(
@@ -340,7 +341,7 @@ fun WorkspaceFolderBrowserDialog(
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                     enabled = newFolderName.isNotBlank() && !isCreatingFolder
                 ) {
                     Text(L.common.create, fontSize = 13.sp)

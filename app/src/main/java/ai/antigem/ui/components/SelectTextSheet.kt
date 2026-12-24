@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 /**
@@ -132,20 +132,21 @@ private fun SelectableBlock(block: MarkdownBlock) {
 
 @Composable
 private fun ModeChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Surface(
         onClick = onClick,
         shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-        color = if (selected) ClaudeTerracotta.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
+        color = if (selected) windowColors.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
-            if (selected) ClaudeTerracotta.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+            if (selected) windowColors.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
         )
     ) {
         Text(
             text,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+            color = if (selected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
     }

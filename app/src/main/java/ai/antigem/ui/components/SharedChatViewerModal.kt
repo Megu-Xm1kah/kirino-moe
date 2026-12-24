@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 @Composable
@@ -152,6 +152,7 @@ fun SharedChatViewerModal(
 fun SharedChatLoadingDialog(
     onCancel: () -> Unit = {}
 ) {
+    val windowColors = LocalWindowColors.current
     Dialog(
         onDismissRequest = onCancel,
         properties = DialogProperties(
@@ -179,13 +180,13 @@ fun SharedChatLoadingDialog(
                     modifier = Modifier
                         .size(52.dp)
                         .clip(CircleShape)
-                        .background(ClaudeTerracotta.copy(alpha = 0.15f)),
+                        .background(windowColors.primary.copy(alpha = 0.15f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.ChatBubbleOutline,
                         contentDescription = null,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(26.dp)
                     )
                 }

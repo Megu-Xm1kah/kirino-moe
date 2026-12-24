@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.TokenUsage
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 /** The model name as the usage pill shows it (short); the sheet shows the full id. */
@@ -80,7 +81,7 @@ private fun durationText(ms: Long): String = when {
 fun TokenUsageDetailsSheet(usage: TokenUsage, onViewPayload: (() -> Unit)?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-    val c = ai.antigem.theme.AppColors
+    val c = LocalWindowColors.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         // full height while TalkBack is on (half height as before otherwise)

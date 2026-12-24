@@ -37,6 +37,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import ai.antigem.data.remote.inspector.NetworkInspectorManager
 import ai.antigem.data.remote.inspector.NetworkLogEntry
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 enum class NetworkFilterType(private val labelText: () -> String) {
@@ -54,6 +55,7 @@ enum class NetworkFilterType(private val labelText: () -> String) {
 fun NetworkInspectorDialog(
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val logs by NetworkInspectorManager.logs.collectAsState()
     val activeStreams by NetworkInspectorManager.activeStreamsCount.collectAsState()
     var selectedFilter by remember { mutableStateOf(NetworkFilterType.ALL) }
@@ -110,13 +112,13 @@ fun NetworkInspectorDialog(
                             modifier = Modifier
                                 .size(32.dp)
                                 .clip(CircleShape)
-                                .background(ai.antigem.theme.AppColors.info.copy(alpha = 0.15f)),
+                                .background(windowColors.info.copy(alpha = 0.15f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Language,
                                 contentDescription = null,
-                                tint = ai.antigem.theme.AppColors.info,
+                                tint = windowColors.info,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -279,13 +281,14 @@ private fun NetworkLogItemRow(
     entry: NetworkLogEntry,
     onClick: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val methodColor = when (entry.method.uppercase()) {
-        "GRPC" -> ai.antigem.theme.AppColors.accentAlt // Purple
-        "GET" -> ai.antigem.theme.AppColors.success // Green
-        "POST" -> ai.antigem.theme.AppColors.info // Blue
-        "PUT", "PATCH" -> ai.antigem.theme.AppColors.warning // Amber
-        "DELETE" -> ai.antigem.theme.AppColors.danger // Red
-        else -> ai.antigem.theme.AppColors.textSecondary
+        "GRPC" -> windowColors.accentAlt // Purple
+        "GET" -> windowColors.success // Green
+        "POST" -> windowColors.info // Blue
+        "PUT", "PATCH" -> windowColors.warning // Amber
+        "DELETE" -> windowColors.danger // Red
+        else -> windowColors.textSecondary
     }
 
     val isConnected = entry.isConnected
@@ -314,9 +317,9 @@ private fun NetworkLogItemRow(
     }
 
     val statusColor = when {
-        isConnected -> ai.antigem.theme.AppColors.success
-        !entry.isSuccess -> ai.antigem.theme.AppColors.danger
-        else -> ai.antigem.theme.AppColors.success
+        isConnected -> windowColors.success
+        !entry.isSuccess -> windowColors.danger
+        else -> windowColors.success
     }
 
     Row(
@@ -358,13 +361,13 @@ private fun NetworkLogItemRow(
                     Spacer(modifier = Modifier.width(6.dp))
                     Surface(
                         shape = RoundedCornerShape(3.dp),
-                        color = ai.antigem.theme.AppColors.success.copy(alpha = 0.15f)
+                        color = windowColors.success.copy(alpha = 0.15f)
                     ) {
                         Text(
                             text = if (isConnected) L.components.networkInspector.streaming else L.components.networkInspector.stream,
                             fontSize = 8.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ai.antigem.theme.AppColors.success,
+                            color = windowColors.success,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                         )
                     }
@@ -393,7 +396,7 @@ private fun NetworkLogItemRow(
         Column(horizontalAlignment = Alignment.End) {
             Surface(
                 shape = RoundedCornerShape(4.dp),
-                color = if (isConnected) ai.antigem.theme.AppColors.success.copy(alpha = 0.15f) else statusColor.copy(alpha = 0.12f)
+                color = if (isConnected) windowColors.success.copy(alpha = 0.15f) else statusColor.copy(alpha = 0.12f)
             ) {
                 Text(
                     text = when {
@@ -406,7 +409,7 @@ private fun NetworkLogItemRow(
                     },
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isConnected) ai.antigem.theme.AppColors.success else statusColor,
+                    color = if (isConnected) windowColors.success else statusColor,
                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
                 )
             }
@@ -417,7 +420,7 @@ private fun NetworkLogItemRow(
                 text = liveDurationText,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Medium,
-                color = if (isConnected) ai.antigem.theme.AppColors.success else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                color = if (isConnected) windowColors.success else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 fontFamily = FontFamily.Monospace
             )
         }

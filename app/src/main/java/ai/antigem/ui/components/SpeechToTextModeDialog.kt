@@ -22,8 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.GeminiBlue
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 @Composable
@@ -32,6 +31,7 @@ fun SpeechToTextModeDialog(
     onSelectLiveDictation: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -85,7 +85,7 @@ fun SpeechToTextModeDialog(
                     title = L.components.speechToTextMode.autoTranscribe,
                     subtitle = L.components.speechToTextMode.recordAVoiceClipAndConvert,
                     icon = Icons.Rounded.GraphicEq,
-                    accentColor = ClaudeTerracotta,
+                    accentColor = windowColors.primary,
                     onClick = onSelectAutoTranscribe
                 )
 
@@ -96,7 +96,7 @@ fun SpeechToTextModeDialog(
                     title = L.components.speechToTextMode.liveDictation,
                     subtitle = L.components.speechToTextMode.streamWordsInRealTimeAs,
                     icon = Icons.Rounded.Mic,
-                    accentColor = GeminiBlue,
+                    accentColor = windowColors.info,
                     onClick = onSelectLiveDictation
                 )
 

@@ -27,7 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 @Composable
@@ -37,6 +37,7 @@ fun ThinkingAccordion(
     isStreaming: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     var isExpanded by remember { mutableStateOf(isStreaming) }
     var hasUserManuallyToggled by remember { mutableStateOf(false) }
 
@@ -95,7 +96,7 @@ fun ThinkingAccordion(
                 imageVector = Icons.Outlined.Psychology,
                 // the title next to it says it
                 contentDescription = null,
-                tint = ClaudeTerracotta.copy(alpha = 0.85f),
+                tint = windowColors.primary.copy(alpha = 0.85f),
                 modifier = Modifier.size(15.dp)
             )
 
@@ -106,14 +107,14 @@ fun ThinkingAccordion(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(ClaudeTerracotta)
+                        .background(windowColors.primary)
                 )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = L.components.thinkingAccordion.thinking,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = ClaudeTerracotta
+                    color = windowColors.primary
                 )
             } else {
                 val title = if (durationMs != null && durationMs > 0) L.components.thinkingAccordion.thoughtForFormatduration(formatDuration(durationMs)) else L.components.thinkingAccordion.thinkingProcess
@@ -163,7 +164,7 @@ fun ThinkingAccordion(
                         .width(2.dp)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(1.dp))
-                        .background(ClaudeTerracotta.copy(alpha = 0.35f))
+                        .background(windowColors.primary.copy(alpha = 0.35f))
                 )
 
                 Spacer(modifier = Modifier.width(10.dp))

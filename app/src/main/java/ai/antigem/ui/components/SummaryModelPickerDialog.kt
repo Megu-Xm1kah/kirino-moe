@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import ai.antigem.domain.model.AiModel
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 @Composable
@@ -34,6 +34,7 @@ fun SummaryModelPickerDialog(
     onSelectModel: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var selectedModelId by remember {
         mutableStateOf(
             if (currentChatModelId.isNotBlank() && availableModels.any { it.id == currentChatModelId }) {
@@ -64,7 +65,7 @@ fun SummaryModelPickerDialog(
                     Icon(
                         imageVector = Icons.Outlined.AutoAwesome,
                         contentDescription = null,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -130,10 +131,10 @@ fun SummaryModelPickerDialog(
                                 // one TalkBack item per row: "<model>, Selected/Not selected, Radio button"
                                 .selectable(selected = isSelected, role = Role.RadioButton) { selectedModelId = model.id },
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            color = if (isSelected) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                             border = BorderStroke(
                                 1.dp,
-                                if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                             )
                         ) {
                             Row(
@@ -145,7 +146,7 @@ fun SummaryModelPickerDialog(
                                 RadioButton(
                                     selected = isSelected,
                                     onClick = { selectedModelId = model.id },
-                                    colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta),
+                                    colors = RadioButtonDefaults.colors(selectedColor = windowColors.primary),
                                     // the row carries it for TalkBack; still tappable
                                     modifier = Modifier.mergedIntoRow()
                                 )
@@ -173,7 +174,7 @@ fun SummaryModelPickerDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = { onSelectModel(selectedModelId) },
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(L.components.summaryModelPicker.startSummarize, fontSize = 13.sp)
