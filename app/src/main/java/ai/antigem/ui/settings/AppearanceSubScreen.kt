@@ -74,6 +74,7 @@ internal fun AppearanceSubScreen(
     showMessageStats: Boolean,
     onToggleShowMessageStats: (Boolean) -> Unit
 ) {
+    val windowColors = ai.antigem.theme.LocalWindowColors.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -124,8 +125,8 @@ internal fun AppearanceSubScreen(
                         steps = 10,
                         modifier = Modifier.weight(1f),
                         colors = SliderDefaults.colors(
-                            thumbColor = ClaudeTerracotta,
-                            activeTrackColor = ClaudeTerracotta
+                            thumbColor = windowColors.primary,
+                            activeTrackColor = windowColors.primary
                         )
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -152,12 +153,12 @@ internal fun AppearanceSubScreen(
                         onClick = { pendingAppFontScale = 1f },
                         enabled = pendingAppFontScale != 1f
                     ) {
-                        Text(L.settings.dialog.reset, color = if (pendingAppFontScale != 1f) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+                        Text(L.settings.dialog.reset, color = if (pendingAppFontScale != 1f) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                     }
                     Button(
                         onClick = { onApplyAppFontScale(pendingAppFontScale) },
                         enabled = pendingAppFontScale != appFontScale,
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta, contentColor = Color.White)
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary, contentColor = Color.White)
                     ) {
                         Text(L.settings.dialog.apply)
                     }
@@ -209,8 +210,8 @@ internal fun AppearanceSubScreen(
                         steps = 16,
                         modifier = Modifier.weight(1f),
                         colors = SliderDefaults.colors(
-                            thumbColor = ClaudeTerracotta,
-                            activeTrackColor = ClaudeTerracotta
+                            thumbColor = windowColors.primary,
+                            activeTrackColor = windowColors.primary
                         )
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -233,8 +234,8 @@ internal fun AppearanceSubScreen(
                                 .clip(RoundedCornerShape(8.dp))
                                 .selectable(selected = isSelected, role = Role.RadioButton) { onSetChatFontScale(scale) },
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
+                            color = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
                         ) {
                             Box(
                                 modifier = Modifier.padding(vertical = 6.dp),
@@ -280,7 +281,7 @@ internal fun AppearanceSubScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = ClaudeTerracotta.copy(alpha = 0.15f)
+                        color = windowColors.primary.copy(alpha = 0.15f)
                     ) {
                         Text(
                             text = L.settings.dialog.howDoesAntigemConnectToAgy,
@@ -350,7 +351,7 @@ internal fun AppearanceSubScreen(
                         onCheckedChange = onToggleGroupAgentSteps,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
+                            checkedTrackColor = windowColors.primary
                         )
                     )
                 }
@@ -379,8 +380,8 @@ internal fun AppearanceSubScreen(
                                     .clip(RoundedCornerShape(8.dp))
                                     .selectable(selected = isSelected, role = Role.RadioButton) { onSetGroupStepsMin(n) },
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
+                                color = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
                             ) {
                                 Box(
                                     modifier = Modifier.padding(vertical = 6.dp),
@@ -440,7 +441,7 @@ internal fun AppearanceSubScreen(
                         onCheckedChange = onToggleShowMessageStats,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
+                            checkedTrackColor = windowColors.primary
                         )
                     )
                 }
@@ -487,7 +488,7 @@ internal fun AppearanceSubScreen(
                         onCheckedChange = setReplyCost,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
+                            checkedTrackColor = windowColors.primary
                         )
                     )
                 }
@@ -569,17 +570,17 @@ internal fun AppearanceSubScreen(
                                 .clip(RoundedCornerShape(10.dp))
                                 .selectable(selected = isVert, role = Role.RadioButton) { onSetFloatingSwitcherOrientation("VERTICAL") },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (isVert) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, if (isVert) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                            color = if (isVert) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
                         ) {
                             Row(
                                 modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
-                                Icon(Icons.Outlined.ExpandLess, contentDescription = null, tint = if (isVert) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
+                                Icon(Icons.Outlined.ExpandLess, contentDescription = null, tint = if (isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(L.settings.dialog.vertical, fontSize = 12.sp, fontWeight = if (isVert) FontWeight.Bold else FontWeight.Normal, color = if (isVert) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface)
+                                Text(L.settings.dialog.vertical, fontSize = 12.sp, fontWeight = if (isVert) FontWeight.Bold else FontWeight.Normal, color = if (isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface)
                             }
                         }
 
@@ -589,17 +590,17 @@ internal fun AppearanceSubScreen(
                                 .clip(RoundedCornerShape(10.dp))
                                 .selectable(selected = !isVert, role = Role.RadioButton) { onSetFloatingSwitcherOrientation("HORIZONTAL") },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (!isVert) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, if (!isVert) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                            color = if (!isVert) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (!isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
                         ) {
                             Row(
                                 modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
-                                Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = if (!isVert) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
+                                Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = if (!isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(L.settings.dialog.horizontal, fontSize = 12.sp, fontWeight = if (!isVert) FontWeight.Bold else FontWeight.Normal, color = if (!isVert) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface)
+                                Text(L.settings.dialog.horizontal, fontSize = 12.sp, fontWeight = if (!isVert) FontWeight.Bold else FontWeight.Normal, color = if (!isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
@@ -644,8 +645,8 @@ internal fun AppearanceSubScreen(
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable { onSetFloatingSwitcherHandleIcon(iconId) },
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                                color = if (isSelected) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -656,7 +657,7 @@ internal fun AppearanceSubScreen(
                                     Icon(
                                         imageVector = icon,
                                         contentDescription = iconId.replaceFirstChar { it.uppercase() },
-                                        tint = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                        tint = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -701,8 +702,8 @@ internal fun AppearanceSubScreen(
                                     .clip(RoundedCornerShape(8.dp))
                                     .selectable(selected = isSelected, role = Role.RadioButton) { onSetFloatingSwitcherAutoCollapseSec(sec) },
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
+                                color = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
                             ) {
                                 Box(
                                     modifier = Modifier.padding(vertical = 6.dp),
@@ -800,11 +801,11 @@ internal fun AppearanceSubScreen(
                                     checked = isEnabled,
                                     enabled = canToggle,
                                     onCheckedChange = onToggleSwitcherItem,
-                                    colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta),
+                                    colors = CheckboxDefaults.colors(checkedColor = windowColors.primary),
                                     modifier = Modifier.size(24.dp).mergedIntoRow()
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Icon(itemIcon, contentDescription = null, tint = if (isEnabled) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
+                                Icon(itemIcon, contentDescription = null, tint = if (isEnabled) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = itemLabel,
@@ -861,7 +862,7 @@ internal fun AppearanceSubScreen(
                         SettingsSection.APPEARANCE, L.settings.dialog.resetScreenPositionToRightCenter, keywords = "switcher pill move back"
                     ).fillMaxWidth(),
                     shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = windowColors.primary)
                 ) {
                     Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -931,7 +932,7 @@ internal fun AppearanceSubScreen(
                         onCheckedChange = onToggleTerminalLauncher,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
+                            checkedTrackColor = windowColors.primary
                         )
                     )
                 }
@@ -965,10 +966,10 @@ internal fun AppearanceSubScreen(
                         val isAntiTerm = terminalLauncherStyle == ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (isAntiTerm) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                            color = if (isAntiTerm) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
                             border = BorderStroke(
                                 1.dp,
-                                if (isAntiTerm) ClaudeTerracotta else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                                if (isAntiTerm) windowColors.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1032,7 +1033,7 @@ internal fun AppearanceSubScreen(
                                             authPrefs.setTerminalLauncherStyle(ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM)
                                         }
                                     },
-                                    colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta)
+                                    colors = RadioButtonDefaults.colors(selectedColor = windowColors.primary)
                                 )
                             }
                         }
@@ -1043,10 +1044,10 @@ internal fun AppearanceSubScreen(
                         val isTermux = terminalLauncherStyle == ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (isTermux) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                            color = if (isTermux) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
                             border = BorderStroke(
                                 1.dp,
-                                if (isTermux) ClaudeTerracotta else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                                if (isTermux) windowColors.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1113,7 +1114,7 @@ internal fun AppearanceSubScreen(
                                             authPrefs.setTerminalLauncherStyle(ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX)
                                         }
                                     },
-                                    colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta)
+                                    colors = RadioButtonDefaults.colors(selectedColor = windowColors.primary)
                                 )
                             }
                         }
@@ -1136,6 +1137,7 @@ private fun ChatHeaderIconsCard(
     onSetHidden: (Boolean) -> Unit,
     onSetLabels: (Map<String, String>) -> Unit
 ) {
+    val windowColors = ai.antigem.theme.LocalWindowColors.current
     fun defaultLabel(itemId: String): String = when (itemId) {
         "newchat" -> L.settings.dialog.newChat
         "ide" -> L.settings.dialog.ideCodeEditor
@@ -1212,7 +1214,7 @@ private fun ChatHeaderIconsCard(
                 Switch(
                     checked = hidden,
                     onCheckedChange = onSetHidden,
-                    colors = SwitchDefaults.colors(checkedTrackColor = ClaudeTerracotta)
+                    colors = SwitchDefaults.colors(checkedTrackColor = windowColors.primary)
                 )
             }
 
@@ -1252,7 +1254,7 @@ private fun ChatHeaderIconsCard(
                         Icon(
                             imageVector = itemIcon(itemId),
                             contentDescription = null,
-                            tint = ClaudeTerracotta.copy(alpha = 0.85f),
+                            tint = windowColors.primary.copy(alpha = 0.85f),
                             modifier = Modifier
                                 .padding(start = 8.dp)
                                 .size(16.dp)
@@ -1363,13 +1365,14 @@ private fun HeaderItemRow(
     onRemove: (() -> Unit)? = null,
     onAdd: (() -> Unit)? = null
 ) {
+    val windowColors = ai.antigem.theme.LocalWindowColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
             .clip(RoundedCornerShape(9.dp))
             .background(
-                if (enabled) ClaudeTerracotta.copy(alpha = 0.06f)
+                if (enabled) windowColors.primary.copy(alpha = 0.06f)
                 else MaterialTheme.colorScheme.surface.copy(alpha = 0.4f)
             )
             .padding(start = 10.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
@@ -1378,7 +1381,7 @@ private fun HeaderItemRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (enabled) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            tint = if (enabled) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
             modifier = Modifier.size(17.dp)
         )
         Spacer(modifier = Modifier.width(8.dp))
@@ -1398,7 +1401,7 @@ private fun HeaderItemRow(
                 L.settings.dialog.removeFromTopBar,
                 enabled = true,
                 onClick = onRemove,
-                tint = ClaudeTerracotta.copy(alpha = 0.7f)
+                tint = windowColors.primary.copy(alpha = 0.7f)
             )
         } else {
             HeaderIconButton(Icons.Default.Add, L.settings.dialog.addToTopBar, enabled = true, onClick = onAdd)

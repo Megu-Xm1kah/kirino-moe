@@ -62,6 +62,7 @@ internal fun TerminalSubScreen(
     /** Where agents run (the phone's runtime: install, switch, delete). */
     onOpenRuntime: () -> Unit = {}
 ) {
+    val windowColors = ai.antigem.theme.LocalWindowColors.current
     val context = LocalContext.current
     val remoteMode = ai.antigem.data.preferences.AuthPreferences.currentRemoteMode
     val coroutineScope = rememberCoroutineScope()
@@ -109,7 +110,7 @@ internal fun TerminalSubScreen(
                     Icon(
                         imageVector = Icons.Outlined.Terminal,
                         contentDescription = null,
-                        tint = if (useSshTerminal) QuotaGreen else ClaudeTerracotta,
+                        tint = if (useSshTerminal) windowColors.success else windowColors.primary,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -127,7 +128,7 @@ internal fun TerminalSubScreen(
                         onCheckedChange = { onToggleUseSshTerminal(it) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = QuotaGreen
+                            checkedTrackColor = windowColors.success
                         )
                     )
                 }
@@ -208,7 +209,7 @@ internal fun TerminalSubScreen(
                             text = sshTestStatus ?: "",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
-                            color = if (sshTestStatus?.startsWith("✓") == true) QuotaGreen else Color.Red
+                            color = if (sshTestStatus?.startsWith("✓") == true) windowColors.success else Color.Red
                         )
                     }
 
@@ -245,12 +246,12 @@ internal fun TerminalSubScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(8.dp),
-                            color = QuotaGreen.copy(alpha = 0.12f)
+                            color = windowColors.success.copy(alpha = 0.12f)
                         ) {
                             Text(
                                 text = sshSaveFeedback ?: "",
                                 fontSize = 12.sp,
-                                color = QuotaGreen,
+                                color = windowColors.success,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(10.dp)
                             )
@@ -267,7 +268,7 @@ internal fun TerminalSubScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                     ) {
                         Icon(imageVector = Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(8.dp))
@@ -280,7 +281,7 @@ internal fun TerminalSubScreen(
                         fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                     )
-                    TextButton(onClick = onOpenRuntime) { Text(L.settings.dialog.whereAgentsRun, color = ClaudeTerracotta) }
+                    TextButton(onClick = onOpenRuntime) { Text(L.settings.dialog.whereAgentsRun, color = windowColors.primary) }
                 }
             }
         }
@@ -308,7 +309,7 @@ internal fun TerminalSubScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(L.settings.dialog.fontSize, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                    Text("${fontSizeState}pt", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ClaudeTerracotta)
+                    Text("${fontSizeState}pt", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = windowColors.primary)
                 }
                 Slider(
                     value = fontSizeState.toFloat(),
@@ -318,7 +319,7 @@ internal fun TerminalSubScreen(
                     },
                     valueRange = 10f..24f,
                     steps = 14,
-                    colors = SliderDefaults.colors(thumbColor = ClaudeTerracotta, activeTrackColor = ClaudeTerracotta)
+                    colors = SliderDefaults.colors(thumbColor = windowColors.primary, activeTrackColor = windowColors.primary)
                 )
 
                 // Cursor Style
@@ -339,8 +340,8 @@ internal fun TerminalSubScreen(
                                     onSaveTerminalPreferences(fontSizeState, style, bufferSizeState, themeState)
                                 },
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSel) ClaudeTerracotta else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, if (isSel) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                            color = if (isSel) windowColors.primary else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (isSel) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
                         ) {
                             Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                                 Text(text = label, fontSize = 11.5.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium, color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface)
@@ -376,8 +377,8 @@ internal fun TerminalSubScreen(
                                     onSaveTerminalPreferences(fontSizeState, cursorStyleState, buf, themeState)
                                 },
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSel) ClaudeTerracotta else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, if (isSel) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                            color = if (isSel) windowColors.primary else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (isSel) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
                         ) {
                             Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
                                 Text(text = label, fontSize = 11.5.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium, color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface)
@@ -409,7 +410,7 @@ internal fun TerminalSubScreen(
                         onCheckedChange = { enabled -> coroutineScope.launch { terminalPrefs.saveTerminalSessionPillEnabled(enabled) } },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
+                            checkedTrackColor = windowColors.primary
                         )
                     )
                 }
@@ -438,7 +439,7 @@ internal fun TerminalSubScreen(
                         onCheckedChange = { ai.antigem.theme.ChatWallpaper.changeInTerminal(it) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
+                            checkedTrackColor = windowColors.primary
                         )
                     )
                 }
@@ -470,8 +471,8 @@ internal fun TerminalSubScreen(
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { coroutineScope.launch { terminalPrefs.saveTerminalDrawerSwipeArea(area) } },
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (isSel) ClaudeTerracotta else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, if (isSel) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                color = if (isSel) windowColors.primary else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, if (isSel) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
                             ) {
                                 Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                                     Text(text = label, fontSize = 11.5.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium, color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface)
@@ -532,7 +533,7 @@ internal fun TerminalSubScreen(
                         onCheckedChange = { enabled -> coroutineScope.launch { terminalPrefs.saveTerminalCharBasedInput(enabled) } },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
+                            checkedTrackColor = windowColors.primary
                         )
                     )
                 }
@@ -544,7 +545,7 @@ internal fun TerminalSubScreen(
             onClick = onOpenLocalTerminal,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
         ) {
             Icon(imageVector = Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(8.dp))

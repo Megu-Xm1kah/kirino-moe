@@ -27,7 +27,7 @@ import androidx.compose.ui.window.DialogProperties
 import ai.antigem.data.context.GlobalContext
 import ai.antigem.data.render.RenderBundle
 import ai.antigem.data.render.RenderComponent
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.MarkdownBlockView
 import ai.antigem.ui.components.bouncyVerticalScroll
 import ai.antigem.ui.components.mergedIntoRow
@@ -46,6 +46,7 @@ import ai.antigem.ui.components.a11yMinTouchTarget
  */
 @Composable
 fun StemRenderingScreen() {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     remember { RenderBundle.init(context) }
     val installed by RenderBundle.installed.collectAsState()
@@ -79,7 +80,7 @@ fun StemRenderingScreen() {
                         Text(L.settings.stemRendering.offlineBundle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             "${RenderBundle.BUNDLE_TAG} · ${mb(RenderBundle.BUNDLE_SIZE)} download" + if (installed) " · installed" else "",
-                            fontSize = 12.sp, color = if (installed) QuotaGreen else muted
+                            fontSize = 12.sp, color = if (installed) windowColors.success else muted
                         )
                     }
                 }
@@ -90,7 +91,7 @@ fun StemRenderingScreen() {
                 )
                 Spacer(Modifier.height(10.dp))
                 // heavy: warn before (and after) installing
-                val warn = ai.antigem.theme.AppColors.warning
+                val warn = windowColors.warning
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -172,7 +173,7 @@ fun StemRenderingScreen() {
                                 !installed -> L.settings.stemRendering.libraryVersionNeedsTheBundle(c.library, c.version)
                                 else -> "${c.library} ${c.version}"
                             }
-                            Text(note, fontSize = 11.5.sp, color = if (c in active) QuotaGreen else muted)
+                            Text(note, fontSize = 11.5.sp, color = if (c in active) windowColors.success else muted)
                         }
                         Spacer(Modifier.width(10.dp))
                         // bundle parts can be switched on only once the bundle is downloaded
