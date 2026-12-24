@@ -4,11 +4,10 @@ import ai.antigem.i18n.L
 import ai.antigem.ui.settings.search.searchableSetting
 import ai.antigem.theme.AmbientEffects
 import ai.antigem.theme.ChatWallpaper
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.SurfaceKind
-import ai.antigem.theme.ThemeManager
+import ai.antigem.theme.hasThemeWallpaper
 import ai.antigem.theme.surfaceAmbient
-import ai.antigem.theme.themeHasWallpaper
 import ai.antigem.theme.themeWallpaperPreview
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -63,6 +62,7 @@ import ai.antigem.ui.components.mergedIntoRow
 @Composable
 fun ChatWallpaperCard(cardBg: Color) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     val mode = ChatWallpaper.mode
     val chatAmbient = AmbientEffects.hasAmbient(SurfaceKind.CHAT)
@@ -97,11 +97,11 @@ fun ChatWallpaperCard(cardBg: Color) {
                         text = label,
                         fontSize = 12.5.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                        color = if (selected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) ClaudeTerracotta.copy(alpha = 0.14f) else Color.Transparent)
-                            .border(1.dp, if (selected) ClaudeTerracotta.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                            .background(if (selected) windowColors.primary.copy(alpha = 0.14f) else Color.Transparent)
+                            .border(1.dp, if (selected) windowColors.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
                             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
@@ -114,7 +114,7 @@ fun ChatWallpaperCard(cardBg: Color) {
                 }
             }
 
-            if (mode == ChatWallpaper.Mode.THEME && !themeHasWallpaper(ThemeManager.current)) {
+            if (mode == ChatWallpaper.Mode.THEME && !hasThemeWallpaper()) {
                 Spacer(Modifier.height(8.dp))
                 Text(L.settings.chatWallpaper.themeHasNone, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             }
@@ -152,7 +152,7 @@ fun ChatWallpaperCard(cardBg: Color) {
                     value = ChatWallpaper.fade,
                     onValueChange = { ChatWallpaper.changeFade(it) },
                     valueRange = 0f..0.95f,
-                    colors = SliderDefaults.colors(thumbColor = ClaudeTerracotta, activeTrackColor = ClaudeTerracotta)
+                    colors = SliderDefaults.colors(thumbColor = windowColors.primary, activeTrackColor = windowColors.primary)
                 )
                 if (least > ChatWallpaper.fade) {
                     Text(
@@ -182,7 +182,7 @@ fun ChatWallpaperCard(cardBg: Color) {
                     Switch(
                         checked = ChatWallpaper.soften,
                         onCheckedChange = { ChatWallpaper.changeSoften(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = ClaudeTerracotta),
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = windowColors.primary),
                         modifier = Modifier.mergedIntoRow()
                     )
                 }
