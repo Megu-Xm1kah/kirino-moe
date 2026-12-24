@@ -28,6 +28,9 @@ object ThemeMcp {
         "Omitted fields inherit the theme's normal look on create and keep their previous value on update; " +
         "the literal wallpaper \"none\" explicitly turns a surface's wallpaper off and ambient \"none\" explicitly turns ambient off, while null clears the override " +
         "and makes it inherit again (pass null for a field, a surface or the whole appearance in theme_update to clear it). " +
+        "Appearance can also set material overrides per component under appearance.components: topBar, composer, bubbles, thinking, tools, sidebarHeader, sidebarRow, sidebarFooter, switcher, code, settings or terminal. " +
+        "Each component takes only opacity, blurDp, cornerDp, borderDp, borderMode, borderColor, borderEndColor, borderOpacity, tintColor (#RRGGBB) and tintOpacity 0 to 1; tintColor and tintOpacity also work on a surface. " +
+        "A component merges over its surface (sidebar* over sidebar, terminal over terminal, the rest over chat); explicit 0 and \"none\" are kept, omitted fields keep their value on update, null clears a field or the whole component, and unknown component keys or fields are rejected. " +
         "To pick colors from an existing theme or a picture: theme_palette returns a deterministic suggested seed palette as token names and hex values, " +
         "contrast ratios and warnings, without creating or applying anything. source=theme reads an existing loaded theme (id/name, default the theme " +
         "on screen); source=user_wallpaper samples the user's own wallpaper already chosen in Settings → Themes → Chat wallpaper; source=theme_wallpaper " +
@@ -59,7 +62,7 @@ object ThemeMcp {
     private val wallpaperFadeProp = "wallpaper_fade" to prop("number", "How much the theme's background covers its picture, 0 to 0.95 (default 0.5); the app raises it when the text needs more")
 
     private fun surfaceStyleSchema(about: String): JSONObject = prop("object",
-        "$about: {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, borderMode, borderColor, borderEndColor, borderOpacity, ambient}; null clears the whole surface"
+        "$about: {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, borderMode, borderColor, borderEndColor, borderOpacity, tintColor, tintOpacity, ambient}; null clears the whole surface"
     ).apply {
         put("properties", JSONObject().apply {
             put("wallpaper", prop("string", "Drawn wallpaper id (see theme_wallpapers), \"art:<id>\", \"image\" for the theme's own picture, or \"none\" to turn this surface's wallpaper off explicitly (persisted as \"none\"); null clears the override and inherits the theme's wallpaper; omitted on update keeps the previous choice"))
@@ -80,20 +83,49 @@ object ThemeMcp {
             put("borderColor", prop("string", "Border color as #RRGGBB; null clears the override and inherits the theme's color; omitted on update keeps the previous choice"))
             put("borderEndColor", prop("string", "Gradient border end color as #RRGGBB; null clears the override and inherits the theme's color; omitted on update keeps the previous choice"))
             put("borderOpacity", prop("number", "0 to 1: border opacity; null clears the override and inherits the theme's default; omitted on update keeps the previous choice"))
+            put("tintColor", prop("string", "Tint color as #RRGGBB; null clears the override and inherits the theme's color; omitted on update keeps the previous choice"))
+            put("tintOpacity", prop("number", "0 to 1: tint opacity; null clears the override and inherits the theme's default; omitted on update keeps the previous choice"))
             put("ambient", prop("string", "Ambient background effect: \"none\" explicitly turns it off (persisted as \"none\"); null clears the override and inherits the theme's default; omitted on update keeps the previous choice", SurfaceStyle.AMBIENTS))
         })
     }
 
+    private fun componentStyleSchema(about: String): JSONObject = prop("object",
+        "$about: only material/tint fields {opacity, blurDp, cornerDp, borderDp, borderMode, borderColor, borderEndColor, borderOpacity, tintColor, tintOpacity}; null clears this component override"
+    ).apply {
+        put("properties", JSONObject().apply {
+            put("opacity", prop("number", "0 to 1: material opacity; null clears the override and inherits the surface"))
+            put("blurDp", prop("number", "0 to 32: material backdrop blur in dp; null clears the override and inherits the surface"))
+            put("cornerDp", prop("number", "0 to 48: material corner radius in dp; null clears the override and inherits the surface"))
+            put("borderDp", prop("number", "0 to 4: border width in dp (0 disables the border); null clears the override and inherits the surface"))
+            put("borderMode", prop("string", "Border style: \"none\" disables it, \"adaptive\" follows the component; null clears the override and inherits the surface; omitted on update keeps the previous choice", SurfaceStyle.BORDER_MODES))
+            put("borderColor", prop("string", "Border color as #RRGGBB; null clears the override and inherits the surface; omitted on update keeps the previous choice"))
+            put("borderEndColor", prop("string", "Gradient border end color as #RRGGBB; null clears the override and inherits the surface; omitted on update keeps the previous choice"))
+            put("borderOpacity", prop("number", "0 to 1: border opacity; null clears the override and inherits the surface; omitted on update keeps the previous choice"))
+            put("tintColor", prop("string", "Tint color as #RRGGBB; null clears the override and inherits the surface; omitted on update keeps the previous choice"))
+            put("tintOpacity", prop("number", "0 to 1: tint opacity; null clears the override and inherits the surface; omitted on update keeps the previous choice"))
+        })
+    }
+
     private val appearanceProp = "appearance" to prop("object",
-        "Appearance overrides under appearance: surfaces {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, borderMode, borderColor, borderEndColor, borderOpacity, ambient}, " +
-            "plus root fields uiFont, monoFont, density and bubbleStyle. " +
-            "Omitted fields keep their value on update (or inherit the theme's normal look on create); null clears a field, null for a surface clears that surface, " +
-            "null for appearance clears all of it. A wallpaper or ambient of \"none\" is kept as \"none\" (explicitly off), not cleared."
+        "Appearance overrides under appearance: surfaces {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, borderMode, borderColor, borderEndColor, borderOpacity, tintColor, tintOpacity, ambient}, " +
+            "plus components {" + COMPONENT_KEYS.joinToString(", ") + "} for per-component material/tint overrides (example: {\"components\": {\"topBar\": {\"opacity\": 0.85, \"blurDp\": 12}, \"sidebarRow\": {\"borderDp\": 0, \"tintColor\": \"#FF4FD8\", \"tintOpacity\": 0.5}}}), " +
+            "and root fields uiFont, monoFont, density and bubbleStyle. " +
+            "Omitted fields keep their value on update (or inherit the theme's normal look on create); null clears a field, null for a surface or component clears that surface or component, " +
+            "null for appearance clears all of it. A wallpaper or ambient of \"none\" is kept as \"none\" (explicitly off), not cleared; explicit 0 is kept too."
     ).apply {
         put("properties", JSONObject().apply {
             put("chat", surfaceStyleSchema("Chat surface"))
             put("sidebar", surfaceStyleSchema("Sidebar surface"))
             put("terminal", surfaceStyleSchema("Terminal surface"))
+            put("components", prop("object",
+                "Per-component overrides keyed by one of ${COMPONENT_KEYS.joinToString(", ")}. Each takes only material/tint fields (opacity, blurDp, cornerDp, borderDp, borderMode, borderColor, borderEndColor, borderOpacity, tintColor, tintOpacity). " +
+                    "Example: {\"topBar\": {\"opacity\": 0.85, \"blurDp\": 12}, \"sidebarRow\": {\"borderDp\": 0, \"tintColor\": \"#FF4FD8\", \"tintOpacity\": 0.5}}. " +
+                    "Omitted fields keep their value on update, null clears a field (or the whole component when the component itself is null), and unknown keys or fields are rejected."
+            ).apply {
+                put("properties", JSONObject().apply {
+                    COMPONENT_KEYS.forEach { key -> put(key, componentStyleSchema(key)) }
+                })
+            })
             put("uiFont", prop("string", "UI font: default, sans, serif, monospace, or font:<safe local asset id> (letters, digits, _ and -, max 64 chars; never a raw path). null clears it and inherits the theme's default; omitted on update keeps the previous choice"))
             put("monoFont", prop("string", "Monospace font: default, sans, serif, monospace, or font:<safe local asset id> (letters, digits, _ and -, max 64 chars; never a raw path). null clears it and inherits the theme's default; omitted on update keeps the previous choice"))
             put("density", prop("string", "Spacing density: compact, normal or cozy. null clears it and inherits the theme's default; omitted on update keeps the previous choice", ThemeAppearance.DENSITIES))
@@ -200,6 +232,7 @@ object ThemeMcp {
         var monoFont = current?.monoFont
         var density = current?.density
         var bubbleStyle = current?.bubbleStyle
+        var components = current?.components ?: emptyMap()
         val keys = o.keys()
         while (keys.hasNext()) {
             val raw = keys.next()
@@ -207,6 +240,7 @@ object ThemeMcp {
                 ThemeAppearance.KEY_CHAT -> chat = surfaceAfter(key, raw, o, chat, problems)
                 ThemeAppearance.KEY_SIDEBAR -> sidebar = surfaceAfter(key, raw, o, sidebar, problems)
                 ThemeAppearance.KEY_TERMINAL -> terminal = surfaceAfter(key, raw, o, terminal, problems)
+                "components", "component" -> components = componentsAfter(raw, o, components, problems)
                 "uifont", "ui_font" -> uiFont = stringAfter(raw, o, "appearance.uiFont", uiFont,
                     "default, sans, serif, monospace or font:<safe local asset id>", { ThemeAppearance.normalizeFont(it) }, problems)
                 "monofont", "mono_font" -> monoFont = stringAfter(raw, o, "appearance.monoFont", monoFont,
@@ -215,12 +249,13 @@ object ThemeMcp {
                     ThemeAppearance.DENSITIES.joinToString(", "), { ThemeAppearance.normalizeDensity(it) }, problems)
                 "bubblestyle", "bubble_style" -> bubbleStyle = stringAfter(raw, o, "appearance.bubbleStyle", bubbleStyle,
                     ThemeAppearance.BUBBLE_STYLES.joinToString(", "), { ThemeAppearance.normalizeBubbleStyle(it) }, problems)
-                else -> problems += "unknown appearance key \"$raw\" (use chat, sidebar, terminal, uiFont, monoFont, density or bubbleStyle)"
+                else -> problems += "unknown appearance key \"$raw\" (use chat, sidebar, terminal, components, uiFont, monoFont, density or bubbleStyle)"
             }
         }
         return ThemeAppearance(
             chat = chat, sidebar = sidebar, terminal = terminal,
-            uiFont = uiFont, monoFont = monoFont, density = density, bubbleStyle = bubbleStyle
+            uiFont = uiFont, monoFont = monoFont, density = density, bubbleStyle = bubbleStyle,
+            components = components
         ).bounded().takeUnless { it.isEmpty() }
     }
 
@@ -237,6 +272,95 @@ object ThemeMcp {
         val normalized = normalize(given)
         if (normalized != null) return normalized
         problems += "$label \"$given\" is not one of $allowed"
+        return current
+    }
+
+    /**
+     * Patches appearance.components: omitted components keep their override, JSON null clears one component (or all
+     * when the components object itself is null), unknown keys and unknown fields are reported and rejected.
+     */
+    private fun componentsAfter(
+        rawKey: String,
+        parent: JSONObject,
+        current: Map<String, SurfaceStyle>,
+        problems: MutableList<String>
+    ): Map<String, SurfaceStyle> {
+        if (parent.isNull(rawKey)) return emptyMap()
+        val o = parent.optJSONObject(rawKey)
+        if (o == null) {
+            problems += "appearance.components must be an object (or null to clear it)"
+            return current
+        }
+        val out = LinkedHashMap(current)
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val raw = keys.next()
+            val componentKey = ComponentStyles.normalizeKey(raw)
+            if (componentKey == null) {
+                problems += "unknown component \"$raw\" (use ${COMPONENT_KEYS.joinToString(", ")})"
+                continue
+            }
+            if (o.isNull(raw)) {
+                out.remove(componentKey)
+                continue
+            }
+            val style = o.optJSONObject(raw)
+            if (style == null) {
+                problems += "appearance.components.$componentKey must be an object (or null to clear it)"
+                continue
+            }
+            val updated = componentAfter(componentKey, style, out[componentKey], problems)
+            if (updated == null) out.remove(componentKey) else out[componentKey] = updated
+        }
+        return out
+    }
+
+    /** Applies one component style object on top of [current]; only material/tint fields are accepted. */
+    private fun componentAfter(
+        componentKey: String,
+        o: JSONObject,
+        current: SurfaceStyle?,
+        problems: MutableList<String>
+    ): SurfaceStyle? {
+        val label = "appearance.components.$componentKey"
+        var style = current ?: SurfaceStyle()
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val raw = keys.next()
+            when (raw.trim().lowercase()) {
+                "opacity" -> style = style.copy(opacity = boundedNumber(o, raw, "$label.opacity", SurfaceStyle.OPACITY_MIN, SurfaceStyle.OPACITY_MAX, style.opacity, problems))
+                "blurdp", "blur_dp" -> style = style.copy(blurDp = boundedNumber(o, raw, "$label.blurDp", SurfaceStyle.BLUR_DP_MIN, SurfaceStyle.BLUR_DP_MAX, style.blurDp, problems))
+                "cornerdp", "corner_dp" -> style = style.copy(cornerDp = boundedNumber(o, raw, "$label.cornerDp", SurfaceStyle.CORNER_DP_MIN, SurfaceStyle.CORNER_DP_MAX, style.cornerDp, problems))
+                "borderdp", "border_dp" -> style = style.copy(borderDp = boundedNumber(o, raw, "$label.borderDp", SurfaceStyle.BORDER_DP_MIN, SurfaceStyle.BORDER_DP_MAX, style.borderDp, problems))
+                "bordermode", "border_mode" -> style = style.copy(borderMode = borderModeAfter(o, raw, "$label.borderMode", style.borderMode, problems))
+                "bordercolor", "border_color" -> style = style.copy(borderColor = hexColorAfter(o, raw, "$label.borderColor", style.borderColor, problems))
+                "borderendcolor", "border_end_color" -> style = style.copy(borderEndColor = hexColorAfter(o, raw, "$label.borderEndColor", style.borderEndColor, problems))
+                "borderopacity", "border_opacity" -> style = style.copy(borderOpacity = boundedNumber(o, raw, "$label.borderOpacity", SurfaceStyle.BORDER_OPACITY_MIN, SurfaceStyle.BORDER_OPACITY_MAX, style.borderOpacity, problems))
+                "tintcolor", "tint_color" -> style = style.copy(tintColor = hexColorAfter(o, raw, "$label.tintColor", style.tintColor, problems))
+                "tintopacity", "tint_opacity" -> style = style.copy(tintOpacity = boundedNumber(o, raw, "$label.tintOpacity", SurfaceStyle.TINT_OPACITY_MIN, SurfaceStyle.TINT_OPACITY_MAX, style.tintOpacity, problems))
+                else -> problems += "unknown component field \"$raw\" for components.$componentKey (use opacity, blurDp, cornerDp, borderDp, borderMode, borderColor, borderEndColor, borderOpacity, tintColor or tintOpacity)"
+            }
+        }
+        return ComponentStyles.restrict(style).bounded().takeUnless { it.isEmpty() }
+    }
+
+    /** A nullable border mode patch: JSON null clears it, a valid token sets it, invalid input is reported. */
+    private fun borderModeAfter(o: JSONObject, raw: String, label: String, current: String?, problems: MutableList<String>): String? {
+        if (o.isNull(raw)) return null
+        val given = o.optString(raw).trim()
+        val normalized = SurfaceStyle.normalizeBorderMode(given)
+        if (normalized != null) return normalized
+        problems += "$label \"$given\" is not one of ${SurfaceStyle.BORDER_MODES.joinToString(", ")}"
+        return current
+    }
+
+    /** A nullable #RRGGBB color patch: JSON null clears it, a valid color sets it, invalid input is reported. */
+    private fun hexColorAfter(o: JSONObject, raw: String, label: String, current: String?, problems: MutableList<String>): String? {
+        if (o.isNull(raw)) return null
+        val given = o.optString(raw).trim()
+        val normalized = SurfaceStyle.normalizeBorderColor(given)
+        if (normalized != null) return normalized
+        problems += "$label \"$given\" must be a #RRGGBB color"
         return current
     }
 
@@ -310,6 +434,17 @@ object ThemeMcp {
                     }
                 }
                 "borderopacity", "border_opacity" -> style = style.copy(borderOpacity = boundedNumber(o, raw, "$label.borderOpacity", SurfaceStyle.BORDER_OPACITY_MIN, SurfaceStyle.BORDER_OPACITY_MAX, style.borderOpacity, problems))
+                "tintcolor", "tint_color" -> {
+                    if (o.isNull(raw)) {
+                        style = style.copy(tintColor = null)
+                    } else {
+                        val given = o.optString(raw).trim()
+                        val normalized = SurfaceStyle.normalizeTintColor(given)
+                        if (normalized != null) style = style.copy(tintColor = normalized)
+                        else problems += "$label.tintColor \"$given\" must be a #RRGGBB color"
+                    }
+                }
+                "tintopacity", "tint_opacity" -> style = style.copy(tintOpacity = boundedNumber(o, raw, "$label.tintOpacity", SurfaceStyle.TINT_OPACITY_MIN, SurfaceStyle.TINT_OPACITY_MAX, style.tintOpacity, problems))
                 "ambient" -> {
                     if (o.isNull(raw)) {
                         // JSON null clears the override so the surface inherits the theme's ambient default again

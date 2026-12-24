@@ -9,8 +9,8 @@ import org.json.JSONObject
  * flat fade, no zoom or offsets, no extra vignette, no material changes, no ambient effect), so a theme with no
  * appearance looks exactly as before. Values are bounded: fade/opacity/vignette 0..1, zoom 1..4, offsetX/offsetY
  * -1..1, blurDp 0..32, borderDp 0..4, cornerDp 0..48, wallpaperBlurDp 0..32, brightness 0..2, saturation 0..2,
- * dim 0..1, borderOpacity 0..1; borderMode is one of [SurfaceStyle.BORDER_MODES] (null means adaptive) and
- * borderColor/borderEndColor are #RRGGBB; ambient is one of [SurfaceStyle.AMBIENTS].
+ * dim 0..1, borderOpacity 0..1, tintOpacity 0..1; borderMode is one of [SurfaceStyle.BORDER_MODES] (null means
+ * adaptive) and borderColor/borderEndColor/tintColor are #RRGGBB; ambient is one of [SurfaceStyle.AMBIENTS].
  */
 data class SurfaceStyle(
     /**
@@ -62,6 +62,10 @@ data class SurfaceStyle(
     val borderEndColor: String? = null,
     /** Opacity of the border, 0..1. Null clears the override and inherits the theme's default. */
     val borderOpacity: Float? = null,
+    /** Tint color as #RRGGBB. Null clears the override and inherits the theme's color. */
+    val tintColor: String? = null,
+    /** Opacity of the tint, 0..1. Null clears the override and inherits the theme's default. */
+    val tintOpacity: Float? = null,
     /**
      * Ambient background effect: one of [AMBIENTS] ("none" explicitly turns it off; the renderer handles it). Null
      * clears the override and inherits the theme's default.
@@ -73,7 +77,7 @@ data class SurfaceStyle(
         wallpaper == null && fade == null && zoom == null && offsetX == null && offsetY == null && vignette == null &&
             opacity == null && blurDp == null && wallpaperBlurDp == null && brightness == null && saturation == null &&
             dim == null && borderDp == null && cornerDp == null && borderMode == null && borderColor == null &&
-            borderEndColor == null && borderOpacity == null && ambient == null
+            borderEndColor == null && borderOpacity == null && tintColor == null && tintOpacity == null && ambient == null
 
     /** This style with every numeric field inside its allowed range (non-finite numbers dropped) and a valid ambient. */
     fun bounded(): SurfaceStyle = copy(
@@ -94,6 +98,8 @@ data class SurfaceStyle(
         borderColor = borderColor?.let { normalizeBorderColor(it) },
         borderEndColor = borderEndColor?.let { normalizeBorderColor(it) },
         borderOpacity = borderOpacity?.takeIf { it.isFinite() }?.coerceIn(BORDER_OPACITY_MIN, BORDER_OPACITY_MAX),
+        tintColor = tintColor?.let { normalizeTintColor(it) },
+        tintOpacity = tintOpacity?.takeIf { it.isFinite() }?.coerceIn(TINT_OPACITY_MIN, TINT_OPACITY_MAX),
         ambient = ambient?.let { normalizeAmbient(it) }
     )
 
@@ -117,6 +123,8 @@ data class SurfaceStyle(
         borderColor?.let { put(KEY_BORDER_COLOR, it) }
         borderEndColor?.let { put(KEY_BORDER_END_COLOR, it) }
         borderOpacity?.let { put(KEY_BORDER_OPACITY, it.toDouble()) }
+        tintColor?.let { put(KEY_TINT_COLOR, it) }
+        tintOpacity?.let { put(KEY_TINT_OPACITY, it.toDouble()) }
         ambient?.let { put(KEY_AMBIENT, it) }
     }
 
@@ -139,6 +147,8 @@ data class SurfaceStyle(
         const val KEY_BORDER_COLOR = "borderColor"
         const val KEY_BORDER_END_COLOR = "borderEndColor"
         const val KEY_BORDER_OPACITY = "borderOpacity"
+        const val KEY_TINT_COLOR = "tintColor"
+        const val KEY_TINT_OPACITY = "tintOpacity"
         const val KEY_AMBIENT = "ambient"
 
         /** Explicitly no wallpaper on this surface; null instead clears the override and inherits the theme's. */
@@ -174,6 +184,8 @@ data class SurfaceStyle(
         const val CORNER_DP_MAX = 48f
         const val BORDER_OPACITY_MIN = 0f
         const val BORDER_OPACITY_MAX = 1f
+        const val TINT_OPACITY_MIN = 0f
+        const val TINT_OPACITY_MAX = 1f
 
         /** Explicit border style tokens. Null mode means [BORDER_MODE_ADAPTIVE]. */
         const val BORDER_MODE_NONE = "none"
@@ -234,6 +246,9 @@ data class SurfaceStyle(
             return v.uppercase()
         }
 
+        /** A tint color in its stored form: #RRGGBB (uppercase), or null when it is not a valid color. */
+        fun normalizeTintColor(value: String?): String? = normalizeBorderColor(value)
+
         private val BORDER_COLOR_PATTERN = Regex("^#[0-9A-Fa-f]{6}$")
 
         /** Reads a style from JSON, clamped to bounds; null when it has no field set. */
@@ -258,6 +273,8 @@ data class SurfaceStyle(
                 borderColor = if (o.has(KEY_BORDER_COLOR) && !o.isNull(KEY_BORDER_COLOR)) normalizeBorderColor(o.optString(KEY_BORDER_COLOR)) else null,
                 borderEndColor = if (o.has(KEY_BORDER_END_COLOR) && !o.isNull(KEY_BORDER_END_COLOR)) normalizeBorderColor(o.optString(KEY_BORDER_END_COLOR)) else null,
                 borderOpacity = number(o, KEY_BORDER_OPACITY),
+                tintColor = if (o.has(KEY_TINT_COLOR) && !o.isNull(KEY_TINT_COLOR)) normalizeTintColor(o.optString(KEY_TINT_COLOR)) else null,
+                tintOpacity = number(o, KEY_TINT_OPACITY),
                 ambient = if (o.has(KEY_AMBIENT) && !o.isNull(KEY_AMBIENT)) normalizeAmbient(o.optString(KEY_AMBIENT)) else null
             ).bounded()
             return style.takeUnless { it.isEmpty() }
@@ -294,12 +311,17 @@ data class ThemeAppearance(
     /** Spacing density: one of [DENSITIES] ("compact", "normal", "cozy"). Null inherits the theme's default. */
     val density: String? = null,
     /** Chat bubble style: one of [BUBBLE_STYLES] ("solid", "glass", "outlined", "gradient"). Null inherits the theme's default. */
-    val bubbleStyle: String? = null
+    val bubbleStyle: String? = null,
+    /**
+     * Per-component material/tint overrides keyed by an allowlisted key in [ComponentStyles.KEYS]. Empty inherits
+     * every component from its surface; see [componentStyle] and [componentOverride].
+     */
+    val components: Map<String, SurfaceStyle> = emptyMap()
 ) {
-    /** Whether every surface and root field is null (inherits the theme's normal look). */
+    /** Whether every surface, component and root field is unset (inherits the theme's normal look). */
     fun isEmpty(): Boolean =
         chat == null && sidebar == null && terminal == null && uiFont == null && monoFont == null &&
-            density == null && bubbleStyle == null
+            density == null && bubbleStyle == null && components.isEmpty()
 
     /** This appearance with every field validated/bounded and empty surfaces turned into null. */
     fun bounded(): ThemeAppearance = ThemeAppearance(
@@ -309,7 +331,8 @@ data class ThemeAppearance(
         uiFont = uiFont?.let { normalizeFont(it) },
         monoFont = monoFont?.let { normalizeFont(it) },
         density = density?.let { normalizeDensity(it) },
-        bubbleStyle = bubbleStyle?.let { normalizeBubbleStyle(it) }
+        bubbleStyle = bubbleStyle?.let { normalizeBubbleStyle(it) },
+        components = ComponentStyles.normalizeOverrides(components)
     )
 
     /** Only the fields that are set, under the same keys as this class's properties. */
@@ -321,18 +344,26 @@ data class ThemeAppearance(
         monoFont?.let { put(KEY_MONO_FONT, it) }
         density?.let { put(KEY_DENSITY, it) }
         bubbleStyle?.let { put(KEY_BUBBLE_STYLE, it) }
+        val normalizedComponents = ComponentStyles.normalizeOverrides(components)
+        if (normalizedComponents.isNotEmpty()) {
+            put(KEY_COMPONENTS, JSONObject().apply {
+                normalizedComponents.forEach { (key, style) -> put(key, style.toJson()) }
+            })
+        }
     }
 
     companion object {
         const val KEY_CHAT = "chat"
         const val KEY_SIDEBAR = "sidebar"
         const val KEY_TERMINAL = "terminal"
+        const val KEY_COMPONENTS = "components"
         const val KEY_UI_FONT = "uiFont"
         const val KEY_MONO_FONT = "monoFont"
         const val KEY_DENSITY = "density"
         const val KEY_BUBBLE_STYLE = "bubbleStyle"
 
         const val FONT_PREFIX = "font:"
+        val COMPONENT_KEYS: List<String> = ComponentStyles.KEYS
         val FONT_PRESETS = listOf("default", "sans", "serif", "monospace")
         val DENSITIES = listOf("compact", "normal", "cozy")
         val BUBBLE_STYLES = listOf("solid", "glass", "outlined", "gradient")
@@ -377,9 +408,23 @@ data class ThemeAppearance(
                 uiFont = string(o, listOf(KEY_UI_FONT, "ui_font")) { normalizeFont(it) },
                 monoFont = string(o, listOf(KEY_MONO_FONT, "mono_font")) { normalizeFont(it) },
                 density = string(o, listOf(KEY_DENSITY)) { normalizeDensity(it) },
-                bubbleStyle = string(o, listOf(KEY_BUBBLE_STYLE, "bubble_style")) { normalizeBubbleStyle(it) }
+                bubbleStyle = string(o, listOf(KEY_BUBBLE_STYLE, "bubble_style")) { normalizeBubbleStyle(it) },
+                components = parseComponents(o.optJSONObject(KEY_COMPONENTS))
             ).bounded()
             return appearance.takeUnless { it.isEmpty() }
+        }
+
+        private fun parseComponents(o: JSONObject?): Map<String, SurfaceStyle> {
+            if (o == null) return emptyMap()
+            val out = LinkedHashMap<String, SurfaceStyle>()
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val rawKey = keys.next()
+                val key = ComponentStyles.normalizeKey(rawKey) ?: continue
+                val style = SurfaceStyle.fromJson(o.optJSONObject(rawKey)) ?: continue
+                out[key] = style
+            }
+            return out
         }
     }
 }
