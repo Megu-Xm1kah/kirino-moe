@@ -51,7 +51,7 @@ import ai.antigem.data.agent.codex.CodexPending
 import ai.antigem.data.agent.o
 import ai.antigem.data.agent.obj
 import ai.antigem.data.agent.str
-import ai.antigem.data.agent.CodexTranscript
+import ai.antigem.data.agent.codex.CodexTranscript
 import ai.antigem.i18n.L
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.a11yMinTouchTarget
