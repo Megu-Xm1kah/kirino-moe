@@ -43,7 +43,8 @@ import ai.antigem.BuildConfig
 import ai.antigem.data.changelog.ChangeKind
 import ai.antigem.data.changelog.Changelog
 import ai.antigem.data.changelog.ChangelogVersion
-import ai.antigem.theme.AppColors
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeColors
 import ai.antigem.i18n.L
 
 // Timeline geometry: the rail runs down the left gutter, each version's dot sits level with its card's title.
@@ -52,11 +53,11 @@ private val RailX = 13.dp
 private val DotY = 23.dp
 private val LineWidth = 2.dp
 
-private fun ChangeKind.color(): Color = when (this) {
-    ChangeKind.NEW -> AppColors.success
-    ChangeKind.FIXED -> AppColors.warning
-    ChangeKind.IMPROVED -> AppColors.info
-    ChangeKind.REMOVED -> AppColors.danger
+private fun ChangeKind.color(colors: ThemeColors): Color = when (this) {
+    ChangeKind.NEW -> colors.success
+    ChangeKind.FIXED -> colors.warning
+    ChangeKind.IMPROVED -> colors.info
+    ChangeKind.REMOVED -> colors.danger
 }
 
 private fun ChangeKind.icon(): ImageVector = when (this) {
@@ -111,13 +112,14 @@ fun ChangelogScreen(cardBg: Color, cardBorder: BorderStroke) {
 
 @Composable
 private fun HeroCard(releases: Int, changes: Int, since: String?, latest: ChangelogVersion?) {
+    val windowColors = LocalWindowColors.current
     val primary = MaterialTheme.colorScheme.primary
     val upToDate = latest == null || latest.versionCode <= BuildConfig.VERSION_CODE
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
             .background(
                 Brush.linearGradient(
-                    listOf(primary.copy(alpha = 0.22f), AppColors.accentAlt.copy(alpha = 0.14f), AppColors.accentTeal.copy(alpha = 0.10f))
+                    listOf(primary.copy(alpha = 0.22f), windowColors.accentAlt.copy(alpha = 0.14f), windowColors.accentTeal.copy(alpha = 0.10f))
                 )
             )
             .border(1.dp, primary.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
@@ -127,7 +129,7 @@ private fun HeroCard(releases: Int, changes: Int, since: String?, latest: Change
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(46.dp).clip(RoundedCornerShape(14.dp))
-                        .background(Brush.linearGradient(listOf(primary, AppColors.accentAlt))),
+                        .background(Brush.linearGradient(listOf(primary, windowColors.accentAlt))),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Outlined.NewReleases, null, tint = Color.White, modifier = Modifier.size(26.dp))
@@ -211,6 +213,7 @@ private fun VersionNode(
 /** A ring for each version; filled for the installed one; the latest also glows. */
 @Composable
 private fun TimelineDot(version: ChangelogVersion, modifier: Modifier) {
+    val windowColors = LocalWindowColors.current
     val primary = MaterialTheme.colorScheme.primary
     val surface = MaterialTheme.colorScheme.surface
     Box(modifier.size(16.dp), contentAlignment = Alignment.Center) {
@@ -226,7 +229,7 @@ private fun TimelineDot(version: ChangelogVersion, modifier: Modifier) {
         when {
             version.isLatest || version.isInstalled -> Box(
                 Modifier.size(16.dp).clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(primary, AppColors.accentAlt)))
+                    .background(Brush.linearGradient(listOf(primary, windowColors.accentAlt)))
                     .border(3.dp, surface.copy(alpha = 0.9f), CircleShape)
             )
             else -> Box(
@@ -246,8 +249,9 @@ private fun VersionCard(
     cardBorder: BorderStroke,
     modifier: Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val primary = MaterialTheme.colorScheme.primary
-    val border = if (version.isLatest) BorderStroke(1.2.dp, Brush.linearGradient(listOf(primary.copy(alpha = 0.7f), AppColors.accentAlt.copy(alpha = 0.5f))))
+    val border = if (version.isLatest) BorderStroke(1.2.dp, Brush.linearGradient(listOf(primary.copy(alpha = 0.7f), windowColors.accentAlt.copy(alpha = 0.5f))))
     else cardBorder
     val chevron by animateFloatAsState(if (expanded) 180f else 0f, tween(220), label = "chevron")
 
@@ -259,7 +263,7 @@ private fun VersionCard(
                 if (version.isLatest) VersionBadge(L.settings.changelog.latest, primary)
                 if (version.isInstalled) {
                     if (version.isLatest) Spacer(Modifier.width(6.dp))
-                    VersionBadge(L.common.installed, AppColors.success)
+                    VersionBadge(L.common.installed, windowColors.success)
                 }
                 Spacer(Modifier.weight(1f))
                 Icon(
@@ -307,16 +311,17 @@ private fun VersionBadge(text: String, color: Color) {
 /** "2 New · 1 Fixed" as small coloured chips. */
 @Composable
 private fun KindSummary(version: ChangelogVersion) {
+    val windowColors = LocalWindowColors.current
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         ChangeKind.entries.forEach { kind ->
             val n = version.counts[kind] ?: return@forEach
             Row(
-                Modifier.clip(RoundedCornerShape(50)).background(kind.color().copy(alpha = 0.10f)).padding(horizontal = 8.dp, vertical = 3.dp),
+                Modifier.clip(RoundedCornerShape(50)).background(kind.color(windowColors).copy(alpha = 0.10f)).padding(horizontal = 8.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(kind.color()))
+                Box(Modifier.size(6.dp).clip(CircleShape).background(kind.color(windowColors)))
                 Spacer(Modifier.width(5.dp))
-                Text("$n ${kind.label}", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = kind.color())
+                Text("$n ${kind.label}", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = kind.color(windowColors))
             }
         }
     }
@@ -324,12 +329,13 @@ private fun KindSummary(version: ChangelogVersion) {
 
 @Composable
 private fun ChangeRow(text: String, kind: ChangeKind) {
+    val windowColors = LocalWindowColors.current
     Row(verticalAlignment = Alignment.Top) {
         Box(
-            Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).background(kind.color().copy(alpha = 0.13f)),
+            Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).background(kind.color(windowColors).copy(alpha = 0.13f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(kind.icon(), kind.label, tint = kind.color(), modifier = Modifier.size(14.dp))
+            Icon(kind.icon(), kind.label, tint = kind.color(windowColors), modifier = Modifier.size(14.dp))
         }
         Spacer(Modifier.width(10.dp))
         Text(text, fontSize = 13.5.sp, lineHeight = 19.sp, modifier = Modifier.weight(1f).padding(top = 2.dp))
@@ -339,6 +345,7 @@ private fun ChangeRow(text: String, kind: ChangeKind) {
 /** The bottom of the timeline: where it all began. */
 @Composable
 private fun OriginMarker(firstDate: String?, railColor: Color) {
+    val windowColors = LocalWindowColors.current
     Row(
         Modifier.fillMaxWidth().height(52.dp).rail(railColor, to = 18.dp),
         verticalAlignment = Alignment.Top
@@ -346,10 +353,10 @@ private fun OriginMarker(firstDate: String?, railColor: Color) {
         Box(Modifier.width(RailWidth)) {
             Box(
                 Modifier.padding(start = RailX - 9.dp, top = 9.dp).size(18.dp).clip(CircleShape)
-                    .background(AppColors.success.copy(alpha = 0.18f)),
+                    .background(windowColors.success.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Outlined.Eco, null, tint = AppColors.success, modifier = Modifier.size(12.dp))
+                Icon(Icons.Outlined.Eco, null, tint = windowColors.success, modifier = Modifier.size(12.dp))
             }
         }
         Column(Modifier.padding(top = 8.dp)) {
@@ -362,20 +369,21 @@ private fun OriginMarker(firstDate: String?, railColor: Color) {
 /** The About page's entry to the changelog: this version's first changes and a link to every version. */
 @Composable
 internal fun WhatsNewCard(cardBg: Color, cardBorder: BorderStroke, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val versions = remember { Changelog.versions }
     val current = remember { versions.firstOrNull { it.isInstalled } ?: versions.firstOrNull() } ?: return
     val primary = MaterialTheme.colorScheme.primary
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = cardBg,
-        border = BorderStroke(1.dp, Brush.linearGradient(listOf(primary.copy(alpha = 0.55f), AppColors.accentAlt.copy(alpha = 0.35f)))),
+        border = BorderStroke(1.dp, Brush.linearGradient(listOf(primary.copy(alpha = 0.55f), windowColors.accentAlt.copy(alpha = 0.35f)))),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.clickable(onClick = onClick).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
-                        .background(Brush.linearGradient(listOf(primary, AppColors.accentAlt))),
+                        .background(Brush.linearGradient(listOf(primary, windowColors.accentAlt))),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Outlined.NewReleases, null, tint = Color.White, modifier = Modifier.size(19.dp))
