@@ -263,11 +263,6 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
                                 lineHeight = 16.sp,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                             )
-                            Text(
-                                L.settings.companionProfile.memoryEditorLater,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                            )
                         }
 
                         SearchableSetting(
@@ -317,6 +312,21 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
                                 enabled = CompanionMemoryCategory.EPISODES !in disabled,
                                 saving = saving
                             ) { toggle(CompanionMemoryCategory.EPISODES, it) }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+
+                        if (loaded == null) {
+                            Text(
+                                L.settings.companionProfile.memoryNeedsProfile,
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                            )
+                        } else {
+                            CompanionMemoryEditor(
+                                store = store,
+                                disabledCategories = disabled
+                            )
                         }
 
                         if (saveConflict) {
