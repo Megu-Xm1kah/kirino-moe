@@ -516,6 +516,7 @@ class CompanionSheetTest {
         compose.onNodeWithText("/tmp/project").assertExists()
         compose.onNodeWithText("clean build output").assertExists()
         compose.onNodeWithText(L.settings.companionSheet.approveOnce).assertExists()
+        compose.onNodeWithText(L.settings.companionSheet.approveTurn).assertDoesNotExist()
         compose.onNodeWithText(L.settings.companionSheet.deny).assertExists()
 
         compose.onNode(hasSetTextAction()).performTextInput("waiting message")
@@ -929,6 +930,75 @@ class CompanionSheetTest {
         compose.onNodeWithText(L.settings.companionSheet.approveOnce).assertIsNotEnabled()
         compose.onNodeWithText(L.settings.companionSheet.detailsUnavailable).assertExists()
         compose.onNodeWithText(L.settings.companionSheet.deny).assertIsEnabled()
+    }
+
+    @Test
+    fun permissionsApprovalShowsTurnLabelAndRequestedTargets() {
+        val request = pending(
+            "permissions-1",
+            "item/permissions/requestApproval",
+            buildJsonObject {
+                put("reason", "Need network and files")
+                put(
+                    "permissions",
+                    buildJsonObject {
+                        put("network", buildJsonObject { put("enabled", true) })
+                        put(
+                            "fileSystem",
+                            buildJsonObject {
+                                put("read", JsonArray(listOf(JsonPrimitive("/tmp/input.csv"))))
+                                put("write", JsonArray(listOf(JsonPrimitive("/tmp/output.txt"))))
+                            }
+                        )
+                    }
+                )
+            }
+        )
+        val session = FakeCompanionSession(initialCanSend = true)
+        val requests = FakeCompanionRequests(initialApprovals = listOf(request))
+        compose.setCompanion(session, requests = requests)
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(L.settings.companionSheet.approveTurn).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(L.settings.companionSheet.approveTurn).assertExists()
+        compose.onNodeWithText(L.settings.companionSheet.approveOnce).assertDoesNotExist()
+        compose.onNodeWithText(L.settings.companionSheet.deny).assertExists()
+        compose.onNodeWithText(L.settings.companionSheet.networkAccess, substring = true).assertExists()
+        compose.onNodeWithText("/tmp/input.csv").assertExists()
+        compose.onNodeWithText("/tmp/output.txt").assertExists()
+        compose.onNodeWithText("Need network and files").assertExists()
+
+        compose.onNodeWithText(L.settings.companionSheet.approveTurn).performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf("permissions-1" to true), requests.decisionCalls)
+    }
+
+    @Test
+    fun permissionsApprovalWithoutTargetsDisablesAllowButKeepsDeny() {
+        val request = pending(
+            "permissions-empty",
+            "item/permissions/requestApproval",
+            buildJsonObject {
+                put("permissions", buildJsonObject {})
+            }
+        )
+        val session = FakeCompanionSession(initialCanSend = true)
+        val requests = FakeCompanionRequests(initialApprovals = listOf(request))
+        compose.setCompanion(session, requests = requests)
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(L.settings.companionSheet.approveTurn).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(L.settings.companionSheet.approveTurn).assertIsNotEnabled()
+        compose.onNodeWithText(L.settings.companionSheet.detailsUnavailable).assertExists()
+        compose.onNodeWithText(L.settings.companionSheet.deny).assertIsEnabled()
+
+        compose.onNodeWithText(L.settings.companionSheet.deny).performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf("permissions-empty" to false), requests.decisionCalls)
     }
 
     @Test

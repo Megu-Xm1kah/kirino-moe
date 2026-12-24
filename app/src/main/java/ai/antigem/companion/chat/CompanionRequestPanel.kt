@@ -57,6 +57,8 @@ import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.a11yMinTouchTarget
 import ai.antigem.ui.components.rememberTalkBackOn
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -70,7 +72,9 @@ internal data class CompanionApprovalSpec(
     val fields: List<CompanionRequestField> = emptyList(),
     val reason: String? = null,
     /** False for an unknown action or when the parsed details are too thin for informed consent. */
-    val allowAllowed: Boolean = true
+    val allowAllowed: Boolean = true,
+    /** True only for a permission request, whose grant is always scoped to the current turn. */
+    val approveForTurn: Boolean = false
 )
 
 internal data class CompanionQuestionOption(val label: String, val description: String?)
@@ -195,17 +199,13 @@ internal fun companionApprovalSpec(request: CodexPending): CompanionApprovalSpec
             )
         }
         "item/permissions/requestApproval" -> {
-            val permissions = p.o("permissions")?.keys?.joinToString(", ")
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+            val permissionFields = p.o("permissions")?.let(::permissionTargetFields).orEmpty()
             CompanionApprovalSpec(
                 title = L.settings.companionSheet.grantAccess,
-                fields = listOfNotNull(
-                    cwdField,
-                    permissions?.let { CompanionRequestField(L.settings.companionSheet.permissions, it) }
-                ),
+                fields = listOfNotNull(cwdField) + permissionFields,
                 reason = reason,
-                allowAllowed = permissions != null
+                allowAllowed = permissionFields.isNotEmpty(),
+                approveForTurn = true
             )
         }
         "mcpServer/elicitation/request" -> {
@@ -279,6 +279,39 @@ private fun filePathsOf(p: JsonObject): List<String> {
     val changes = p.o("fileChanges") ?: p.o("changes")
     if (changes != null) return changes.keys.toList()
     return listOfNotNull(p.str("path")?.trim()?.takeIf { it.isNotEmpty() })
+}
+
+/**
+ * Flattens the requested permission scope into readable target lines (network setting, file paths, and any other
+ * nested permission values) without dumping the raw JSON object. Each leaf target gets its own row.
+ */
+private fun permissionTargetFields(permissions: JsonObject): List<CompanionRequestField> = buildList {
+    fun addTarget(path: List<String>, raw: String) {
+        val value = raw.trim()
+        if (value.isEmpty()) return
+        add(CompanionRequestField(permissionLabel(path), value))
+    }
+
+    fun walk(path: List<String>, element: JsonElement) {
+        when (element) {
+            is JsonObject -> element.forEach { (key, value) -> walk(path + key, value) }
+            is JsonArray -> element.forEach { item -> walk(path, item) }
+            is JsonPrimitive -> element.contentOrNull?.let { addTarget(path, it) }
+        }
+    }
+
+    permissions.forEach { (key, value) -> walk(listOf(key), value) }
+}
+
+private fun permissionLabel(path: List<String>): String {
+    val root = path.firstOrNull().orEmpty()
+    val base = when (root) {
+        "network" -> L.settings.companionSheet.networkAccess
+        "fileSystem", "filesystem", "file_system", "files" -> L.settings.companionSheet.files
+        else -> root
+    }
+    val rest = path.drop(1)
+    return if (rest.isEmpty()) base else "$base · ${rest.joinToString(".")}"
 }
 
 private fun questionOptionOf(element: kotlinx.serialization.json.JsonElement): CompanionQuestionOption? {
@@ -474,7 +507,15 @@ private fun CompanionApprovalCard(
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) {
-                    Text(L.settings.companionSheet.approveOnce, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = if (spec.approveForTurn) {
+                            L.settings.companionSheet.approveTurn
+                        } else {
+                            L.settings.companionSheet.approveOnce
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
