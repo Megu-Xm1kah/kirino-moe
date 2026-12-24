@@ -71,6 +71,7 @@ internal fun McpPresetTile(
     addedLabel: String = L.settings.dialog.addedTapToEdit,
     onClick: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -98,7 +99,7 @@ internal fun McpPresetTile(
                     )
                     if (added) {
                         Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Filled.CheckCircle, contentDescription = L.common.added, tint = QuotaGreen, modifier = Modifier.size(13.dp))
+                        Icon(Icons.Filled.CheckCircle, contentDescription = L.common.added, tint = windowColors.success, modifier = Modifier.size(13.dp))
                     }
                 }
                 Text(
@@ -136,6 +137,7 @@ internal fun McpSubScreen(
     onSearchCascadePlugins: (String) -> Unit = {},
     onInstallCascadePlugin: (ai.antigem.data.remote.dto.AvailableCascadePluginDto) -> Unit = {}
 ) {
+    val windowColors = LocalWindowColors.current
     var showDialog by remember { mutableStateOf(false) }
     var showCascadeCatalogDialog by remember { mutableStateOf(false) }
     var chooseKirinoTools by remember { mutableStateOf(false) }
@@ -230,13 +232,13 @@ internal fun McpSubScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                            .background(windowColors.primary.copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Extension,
                             contentDescription = null,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -284,7 +286,7 @@ internal fun McpSubScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = ClaudeTerracotta
+                                color = windowColors.primary
                             )
                         } else {
                             Icon(
@@ -306,7 +308,7 @@ internal fun McpSubScreen(
                             SettingsSection.MCP, L.settings.dialog.addServer, keywords = "new mcp stdio remote url"
                         ).weight(1f),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                         contentPadding = PaddingValues(vertical = 10.dp, horizontal = 12.dp)
                     ) {
                         Icon(
@@ -326,18 +328,18 @@ internal fun McpSubScreen(
                         SettingsSection.MCP, L.settings.dialog.browseMcpCatalogMarketplace1Click, keywords = "store install servers"
                     ).fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ClaudeTerracotta),
-                    border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = windowColors.primary),
+                    border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.5f)),
                     contentPadding = PaddingValues(vertical = 10.dp, horizontal = 12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Storefront,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
-                        tint = ClaudeTerracotta
+                        tint = windowColors.primary
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(L.settings.dialog.browseMcpCatalogMarketplace1Click, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ClaudeTerracotta)
+                    Text(L.settings.dialog.browseMcpCatalogMarketplace1Click, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = windowColors.primary)
                 }
             }
         }
@@ -367,14 +369,14 @@ internal fun McpSubScreen(
                 it.name == spec.serverName
             }
             val presets = listOfNotNull(
-                McpPreset(L.common.miniAppDeveloper, L.settings.dialog.buildTestSignMiniApps, androidx.compose.material.icons.Icons.Outlined.Apps, GeminiBlue,
+                McpPreset(L.common.miniAppDeveloper, L.settings.dialog.buildTestSignMiniApps, androidx.compose.material.icons.Icons.Outlined.Apps, windowColors.info,
                     localSpec(McpEndpoint.MINI_APP_DEVELOPER), individual = true),
-                McpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, localSpec(McpEndpoint.BROWSER), individual = true),
-                McpPreset(L.common.terminal, L.settings.dialog.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, localSpec(McpEndpoint.TERMINAL), individual = true),
-                McpPreset(L.common.notesToDos, L.settings.dialog.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, localSpec(McpEndpoint.NOTES), individual = true),
-                McpPreset(L.common.theme, L.settings.dialog.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, localSpec(McpEndpoint.THEME), individual = true),
-                McpPreset(L.common.language, L.settings.dialog.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, localSpec(McpEndpoint.LANGUAGE), individual = true),
-                McpPreset(L.common.stitch, L.settings.dialog.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
+                McpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, windowColors.info, localSpec(McpEndpoint.BROWSER), individual = true),
+                McpPreset(L.common.terminal, L.settings.dialog.runCommandsInTheTerminal, Icons.Outlined.Terminal, windowColors.success, localSpec(McpEndpoint.TERMINAL), individual = true),
+                McpPreset(L.common.notesToDos, L.settings.dialog.readEditYourNotes, Icons.Outlined.EditNote, windowColors.warning, localSpec(McpEndpoint.NOTES), individual = true),
+                McpPreset(L.common.theme, L.settings.dialog.createSwitchAppThemes, Icons.Outlined.Palette, windowColors.accentAlt, localSpec(McpEndpoint.THEME), individual = true),
+                McpPreset(L.common.language, L.settings.dialog.translateTheAppAddLanguages, Icons.Outlined.Translate, windowColors.accentTeal, localSpec(McpEndpoint.LANGUAGE), individual = true),
+                McpPreset(L.common.stitch, L.settings.dialog.googleStitchUiDesignApiKey, Icons.Outlined.Palette, windowColors.accentPink,
                     ai.antigem.domain.model.McpServerSpec(serverName = "stitch", serverUrl = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to "")))
             ).filterNotNull()
             val sectionTitles = presets.mapNotNull { preset -> preset.spec?.let { it.serverName to preset.name } }.toMap() +
@@ -404,7 +406,7 @@ internal fun McpSubScreen(
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ai.antigem.ui.settings.KirinoUltraMaxHero(
-                    accent = ClaudeTerracotta,
+                    accent = windowColors.primary,
                     enabled = kirinoToolsAvailable,
                     toolsOn = kirinoAllowed.size,
                     activeGroups = ai.antigem.ui.settings.activeKirinoGroups(kirinoAllowed, sectionTitles),
@@ -481,7 +483,7 @@ internal fun McpSubScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(28.dp),
                             strokeWidth = 2.5.dp,
-                            color = ClaudeTerracotta
+                            color = windowColors.primary
                         )
                         Text(
                             text = L.settings.dialog.loadingMcpServers,
@@ -534,8 +536,8 @@ internal fun McpSubScreen(
                         OutlinedButton(
                             onClick = onRefreshAll,
                             shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ClaudeTerracotta),
-                            border = BorderStroke(1.dp, ClaudeTerracotta)
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = windowColors.primary),
+                            border = BorderStroke(1.dp, windowColors.primary)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
@@ -593,9 +595,9 @@ internal fun McpSubScreen(
 
             val statusColor = when {
                 !server.isEnabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
-                server.status.contains("RUNNING", ignoreCase = true) || server.status.contains("OK", ignoreCase = true) || server.tools.isNotEmpty() -> QuotaGreen
+                server.status.contains("RUNNING", ignoreCase = true) || server.status.contains("OK", ignoreCase = true) || server.tools.isNotEmpty() -> windowColors.success
                 server.status.contains("ERROR", ignoreCase = true) || !server.error.isNullOrBlank() -> Color.Red
-                else -> ai.antigem.theme.AppColors.warning
+                else -> windowColors.warning
             }
             // off: no status badge, the switch shows it
             val statusLabel = when {
@@ -615,7 +617,7 @@ internal fun McpSubScreen(
                     }
             ai.antigem.ui.settings.McpServerRow(
                 name = server.name,
-                accent = ai.antigem.theme.AppColors.accentTeal,
+                accent = windowColors.accentTeal,
                 status = statusLabel.orEmpty(),
                 statusColor = statusColor,
                 badges = listOfNotNull(
@@ -655,7 +657,7 @@ internal fun McpSubScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(6.dp),
-                            color = ai.antigem.theme.AppColors.info.copy(alpha = 0.08f)
+                            color = windowColors.info.copy(alpha = 0.08f)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -666,13 +668,13 @@ internal fun McpSubScreen(
                                     imageVector = Icons.Default.Key,
                                     contentDescription = null,
                                     modifier = Modifier.size(12.dp),
-                                    tint = ai.antigem.theme.AppColors.info
+                                    tint = windowColors.info
                                 )
                                 Text(
                                     text = L.settings.dialog.headersValue(server.spec!!.headers.keys.joinToString(", ")),
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
-                                    color = ai.antigem.theme.AppColors.info
+                                    color = windowColors.info
                                 )
                             }
                         }
@@ -766,7 +768,7 @@ internal fun McpSubScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Icon(imageVector = Icons.Default.Build, contentDescription = null, tint = ClaudeTerracotta, modifier = Modifier.size(14.dp))
+                                        Icon(imageVector = Icons.Default.Build, contentDescription = null, tint = windowColors.primary, modifier = Modifier.size(14.dp))
                                         Text(
                                             text = L.settings.dialog.discoveredTools(server.tools.size),
                                             fontSize = 12.sp,
@@ -792,7 +794,7 @@ internal fun McpSubScreen(
                                                 fontSize = 12.sp,
                                                 fontFamily = FontFamily.Monospace,
                                                 fontWeight = FontWeight.Bold,
-                                                color = ClaudeTerracotta
+                                                color = windowColors.primary
                                             )
                                             if (tool.description.isNotBlank()) {
                                                 Text(
@@ -828,7 +830,7 @@ internal fun McpSubScreen(
             color = MaterialTheme.colorScheme.surfaceColorAtElevation(8.dp),
             tonalElevation = 6.dp,
             shadowElevation = 8.dp,
-            border = BorderStroke(1.dp, QuotaGreen.copy(alpha = 0.4f))
+            border = BorderStroke(1.dp, windowColors.success.copy(alpha = 0.4f))
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -838,7 +840,7 @@ internal fun McpSubScreen(
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = null,
-                    tint = QuotaGreen,
+                    tint = windowColors.success,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
@@ -936,6 +938,7 @@ private fun AddEditMcpServerDialog(
     onDismiss: () -> Unit,
     onSave: (ai.antigem.domain.model.McpServerSpec, String?) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var mode by remember {
         mutableStateOf(
             if (initialSpec?.serverUrl?.isNotBlank() == true) McpEditMode.SSE
@@ -1149,8 +1152,8 @@ private fun AddEditMcpServerDialog(
                                     }
                                 },
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                            color = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
                         ) {
                             Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                                 Text(
@@ -1202,7 +1205,7 @@ private fun AddEditMcpServerDialog(
                                 },
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                             ) {
-                                Text(L.settings.dialog.format, fontSize = 11.sp, color = ClaudeTerracotta)
+                                Text(L.settings.dialog.format, fontSize = 11.sp, color = windowColors.primary)
                             }
                         }
 
@@ -1406,7 +1409,7 @@ private fun AddEditMcpServerDialog(
                         onSave(spec, null)
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
             ) {
                 Text(L.common.save, fontWeight = FontWeight.Bold)
             }
