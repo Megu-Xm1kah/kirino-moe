@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -116,8 +117,9 @@ private fun Modifier.blurredWallpaperMaterial(
                         val layerH = size.height.toInt().coerceAtLeast(1) + pad * 2
                         layer.compositingStrategy = CompositingStrategy.Offscreen
                         layer.renderEffect = BlurEffect(blurRadius, blurRadius, TileMode.Clamp)
+                        val translation = wallpaperBackdropTranslation(surface, pad, position.value)
                         layer.record(size = IntSize(layerW, layerH)) {
-                            translate(left = pad - position.value.x, top = pad - position.value.y) {
+                            translate(left = translation.x, top = translation.y) {
                                 drawImage(
                                     image = image,
                                     dstSize = IntSize(dstW, dstH),
@@ -141,6 +143,16 @@ private fun Modifier.blurredWallpaperMaterial(
                 if (borderWidth > 0.dp) drawPath(path, borderColor, style = Stroke(width = borderWidth.toPx()))
             }
         }
+}
+
+/**
+ * Offset that maps the cached wallpaper into the offscreen blur layer. Chat materials are placed inside the window,
+ * so their root position is subtracted; the sidebar draws against its own drawer-local origin (the drawer moves as it
+ * opens, so following its root position would slide the wallpaper slice out of alignment).
+ */
+internal fun wallpaperBackdropTranslation(surface: SurfaceKind, pad: Int, positionInRoot: Offset): Offset {
+    val origin = if (surface == SurfaceKind.SIDEBAR) Offset.Zero else positionInRoot
+    return Offset(pad - origin.x, pad - origin.y)
 }
 
 private fun DrawScope.shapePath(shape: Shape): Path =
