@@ -84,8 +84,7 @@ import ai.antigem.data.local.LocalServerStatus
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.RemoteServerManager
 import ai.antigem.data.ssh.SshSessionFactory
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -188,6 +187,7 @@ internal fun ServersSubScreen(
     /** Whether the page has edits not saved yet: Settings asks before they are lost (Back, the back arrow, Done). */
     onUnsavedChanged: (Boolean) -> Unit = {}
 ) {
+    val windowColors = LocalWindowColors.current
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val authPrefs = remember(context) { AuthPreferences(context) }
@@ -399,7 +399,7 @@ internal fun ServersSubScreen(
     if (showRestartDialog) {
         AlertDialog(
             onDismissRequest = { showRestartDialog = false },
-            icon = { Icon(Icons.Outlined.RestartAlt, null, tint = ClaudeTerracotta, modifier = Modifier.size(28.dp)) },
+            icon = { Icon(Icons.Outlined.RestartAlt, null, tint = windowColors.primary, modifier = Modifier.size(28.dp)) },
             title = { Text(L.settings.serversSettings.reopenAntigem, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
             text = {
                 Text(
@@ -418,7 +418,7 @@ internal fun ServersSubScreen(
                             Runtime.getRuntime().exit(0)
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                     shape = RoundedCornerShape(8.dp)
                 ) { Text(L.settings.serversSettings.reopenNow, fontWeight = FontWeight.Bold) }
             },
@@ -452,7 +452,7 @@ internal fun ServersSubScreen(
                 Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     list.forEach { o ->
                         val r = o.optBoolean("remote")
-                        val accent = if (r) QuotaGreen else ClaudeTerracotta
+                        val accent = if (r) windowColors.success else windowColors.primary
                         val where = AuthPreferences.hostOf(o.optString("bridge")).ifBlank { AuthPreferences.hostOf(o.optString("hub")) }
                             .let { h -> if (r && o.optString("sshUser").isNotBlank()) "${o.optString("sshUser")}@${o.optString("sshHost").ifBlank { h }}" else h }
                         Surface(
@@ -528,7 +528,7 @@ internal fun ServersSubScreen(
                         showSaveProfile = false; profileTick++
                         saveFeedback = L.settings.serversSettings.profileProfilenameSavedOnThisPhone(profileName.trim()); saveIsError = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta), shape = RoundedCornerShape(8.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary), shape = RoundedCornerShape(8.dp)
                 ) { Text(L.common.save, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { showSaveProfile = false }) { Text(L.common.cancel) } },
@@ -556,7 +556,7 @@ internal fun ServersSubScreen(
                         profileToUpdate = null; profileTick++
                         saveFeedback = L.settings.serversSettings.profileUnameUpdated(uName); saveIsError = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta), shape = RoundedCornerShape(8.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary), shape = RoundedCornerShape(8.dp)
                 ) { Text(L.common.update, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { profileToUpdate = null }) { Text(L.common.cancel) } },
@@ -616,7 +616,7 @@ internal fun ServersSubScreen(
         ).fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Dns, null, tint = QuotaGreen, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Outlined.Dns, null, tint = windowColors.success, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(L.settings.serversSettings.agentsRunOn, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -757,10 +757,10 @@ internal fun ServersSubScreen(
 
                 Spacer(Modifier.height(12.dp))
                 StatusLine(isServerOnline || hubTestStatus?.startsWith("✓") == true, L.settings.serversSettings.hub, AuthPreferences.normalizeServerUrl(hubText, BuildConfig.HUB_PORT) ?: L.settings.serversSettings.invalidAddress)
-                hubTestStatus?.let { Text(it, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = if (it.startsWith("✓")) QuotaGreen else Color.Red, modifier = Modifier.padding(top = 4.dp)) }
+                hubTestStatus?.let { Text(it, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = if (it.startsWith("✓")) windowColors.success else Color.Red, modifier = Modifier.padding(top = 4.dp)) }
                 Spacer(Modifier.height(6.dp))
                 StatusLine(isBridgeOnline || bridgeTestStatus?.startsWith("✓") == true, L.settings.serversSettings.bridge, AuthPreferences.normalizeServerUrl(bridgeText, BuildConfig.BRIDGE_PORT) ?: L.settings.serversSettings.invalidAddress)
-                bridgeTestStatus?.let { Text(it, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = if (it.startsWith("✓")) QuotaGreen else Color.Red, modifier = Modifier.padding(top = 4.dp)) }
+                bridgeTestStatus?.let { Text(it, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = if (it.startsWith("✓")) windowColors.success else Color.Red, modifier = Modifier.padding(top = 4.dp)) }
                 ai.antigem.ui.agents.BridgeVersionLine(Modifier.padding(top = 6.dp))
 
                 Spacer(Modifier.height(14.dp))
@@ -811,7 +811,7 @@ internal fun ServersSubScreen(
             ).fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Security, null, tint = QuotaGreen, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Outlined.Security, null, tint = windowColors.success, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(L.settings.serversSettings.proxyAccessHeaderSecondLayer, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -867,7 +867,7 @@ internal fun ServersSubScreen(
             ).fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Terminal, null, tint = ClaudeTerracotta, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Outlined.Terminal, null, tint = windowColors.primary, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(L.settings.serversSettings.sshAccess, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -937,7 +937,7 @@ internal fun ServersSubScreen(
                     }
                     sshTestStatus?.let {
                         Spacer(Modifier.height(6.dp))
-                        Text(it, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = if (it.startsWith("✓")) QuotaGreen else Color.Red)
+                        Text(it, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = if (it.startsWith("✓")) windowColors.success else Color.Red)
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1048,7 +1048,7 @@ internal fun ServersSubScreen(
             ).fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Terminal, null, tint = ClaudeTerracotta, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Outlined.Terminal, null, tint = windowColors.primary, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(L.settings.serversSettings.agentPathsInTheUbuntuChroot, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -1100,7 +1100,7 @@ internal fun ServersSubScreen(
             ).fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Terminal, null, tint = ClaudeTerracotta, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Outlined.Terminal, null, tint = windowColors.primary, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(L.settings.serversSettings.agentPathsInAntigem, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -1164,7 +1164,7 @@ internal fun ServersSubScreen(
         ).fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Security, null, tint = ClaudeTerracotta, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Outlined.Security, null, tint = windowColors.primary, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(L.settings.serversSettings.securityTokenHeaderObfuscation, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -1188,7 +1188,7 @@ internal fun ServersSubScreen(
                     trailingIcon = {
                         Text(
                             "${securityToken.length}/12", fontSize = 11.sp,
-                            color = if (securityToken.length == AuthPreferences.TOKEN_LENGTH) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                            color = if (securityToken.length == AuthPreferences.TOKEN_LENGTH) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                             modifier = Modifier.padding(end = 12.dp)
                         )
                     }
@@ -1224,7 +1224,7 @@ internal fun ServersSubScreen(
         ).fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Key, null, tint = ClaudeTerracotta, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Outlined.Key, null, tint = windowColors.primary, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(L.settings.serversSettings.phoneToolsKey, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -1239,8 +1239,8 @@ internal fun ServersSubScreen(
         }
 
         saveFeedback?.let {
-            Surface(Modifier.fillMaxWidth(), RoundedCornerShape(8.dp), color = (if (saveIsError) Color.Red else QuotaGreen).copy(alpha = 0.12f)) {
-                Text(it, fontSize = 12.sp, color = if (saveIsError) Color.Red else QuotaGreen, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(10.dp))
+            Surface(Modifier.fillMaxWidth(), RoundedCornerShape(8.dp), color = (if (saveIsError) Color.Red else windowColors.success).copy(alpha = 0.12f)) {
+                Text(it, fontSize = 12.sp, color = if (saveIsError) Color.Red else windowColors.success, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(10.dp))
             }
         }
 
@@ -1356,7 +1356,7 @@ internal fun ServersSubScreen(
                 saveAll(hub, bridge)
             },
             modifier = Modifier.searchableSetting(SettingsSection.SERVERS, L.settings.serversSettings.saveServerSecuritySettings, keywords = "apply store connection").fillMaxWidth(), shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
         ) {
             Icon(Icons.Default.Save, null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
@@ -1368,18 +1368,19 @@ internal fun ServersSubScreen(
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun ModeOption(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Surface(
         onClick = onClick,
         modifier = modifier.height(38.dp),
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) QuotaGreen.copy(alpha = 0.16f) else Color.Transparent,
-        border = BorderStroke(1.dp, if (selected) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f))
+        color = if (selected) windowColors.success.copy(alpha = 0.16f) else Color.Transparent,
+        border = BorderStroke(1.dp, if (selected) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f))
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
                 label, fontSize = 12.sp, maxLines = 1,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                color = if (selected) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
             )
         }
     }
@@ -1391,6 +1392,7 @@ private fun ModeOption(label: String, selected: Boolean, modifier: Modifier, onC
  */
 @Composable
 private fun PortForwardsCard(cardBg: Color, cardBorder: BorderStroke, subtle: Color, reservedPorts: Set<Int>) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val prefs = remember(context) { AuthPreferences(context) }
     var list by remember { mutableStateOf(prefs.getPortForwardsSync()) }
@@ -1411,7 +1413,7 @@ private fun PortForwardsCard(cardBg: Color, cardBorder: BorderStroke, subtle: Co
     Card(Modifier.searchableSetting(SettingsSection.SERVERS, L.settings.serversSettings.portForwardsServerThisPhone, keywords = "tunnel dev localhost ssh").fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Dns, null, tint = ClaudeTerracotta, modifier = Modifier.size(22.dp))
+                Icon(Icons.Outlined.Dns, null, tint = windowColors.primary, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(L.settings.serversSettings.portForwardsServerThisPhone, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -1429,9 +1431,9 @@ private fun PortForwardsCard(cardBg: Color, cardBorder: BorderStroke, subtle: Co
                 val failed = live && tunnels.any { it.contains("phone port ${f.localPort} not forwarded") }
                 val dot = when {
                     !f.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-                    active -> QuotaGreen
+                    active -> windowColors.success
                     failed -> Color.Red
-                    else -> ai.antigem.theme.AppColors.warning
+                    else -> windowColors.warning
                 }
                 val state = when {
                     !f.enabled -> "off"
@@ -1454,7 +1456,7 @@ private fun PortForwardsCard(cardBg: Color, cardBorder: BorderStroke, subtle: Co
                     Switch(
                         checked = f.enabled,
                         onCheckedChange = { on -> persist(list.toMutableList().also { it[index] = f.copy(enabled = on) }) },
-                        colors = SwitchDefaults.colors(checkedTrackColor = QuotaGreen),
+                        colors = SwitchDefaults.colors(checkedTrackColor = windowColors.success),
                         modifier = Modifier.mergedIntoRow()
                     )
                     androidx.compose.material3.IconButton(onClick = { persist(list.filterIndexed { i, _ -> i != index }) }) {
@@ -1492,7 +1494,7 @@ private fun PortForwardsCard(cardBg: Color, cardBorder: BorderStroke, subtle: Co
                             serverPort = ""; localPort = ""; name = ""
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta), shape = RoundedCornerShape(8.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary), shape = RoundedCornerShape(8.dp)
                 ) { Text(L.common.add, fontWeight = FontWeight.Bold) }
             }
             error?.let { Text(it, fontSize = 11.5.sp, color = Color.Red, modifier = Modifier.padding(top = 6.dp)) }
@@ -1507,8 +1509,9 @@ private fun PortForwardsCard(cardBg: Color, cardBorder: BorderStroke, subtle: Co
 
 @Composable
 private fun StatusLine(online: Boolean, label: String, address: String) {
+    val windowColors = LocalWindowColors.current
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Surface(Modifier.size(8.dp), shape = CircleShape, color = if (online) QuotaGreen else Color.Red) {}
+        Surface(Modifier.size(8.dp), shape = CircleShape, color = if (online) windowColors.success else Color.Red) {}
         Spacer(Modifier.width(6.dp))
         Text("$label: $address", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
     }
@@ -1517,6 +1520,7 @@ private fun StatusLine(online: Boolean, label: String, address: String) {
 /** Live controls of the SSH-managed server: connection, progress, start/stop and the MCP tunnels. */
 @Composable
 private fun RemoteServerCard(cardBg: Color, cardBorder: BorderStroke, subtle: Color, onShowLog: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val status by LocalServerManager.status.collectAsState()
     val ssh by RemoteServerManager.sshState.collectAsState()
@@ -1524,12 +1528,12 @@ private fun RemoteServerCard(cardBg: Color, cardBorder: BorderStroke, subtle: Co
     val tunnels by RemoteServerManager.tunnels.collectAsState()
 
     val (label, color) = when (val s = status) {
-        is LocalServerStatus.Running -> L.settings.serversSettings.bridgeRunningOnTheServer to QuotaGreen
-        is LocalServerStatus.Starting -> L.common.starting to ai.antigem.theme.AppColors.warning
-        is LocalServerStatus.Stopping -> L.settings.serversSettings.stopping to ai.antigem.theme.AppColors.warning
-        is LocalServerStatus.Stopped -> L.settings.serversSettings.bridgeStopped to ai.antigem.theme.AppColors.textSecondary
+        is LocalServerStatus.Running -> L.settings.serversSettings.bridgeRunningOnTheServer to windowColors.success
+        is LocalServerStatus.Starting -> L.common.starting to windowColors.warning
+        is LocalServerStatus.Stopping -> L.settings.serversSettings.stopping to windowColors.warning
+        is LocalServerStatus.Stopped -> L.settings.serversSettings.bridgeStopped to windowColors.textSecondary
         is LocalServerStatus.Error -> s.message to Color.Red
-        is LocalServerStatus.Idle -> L.settings.serversSettings.notStarted to ai.antigem.theme.AppColors.textSecondary
+        is LocalServerStatus.Idle -> L.settings.serversSettings.notStarted to windowColors.textSecondary
     }
 
     Card(Modifier.searchableSetting(SettingsSection.SERVERS, L.settings.serversSettings.serverControl, keywords = "start stop restart log remote").fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
@@ -1547,7 +1551,7 @@ private fun RemoteServerCard(cardBg: Color, cardBorder: BorderStroke, subtle: Co
             Spacer(Modifier.height(6.dp))
             Text(
                 L.settings.serversSettings.sshMessage(ssh.message),
-                fontSize = 11.5.sp, color = if (ssh.connected) QuotaGreen else subtle
+                fontSize = 11.5.sp, color = if (ssh.connected) windowColors.success else subtle
             )
             if (tunnels.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
