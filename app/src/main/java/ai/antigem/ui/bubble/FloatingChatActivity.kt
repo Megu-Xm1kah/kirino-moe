@@ -128,7 +128,10 @@ class FloatingChatActivity : ComponentActivity() {
                 ai.antigem.theme.LocalAppFontScale provides appFontScale,
                 ai.antigem.ui.components.LocalTalkBackOn provides talkBackOnRoot
             ) {
-            GeminiTheme(darkTheme = useDarkTheme) {
+            GeminiTheme(
+                darkTheme = useDarkTheme,
+                scope = ai.antigem.theme.rememberWindowThemeScope(chatViewModel)
+            ) {
                 FloatingChatWindow(
                     viewModel = chatViewModel,
                     onOpenFullApp = {

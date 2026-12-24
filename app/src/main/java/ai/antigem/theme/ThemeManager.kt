@@ -100,6 +100,9 @@ object ThemeManager {
 
     fun schemeOf(theme: AppTheme): ColorScheme = resolve(theme).scheme
 
+    /** The resolved colors of [theme], without changing the app's current theme. */
+    fun colorsOf(theme: AppTheme): ThemeColors = resolve(theme).colors
+
     /** Every token of [theme] as ARGB (Material slots it leaves to Material's defaults included). */
     fun resolvedColors(theme: AppTheme): Map<String, Long> {
         val r = resolve(theme)

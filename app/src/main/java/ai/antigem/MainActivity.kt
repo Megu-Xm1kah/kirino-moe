@@ -499,7 +499,10 @@ class MainActivity : ComponentActivity() {
                 ai.antigem.theme.LocalAppFontScale provides appFontScale,
                 ai.antigem.ui.components.LocalTalkBackOn provides talkBackOnRoot
             ) {
-            GeminiTheme(darkTheme = useDarkTheme) {
+            GeminiTheme(
+                darkTheme = useDarkTheme,
+                scope = ai.antigem.theme.rememberWindowThemeScope(chatViewModel)
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background

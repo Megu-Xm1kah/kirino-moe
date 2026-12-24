@@ -28,6 +28,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
+/** The chat/project scope this window resolved its theme for. */
+val LocalThemeScope = staticCompositionLocalOf { ThemeScope() }
+
+/** The theme of this window (after chat > project > global resolution). */
+val LocalWindowTheme = staticCompositionLocalOf<AppTheme> { ThemeManager.current }
+
+/** The resolved colors of [LocalWindowTheme], for surfaces that used the global palette. */
+val LocalWindowColors = staticCompositionLocalOf<ThemeColors> { ThemeManager.colors }
+
 @Composable
 fun isAppInDarkTheme(): Boolean = LocalIsDarkTheme.current
 
@@ -87,13 +96,15 @@ fun isSystemInDarkThemeRobust(): Boolean {
 @Composable
 fun GeminiTheme(
     darkTheme: Boolean = isSystemInDarkThemeRobust(),
+    scope: ThemeScope = ThemeScope(),
     content: @Composable () -> Unit
 ) {
     // the light or dark theme the user picked (Settings → Themes, or theme_mcp); see ThemeManager
     ThemeManager.setEffectiveDark(darkTheme)
-    val colorScheme = ThemeManager.schemeOf(ThemeManager.themeFor(darkTheme))
+    val windowTheme = ThemeOverrides.resolve(scope, darkTheme, ThemeManager.themeFor(darkTheme))
+    val colorScheme = ThemeManager.schemeOf(windowTheme)
     // the terminal emulator takes its colors from the theme too
-    val themeColors = ThemeManager.colors
+    val themeColors = ThemeManager.colorsOf(windowTheme)
     SideEffect { ThemeTerminal.apply(themeColors) }
 
     val view = LocalView.current
@@ -129,12 +140,15 @@ fun GeminiTheme(
     }
     val provided = buildList {
         add(LocalIsDarkTheme provides darkTheme)
+        add(LocalThemeScope provides scope)
+        add(LocalWindowTheme provides windowTheme)
+        add(LocalWindowColors provides themeColors)
         add(ai.antigem.i18n.LocalLanguageVersion provides languageVersion)
         add(androidx.compose.ui.platform.LocalClipboard provides safeClipboard)
         if (rtl) add(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl)
     }.toTypedArray()
     // the theme's font, for the few themes that have one (TEST, see ThemeExtras)
-    val themeId = ThemeManager.themeFor(darkTheme).id
+    val themeId = windowTheme.id
     val typography = androidx.compose.runtime.remember(themeId) { ThemeExtras.typographyFor(themeId) }
     CompositionLocalProvider(*provided) {
         MaterialTheme(
