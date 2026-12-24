@@ -18,19 +18,24 @@ import kotlin.math.roundToInt
  * theme_palette: deterministic suggested seed palettes for `theme_create`, without creating, modifying or applying
  * anything.
  *
- * Two explicit sources:
+ * Three explicit sources:
  * - an existing loaded theme ([fromTheme]): its resolved token colors;
  * - the user's own wallpaper already chosen in Settings → Themes → Chat wallpaper ([fromUserWallpaper]): sampled from
- *   the image [ChatWallpaper] has loaded for the user's picture, with a bounded deterministic grid, off the main
- *   thread. No file paths, network or storage permissions are used.
+ *   the image [ChatWallpaper] has loaded for the user's picture;
+ * - a registered theme's own wallpaper picture ([fromThemeWallpaper]): sampled from
+ *   [ChatWallpaper.themeThumbnail] of that theme, read-only.
  *
- * Contrast ratios are always computed from token colors, never from rendered pixels. For a wallpaper sample they are
+ * Sampling is a bounded deterministic grid, off the main thread. No arbitrary file paths, network or storage
+ * permissions are used.
+ *
+ * Contrast ratios are always computed from token colors, never from rendered pixels. For an image sample they are
  * estimates from sampled colors (labelled `estimate: true`, `contrast_basis: "sampled_wallpaper_estimate"`), not the
  * actual rendered contrast of the app (fade, scaling, blur and the renderer can change it).
  */
 object ThemePalette {
     const val SOURCE_THEME = "theme"
     const val SOURCE_USER_WALLPAPER = "user_wallpaper"
+    const val SOURCE_THEME_WALLPAPER = "theme_wallpaper"
 
     private const val SAMPLE_GRID = 32
     private const val TRANSPARENT_CUTOFF = 16
@@ -72,15 +77,56 @@ object ThemePalette {
             dark = theme.dark,
             colors = colors,
             estimated = false,
-            extra = {
-                put("theme", JSONObject().apply {
-                    put("id", theme.id)
-                    put("name", theme.name)
-                    put("dark", theme.dark)
-                    put("built_in", theme.builtIn)
-                })
-            }
+            extra = { put("theme", themeInfo(theme)) }
         )
+    }
+
+    /**
+     * Suggests a seed palette by sampling the actual picture of a registered theme's own wallpaper
+     * ([AppTheme.WALLPAPER_IMAGE]). Uses only the theme's private saved picture through
+     * [ChatWallpaper.themeThumbnail], never changes the active wallpaper, cache or selection, and never falls back to
+     * token colors for an unavailable image or a drawn wallpaper.
+     */
+    suspend fun fromThemeWallpaper(theme: AppTheme): WallpaperResult {
+        if (ThemeManager.find(theme.id)?.id != theme.id) {
+            return WallpaperResult.Unavailable("Theme \"${theme.id}\" is not a registered loaded theme.")
+        }
+        if (theme.wallpaper != AppTheme.WALLPAPER_IMAGE) {
+            val drawn = theme.wallpaper?.startsWith(AppTheme.WALLPAPER_ART) == true || (theme.builtIn && themeHasArt(theme.id))
+            return WallpaperResult.Unavailable(
+                if (drawn)
+                    "Theme \"${theme.name}\" uses a drawn wallpaper, not a picture to sample. Use source=theme to read its token colors."
+                else
+                    "Theme \"${theme.name}\" has no picture of its own to sample. Use source=theme to read its token colors."
+            )
+        }
+        val image = try {
+            ChatWallpaper.themeThumbnail(theme)
+        } catch (_: Throwable) {
+            null
+        } ?: return WallpaperResult.Unavailable(
+            "The picture of theme \"${theme.name}\" is not available (missing or unreadable). Use source=theme to read its token colors."
+        )
+        return withContext(Dispatchers.Default) {
+            try {
+                when (val result = sampleWallpaper(image, SOURCE_THEME_WALLPAPER)) {
+                    is WallpaperResult.Ok -> {
+                        result.palette.put("theme", themeInfo(theme))
+                        result
+                    }
+                    is WallpaperResult.Unavailable -> result
+                }
+            } catch (e: Throwable) {
+                WallpaperResult.Unavailable("The picture of theme \"${theme.name}\" could not be sampled: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun themeInfo(theme: AppTheme): JSONObject = JSONObject().apply {
+        put("id", theme.id)
+        put("name", theme.name)
+        put("dark", theme.dark)
+        put("built_in", theme.builtIn)
     }
 
     /**
@@ -96,14 +142,14 @@ object ThemePalette {
             )
         return withContext(Dispatchers.Default) {
             try {
-                sampleWallpaper(image)
+                sampleWallpaper(image, SOURCE_USER_WALLPAPER)
             } catch (e: Throwable) {
                 WallpaperResult.Unavailable("The user's wallpaper could not be sampled: ${e.message ?: e.javaClass.simpleName}")
             }
         }
     }
 
-    private fun sampleWallpaper(image: ImageBitmap): WallpaperResult {
+    private fun sampleWallpaper(image: ImageBitmap, source: String): WallpaperResult {
         val bitmap = image.asAndroidBitmap()
         val width = bitmap.width
         val height = bitmap.height
@@ -233,7 +279,13 @@ object ThemePalette {
             "syntax_punctuation" to argbLong(syntaxPunctuation)
         )
         val sampling = JSONObject().apply {
-            put("method", "deterministic ${gridW}x${gridH} grid over ChatWallpaper's loaded soft user picture")
+            put(
+                "method",
+                if (source == SOURCE_THEME_WALLPAPER)
+                    "deterministic ${gridW}x${gridH} grid over the selected theme's own wallpaper picture (ChatWallpaper.themeThumbnail)"
+                else
+                    "deterministic ${gridW}x${gridH} grid over ChatWallpaper's loaded soft user picture"
+            )
             put("image_width", width)
             put("image_height", height)
             put("grid_width", gridW)
@@ -248,7 +300,7 @@ object ThemePalette {
         val extraWarnings = if (transparent > 0) listOf("Skipped $transparent transparent sample(s).") else emptyList()
         return WallpaperResult.Ok(
             paletteJson(
-                source = SOURCE_USER_WALLPAPER,
+                source = source,
                 dark = dark,
                 colors = colors,
                 estimated = true,
@@ -275,9 +327,10 @@ object ThemePalette {
             put("is_rendered_contrast", false)
             put(
                 "note",
-                if (estimated)
-                    "Suggested colors are sampled deterministically from the user's wallpaper. Contrast ratios are estimates from those sampled colors, not actual rendered contrast (fade, scaling, blur and the renderer change what is shown). Nothing was created or applied; use theme_create with suggested_theme.colors if you want it."
-                else
+                if (estimated) {
+                    val subject = if (source == SOURCE_THEME_WALLPAPER) "the selected theme's own wallpaper picture" else "the user's wallpaper"
+                    "Suggested colors are sampled deterministically from $subject. Contrast ratios are estimates from those sampled colors, not actual rendered contrast (fade, scaling, blur and the renderer change what is shown). Nothing was created or applied; use theme_create with suggested_theme.colors if you want it."
+                } else
                     "Suggested colors come from the theme's resolved color tokens. Contrast ratios are computed from token values, not actual rendered contrast (wallpapers, fade and the renderer change what is shown). Nothing was created or applied; use theme_create with suggested_theme.colors if you want it."
             )
             put("suggested_theme", JSONObject().apply {
