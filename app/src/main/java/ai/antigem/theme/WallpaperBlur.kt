@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
@@ -14,7 +15,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
@@ -155,5 +155,5 @@ internal fun wallpaperBackdropTranslation(surface: SurfaceKind, pad: Int, positi
     return Offset(pad - origin.x, pad - origin.y)
 }
 
-private fun DrawScope.shapePath(shape: Shape): Path =
+private fun CacheDrawScope.shapePath(shape: Shape): Path =
     Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@shapePath)) }
