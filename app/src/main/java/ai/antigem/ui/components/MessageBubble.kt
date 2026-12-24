@@ -70,8 +70,15 @@ import ai.antigem.data.remote.HubMediaResolver
 import kotlinx.coroutines.launch
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
+import ai.antigem.theme.ChatBubbleMaterial
 import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.LocalWindowTheme
+import ai.antigem.theme.SurfaceMaterial
 import ai.antigem.theme.chatBubbleBackground
+import ai.antigem.theme.chatBubbleFallbackFill
+import ai.antigem.theme.componentMaterial
+import ai.antigem.theme.componentOverride
+import ai.antigem.theme.componentStyle
 import ai.antigem.theme.rememberChatBubbleMaterial
 import ai.antigem.ui.teams.readableAccentOn
 import androidx.compose.material.icons.rounded.HeadsetMic
@@ -79,6 +86,27 @@ import kotlinx.coroutines.delay
 import java.text.NumberFormat
 import java.util.Locale
 import ai.antigem.i18n.L
+
+/**
+ * A chat bubble's material: the existing bubble background when no component override exists,
+ * otherwise the component-scoped material resolved for "bubbles" with the merged shape.
+ */
+@Composable
+private fun Modifier.bubbleAppearance(bubbleMaterial: ChatBubbleMaterial): Modifier {
+    val appearance = LocalWindowTheme.current.appearance
+    val rawOverride = appearance?.componentOverride("bubbles")
+    if (rawOverride == null) return this.chatBubbleBackground(bubbleMaterial)
+    val style = appearance.componentStyle("bubbles")
+    val shape = style.cornerDp?.let { RoundedCornerShape(it.dp) }
+        ?: SurfaceMaterial.bubbleShape(bubbleMaterial)
+    val base = MaterialTheme.colorScheme.surfaceVariant
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    return this.componentMaterial(
+        key = "bubbles",
+        shape = shape,
+        fallbackFill = chatBubbleFallbackFill(bubbleMaterial, base, primaryContainer)
+    )
+}
 
 @Composable
 fun MessageBubble(
@@ -170,7 +198,7 @@ fun MessageBubble(
                 Box(
                     modifier = Modifier
                         .widthIn(max = 320.dp)
-                        .chatBubbleBackground(bubbleMaterial)
+                        .bubbleAppearance(bubbleMaterial)
                         // TalkBack: the actions under the bubble are also in its actions menu (no need to open the row).
                         // A heading: TalkBack's heading navigation jumps prompt to prompt in a long chat (the reply follows each)
                         .semantics {
@@ -470,7 +498,7 @@ fun UserMessageBubble(
             modifier = Modifier
                 .widthIn(max = 330.dp)
                 .bringIntoViewRequester(bubbleBringIntoView)
-                .chatBubbleBackground(bubbleMaterial)
+                .bubbleAppearance(bubbleMaterial)
                 // TalkBack: the actions under the bubble are also in its actions menu (no need to open the row).
                 // A heading: TalkBack's heading navigation jumps prompt to prompt in a long chat (the reply follows each)
                 .semantics {
