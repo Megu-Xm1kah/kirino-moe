@@ -9,6 +9,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalViewConfiguration
 
@@ -64,11 +65,16 @@ fun Modifier.mascotGestures(
                 tracker.addPosition(down.uptimeMillis, down.position)
                 var dragging = false
                 var finished = false
+                var total = Offset.Zero
                 try {
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        tracker.addPosition(change.uptimeMillis, change.position)
+                        // The hitbox moves with the drag, so local positions reset each frame;
+                        // accumulate frame deltas instead to get a stable total offset, and feed
+                        // the stable position to the velocity tracker.
+                        total += change.positionChange()
+                        tracker.addPosition(change.uptimeMillis, down.position + total)
 
                         if (!change.pressed) {
                             if (dragging) {
@@ -85,7 +91,6 @@ fun Modifier.mascotGestures(
                             break
                         }
 
-                        val total = change.position - down.position
                         if (!dragging) {
                             if (total.getDistance() > viewConfiguration.touchSlop) {
                                 dragging = true

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -103,6 +105,7 @@ private val MascotSettleSpring = spring<Offset>(
  * This composable performs no persistence and no root wiring; the caller holds the position and
  * decides what the callbacks do.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MascotOverlay(
     sprite: MascotSpriteSet?,
@@ -123,6 +126,7 @@ fun MascotOverlay(
     val loaded = sprite ?: return
 
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val motionAllowed = resumed && !reducedMotion
@@ -140,9 +144,15 @@ fun MascotOverlay(
     val systemBars = WindowInsets.systemBars
     val cutout = WindowInsets.displayCutout
     val ime = WindowInsets.imeAnimationTarget
-    val leftInset = maxOf(systemBars.getLeft(density), cutout.getLeft(density)).toFloat()
+    val leftInset = maxOf(
+        systemBars.getLeft(density, layoutDirection),
+        cutout.getLeft(density, layoutDirection),
+    ).toFloat()
     val topInset = maxOf(systemBars.getTop(density), cutout.getTop(density)).toFloat()
-    val rightInset = maxOf(systemBars.getRight(density), cutout.getRight(density)).toFloat()
+    val rightInset = maxOf(
+        systemBars.getRight(density, layoutDirection),
+        cutout.getRight(density, layoutDirection),
+    ).toFloat()
     val barsBottom = maxOf(systemBars.getBottom(density), cutout.getBottom(density)).toFloat()
     val imeBottom = ime.getBottom(density).toFloat()
     val composerInsetPx = with(density) { composerInset.toPx() }.coerceAtLeast(0f)

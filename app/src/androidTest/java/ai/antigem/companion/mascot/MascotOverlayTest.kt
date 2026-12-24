@@ -74,7 +74,7 @@ class MascotOverlayTest {
                 val t = i / steps.toFloat()
                 moveTo(Offset(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t))
             }
-            up(end)
+            up()
         }
     }
 
@@ -100,7 +100,7 @@ class MascotOverlayTest {
         composeRule.onNodeWithContentDescription(tag).performTouchInput {
             down(center)
             moveTo(center)
-            up(center)
+            up()
         }
         composeRule.waitUntil(timeoutMillis = 2_000L) { opens.get() == 1 }
         assertEquals(1, opens.get())
@@ -110,11 +110,11 @@ class MascotOverlayTest {
         composeRule.onNodeWithContentDescription(tag).performTouchInput {
             down(center)
             moveTo(center)
-            up(center)
+            up()
             advanceEventTime(120L)
             down(center)
             moveTo(center)
-            up(center)
+            up()
         }
         composeRule.waitUntil(timeoutMillis = 2_000L) { pets.get() == 1 }
         assertEquals(1, opens.get())
@@ -223,6 +223,44 @@ class MascotOverlayTest {
     }
 
     @Test
+    fun dragFollowsFingerAcrossMultipleMoveEvents() {
+        composeRule.mainClock.autoAdvance = false
+        val sprite = testSprite()
+        val settled = AtomicReference<MascotPoint?>(null)
+
+        composeRule.setContent {
+            MascotOverlay(
+                sprite = sprite,
+                contentDescription = tag,
+                size = 80.dp,
+                reducedMotion = true,
+                initialPositionNormalized = MascotPoint(0.5f, 0.5f),
+                onSettled = { settled.set(it) },
+            )
+        }
+        composeRule.waitForIdle()
+
+        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val startBounds = composeRule.onNodeWithContentDescription(tag).fetchSemanticsNode().boundsInRoot
+        val distance = rootBounds.width * 0.3f
+        dragRoot(
+            start = startBounds.center,
+            end = Offset(startBounds.center.x + distance, startBounds.center.y),
+            steps = 12,
+        )
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+
+        val position = settled.get()
+        assertNotNull("Drag must settle after moving with the finger", position)
+        assertTrue(
+            "Dragging right by 30% of the root must move the mascot substantially, got $position",
+            position!!.x > 0.65f,
+        )
+        assertEquals(0.5f, position.y, 0.01f)
+    }
+
+    @Test
     fun outsideHitboxTouchesPassThroughToUnderlyingContent() {
         val sprite = testSprite()
         val backgroundClicks = AtomicInteger(0)
@@ -252,7 +290,7 @@ class MascotOverlayTest {
         composeRule.onRoot().performTouchInput {
             down(Offset(5f, 5f))
             moveTo(Offset(5f, 5f))
-            up(Offset(5f, 5f))
+            up()
         }
         composeRule.waitForIdle()
         assertEquals(1, backgroundClicks.get())
@@ -263,7 +301,7 @@ class MascotOverlayTest {
         composeRule.onRoot().performTouchInput {
             down(hitBounds.center)
             moveTo(hitBounds.center)
-            up(hitBounds.center)
+            up()
         }
         composeRule.waitUntil(timeoutMillis = 2_000L) { opens.get() == 1 }
         assertEquals(1, opens.get())
@@ -304,7 +342,7 @@ class MascotOverlayTest {
         composeRule.onNodeWithTag("background").performTouchInput {
             down(center)
             moveTo(center)
-            up(center)
+            up()
         }
         composeRule.waitForIdle()
 
