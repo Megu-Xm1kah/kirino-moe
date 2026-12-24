@@ -7,9 +7,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
@@ -19,6 +22,9 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -31,6 +37,34 @@ import ai.antigem.ui.ide.IdeScreen
 import ai.antigem.ui.components.pageSnapshotSource
 import ai.antigem.ui.components.hiddenWhileOffscreen
 import ai.antigem.i18n.L
+
+/**
+ * The single main-window mascot mount. [chatBottomAreaTop] is the chat's input-area top in root px (already above
+ * the IME); W3's overlay adds its IME inset itself, so we pass only the obstruction above the IME/system bars as the
+ * extra composer inset. This composable isolates the state read so composer layout changes don't recompose the app.
+ */
+@Composable
+private fun MascotWindowHost(
+    chatBottomAreaTop: State<Float?>,
+    currentViewMode: AppViewMode
+) {
+    val density = LocalDensity.current
+    val containerHeight = LocalWindowInfo.current.containerSize.height
+    val composerTopPx = if (currentViewMode == AppViewMode.CHAT) chatBottomAreaTop.value else null
+    val composerInset = if (composerTopPx != null && containerHeight > 0) {
+        val baseBottomPx = maxOf(
+            WindowInsets.systemBars.getBottom(density),
+            WindowInsets.displayCutout.getBottom(density),
+            WindowInsets.imeAnimationTarget.getBottom(density)
+        )
+        with(density) {
+            (containerHeight - baseBottomPx - composerTopPx).coerceAtLeast(0f).toDp()
+        }
+    } else {
+        0.dp
+    }
+    ai.antigem.companion.mascot.MascotHost(composerInset = composerInset)
+}
 
 enum class AppViewMode {
     CHAT,
@@ -980,6 +1014,10 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
+
+                                // Mascot over the normal screens (W3's MascotHost reads MascotPreferences itself). It sits
+                                // outside every page's visibility gate, under the overview, switcher and dialogs.
+                                MascotWindowHost(chatBottomAreaTop, currentViewMode)
 
                                 // Floating App Switcher Across Whole App (always on; renders on top of Chat, IDE, Terminal, Browser)
                                 // Its Terminal needs a shell: SSH, server mode, or the local Linux tools (turned on here when
