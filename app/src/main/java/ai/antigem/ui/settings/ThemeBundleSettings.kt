@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.sp
 import ai.antigem.i18n.L
 import ai.antigem.theme.AppTheme
 import ai.antigem.theme.ThemeBundle
-import ai.antigem.theme.ThemeManager
 import ai.antigem.ui.settings.search.SearchableSetting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -91,13 +90,8 @@ fun ThemeBundleSettings(theme: AppTheme, cardBg: Color) {
             try {
                 ThemeBundle.importFrom(context, uri)
                     .onSuccess { imported ->
-                        runCatching { ensureSavedCustomCopy(imported) }
-                            .onSuccess { saved ->
-                                notice = ThemeBundleNotice(L.settings.themeBundles.importSuccess(saved.name), false)
-                            }
-                            .onFailure { error ->
-                                notice = ThemeBundleNotice(L.settings.themeBundles.importFailed(errorText(error)), true)
-                            }
+                        // ThemeBundle.importFrom already saved the validated custom copy; never re-save it here.
+                        notice = ThemeBundleNotice(L.settings.themeBundles.importSuccess(imported.name), false)
                     }
                     .onFailure { error ->
                         if (error is CancellationException) throw error
@@ -242,18 +236,6 @@ fun ThemeBundleSettings(theme: AppTheme, cardBg: Color) {
             }
         }
     }
-}
-
-/**
- * Ensures an imported theme is a saved custom copy without replacing an existing custom theme of the same id.
- * If [ThemeBundle.importFrom] already saved the copy, it is returned as is (no duplicate).
- */
-private fun ensureSavedCustomCopy(imported: AppTheme): AppTheme {
-    val existing = ThemeManager.customThemes.firstOrNull { it.id == imported.id }
-    if (existing != null && existing == imported && !imported.builtIn) return existing
-    val id = imported.id.takeIf { it.isNotBlank() && ThemeManager.all().none { t -> t.id == it } }
-        ?: ThemeManager.newId(imported.name)
-    return ThemeManager.saveCustom(imported.copy(id = id, builtIn = false))
 }
 
 /** A safe, readable file name for the exported theme: no path separators or reserved characters. */
