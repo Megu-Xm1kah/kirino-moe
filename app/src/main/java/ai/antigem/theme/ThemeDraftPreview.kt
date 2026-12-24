@@ -12,12 +12,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.DrawerDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,14 +37,21 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ai.antigem.i18n.L
+import ai.antigem.i18n.LocalLanguageVersion
 
 /**
  * A bounded inline preview of one surface using an unsaved [theme] draft and [appearance].
  *
  * Draws the same wallpaper/picture selection, framing, fade, vignette, static ambient and surface material a
- * draft would have, in a small box with abstract sample shapes. It never touches ThemeManager, never writes to
- * the shared wallpaper cache and starts no animation clock.
+ * draft would have, plus a read-only miniature of the Chat, Sidebar or Terminal using the draft palette, fonts,
+ * density and bubble style. It never touches ThemeManager, never writes to the shared wallpaper cache, installs no
+ * pointer input and starts no animation clock.
  */
 @Composable
 fun ThemeDraftPreview(
@@ -50,8 +63,18 @@ fun ThemeDraftPreview(
     val draftTheme = theme.copy(appearance = appearance)
     val scheme = ThemeManager.schemeOf(draftTheme)
     val tokens = runCatching { ThemeManager.resolvedColors(draftTheme) }.getOrDefault(emptyMap())
+    @Suppress("UNUSED_VARIABLE") val languageVersion = LocalLanguageVersion.current
+    val baseTypography = remember(draftTheme.id) { ThemeExtras.typographyFor(draftTheme.id) }
+    val uiFontFamily = ThemeFonts.rememberThemeFont(draftTheme.appearance?.uiFont)
+    val typography = remember(baseTypography, uiFontFamily) {
+        ThemeFonts.withFontFamily(baseTypography, uiFontFamily)
+    }
+    val monoFontFamily = ThemeFonts.rememberThemeFont(draftTheme.appearance?.monoFont) ?: FontFamily.Monospace
+    // Separate layers: recording one wallpaper draw must never overwrite another.
     val wallpaperLayer = rememberGraphicsLayer()
-    MaterialTheme(colorScheme = scheme) {
+    val chatWallpaperLayer = rememberGraphicsLayer()
+    MaterialTheme(colorScheme = scheme, typography = typography) {
+        CompositionLocalProvider(LocalMonoFontFamily provides monoFontFamily) {
         val wallpaper = resolveDraftWallpaper(draftTheme, surface, scheme)
         val chatWallpaper = if (surface == SurfaceKind.TERMINAL) {
             resolveDraftWallpaper(draftTheme, SurfaceKind.CHAT, scheme)
@@ -90,7 +113,7 @@ fun ThemeDraftPreview(
                                         fade = chatWallpaper.fade,
                                         framing = chatWallpaper.framing,
                                         effects = chatWallpaper.effects,
-                                        blurLayer = wallpaperLayer
+                                        blurLayer = chatWallpaperLayer
                                     )
                                 }
                             } else if (hasWallpaper) {
@@ -143,9 +166,21 @@ fun ThemeDraftPreview(
                     card = card,
                     border = border
                 )
-                SurfaceKind.SIDEBAR -> SidebarSample(scheme = scheme)
-                SurfaceKind.TERMINAL -> TerminalSample(scheme = scheme, foreground = terminalFg)
+                SurfaceKind.SIDEBAR -> SidebarSample(
+                    scheme = scheme,
+                    card = card,
+                    border = border,
+                    material = material,
+                    bubbleMaterial = bubbleMaterial
+                )
+                SurfaceKind.TERMINAL -> TerminalSample(
+                    scheme = scheme,
+                    foreground = terminalFg,
+                    material = material,
+                    bubbleMaterial = bubbleMaterial
+                )
             }
+        }
         }
     }
 }
@@ -290,12 +325,26 @@ private fun ChatSample(
         material.opacity ?: if (blurFallback) 0.80f else 1f
     )
     val borderColor = scheme.outline.copy(alpha = 0.7f)
+    val bubbleGap = when (bubbleMaterial.density) {
+        ChatDensity.COMPACT -> 2.dp
+        ChatDensity.NORMAL -> 4.dp
+        ChatDensity.COZY -> 6.dp
+    }
+    val bubblePadH = when (bubbleMaterial.density) {
+        ChatDensity.COMPACT -> 5.dp
+        ChatDensity.NORMAL -> 7.dp
+        ChatDensity.COZY -> 9.dp
+    }
+    val bubblePadV = when (bubbleMaterial.density) {
+        ChatDensity.COMPACT -> 2.dp
+        ChatDensity.NORMAL -> 3.dp
+        ChatDensity.COZY -> 4.dp
+    }
     Column(Modifier.fillMaxSize()) {
-        // top bar sample
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(30.dp)
+                .height(26.dp)
                 .drawBehind {
                     drawSurfaceMaterial(
                         shape = topShape,
@@ -304,38 +353,75 @@ private fun ChatSample(
                         borderColor = borderColor
                     )
                 }
-                .padding(horizontal = 10.dp),
-            contentAlignment = Alignment.CenterStart
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            SampleBar(width = 62.dp, height = 5.dp, color = scheme.onSurface.copy(alpha = 0.85f))
+            Box(Modifier.size(10.dp).clip(CircleShape).background(scheme.primary))
+            Text(
+                text = L.common.chat,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = L.common.preview,
+                fontSize = 8.sp,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+                maxLines = 1
+            )
         }
-        // bubble sample
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(horizontal = 12.dp),
-            contentAlignment = Alignment.CenterEnd
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(
-                modifier = Modifier
-                    .chatBubbleBackground(bubbleMaterial)
-                    .padding(
-                        horizontal = bubbleMaterial.density.contentHorizontal,
-                        vertical = bubbleMaterial.density.contentVertical
-                    ),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                SampleBar(width = 70.dp, height = 4.dp, color = scheme.onSurface.copy(alpha = 0.8f))
-                SampleBar(width = 46.dp, height = 4.dp, color = scheme.onSurface.copy(alpha = 0.6f))
+            Text(
+                text = L.drawer.chatHistoryDrawer.today,
+                fontSize = 8.sp,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+                maxLines = 1
+            )
+            Spacer(Modifier.height(bubbleGap))
+            Box(Modifier.fillMaxWidth()) {
+                Text(
+                    text = L.chat.screen.howCanIHelpYouToday,
+                    modifier = Modifier
+                        .chatBubbleBackground(bubbleMaterial)
+                        .padding(horizontal = bubblePadH, vertical = bubblePadV),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 8.5.sp,
+                    lineHeight = 10.sp,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.height(bubbleGap))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Text(
+                    text = L.common.send,
+                    modifier = Modifier
+                        .chatBubbleBackground(bubbleMaterial)
+                        .padding(horizontal = bubblePadH, vertical = bubblePadV),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 8.5.sp,
+                    lineHeight = 10.sp,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
-        // composer sample
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-                .height(34.dp)
+                .padding(horizontal = 8.dp, vertical = 5.dp)
+                .height(26.dp)
                 .drawBehind {
                     drawSurfaceMaterial(
                         shape = composerShape,
@@ -344,70 +430,226 @@ private fun ChatSample(
                         borderColor = border.copy(alpha = if (material.borderDp == null) 0.75f else 0.7f)
                     )
                 }
-                .padding(horizontal = 10.dp),
-            contentAlignment = Alignment.CenterStart
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            SampleBar(width = 88.dp, height = 4.dp, color = scheme.onSurface.copy(alpha = 0.6f))
+            Text(
+                text = L.chat.screen.askAQuestionBrainstormIdeasOr,
+                modifier = Modifier.weight(1f),
+                fontSize = 8.sp,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(Modifier.size(12.dp).clip(CircleShape).background(scheme.primary.copy(alpha = 0.9f)))
         }
     }
 }
 
 @Composable
-private fun SidebarSample(scheme: androidx.compose.material3.ColorScheme) {
+private fun SidebarSample(
+    scheme: androidx.compose.material3.ColorScheme,
+    card: Color,
+    border: Color,
+    material: SurfaceMaterialSpec,
+    bubbleMaterial: ChatBubbleMaterial
+) {
+    val searchShape = RoundedCornerShape(8.dp)
+    val searchFill = SurfaceMaterial.withOpacity(card, material.opacity ?: 0.55f)
+    val rowGap = when (bubbleMaterial.density) {
+        ChatDensity.COMPACT -> 1.dp
+        ChatDensity.NORMAL -> 2.dp
+        ChatDensity.COZY -> 3.dp
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
-        repeat(4) { index ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(if (index == 0) 14.dp else 10.dp)
-                        .clip(CircleShape)
-                        .background(scheme.onSurface.copy(alpha = if (index == 0) 0.8f else 0.5f))
-                )
-                Spacer(Modifier.width(8.dp))
-                SampleBar(
-                    width = if (index % 2 == 0) 96.dp else 72.dp,
-                    height = 4.dp,
-                    color = scheme.onSurface.copy(alpha = if (index == 0) 0.8f else 0.55f)
-                )
-            }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp)
+                .drawBehind {
+                    drawSurfaceMaterial(
+                        shape = searchShape,
+                        fill = searchFill,
+                        borderWidth = material.borderDp ?: 0.dp,
+                        borderColor = border.copy(alpha = 0.5f)
+                    )
+                }
+                .padding(horizontal = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(9.dp)
+            )
+            Text(
+                text = L.drawer.chatHistoryDrawer.searchChats,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 8.sp,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+        Spacer(Modifier.height(rowGap))
+        SidebarHeader(text = L.drawer.chatHistoryDrawer.pinned, accent = scheme.primary, pin = true)
+        SidebarRow(title = L.chat.screen.newChat, time = L.common.justNow, selected = true, dot = scheme.primary, scheme = scheme)
+        SidebarRow(title = L.common.theme, time = L.common.justNow, selected = false, dot = scheme.tertiary, scheme = scheme)
+        Spacer(Modifier.height(rowGap))
+        SidebarHeader(text = L.drawer.chatHistoryDrawer.today, accent = scheme.secondary, pin = false)
+        SidebarRow(title = L.common.settings, time = "", selected = false, dot = scheme.secondary, scheme = scheme)
+        SidebarRow(title = L.common.terminal, time = "", selected = false, dot = scheme.outline, scheme = scheme)
     }
 }
 
 @Composable
-private fun TerminalSample(scheme: androidx.compose.material3.ColorScheme, foreground: Color) {
-    Column(
+private fun SidebarHeader(text: String, accent: Color, pin: Boolean) {
+    Row(
         modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        repeat(4) { index ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SampleBar(width = 12.dp, height = 4.dp, color = scheme.primary.copy(alpha = 0.9f))
-                Spacer(Modifier.width(6.dp))
-                SampleBar(
-                    width = if (index % 2 == 0) 118.dp else 84.dp,
-                    height = 4.dp,
-                    color = foreground.copy(alpha = if (index == 3) 0.45f else 0.85f)
-                )
-            }
+        if (pin) {
+            Icon(
+                imageVector = Icons.Outlined.PushPin,
+                contentDescription = null,
+                tint = accent.copy(alpha = 0.7f),
+                modifier = Modifier.size(9.dp)
+            )
+        }
+        Text(
+            text = text,
+            fontSize = 7.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.2.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun SidebarRow(
+    title: String,
+    time: String,
+    selected: Boolean,
+    dot: Color,
+    scheme: androidx.compose.material3.ColorScheme
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(5.dp))
+            .background(if (selected) scheme.secondaryContainer.copy(alpha = 0.45f) else Color.Transparent)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(dot.copy(alpha = 0.85f)))
+        Text(
+            text = title,
+            modifier = Modifier.weight(1f),
+            fontSize = 8.5.sp,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (time.isNotBlank()) {
+            Text(
+                text = time,
+                fontSize = 7.sp,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                maxLines = 1
+            )
         }
     }
 }
 
 @Composable
-private fun SampleBar(width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp, color: Color) {
-    Box(
-        Modifier
-            .width(width)
-            .height(height)
-            .clip(RoundedCornerShape(2.dp))
-            .background(color)
+private fun TerminalSample(
+    scheme: androidx.compose.material3.ColorScheme,
+    foreground: Color,
+    material: SurfaceMaterialSpec,
+    bubbleMaterial: ChatBubbleMaterial
+) {
+    val mono = LocalMonoFontFamily.current
+    val lineHeight = when (bubbleMaterial.density) {
+        ChatDensity.COMPACT -> 9.sp
+        ChatDensity.NORMAL -> 10.sp
+        ChatDensity.COZY -> 11.sp
+    }
+    val headerShape = material.cornerDp?.let { RoundedCornerShape(it) } ?: RoundedCornerShape(4.dp)
+    val headerFill = SurfaceMaterial.withOpacity(scheme.surface, material.opacity ?: 0f)
+    val headerBorder = material.borderDp ?: 0.dp
+    val lines = listOf(
+        "$ theme --preview" to scheme.primary,
+        "  palette   ready" to foreground.copy(alpha = 0.85f),
+        "$ echo hello" to scheme.primary,
+        "hello" to foreground.copy(alpha = 0.82f),
+        "$ _" to foreground.copy(alpha = 0.55f)
     )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(14.dp)
+                .drawBehind {
+                    if (headerFill.alpha > 0f || headerBorder > 0.dp) {
+                        drawSurfaceMaterial(
+                            shape = headerShape,
+                            fill = headerFill,
+                            borderWidth = headerBorder,
+                            borderColor = scheme.outline.copy(alpha = 0.6f)
+                        )
+                    }
+                }
+                .padding(horizontal = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(Modifier.size(5.dp).clip(CircleShape).background(scheme.primary))
+            Text(
+                text = L.common.terminal,
+                fontFamily = mono,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = foreground,
+                maxLines = 1
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = L.common.preview,
+                fontFamily = mono,
+                fontSize = 7.sp,
+                color = foreground.copy(alpha = 0.5f),
+                maxLines = 1
+            )
+        }
+        lines.forEach { (line, color) ->
+            Text(
+                text = line,
+                fontFamily = mono,
+                fontSize = 8.sp,
+                lineHeight = lineHeight,
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
 }
