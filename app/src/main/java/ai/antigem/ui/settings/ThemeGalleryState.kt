@@ -8,6 +8,7 @@ import ai.antigem.theme.ThemeAppearance
 import ai.antigem.theme.ThemeManager
 import ai.antigem.theme.ThemeTokens
 import ai.antigem.theme.themeHasArt
+import java.util.UUID
 
 /** Persisted favorite theme ids (stable ids; built-in and custom ids are never derived from names). */
 internal object ThemeGalleryFavorites {
@@ -59,6 +60,37 @@ internal fun allocateUniqueThemeId(name: String, existingIds: Set<String>): Stri
     while ("${base}_$suffix" in existingIds) suffix++
     return "${base}_$suffix"
 }
+
+/** Ids currently reserved by an in-flight duplicate operation (held across the suspended image copy). */
+private val reservedDuplicateThemeIds = mutableSetOf<String>()
+
+/**
+ * Reserves a fresh per-operation id before any suspending work. The random suffix makes two same-name duplicates
+ * collision-resistant even across the suspended image copy; the in-memory reservation also guards against a
+ * random collision in this process. Callers must release it with [releaseReservedThemeId].
+ */
+internal fun reserveUniqueThemeId(name: String, existingIds: Set<String>): String {
+    synchronized(reservedDuplicateThemeIds) {
+        val base = customThemeIdBase(name.ifBlank { "theme" })
+        var candidate = "${base}_${UUID.randomUUID().toString().replace("-", "").take(8)}"
+        while (candidate in existingIds || candidate in reservedDuplicateThemeIds) {
+            candidate = "${base}_${UUID.randomUUID().toString().replace("-", "").take(8)}"
+        }
+        reservedDuplicateThemeIds += candidate
+        return candidate
+    }
+}
+
+/** Releases an id reserved by [reserveUniqueThemeId]. */
+internal fun releaseReservedThemeId(id: String) {
+    synchronized(reservedDuplicateThemeIds) {
+        reservedDuplicateThemeIds.remove(id)
+    }
+}
+
+/** Whether [id] is currently reserved by an in-flight duplicate operation. */
+internal fun isThemeIdReserved(id: String): Boolean =
+    synchronized(reservedDuplicateThemeIds) { id in reservedDuplicateThemeIds }
 
 /**
  * Renames a custom theme while keeping its id and every reference (light/dark selection, base links, overrides).
@@ -120,34 +152,45 @@ internal suspend fun duplicateThemeApp(
     newName: String,
     appearance: ThemeAppearance? = source.appearance
 ): Result<AppTheme> {
-    val existingIds = ThemeManager.all().map { it.id }.toSet()
-    val newId = allocateUniqueThemeId(newName.ifBlank { source.name }, existingIds)
-    if (ThemeManager.all().any { it.id == newId }) {
-        return Result.failure(IllegalStateException("theme id already exists"))
+    val newId = reserveUniqueThemeId(newName.ifBlank { source.name }, ThemeManager.all().map { it.id }.toSet())
+    var imageCopied = false
+    try {
+        if (ThemeManager.all().any { it.id == newId }) {
+            return Result.failure(IllegalStateException("theme id already exists"))
+        }
+        val hasPrivateImage = source.wallpaper == AppTheme.WALLPAPER_IMAGE
+        if (hasPrivateImage) {
+            val copied = runCatching { ChatWallpaper.copyThemeImage(source.id, newId) }.getOrDefault(false)
+            if (!copied) return Result.failure(IllegalStateException("could not copy theme image"))
+            imageCopied = true
+        }
+        val resolvedColors = runCatching {
+            ThemeManager.resolvedColors(source).filterKeys { it in ThemeTokens.keys }
+        }
+        if (resolvedColors.isFailure) {
+            return Result.failure(resolvedColors.exceptionOrNull() ?: IllegalStateException("could not resolve colors"))
+        }
+        // Recheck right before saving so a concurrent/external change can never be overwritten.
+        if (ThemeManager.all().any { it.id == newId }) {
+            return Result.failure(IllegalStateException("theme id already exists"))
+        }
+        val model = duplicateThemeModel(
+            source = source,
+            newId = newId,
+            newName = newName,
+            resolvedColors = resolvedColors.getOrThrow(),
+            appearance = appearance
+        )
+        val saved = runCatching { ThemeManager.saveCustom(model) }
+        if (saved.isFailure) {
+            return Result.failure(saved.exceptionOrNull() ?: IllegalStateException("could not save theme"))
+        }
+        imageCopied = false
+        return Result.success(saved.getOrThrow())
+    } finally {
+        if (imageCopied && ThemeManager.all().none { it.id == newId }) {
+            runCatching { ChatWallpaper.deleteThemeImage(newId) }
+        }
+        releaseReservedThemeId(newId)
     }
-    val hasPrivateImage = source.wallpaper == AppTheme.WALLPAPER_IMAGE
-    if (hasPrivateImage) {
-        val copied = runCatching { ChatWallpaper.copyThemeImage(source.id, newId) }.getOrDefault(false)
-        if (!copied) return Result.failure(IllegalStateException("could not copy theme image"))
-    }
-    val resolvedColors = runCatching {
-        ThemeManager.resolvedColors(source).filterKeys { it in ThemeTokens.keys }
-    }
-    if (resolvedColors.isFailure) {
-        if (hasPrivateImage) runCatching { ChatWallpaper.deleteThemeImage(newId) }
-        return Result.failure(resolvedColors.exceptionOrNull() ?: IllegalStateException("could not resolve colors"))
-    }
-    val model = duplicateThemeModel(
-        source = source,
-        newId = newId,
-        newName = newName,
-        resolvedColors = resolvedColors.getOrThrow(),
-        appearance = appearance
-    )
-    val saved = runCatching { ThemeManager.saveCustom(model) }
-    if (saved.isFailure) {
-        if (hasPrivateImage) runCatching { ChatWallpaper.deleteThemeImage(newId) }
-        return Result.failure(saved.exceptionOrNull() ?: IllegalStateException("could not save theme"))
-    }
-    return Result.success(saved.getOrThrow())
 }

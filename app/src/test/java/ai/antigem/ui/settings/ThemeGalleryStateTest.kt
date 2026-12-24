@@ -156,6 +156,54 @@ class ThemeGalleryStateTest {
     }
 
     @Test
+    fun reservedIdsAreUniqueAcrossConcurrentSameNameOperationsAndReleased() {
+        val existing = setOf("builtin_a", "custom_other")
+        val first = reserveUniqueThemeId("Neon Night", existing)
+        val second = reserveUniqueThemeId("Neon Night", existing)
+        assertNotEquals(first, second)
+        assertTrue(first.startsWith("custom_neon_night_"))
+        assertTrue(second.startsWith("custom_neon_night_"))
+        assertFalse(first in existing)
+        assertFalse(second in existing)
+        assertTrue(isThemeIdReserved(first))
+        assertTrue(isThemeIdReserved(second))
+        releaseReservedThemeId(first)
+        assertFalse(isThemeIdReserved(first))
+        assertTrue(isThemeIdReserved(second))
+        releaseReservedThemeId(second)
+        assertFalse(isThemeIdReserved(second))
+        // Allocation remains collision-resistant after earlier operations release their reservations.
+        val third = reserveUniqueThemeId("Neon Night", existing)
+        assertTrue(third != first && third != second)
+        assertTrue(third.startsWith("custom_neon_night_"))
+        assertFalse(third in existing)
+        releaseReservedThemeId(third)
+    }
+
+    @Test
+    fun companionSettingsEntryReplacesMascotAndProfileCardsWithLocalizedKeys() {
+        val gallery = sourceFile("app/src/main/java/ai/antigem/ui/settings/ThemeGallery.kt").readText()
+        assertTrue(gallery.contains("CompanionSettingsEntry(cardBg = cardBg)"))
+        assertFalse(gallery.contains("MascotSettingsCard("))
+        assertFalse(gallery.contains("CompanionProfileSettingsCard("))
+        val strings = sourceFile("app/src/main/assets/i18n/en.json").readText()
+        mapOf(
+            "settings.companionSettings.hint" to "Mascot, profile and memory",
+            "settings.companionSettings.open" to "Open Gemini Chan settings",
+            "settings.chatWallpaper.appliesImmediately" to "Changes here apply immediately. Per-surface wallpaper, fade and materials are in Appearance.",
+            "settings.chatWallpaper.noneSuppressesThemePictures" to "None hides theme pictures and any per-surface wallpaper override.",
+            "settings.chatWallpaper.chatOverrideSupersedesDefaults" to "A Chat wallpaper override in Appearance supersedes these global defaults.",
+            "settings.chatWallpaper.globalPictureDefaults" to "Global picture defaults",
+            "settings.chatWallpaper.globalPictureDefaultsHint" to "Fade and soften for My picture",
+            "settings.chatWallpaper.fade" to "Picture fade",
+            "settings.chatWallpaper.fadeHint" to "How much the theme covers your picture. The readability floor still applies."
+        ).forEach { (key, value) ->
+            val entry = "\"$key\": \"$value\""
+            assertEquals("expected one en.json entry $entry", 1, strings.windowed(entry.length).count { it == entry })
+        }
+    }
+
+    @Test
     fun gallerySourcesWireFavoritesRenameDuplicateThumbnailsAndWarnings() {
         val gallery = sourceFile("app/src/main/java/ai/antigem/ui/settings/ThemeGallery.kt").readText()
         val state = sourceFile("app/src/main/java/ai/antigem/ui/settings/ThemeGalleryState.kt").readText()
@@ -194,8 +242,20 @@ class ThemeGalleryStateTest {
             "ChatWallpaper.copyThemeImage(source.id, newId)",
             "ChatWallpaper.deleteThemeImage(newId)",
             "ThemeTokens.check(ThemeManager.resolvedColors(theme))",
+            "fun reserveUniqueThemeId(name: String, existingIds: Set<String>): String",
+            "fun releaseReservedThemeId(id: String)",
+            "fun isThemeIdReserved(id: String): Boolean",
+            "private val reservedDuplicateThemeIds = mutableSetOf<String>()",
+            "synchronized(reservedDuplicateThemeIds)",
+            "val newId = reserveUniqueThemeId(newName.ifBlank { source.name }, ThemeManager.all().map { it.id }.toSet())",
+            "if (ThemeManager.all().any { it.id == newId }) {",
+            "if (imageCopied && ThemeManager.all().none { it.id == newId }) {",
+            "releaseReservedThemeId(newId)",
             "suspend fun duplicateThemeApp("
         ).forEach { text -> assertTrue("missing from ThemeGalleryState.kt: $text", state.contains(text)) }
+        assertTrue(gallery.contains("CompanionSettingsEntry(cardBg = cardBg)"))
+        assertFalse(gallery.contains("MascotSettingsCard("))
+        assertFalse(gallery.contains("CompanionProfileSettingsCard("))
 
         listOf(
             "ChatWallpaper.themeThumbnail(theme, minSide = THEME_GALLERY_THUMBNAIL_MIN_SIDE)",

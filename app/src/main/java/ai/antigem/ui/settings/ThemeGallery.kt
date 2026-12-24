@@ -194,8 +194,7 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
             }
         )
         ThemeOverrideSettings(cardBg = cardBg)
-        MascotSettingsCard(cardBg = cardBg)
-        CompanionProfileSettingsCard(cardBg = cardBg)
+        CompanionSettingsEntry(cardBg = cardBg)
         ThemeBundleSettings(theme = activeTheme, cardBg = cardBg)
         Text(
             L.settings.themeGallery.makeYourOwnAddTheTheme,
