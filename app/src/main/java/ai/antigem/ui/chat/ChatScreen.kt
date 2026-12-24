@@ -513,6 +513,7 @@ fun ChatScreen(
     onBottomAreaTopChanged: (Float?) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
@@ -2611,7 +2612,7 @@ fun ChatScreen(
                                 Text(
                                     text = it,
                                     fontSize = 12.sp,
-                                    color = if (it.startsWith("✓")) ai.antigem.theme.AppColors.success else Color.Red
+                                    color = if (it.startsWith("✓")) windowColors.success else Color.Red
                                 )
                             }
                         }
@@ -2636,7 +2637,7 @@ fun ChatScreen(
                                     }
                                 },
                                 enabled = pastedCallback.isNotBlank() && !callbackBusy,
-                                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                             ) {
                                 Text(L.chat.screen.finish, fontWeight = FontWeight.SemiBold)
                             }
@@ -2654,7 +2655,7 @@ fun ChatScreen(
                                 // a remote sign-in stays open for the paste step
                                 if (!remoteSignIn) viewModel.clearPendingLoginUrl()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                         ) {
                             Text(L.chat.screen.openBrowser, fontWeight = FontWeight.SemiBold)
                         }
@@ -2699,14 +2700,14 @@ fun ChatScreen(
                                 }
                                 viewModel.clearAgyLoginIssue()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                         ) {
                             Text(L.chat.screen.verifyAccount, fontWeight = FontWeight.SemiBold)
                         }
                     } else {
                         Button(
                             onClick = { viewModel.clearAgyLoginIssue() },
-                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                         ) {
                             Text(L.common.ok, fontWeight = FontWeight.SemiBold)
                         }
@@ -3475,7 +3476,7 @@ fun ChatScreen(
                                         Icon(
                                             imageVector = if (file.isDir) Icons.Default.Folder else Icons.Default.Description,
                                             contentDescription = if (file.isDir) L.files.fileKinds.folder else null,
-                                            tint = ClaudeTerracotta,
+                                            tint = windowColors.primary,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
@@ -3512,7 +3513,7 @@ fun ChatScreen(
                             .padding(horizontal = 14.dp, vertical = 3.dp),
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                        border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.35f))
+                        border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.35f))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -3521,7 +3522,7 @@ fun ChatScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(13.dp),
                                 strokeWidth = 2.dp,
-                                color = ClaudeTerracotta
+                                color = windowColors.primary
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
@@ -4224,9 +4225,9 @@ fun ChatScreen(
                                 }
                                 .padding(horizontal = 6.dp, vertical = 6.dp)
                         ) {
-                            Icon(androidx.compose.material.icons.Icons.Outlined.History, null, tint = ai.antigem.theme.AppColors.info, modifier = Modifier.size(18.dp))
+                            Icon(androidx.compose.material.icons.Icons.Outlined.History, null, tint = windowColors.info, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(L.chat.screen.putFilesBackTooUseThis, fontSize = 13.5.sp, color = ai.antigem.theme.AppColors.info)
+                            Text(L.chat.screen.putFilesBackTooUseThis, fontSize = 13.5.sp, color = windowColors.info)
                         }
                     }
                 }
@@ -4267,7 +4268,7 @@ fun ChatScreen(
                             action.type == MessageActionType.EDIT -> L.chat.screen.editDelete
                             else -> L.chat.screen.regenerate
                         },
-                        color = ClaudeTerracotta,
+                        color = windowColors.primary,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -4671,8 +4672,8 @@ fun ChatScreen(
             shape = RoundedCornerShape(12.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            actionColor = ClaudeTerracotta,
-            actionContentColor = ClaudeTerracotta,
+            actionColor = windowColors.primary,
+            actionContentColor = windowColors.primary,
             dismissActionContentColor = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -4719,27 +4720,28 @@ fun ChatToastBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val bgColor = when (toast.type) {
-        ChatToastType.SUCCESS -> ai.antigem.theme.AppColors.successContainer
-        ChatToastType.ERROR -> ai.antigem.theme.AppColors.dangerContainer
-        ChatToastType.INFO -> ai.antigem.theme.AppColors.card
+        ChatToastType.SUCCESS -> windowColors.successContainer
+        ChatToastType.ERROR -> windowColors.dangerContainer
+        ChatToastType.INFO -> windowColors.card
     }
     val borderColor = when (toast.type) {
-        ChatToastType.SUCCESS -> ai.antigem.theme.AppColors.success.copy(alpha = 0.7f)
-        ChatToastType.ERROR -> ai.antigem.theme.AppColors.danger.copy(alpha = 0.7f)
-        ChatToastType.INFO -> ClaudeTerracotta.copy(alpha = 0.7f)
+        ChatToastType.SUCCESS -> windowColors.success.copy(alpha = 0.7f)
+        ChatToastType.ERROR -> windowColors.danger.copy(alpha = 0.7f)
+        ChatToastType.INFO -> windowColors.primary.copy(alpha = 0.7f)
     }
     val iconColor = when (toast.type) {
-        ChatToastType.SUCCESS -> ai.antigem.theme.AppColors.success
-        ChatToastType.ERROR -> ai.antigem.theme.AppColors.danger
-        ChatToastType.INFO -> ClaudeTerracotta
+        ChatToastType.SUCCESS -> windowColors.success
+        ChatToastType.ERROR -> windowColors.danger
+        ChatToastType.INFO -> windowColors.primary
     }
     val icon = when (toast.type) {
         ChatToastType.SUCCESS -> Icons.Outlined.CheckCircle
         ChatToastType.ERROR -> Icons.Outlined.ErrorOutline
         ChatToastType.INFO -> Icons.Outlined.Info
     }
-    val textColor = ai.antigem.theme.AppColors.onBackground
+    val textColor = windowColors.onBackground
 
     Surface(
         modifier = modifier
@@ -4956,6 +4958,7 @@ private fun TerminatedToolDialog(
     onDismiss: () -> Unit,
     onProceed: (String) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var userFeedback by remember(toolCall.id) { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -4966,7 +4969,7 @@ private fun TerminatedToolDialog(
                 Icon(
                     imageVector = Icons.Default.Cancel,
                     contentDescription = null,
-                    tint = ai.antigem.theme.AppColors.danger,
+                    tint = windowColors.danger,
                     modifier = Modifier.size(22.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -4987,7 +4990,7 @@ private fun TerminatedToolDialog(
                 Spacer(modifier = Modifier.height(6.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = ai.antigem.theme.AppColors.terminalBg,
+                    color = windowColors.terminalBg,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -4995,7 +4998,7 @@ private fun TerminatedToolDialog(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = ClaudeTerracotta,
+                        color = windowColors.primary,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -5020,7 +5023,7 @@ private fun TerminatedToolDialog(
         confirmButton = {
             Button(
                 onClick = { onProceed(userFeedback) },
-                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Text(text = L.chat.screen.sendToAiProceed, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
@@ -5251,9 +5254,10 @@ private fun AgyCloudSheetNote(
     showSpinner: Boolean = false,
     onRetry: (() -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = AppColors.card,
+        color = windowColors.card,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(18.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -5277,11 +5281,12 @@ private fun AgyCloudSheetNote(
 
 @Composable
 private fun AgyCloudModelRow(model: AiModel, selected: Boolean, onSelect: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val accent = ai.antigem.ui.components.AgyAccent
     Surface(
         onClick = onSelect,
         shape = RoundedCornerShape(14.dp),
-        color = AppColors.card,
+        color = windowColors.card,
         border = BorderStroke(
             if (selected) 1.5.dp else 1.dp,
             if (selected) accent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
@@ -5378,6 +5383,7 @@ private fun ChatTopBar(
     onMinimizeWindow: () -> Unit,
     onOpenFullScreen: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     // no bar while the text box is expanded: the box reaches the top of the screen
     if (inputExpanded) return
     // and none when Settings > Appearance > Chat Header Icons hides it, but keep the status bar inset
@@ -5588,7 +5594,7 @@ private fun ChatTopBar(
                                 Icon(
                                     imageVector = Icons.Rounded.LightMode,
                                     contentDescription = L.chat.screen.screenStaysOn,
-                                    tint = ai.antigem.theme.AppColors.warning,
+                                    tint = windowColors.warning,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 DropdownMenu(
@@ -5604,7 +5610,7 @@ private fun ChatTopBar(
                                             Icon(
                                                 imageVector = Icons.Rounded.LightMode,
                                                 contentDescription = null,
-                                                tint = ai.antigem.theme.AppColors.warning,
+                                                tint = windowColors.warning,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
@@ -5815,7 +5821,7 @@ private fun ChatTopBar(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(30.dp).clearAndSetSemantics { },
                                 strokeWidth = 2.dp,
-                                color = ClaudeTerracotta
+                                color = windowColors.primary
                             )
                         }
                         Icon(
@@ -5839,7 +5845,7 @@ private fun ChatTopBar(
                                 "more" -> L.chat.screen.chatMenu
                                 else -> L.chat.screen.newChat
                             },
-                            tint = if (id == "run" && anyRunGoing) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                            tint = if (id == "run" && anyRunGoing) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                             modifier = Modifier.size(19.dp)
                         )
                         // same actions as a long press on the chat in the sidebar, as a dropdown under the button
@@ -5910,7 +5916,7 @@ private fun ChatTopBar(
                     Icon(
                         imageVector = Icons.Outlined.Analytics,
                         contentDescription = L.chat.screen.chatTelemetryTokens,
-                        tint = ClaudeTerracotta
+                        tint = windowColors.primary
                     )
                 }
             }
