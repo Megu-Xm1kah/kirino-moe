@@ -46,6 +46,7 @@ internal fun DiagnosticsSubScreen(
     cardBg: Color,
     cardBorder: BorderStroke
 ) {
+    val windowColors = LocalWindowColors.current
     DisposableEffect(isFloatingDiagnosticsEnabled) {
         ai.antigem.data.remote.core.AntiGemLiveDiagnostics.start()
         onDispose {
@@ -97,7 +98,7 @@ internal fun DiagnosticsSubScreen(
                             Runtime.getRuntime().exit(0)
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.info),
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.info),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(L.settings.dialog.restartApp, fontWeight = FontWeight.Bold)
@@ -148,14 +149,14 @@ internal fun DiagnosticsSubScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = (if (isNetworkInspectorEnabled) ai.antigem.theme.AppColors.info else Color.Gray).copy(alpha = 0.12f),
+                            color = (if (isNetworkInspectorEnabled) windowColors.info else Color.Gray).copy(alpha = 0.12f),
                             modifier = Modifier.size(36.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Language,
                                     contentDescription = null,
-                                    tint = if (isNetworkInspectorEnabled) ai.antigem.theme.AppColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                                    tint = if (isNetworkInspectorEnabled) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -180,7 +181,7 @@ internal fun DiagnosticsSubScreen(
                         onCheckedChange = onToggleNetworkInspector,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = ai.antigem.theme.AppColors.info
+                            checkedTrackColor = windowColors.info
                         )
                     )
                 }
@@ -226,7 +227,7 @@ internal fun DiagnosticsSubScreen(
                             onCheckedChange = onToggleFloatingNetworkInspector,
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
-                                checkedTrackColor = ai.antigem.theme.AppColors.info
+                                checkedTrackColor = windowColors.info
                             )
                         )
                     }
@@ -239,7 +240,7 @@ internal fun DiagnosticsSubScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ai.antigem.theme.AppColors.info
+                            containerColor = windowColors.info
                         )
                     ) {
                         Icon(
@@ -282,14 +283,14 @@ internal fun DiagnosticsSubScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = (if (isFloatingDiagnosticsEnabled) QuotaGreen else Color.Gray).copy(alpha = 0.12f),
+                            color = (if (isFloatingDiagnosticsEnabled) windowColors.success else Color.Gray).copy(alpha = 0.12f),
                             modifier = Modifier.size(36.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Outlined.Speed,
                                     contentDescription = null,
-                                    tint = if (isFloatingDiagnosticsEnabled) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                                    tint = if (isFloatingDiagnosticsEnabled) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -314,7 +315,7 @@ internal fun DiagnosticsSubScreen(
                         onCheckedChange = onToggleFloatingDiagnostics,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = QuotaGreen
+                            checkedTrackColor = windowColors.success
                         )
                     )
                 }
@@ -381,7 +382,7 @@ internal fun DiagnosticsSubScreen(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = FontFamily.Monospace,
-                        color = if (snapshot.agyQueued > 0) ai.antigem.theme.AppColors.danger else MaterialTheme.colorScheme.onSurface
+                        color = if (snapshot.agyQueued > 0) windowColors.danger else MaterialTheme.colorScheme.onSurface
                     )
                 }
 
@@ -435,7 +436,7 @@ internal fun DiagnosticsSubScreen(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = FontFamily.Monospace,
-                        color = if (snapshot.isLagging) ai.antigem.theme.AppColors.danger else QuotaGreen
+                        color = if (snapshot.isLagging) windowColors.danger else windowColors.success
                     )
                 }
 
@@ -486,7 +487,7 @@ internal fun DiagnosticsSubScreen(
                 Text(
                     text = L.settings.dialog.crashThisAppWarning,
                     fontSize = 11.5.sp,
-                    color = ai.antigem.theme.AppColors.danger,
+                    color = windowColors.danger,
                     lineHeight = 16.sp
                 )
                 Spacer(modifier = Modifier.height(12.dp))
@@ -495,7 +496,7 @@ internal fun DiagnosticsSubScreen(
                     onClick = { throw RuntimeException("Test crash from Settings > Diagnostics & Performance > Crash this app") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.danger)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.danger)
                 ) {
                     Text(
                         text = L.settings.dialog.crashNow,
