@@ -165,11 +165,18 @@ fun Modifier.themeWallpaper(): Modifier {
             PageWallpaperCache.areaSize.value = window
         }
     }
-    val key = if (hasThemeWallpaper()) sharedWallpaperKey(SurfaceKind.CHAT) else null
+    val hasWallpaper = hasThemeWallpaper()
+    val key = if (hasWallpaper) sharedWallpaperKey(SurfaceKind.CHAT) else null
+    val ambient = surfaceAmbient(SurfaceKind.CHAT)
     if (key != null && PageWallpaperCache.readyKey.value == key) {
-        return drawSharedWallpaper(MaterialTheme.colorScheme.background, 1f, key)
+        return drawSharedWallpaper(MaterialTheme.colorScheme.background, 1f, key).then(ambient)
     }
-    return themeWallpaperPreview()
+    return when {
+        hasWallpaper -> themeWallpaperPreview().then(ambient)
+        AmbientEffects.hasAmbient(SurfaceKind.CHAT) ->
+            this.background(MaterialTheme.colorScheme.background).then(ambient)
+        else -> themeWallpaperPreview()
+    }
 }
 
 /**
@@ -185,22 +192,25 @@ fun Modifier.themeWallpaperPreview(): Modifier =
 /**
  * The terminal's background: the same wallpaper as the chat but more faded (small, dense text in programs' own colors
  * needs a calmer background: the art at about half strength, a picture faded more and to a higher contrast), on the
- * terminal's own background color. Plain [base] when Settings → Terminal turns it off or there is no wallpaper.
+ * terminal's own background color. Plain [base] when Settings → Terminal turns it off or there is no wallpaper
+ * (with the terminal's own ambient effect, if its appearance asks for one, drawn over it).
  * Drawn at the screen's size from the top: the keyboard opening (the terminal gets shorter) covers its bottom instead of
  * squeezing it, the same as in the chat. Use it after a clip to the element's bounds.
  */
 @Composable
 fun Modifier.terminalWallpaper(base: Color): Modifier {
-    if (!ChatWallpaper.inTerminal) return this.background(base)
+    val ambient = surfaceAmbient(SurfaceKind.TERMINAL, base)
+    if (!ChatWallpaper.inTerminal) return this.background(base).then(ambient)
     val theme = ThemeManager.current
     val framing = SurfaceWallpaper.framingOf(SurfaceWallpaper.styleOf(theme, SurfaceKind.TERMINAL))
     if (!framing.customized) {
         // the pages' shared picture, faded 45 % toward the terminal's color (no picture of its own: ~10 MB less)
-        return if (hasThemeWallpaper()) sharedWallpaper(base, 0.55f, SurfaceKind.CHAT) else this.background(base)
+        val wallpaper = if (hasThemeWallpaper()) sharedWallpaper(base, 0.55f, SurfaceKind.CHAT) else this.background(base)
+        return wallpaper.then(ambient)
     }
-    if (!hasSurfaceWallpaper(SurfaceKind.TERMINAL)) return this.background(base)
+    if (!hasSurfaceWallpaper(SurfaceKind.TERMINAL)) return this.background(base).then(ambient)
     // no fade set keeps the terminal's old 55 % layer; an explicit fade is drawn into the surface picture
-    return sharedWallpaper(base, if (framing.fade == null) 0.55f else 1f, SurfaceKind.TERMINAL)
+    return sharedWallpaper(base, if (framing.fade == null) 0.55f else 1f, SurfaceKind.TERMINAL).then(ambient)
 }
 
 /**

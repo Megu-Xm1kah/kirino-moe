@@ -3,6 +3,7 @@ package ai.antigem.ui.drawer
 import ai.antigem.theme.SurfaceKind
 import ai.antigem.theme.hasSurfaceWallpaper
 import ai.antigem.theme.sidebarWallpaper
+import ai.antigem.theme.surfaceAmbient
 import ai.antigem.data.clipboard.SafeClipboard
 import ai.antigem.data.preferences.DrawerSwipePrefs
 import ai.antigem.ui.components.accent
@@ -1068,6 +1069,7 @@ fun ChatHistoryDrawer(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .surfaceAmbient(SurfaceKind.SIDEBAR)
                 // top 6dp (+2dp on the row, +18dp half the 36dp row) centers the header 26dp under the status bar,
                 // the same line as the chat's 52dp top bar title and icons
                 .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 6.dp)
