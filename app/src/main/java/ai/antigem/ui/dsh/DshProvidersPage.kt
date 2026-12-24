@@ -100,9 +100,7 @@ import ai.antigem.data.agent.dsh.DshSettings
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.search.searchableSetting
-import ai.antigem.theme.QuotaAmber
-import ai.antigem.theme.QuotaGreen
-import ai.antigem.theme.QuotaRed
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.claude.ClaudeCard
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
@@ -305,6 +303,7 @@ private fun mergeFetched(m: DshCustomModel, f: DshFetchedModel) = m.copy(
  */
 @Composable
 fun DshProvidersPage(backend: ai.antigem.data.agent.dsh.DshChatBackend) {
+    val windowColors = LocalWindowColors.current
     val settings = backend.settings
     val scope = rememberCoroutineScope()
     val config by settings.config.collectAsState()
@@ -344,7 +343,7 @@ fun DshProvidersPage(backend: ai.antigem.data.agent.dsh.DshChatBackend) {
             }
         }
         if (restartPending) ProvNote(L.dsh.providers.savedDeepseekHarnessRestartsWithIt, DshAccent)
-        loadError?.let { ProvNote(it, QuotaRed) }
+        loadError?.let { ProvNote(it, windowColors.danger) }
         val cfg = config
         if (cfg != null) {
             ProvDefaultModelCard(cfg, models, settings, onChange = { picking = true })
@@ -405,6 +404,7 @@ private fun ProvSection(title: String, subtitle: String, content: @Composable ()
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProvDefaultModelCard(cfg: DshConfig, models: List<DshModel>, settings: DshSettings, onChange: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     val chipColors = FilterChipDefaults.filterChipColors(selectedContainerColor = DshAccent.copy(alpha = 0.2f))
     val live = models.firstOrNull { it.provider == cfg.provider && it.id == cfg.model }
@@ -465,7 +465,7 @@ private fun ProvDefaultModelCard(cfg: DshConfig, models: List<DshModel>, setting
             TextButton(onClick = onChange) { Text(L.dsh.providers.change, color = DshAccent) }
         }
         if (cfg.providers.any { it.id == cfg.provider } && !cfg.hasKey(cfg.provider)) {
-            Text(L.dsh.providers.noKeySavedForProvidernameAdd(providerName), fontSize = 11.5.sp, color = QuotaAmber)
+            Text(L.dsh.providers.noKeySavedForProvidernameAdd(providerName), fontSize = 11.5.sp, color = windowColors.warning)
         }
 
         Spacer(Modifier.height(10.dp))
@@ -553,6 +553,7 @@ private fun ProvDefaultModelSheet(
     onDismiss: () -> Unit,
     onPick: (provider: String, model: String, efforts: List<String>) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     val chipColors = FilterChipDefaults.filterChipColors(selectedContainerColor = DshAccent.copy(alpha = 0.2f))
     val listed = remember(models) { models.filter { it.error.isNullOrBlank() && it.id.isNotBlank() }.groupBy { it.provider } }
@@ -597,7 +598,7 @@ private fun ProvDefaultModelSheet(
                     placeholder = { Text(L.common.search) }
                 )
             }
-            errors[provider]?.let { e -> Text(L.dsh.providers.itsModelsCouldNotBeListed(e), fontSize = 11.5.sp, color = QuotaAmber) }
+            errors[provider]?.let { e -> Text(L.dsh.providers.itsModelsCouldNotBeListed(e), fontSize = 11.5.sp, color = windowColors.warning) }
             if (all.isEmpty() && provider.isNotBlank()) {
                 Text(
                     if (models.isEmpty()) L.dsh.providers.theModelListIsKnownWhile
@@ -654,6 +655,7 @@ private fun ProvDefaultModelSheet(
 
 @Composable
 private fun ProvBuiltinCard(cfg: DshConfig, onOpen: (DshBuiltinProvider) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     var showAll by remember { mutableStateOf(false) }
     val all = cfg.providers
@@ -677,7 +679,7 @@ private fun ProvBuiltinCard(cfg: DshConfig, onOpen: (DshBuiltinProvider) -> Unit
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onOpen(p) }.padding(horizontal = 2.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.Key, null, tint = if (has) QuotaGreen else muted, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.Key, null, tint = if (has) windowColors.success else muted, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -694,7 +696,7 @@ private fun ProvBuiltinCard(cfg: DshConfig, onOpen: (DshBuiltinProvider) -> Unit
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (has) L.dsh.providers.keySet else L.dsh.providers.noKey, fontSize = 11.5.sp, color = if (has) QuotaGreen else muted,
+                    if (has) L.dsh.providers.keySet else L.dsh.providers.noKey, fontSize = 11.5.sp, color = if (has) windowColors.success else muted,
                     fontWeight = if (has) FontWeight.SemiBold else FontWeight.Normal
                 )
             }
@@ -709,6 +711,7 @@ private fun ProvBuiltinCard(cfg: DshConfig, onOpen: (DshBuiltinProvider) -> Unit
 
 @Composable
 private fun ProvKeyDialog(p: DshBuiltinProvider, cfg: DshConfig, settings: DshSettings, onDismiss: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     val has = p.env in cfg.keys_set
@@ -764,7 +767,7 @@ private fun ProvKeyDialog(p: DshBuiltinProvider, cfg: DshConfig, settings: DshSe
                         Text(L.dsh.providers.getAKey, color = DshAccent)
                     }
                 }
-                error?.let { Text(it, fontSize = 12.sp, color = QuotaRed) }
+                error?.let { Text(it, fontSize = 12.sp, color = windowColors.danger) }
             }
         },
         confirmButton = {
@@ -774,7 +777,7 @@ private fun ProvKeyDialog(p: DshBuiltinProvider, cfg: DshConfig, settings: DshSe
         },
         dismissButton = {
             Row {
-                if (has) TextButton(enabled = !busy, onClick = { saveKey("") }) { Text(L.dsh.providers.removeKey, color = QuotaRed) }
+                if (has) TextButton(enabled = !busy, onClick = { saveKey("") }) { Text(L.dsh.providers.removeKey, color = windowColors.danger) }
                 TextButton(onClick = onDismiss) { Text(L.common.cancel) }
             }
         }
@@ -791,6 +794,7 @@ private fun ProvCustomCard(
     onEdit: (DshCustomProvider) -> Unit,
     onDelete: (DshCustomProvider) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     ClaudeCard(Modifier.searchableSetting(
         SettingsSection.DSH_PAGE, L.dsh.providers.customProviders, hint = L.dsh.providers.anyOtherEndpointAGatewaySail,
@@ -816,7 +820,7 @@ private fun ProvCustomCard(
                     ) {
                         ProvTag(apiLabel(p.api))
                         ProvTag(if (count == 1) "1 model" else "$count models")
-                        if (cfg.hasKey(p.id)) ProvTag(L.dsh.providers.keySet, QuotaGreen) else ProvTag(L.dsh.providers.noKey)
+                        if (cfg.hasKey(p.id)) ProvTag(L.dsh.providers.keySet, windowColors.success) else ProvTag(L.dsh.providers.noKey)
                         if (cfg.provider == p.id) ProvTag(L.common.default, DshAccent)
                         if (p.apiType == DshCustomProvider.API_ANTHROPIC && compatOn(p.compat, DshCustomProvider.COMPAT_ADAPTIVE_THINKING)) {
                             ProvTag(L.dsh.providers.adaptiveThinking)
@@ -824,7 +828,7 @@ private fun ProvCustomCard(
                     }
                 }
                 IconButton(onClick = { onEdit(p) }) { Icon(Icons.Outlined.Edit, L.common.edit) }
-                IconButton(onClick = { onDelete(p) }) { Icon(Icons.Outlined.Delete, L.common.delete, tint = QuotaRed.copy(alpha = 0.8f)) }
+                IconButton(onClick = { onDelete(p) }) { Icon(Icons.Outlined.Delete, L.common.delete, tint = windowColors.danger.copy(alpha = 0.8f)) }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -838,6 +842,7 @@ private fun ProvCustomCard(
 
 @Composable
 private fun ProvDeleteDialog(p: DshCustomProvider, cfg: DshConfig, settings: DshSettings, onDismiss: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     val title = p.name.ifBlank { p.id }
     // the bridge refuses a default route whose provider is gone
@@ -869,7 +874,7 @@ private fun ProvDeleteDialog(p: DshCustomProvider, cfg: DshConfig, settings: Dsh
                         }
                     }
                 }
-            }) { Text(L.common.remove, color = QuotaRed) }
+            }) { Text(L.common.remove, color = windowColors.danger) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(L.common.cancel) } }
     )
@@ -877,7 +882,8 @@ private fun ProvDeleteDialog(p: DshCustomProvider, cfg: DshConfig, settings: Dsh
 
 @Composable
 private fun ProvTestResult(r: DshProviderTestResult) {
-    val color = if (r.ok) QuotaGreen else QuotaRed
+    val windowColors = LocalWindowColors.current
+    val color = if (r.ok) windowColors.success else windowColors.danger
     val faint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
     Surface(
         shape = RoundedCornerShape(10.dp), color = color.copy(alpha = 0.1f), border = BorderStroke(1.dp, color.copy(alpha = 0.35f)),
@@ -917,6 +923,7 @@ private fun ProvEditor(
     backend: ai.antigem.data.agent.dsh.DshChatBackend,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val settings = backend.settings
     val scope = rememberCoroutineScope()
     val isNew = initial.id.isBlank()
@@ -1075,7 +1082,7 @@ private fun ProvEditor(
                     Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    error?.let { Text(it, fontSize = 12.5.sp, color = QuotaRed, fontWeight = FontWeight.SemiBold) }
+                    error?.let { Text(it, fontSize = 12.5.sp, color = windowColors.danger, fontWeight = FontWeight.SemiBold) }
 
                     // ---- connection
                     ProvSection(L.dsh.providers.connection, L.dsh.providers.whereDeepseekHarnessSendsTheRequests) {
@@ -1119,7 +1126,7 @@ private fun ProvEditor(
                             }
                             Text(
                                 L.dsh.providers.forAnthropicsOwnApiUseThe,
-                                fontSize = 11.5.sp, color = if (baseUrl.contains("api.anthropic.com")) QuotaAmber else muted
+                                fontSize = 11.5.sp, color = if (baseUrl.contains("api.anthropic.com")) windowColors.warning else muted
                             )
                         }
                         OutlinedTextField(
@@ -1154,7 +1161,7 @@ private fun ProvEditor(
                                     }
                                 },
                                 contentPadding = PaddingValues(horizontal = 0.dp)
-                            ) { Text(L.dsh.providers.removeSavedKey, color = QuotaRed) }
+                            ) { Text(L.dsh.providers.removeSavedKey, color = windowColors.danger) }
                         }
                         OutlinedTextField(
                             headers, { headers = it }, label = { Text(L.dsh.providers.headersOneNameValuePerLine) }, minLines = 1, maxLines = 6,
@@ -1195,8 +1202,8 @@ private fun ProvEditor(
                         }
                         fetchError?.let { msg ->
                             Surface(
-                                shape = RoundedCornerShape(10.dp), color = QuotaRed.copy(alpha = 0.1f),
-                                border = BorderStroke(1.dp, QuotaRed.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()
+                                shape = RoundedCornerShape(10.dp), color = windowColors.danger.copy(alpha = 0.1f),
+                                border = BorderStroke(1.dp, windowColors.danger.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(L.dsh.providers.couldNotFetchTheModels2, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
@@ -1457,7 +1464,7 @@ private fun ProvFetchedDialog(
                             Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                                 Text(m.name.ifBlank { m.id }, fontSize = 13.sp)
                                 Text(fetchedDetails(m, added), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = muted)
-                                if (m.no_tools) Text(L.dsh.providers.cannotCallToolsWhichDeepseekHarness, fontSize = 10.5.sp, color = QuotaAmber)
+                                if (m.no_tools) Text(L.dsh.providers.cannotCallToolsWhichDeepseekHarness, fontSize = 10.5.sp, color = windowColors.warning)
                                 if (m.detected.isNotBlank()) {
                                     val from = m.detected
                                     Text(L.dsh.providers.knownFromFrom(from), fontSize = 10.sp, color = muted)

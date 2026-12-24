@@ -12,8 +12,7 @@ import ai.antigem.i18n.LanguageManager
 import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.search.searchableSetting
 import ai.antigem.ui.settings.search.SearchableSetting
-import ai.antigem.theme.QuotaAmber
-import ai.antigem.theme.QuotaRed
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.claude.ClaudeCard
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
@@ -493,6 +492,7 @@ private fun DpJob.finished(ok: Boolean, result: String, pendingBuilds: List<Stri
  */
 @Composable
 fun DshPluginsPage(backend: ai.antigem.data.agent.dsh.DshChatBackend) {
+    val windowColors = LocalWindowColors.current
     val client = backend.client
     val settings = backend.settings
     // dsh's own packages are installed in the version of the dsh that runs them
@@ -888,7 +888,7 @@ fun DshPluginsPage(backend: ai.antigem.data.agent.dsh.DshChatBackend) {
                 TextButton(onClick = {
                     toRemove = null
                     removeBundle(b)
-                }) { Text(L.common.remove, color = QuotaRed) }
+                }) { Text(L.common.remove, color = windowColors.danger) }
             },
             dismissButton = { TextButton(onClick = { toRemove = null }) { Text(L.common.cancel) } }
         )
@@ -966,9 +966,10 @@ private fun DpLoading(hasData: Boolean, slow: Boolean) {
 
 @Composable
 private fun DpRestartBanner(restarting: Boolean, onRestart: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(QuotaAmber.copy(alpha = 0.14f)).padding(14.dp)
+            .background(windowColors.warning.copy(alpha = 0.14f)).padding(14.dp)
     ) {
         Text(L.dsh.plugins.appliesWhenDeepseekHarnessRestartsIt, fontSize = 12.5.sp, lineHeight = 17.sp)
         Spacer(Modifier.height(8.dp))
@@ -1106,6 +1107,7 @@ private fun DpBundleCard(
     onRemove: () -> Unit,
     onInstall: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     val op = ops[b.name]
     ClaudeCard {
@@ -1161,7 +1163,7 @@ private fun DpBundleCard(
                 colors = ButtonDefaults.buttonColors(containerColor = DshAccent)
             ) { Text(L.common.install, fontSize = 12.sp) }
             if (canUpdate) OutlinedButton(onClick = onUpdate, enabled = !busy) { Text(L.common.update, fontSize = 12.sp) }
-            if (b.removable) OutlinedButton(onClick = onRemove, enabled = !busy) { Text(L.common.remove, fontSize = 12.sp, color = QuotaRed) }
+            if (b.removable) OutlinedButton(onClick = onRemove, enabled = !busy) { Text(L.common.remove, fontSize = 12.sp, color = windowColors.danger) }
         }
 
         if (open && b.rows.isNotEmpty()) Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
