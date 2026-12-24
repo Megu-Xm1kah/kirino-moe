@@ -131,6 +131,7 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
     var loadError by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf(false) }
     var saveConflict by remember { mutableStateOf(false) }
+    var savedNotice by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
     LaunchedEffect(store) {
@@ -152,12 +153,20 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
 
     fun toggle(category: CompanionMemoryCategory, enabled: Boolean) {
         disabled = if (enabled) disabled - category else disabled + category
+        savedNotice = false
+        saveError = false
     }
+
+    // True while the draft differs from the last loaded/saved baseline (or the profile does not exist yet).
+    val hasUnsavedChanges = loaded == null ||
+        persona != loaded.persona ||
+        disabled != loaded.config.disabledMemoryCategories
 
     fun save() {
         if (saving || loading || loadError || saveConflict) return
         saving = true
         saveError = false
+        savedNotice = false
         scope.launch {
             try {
                 // W4's conditional save: the exact originally loaded snapshot is expected (null = create only).
@@ -171,13 +180,20 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
                     )
                 )
                 if (store.saveProfileSettings(expected, desired)) {
-                    onDismiss()
+                    // Keep the dialog open: the saved profile is the new baseline and the memory editor
+                    // becomes available at once (it reads nothing until the user asks it to).
+                    loaded = desired
+                    saveConflict = false
+                    saveError = false
+                    savedNotice = true
                 } else {
+                    // Conflict/failure never changes the baseline.
                     saveConflict = true
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                // Failure never changes the baseline.
                 saveError = true
             } finally {
                 saving = false
@@ -215,6 +231,14 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                             )
                         }
+                        if (savedNotice) {
+                            Text(
+                                L.settings.companionProfile.profileSaved,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         SearchableSetting(
                             SettingsSection.THEMES,
                             L.settings.companionProfile.persona,
@@ -237,7 +261,11 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
                                 Spacer(Modifier.height(6.dp))
                                 OutlinedTextField(
                                     value = persona,
-                                    onValueChange = { persona = it },
+                                    onValueChange = {
+                                        persona = it
+                                        savedNotice = false
+                                        saveError = false
+                                    },
                                     placeholder = { Text(L.settings.companionProfile.personaPlaceholder, fontSize = 12.5.sp) },
                                     enabled = !saving,
                                     minLines = 4,
@@ -351,7 +379,7 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
             if (!loading && !loadError) {
                 Button(
                     onClick = { save() },
-                    enabled = !saving && !saveConflict,
+                    enabled = !saving && !saveConflict && hasUnsavedChanges,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.searchableSetting(
@@ -367,7 +395,10 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !saving) {
-                Text(L.settings.companionProfile.closeWithoutSaving, fontSize = 13.sp)
+                Text(
+                    if (hasUnsavedChanges) L.settings.companionProfile.closeWithoutSaving else L.settings.companionProfile.close,
+                    fontSize = 13.sp
+                )
             }
         }
     )
