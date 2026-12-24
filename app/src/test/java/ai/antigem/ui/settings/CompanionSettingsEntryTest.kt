@@ -1,0 +1,84 @@
+package ai.antigem.ui.settings
+
+import ai.antigem.i18n.L
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CompanionSettingsEntryTest {
+    @Test
+    fun mascotCardTargetsOpenCompanionSettings() {
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.mascot.title))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.mascot.openCompanion))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.mascot.enable))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.mascot.size))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.mascot.opacity))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.mascot.quiet))
+    }
+
+    @Test
+    fun companionProfileAndBrainPickerTargetsOpenCompanionSettings() {
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.companionProfile.title))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.companionProfile.open))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.companionProfile.persona))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.companionProfile.brainHarness))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.companionProfile.brainModel))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.companionProfile.memoryPreferences))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.companionProfile.memoryRelationships))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.companionProfile.memoryOngoing))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.companionProfile.memoryEpisodes))
+        assertTrue(isCompanionSettingsSearchTarget(L.settings.companionProfile.save))
+    }
+
+    @Test
+    fun unrelatedAndBlankTitlesDoNotOpenCompanionSettings() {
+        assertFalse(isCompanionSettingsSearchTarget(L.settings.chatWallpaper.title))
+        assertFalse(isCompanionSettingsSearchTarget(null))
+        assertFalse(isCompanionSettingsSearchTarget("   "))
+    }
+
+    @Test
+    fun searchOpensOnlyRelevantTargetsOncePerToken() {
+        val title = L.settings.companionProfile.brainModel
+        assertTrue(
+            shouldOpenCompanionSettingsForSearch(
+                section = SettingsSection.THEMES,
+                title = title,
+                token = 10L,
+                lastHandledToken = null
+            )
+        )
+        assertFalse(
+            shouldOpenCompanionSettingsForSearch(
+                section = SettingsSection.THEMES,
+                title = title,
+                token = 10L,
+                lastHandledToken = 10L
+            )
+        )
+        assertTrue(
+            shouldOpenCompanionSettingsForSearch(
+                section = SettingsSection.THEMES,
+                title = title,
+                token = 11L,
+                lastHandledToken = 10L
+            )
+        )
+        assertFalse(
+            shouldOpenCompanionSettingsForSearch(
+                section = SettingsSection.THEMES,
+                title = L.settings.chatWallpaper.title,
+                token = 12L,
+                lastHandledToken = 11L
+            )
+        )
+        assertFalse(
+            shouldOpenCompanionSettingsForSearch(
+                section = SettingsSection.APPEARANCE,
+                title = title,
+                token = 13L,
+                lastHandledToken = 11L
+            )
+        )
+    }
+}
