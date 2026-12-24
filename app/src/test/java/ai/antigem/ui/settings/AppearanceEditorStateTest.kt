@@ -139,6 +139,7 @@ class AppearanceEditorStateTest {
     fun editorSourcesKeepFullScreenDialogSearchTagsCropGesturesAndLocalizedKeys() {
         val editor = sourceFile("app/src/main/java/ai/antigem/ui/settings/AppearanceEditor.kt").readText()
         val settings = sourceFile("app/src/main/java/ai/antigem/ui/settings/ThemeAppearanceSettings.kt").readText()
+        val numeric = sourceFile("app/src/main/java/ai/antigem/ui/settings/AppearanceNumeric.kt").readText()
         val gallery = sourceFile("app/src/main/java/ai/antigem/ui/settings/ThemeGallery.kt").readText()
         assertTrue(editor.contains("usePlatformDefaultWidth = false"))
         assertTrue(editor.contains("decorFitsSystemWindows = false"))
@@ -146,8 +147,19 @@ class AppearanceEditorStateTest {
         assertTrue(editor.contains("wallpaperCropGestures("))
         assertTrue(editor.contains("SettingsSection.THEMES"))
         assertTrue(editor.contains("AppearanceUndoHistory("))
+        assertTrue(editor.contains("canSave = localDirty || galleryDirty"))
+        assertTrue(editor.contains("if (localDirty) confirmDiscard = true else onDismiss()"))
+        assertTrue(editor.contains("WallpaperEffects.from(style, ChatWallpaper.soften)"))
+        assertTrue(editor.contains("!framing.customized && !effects.customized"))
+        assertTrue(editor.contains(".imageOf(picture)"))
         assertTrue(settings.contains("fun AppearanceSlider("))
         assertTrue(settings.contains("AppearanceEditorDialog("))
+        assertTrue(settings.contains("galleryDirty = dirty"))
+        assertTrue(settings.contains("CircleShape"))
+        assertTrue(settings.contains("SliderDefaults.Track("))
+        assertTrue(settings.contains("height(48.dp)"))
+        assertTrue(settings.contains("AppearanceNumericEntryDialog("))
+        assertTrue(numeric.contains("AppearanceNumericEntryDialog("))
         assertTrue(gallery.contains("saveDraft(bounded)"))
 
         val strings = sourceFile("app/src/main/assets/i18n/en.json").readText()
@@ -160,13 +172,16 @@ class AppearanceEditorStateTest {
             "settings.themeAppearance.saturation" to "Saturation",
             "settings.themeAppearance.dim" to "Dim",
             "settings.themeAppearance.openEditor" to "Customize",
-            "settings.themeAppearance.compareOriginal" to "Compare original"
+            "settings.themeAppearance.compareOriginal" to "Compare original",
+            "settings.themeAppearance.numericRange" to "Range: {min} to {max}",
+            "settings.themeAppearance.numericInvalid" to "Enter a number.",
+            "settings.themeAppearance.numericOutOfRange" to "Enter a value from {min} to {max}."
         )
         expected.forEach { (key, value) ->
             assertTrue("missing localization $key=$value", strings.contains("\"$key\": \"$value\""))
         }
         val referenced = Regex("""L\.settings\.themeAppearance\.([A-Za-z0-9_]+)""")
-            .findAll(editor + settings)
+            .findAll(editor + settings + numeric)
             .map { it.groupValues[1] }
             .toSet()
         referenced.forEach { name ->

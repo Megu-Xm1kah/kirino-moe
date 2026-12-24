@@ -65,6 +65,7 @@ import ai.antigem.theme.SurfaceStyle
 import ai.antigem.theme.SurfaceWallpaper
 import ai.antigem.theme.ThemeAppearance
 import ai.antigem.theme.ThemeDraftPreview
+import ai.antigem.theme.WallpaperEffects
 import ai.antigem.theme.WallpaperImage
 import ai.antigem.theme.themeHasArt
 import ai.antigem.theme.wallpaperCropGestures
@@ -81,6 +82,7 @@ import kotlin.math.roundToInt
 internal fun AppearanceEditorDialog(
     theme: AppTheme,
     initialAppearance: ThemeAppearance,
+    galleryDirty: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (ThemeAppearance) -> Unit
 ) {
@@ -94,7 +96,8 @@ internal fun AppearanceEditorDialog(
     val drawnWallpapers = remember { BuiltInThemes.all.filter { themeHasArt(it.id) } }
     val hasThemeImage = theme.wallpaper == AppTheme.WALLPAPER_IMAGE
     val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val dirty = working != initial
+    val localDirty = working != initial
+    val canSave = localDirty || galleryDirty
     val hasAppearanceOverrides = working != working.withoutAppearanceOverrides()
 
     fun commitAppearance(next: ThemeAppearance, coalesceKey: String? = null) {
@@ -121,13 +124,14 @@ internal fun AppearanceEditorDialog(
     }
 
     fun requestClose() {
-        if (dirty) confirmDiscard = true else onDismiss()
+        if (localDirty) confirmDiscard = true else onDismiss()
     }
 
     val style = working.surfaceStyle(surface)
     val surfaceKind = surface.toSurfaceKind()
-    val picture = resolveDisplayedWallpaper(theme, working, surfaceKind)
-    val displayedImage = picture?.let { imageToDraw(it) }
+    val displayed = resolveDisplayed(theme, working, surfaceKind)
+    val picture = displayed?.picture
+    val displayedImage = displayed?.let { imageToDraw(it.picture, it.style) }
     val previewAspect = displayedImage?.let { aspectOf(it) }
     val previewAppearance = if (compareOriginal) initial else working
 
@@ -187,7 +191,7 @@ internal fun AppearanceEditorDialog(
                         }
                         TextButton(
                             onClick = { onSave(working.bounded()) },
-                            enabled = dirty,
+                            enabled = canSave,
                             modifier = Modifier.searchableSetting(
                                 SettingsSection.THEMES,
                                 L.settings.themeAppearance.save,
@@ -199,7 +203,7 @@ internal fun AppearanceEditorDialog(
                                 L.common.save,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
-                                color = if (dirty) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                                color = if (canSave) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
                             )
                         }
                     }
@@ -341,9 +345,10 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 0.5f,
                                         range = SurfaceStyle.FADE_MIN..SurfaceStyle.FADE_MAX,
                                         format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
                                         onChange = { value -> updateStyle("slider:${surface.name}:fade") { it.copy(fade = value) } },
                                         onClear = { updateStyle { it.copy(fade = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                                 SearchableSetting(
@@ -358,9 +363,10 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 1f,
                                         range = SurfaceStyle.ZOOM_MIN..SurfaceStyle.ZOOM_MAX,
                                         format = { L.settings.themeAppearance.valueZoom(round1(it)) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.ZOOM),
                                         onChange = { value -> updateStyle("slider:${surface.name}:zoom") { it.copy(zoom = value) } },
                                         onClear = { updateStyle { it.copy(zoom = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                                 SearchableSetting(
@@ -375,9 +381,10 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 0f,
                                         range = SurfaceStyle.OFFSET_MIN..SurfaceStyle.OFFSET_MAX,
                                         format = { L.settings.themeAppearance.valueNumber(round2(it)) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.NUMBER, signed = true),
                                         onChange = { value -> updateStyle("slider:${surface.name}:offsetX") { it.copy(offsetX = value) } },
                                         onClear = { updateStyle { it.copy(offsetX = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                                 SearchableSetting(
@@ -392,9 +399,10 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 0f,
                                         range = SurfaceStyle.OFFSET_MIN..SurfaceStyle.OFFSET_MAX,
                                         format = { L.settings.themeAppearance.valueNumber(round2(it)) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.NUMBER, signed = true),
                                         onChange = { value -> updateStyle("slider:${surface.name}:offsetY") { it.copy(offsetY = value) } },
                                         onClear = { updateStyle { it.copy(offsetY = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                                 SearchableSetting(
@@ -409,9 +417,10 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 0f,
                                         range = SurfaceStyle.VIGNETTE_MIN..SurfaceStyle.VIGNETTE_MAX,
                                         format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
                                         onChange = { value -> updateStyle("slider:${surface.name}:vignette") { it.copy(vignette = value) } },
                                         onClear = { updateStyle { it.copy(vignette = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                             }
@@ -435,9 +444,10 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 0f,
                                         range = SurfaceStyle.WALLPAPER_BLUR_DP_MIN..SurfaceStyle.WALLPAPER_BLUR_DP_MAX,
                                         format = { L.settings.themeAppearance.valueDp(round1(it)) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
                                         onChange = { value -> updateStyle("slider:${surface.name}:wallpaperBlurDp") { it.copy(wallpaperBlurDp = value) } },
                                         onClear = { updateStyle { it.copy(wallpaperBlurDp = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                                 SearchableSetting(
@@ -452,9 +462,10 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 1f,
                                         range = SurfaceStyle.BRIGHTNESS_MIN..SurfaceStyle.BRIGHTNESS_MAX,
                                         format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
                                         onChange = { value -> updateStyle("slider:${surface.name}:brightness") { it.copy(brightness = value) } },
                                         onClear = { updateStyle { it.copy(brightness = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                                 SearchableSetting(
@@ -469,9 +480,10 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 1f,
                                         range = SurfaceStyle.SATURATION_MIN..SurfaceStyle.SATURATION_MAX,
                                         format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
                                         onChange = { value -> updateStyle("slider:${surface.name}:saturation") { it.copy(saturation = value) } },
                                         onClear = { updateStyle { it.copy(saturation = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                                 SearchableSetting(
@@ -486,9 +498,10 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 0f,
                                         range = SurfaceStyle.DIM_MIN..SurfaceStyle.DIM_MAX,
                                         format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
                                         onChange = { value -> updateStyle("slider:${surface.name}:dim") { it.copy(dim = value) } },
                                         onClear = { updateStyle { it.copy(dim = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                             }
@@ -547,9 +560,10 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 1f,
                                         range = SurfaceStyle.OPACITY_MIN..SurfaceStyle.OPACITY_MAX,
                                         format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
                                         onChange = { value -> updateStyle("slider:${surface.name}:opacity") { it.copy(opacity = value) } },
                                         onClear = { updateStyle { it.copy(opacity = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                                 SearchableSetting(
@@ -564,9 +578,10 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 0f,
                                         range = SurfaceStyle.BORDER_DP_MIN..SurfaceStyle.BORDER_DP_MAX,
                                         format = { L.settings.themeAppearance.valueDp(round1(it)) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
                                         onChange = { value -> updateStyle("slider:${surface.name}:borderDp") { it.copy(borderDp = value) } },
                                         onClear = { updateStyle { it.copy(borderDp = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                                 SearchableSetting(
@@ -581,9 +596,10 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 0f,
                                         range = SurfaceStyle.CORNER_DP_MIN..SurfaceStyle.CORNER_DP_MAX,
                                         format = { L.settings.themeAppearance.valueDp(round1(it)) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
                                         onChange = { value -> updateStyle("slider:${surface.name}:cornerDp") { it.copy(cornerDp = value) } },
                                         onClear = { updateStyle { it.copy(cornerDp = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                                 SearchableSetting(
@@ -598,10 +614,11 @@ internal fun AppearanceEditorDialog(
                                         inheritedValue = 0f,
                                         range = SurfaceStyle.BLUR_DP_MIN..SurfaceStyle.BLUR_DP_MAX,
                                         format = { L.settings.themeAppearance.valueDp(round1(it)) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
                                         enabled = blurSupported,
                                         onChange = { value -> updateStyle("slider:${surface.name}:blurDp") { it.copy(blurDp = value) } },
                                         onClear = { updateStyle { it.copy(blurDp = null) } },
-                                        onFinish = { history.endCoalescing() }
+                                        onChangeFinished = { history.endCoalescing() }
                                     )
                                 }
                                 if (!blurSupported) {
@@ -767,6 +784,8 @@ private fun EditorSectionHeader(title: String, hint: String) {
     }
 }
 
+private class DisplayedWallpaper(val picture: WallpaperImage, val style: SurfaceStyle?)
+
 /**
  * Resolves the picture actually drawn by [ThemeDraftPreview] for [surface], mirroring its wallpaper resolution so
  * crop gestures use the displayed image's own aspect ratio.
@@ -775,18 +794,29 @@ internal fun resolveDisplayedWallpaper(
     theme: AppTheme,
     appearance: ThemeAppearance,
     surface: SurfaceKind
-): WallpaperImage? {
+): WallpaperImage? = resolveDisplayed(theme, appearance, surface)?.picture
+
+private fun resolveDisplayed(
+    theme: AppTheme,
+    appearance: ThemeAppearance,
+    surface: SurfaceKind
+): DisplayedWallpaper? {
     val draftTheme = theme.copy(appearance = appearance)
     if (surface == SurfaceKind.TERMINAL) {
         if (!ChatWallpaper.inTerminal) return null
-        val framing = SurfaceWallpaper.framingOf(SurfaceWallpaper.styleOf(draftTheme, SurfaceKind.TERMINAL))
-        return if (!framing.customized) {
-            pictureFor(draftTheme, SurfaceKind.CHAT)
+        val style = SurfaceWallpaper.styleOf(draftTheme, SurfaceKind.TERMINAL)
+        val framing = SurfaceWallpaper.framingOf(style)
+        val effects = WallpaperEffects.from(style, ChatWallpaper.soften)
+        return if (!framing.customized && !effects.customized) {
+            pictureFor(draftTheme, SurfaceKind.CHAT)?.let {
+                DisplayedWallpaper(it, SurfaceWallpaper.styleOf(draftTheme, SurfaceKind.CHAT))
+            }
         } else {
-            pictureFor(draftTheme, SurfaceKind.TERMINAL)
+            pictureFor(draftTheme, SurfaceKind.TERMINAL)?.let { DisplayedWallpaper(it, style) }
         }
     }
-    return pictureFor(draftTheme, surface)
+    val style = SurfaceWallpaper.styleOf(draftTheme, surface)
+    return pictureFor(draftTheme, surface)?.let { DisplayedWallpaper(it, style) }
 }
 
 private fun pictureFor(theme: AppTheme, surface: SurfaceKind): WallpaperImage? {
@@ -803,9 +833,9 @@ private fun pictureFor(theme: AppTheme, surface: SurfaceKind): WallpaperImage? {
     return if (isImage) own else defaultPicture
 }
 
-/** The bitmap [ThemeDraftPreview] shows for a picture (soft when Soften is on, else the sharp one). */
-private fun imageToDraw(picture: WallpaperImage): ImageBitmap =
-    if (ChatWallpaper.soften || picture.sharp == null) picture.soft else picture.sharp
+/** The bitmap [ThemeDraftPreview] shows for a picture, including an explicit zero blur. */
+internal fun imageToDraw(picture: WallpaperImage, style: SurfaceStyle?): ImageBitmap =
+    WallpaperEffects.from(style, ChatWallpaper.soften).imageOf(picture)
 
 private fun aspectOf(image: ImageBitmap): Float? =
     if (image.width > 0 && image.height > 0) image.width.toFloat() / image.height.toFloat() else null

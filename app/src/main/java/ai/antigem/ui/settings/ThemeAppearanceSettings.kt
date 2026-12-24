@@ -5,12 +5,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -111,6 +115,7 @@ fun ThemeAppearanceSettings(
         AppearanceEditorDialog(
             theme = theme,
             initialAppearance = appearance,
+            galleryDirty = dirty,
             onDismiss = { open = false },
             onSave = { updated ->
                 open = false
@@ -152,12 +157,23 @@ internal fun AppearanceSlider(
     inheritedValue: Float,
     range: ClosedFloatingPointRange<Float>,
     format: (Float) -> String,
+    numericSpec: AppearanceNumericSpec = AppearanceNumericSpec(),
     enabled: Boolean = true,
     onChange: (Float?) -> Unit,
     onClear: (() -> Unit)? = null,
     onChangeFinished: (() -> Unit)? = null
 ) {
     val windowColors = LocalWindowColors.current
+    var editValue by remember { mutableStateOf(false) }
+    val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.6f else 0.3f)
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = windowColors.primary,
+        activeTrackColor = windowColors.primary,
+        inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+        disabledThumbColor = windowColors.primary.copy(alpha = 0.35f),
+        disabledActiveTrackColor = windowColors.primary.copy(alpha = 0.25f),
+        disabledInactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    )
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -170,10 +186,15 @@ internal fun AppearanceSlider(
             Text(
                 if (value == null) L.settings.themeAppearance.inherited else format(value),
                 fontSize = 11.5.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                fontWeight = if (value == null) FontWeight.Normal else FontWeight.SemiBold,
+                color = muted,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = enabled && value != null, role = Role.Button) { editValue = true }
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
             )
             if (value != null) {
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
                     L.settings.themeAppearance.clearOverride,
                     fontSize = 11.5.sp,
@@ -181,8 +202,8 @@ internal fun AppearanceSlider(
                     color = windowColors.primary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { if (onClear != null) onClear() else onChange(null) }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .clickable(enabled = enabled) { if (onClear != null) onClear() else onChange(null) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
             }
         }
@@ -192,8 +213,38 @@ internal fun AppearanceSlider(
             onValueChangeFinished = onChangeFinished,
             valueRange = range,
             enabled = enabled,
-            colors = SliderDefaults.colors(thumbColor = windowColors.primary, activeTrackColor = windowColors.primary),
-            modifier = Modifier.fillMaxWidth()
+            colors = sliderColors,
+            thumb = {
+                Box(
+                    Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(if (enabled) windowColors.primary else windowColors.primary.copy(alpha = 0.35f))
+                )
+            },
+            track = { state ->
+                SliderDefaults.Track(
+                    sliderState = state,
+                    modifier = Modifier.height(4.dp),
+                    enabled = enabled,
+                    colors = sliderColors
+                )
+            },
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        )
+    }
+    if (editValue) {
+        AppearanceNumericEntryDialog(
+            title = title,
+            initialValue = value ?: inheritedValue,
+            spec = numericSpec,
+            range = range,
+            onDismiss = { editValue = false },
+            onConfirm = { newValue ->
+                editValue = false
+                onChange(newValue)
+                onChangeFinished?.invoke()
+            }
         )
     }
 }
