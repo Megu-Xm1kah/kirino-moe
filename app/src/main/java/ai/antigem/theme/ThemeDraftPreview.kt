@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.unit.dp
@@ -49,6 +50,7 @@ fun ThemeDraftPreview(
     val draftTheme = theme.copy(appearance = appearance)
     val scheme = ThemeManager.schemeOf(draftTheme)
     val tokens = runCatching { ThemeManager.resolvedColors(draftTheme) }.getOrDefault(emptyMap())
+    val wallpaperLayer = rememberGraphicsLayer()
     MaterialTheme(colorScheme = scheme) {
         val wallpaper = resolveDraftWallpaper(draftTheme, surface, scheme)
         val chatWallpaper = if (surface == SurfaceKind.TERMINAL) {
@@ -78,7 +80,7 @@ fun ThemeDraftPreview(
                         // matches terminalWallpaper(): the shared chat framing when the terminal style is uncustomized,
                         // else the terminal override; the old 55 % layer stays unless a terminal fade is set
                         if (ChatWallpaper.inTerminal) {
-                            if (!wallpaper.framing.customized) {
+                            if (!wallpaper.framing.customized && !wallpaper.effects.customized) {
                                 if (chatWallpaper != null && (chatWallpaper.image != null || chatWallpaper.art != null)) {
                                     drawPreviewWallpaperLayer(
                                         base = scheme.background,
@@ -86,7 +88,9 @@ fun ThemeDraftPreview(
                                         image = chatWallpaper.image,
                                         art = chatWallpaper.art,
                                         fade = chatWallpaper.fade,
-                                        framing = chatWallpaper.framing
+                                        framing = chatWallpaper.framing,
+                                        effects = chatWallpaper.effects,
+                                        blurLayer = wallpaperLayer
                                     )
                                 }
                             } else if (hasWallpaper) {
@@ -96,19 +100,23 @@ fun ThemeDraftPreview(
                                     image = wallpaper.image,
                                     art = wallpaper.art,
                                     fade = wallpaper.fade,
-                                    framing = wallpaper.framing
+                                    framing = wallpaper.framing,
+                                    effects = wallpaper.effects,
+                                    blurLayer = wallpaperLayer
                                 )
                             }
                         }
                     } else {
                         drawRect(background)
                         if (hasWallpaper) {
-                            drawSurface(
+                            drawPreviewSurface(
                                 image = wallpaper.image,
                                 art = wallpaper.art,
                                 base = scheme.background,
                                 fade = wallpaper.fade,
-                                framing = wallpaper.framing
+                                framing = wallpaper.framing,
+                                effects = wallpaper.effects,
+                                blurLayer = wallpaperLayer
                             )
                         }
                         if (surface == SurfaceKind.SIDEBAR) {
@@ -146,12 +154,15 @@ private class DraftWallpaper(
     val image: ImageBitmap?,
     val art: (DrawScope.() -> Unit)?,
     val fade: Float,
-    val framing: SurfaceFraming
+    val framing: SurfaceFraming,
+    val effects: WallpaperEffects
 )
 
 private fun resolveDraftWallpaper(theme: AppTheme, surface: SurfaceKind, scheme: androidx.compose.material3.ColorScheme): DraftWallpaper {
-    val framing = SurfaceWallpaper.framingOf(SurfaceWallpaper.styleOf(theme, surface))
-    if (ChatWallpaper.mode == ChatWallpaper.Mode.NONE) return DraftWallpaper(null, null, 0f, framing)
+    val style = SurfaceWallpaper.styleOf(theme, surface)
+    val framing = SurfaceWallpaper.framingOf(style)
+    val effects = WallpaperEffects.from(style, ChatWallpaper.soften)
+    if (ChatWallpaper.mode == ChatWallpaper.Mode.NONE) return DraftWallpaper(null, null, 0f, framing, effects)
     val override = framing.wallpaper?.trim()?.takeIf { it.isNotEmpty() }
     val isNone = override != null && override.equals(SurfaceStyle.WALLPAPER_NONE, ignoreCase = true)
     val isImage = override == AppTheme.WALLPAPER_IMAGE
@@ -172,14 +183,14 @@ private fun resolveDraftWallpaper(theme: AppTheme, surface: SurfaceKind, scheme:
         artId != null -> artOf(artId)
         else -> if (picture == null) artFor(theme) else null
     }
-    val image = picture?.let { if (ChatWallpaper.soften || it.sharp == null) it.soft else it.sharp }
+    val image = picture?.let { effects.imageOf(it) }
     val chosenFade = if (picture != null && picture === user) ChatWallpaper.fade else (theme.wallpaperFade ?: 0.5f)
     val fade = if (picture != null) {
         runCatching {
             SurfaceWallpaper.effectiveFade(framing.fade, chosenFade, ChatWallpaper.minFade(picture, scheme.background, scheme.onBackground, 7f))
         }.getOrDefault(framing.fade ?: chosenFade)
     } else (framing.fade ?: 0f)
-    return DraftWallpaper(image, art, fade, framing)
+    return DraftWallpaper(image, art, fade, framing, effects)
 }
 
 private fun DrawScope.drawSidebarMaterial(
@@ -215,13 +226,15 @@ private fun DrawScope.drawPreviewWallpaperLayer(
     image: ImageBitmap?,
     art: (DrawScope.() -> Unit)?,
     fade: Float,
-    framing: SurfaceFraming
+    framing: SurfaceFraming,
+    effects: WallpaperEffects,
+    blurLayer: androidx.compose.ui.graphics.layer.GraphicsLayer?
 ) {
     if (image == null && art == null) return
     val a = alpha.coerceIn(0f, 1f)
     if (a >= 1f) {
         drawRect(base)
-        drawSurface(image, art, base, fade, framing)
+        drawPreviewSurface(image, art, base, fade, framing, effects, blurLayer)
         return
     }
     if (a <= 0f) return
@@ -229,8 +242,23 @@ private fun DrawScope.drawPreviewWallpaperLayer(
         val paint = Paint().apply { this.alpha = a }
         canvas.saveLayer(Rect(0f, 0f, size.width, size.height), paint)
         drawRect(base)
-        drawSurface(image, art, base, fade, framing)
+        drawPreviewSurface(image, art, base, fade, framing, effects, blurLayer)
         canvas.restore()
+    }
+}
+
+private fun DrawScope.drawPreviewSurface(
+    image: ImageBitmap?,
+    art: (DrawScope.() -> Unit)?,
+    base: Color,
+    fade: Float,
+    framing: SurfaceFraming,
+    effects: WallpaperEffects,
+    blurLayer: androidx.compose.ui.graphics.layer.GraphicsLayer?
+) {
+    when {
+        image != null -> drawWallpaperPicture(image, base, fade, framing, effects, blurLayer)
+        art != null -> drawSurfaceArt(art, base, fade, framing)
     }
 }
 
