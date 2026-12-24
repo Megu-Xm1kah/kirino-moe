@@ -70,8 +70,7 @@ import ai.antigem.data.remote.HubMediaResolver
 import kotlinx.coroutines.launch
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.GeminiBlue
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.chatBubbleBackground
 import ai.antigem.theme.rememberChatBubbleMaterial
 import ai.antigem.ui.teams.readableAccentOn
@@ -109,6 +108,7 @@ fun MessageBubble(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val windowColors = LocalWindowColors.current
 
     if (message.role == MessageRole.SUMMARY) {
         Box(
@@ -252,7 +252,7 @@ fun MessageBubble(
                             Icon(
                                 imageVector = Icons.Outlined.Edit,
                                 contentDescription = L.components.messageBubble.editPrompt,
-                                tint = ClaudeTerracotta,
+                                tint = windowColors.primary,
                                 modifier = Modifier.size(15.dp)
                             )
                         }
@@ -288,7 +288,7 @@ fun MessageBubble(
                                 Icon(
                                     imageVector = Icons.Outlined.DataObject,
                                     contentDescription = L.components.messageBubble.viewRawRequestPayload,
-                                    tint = ai.antigem.theme.AppColors.accentTeal,
+                                    tint = windowColors.accentTeal,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -381,7 +381,7 @@ fun MessageBubble(
                                     Icon(
                                         imageVector = Icons.Outlined.DataObject,
                                         contentDescription = L.components.messageBubble.viewRawRequestPayload,
-                                        tint = ai.antigem.theme.AppColors.accentTeal,
+                                        tint = windowColors.accentTeal,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -412,6 +412,7 @@ fun UserMessageBubble(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val bubbleMaterial = rememberChatBubbleMaterial()
     var showUserActions by remember { mutableStateOf(false) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
@@ -539,11 +540,11 @@ fun UserMessageBubble(
                         Icon(
                             imageVector = Icons.Rounded.HeadsetMic,
                             contentDescription = null,
-                            tint = GeminiBlue,
+                            tint = windowColors.info,
                             modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(L.common.voice, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = GeminiBlue)
+                        Text(L.common.voice, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = windowColors.info)
                     }
                 }
 
@@ -557,14 +558,14 @@ fun UserMessageBubble(
                 val textOverflows = remember(message.id, displayContent) { booleanArrayOf(false) }
 
                 // Slash commands that expanded (plugins, custom commands) stand out from the typed text
-                val styledContent = remember(displayContent) {
+                val styledContent = remember(displayContent, windowColors.primary) {
                     val ranges = ai.antigem.data.remote.PromptExpansion.commandRanges(displayContent)
                     androidx.compose.ui.text.buildAnnotatedString {
                         append(displayContent)
                         ranges.forEach {
                             addStyle(
                                 androidx.compose.ui.text.SpanStyle(
-                                    color = ClaudeTerracotta,
+                                    color = windowColors.primary,
                                     fontWeight = FontWeight.SemiBold
                                 ),
                                 it.first, it.last + 1
@@ -614,7 +615,7 @@ fun UserMessageBubble(
                                     text = toggleText,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = ClaudeTerracotta,
+                                    color = windowColors.primary,
                                     // read without the ▲ / ▼ ("black down-pointing triangle")
                                     modifier = Modifier.clearAndSetSemantics { contentDescription = toggleText.replace("▲", "").replace("▼", "").trim() }
                                 )
@@ -712,7 +713,7 @@ fun UserMessageBubble(
                         imageVector = Icons.Outlined.Visibility,
                         contentDescription = L.components.messageBubble.viewFullPrompt,
                         // coloured when AntiGem added context to this prompt
-                        tint = if (contextBlocks > 0) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        tint = if (contextBlocks > 0) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -721,7 +722,7 @@ fun UserMessageBubble(
                     Text(
                         text = L.components.messageBubble.contextSent(contextBlocks),
                         fontSize = 10.5.sp,
-                        color = ClaudeTerracotta,
+                        color = windowColors.primary,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .clickable(role = Role.Button, onClickLabel = L.components.messageBubble.viewFullPrompt) {
@@ -744,7 +745,7 @@ fun UserMessageBubble(
                     Icon(
                         imageVector = Icons.Outlined.Edit,
                         contentDescription = L.components.messageBubble.undoAndEditPrompt,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -779,7 +780,7 @@ fun UserMessageBubble(
                         Icon(
                             imageVector = Icons.Outlined.History,
                             contentDescription = L.components.messageBubble.restoreToBeforeThisMessage,
-                            tint = ai.antigem.theme.AppColors.info,
+                            tint = windowColors.info,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -798,7 +799,7 @@ fun UserMessageBubble(
                         Icon(
                             imageVector = Icons.Outlined.DataObject,
                             contentDescription = L.components.messageBubble.viewRawRequestPayload,
-                            tint = ai.antigem.theme.AppColors.accentTeal,
+                            tint = windowColors.accentTeal,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -814,6 +815,7 @@ fun UserMessageBubble(
  */
 @Composable
 private fun CallbackPromptCard(view: AgentPromptView, modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     val accent = view.agent?.accent() ?: MaterialTheme.colorScheme.onSurfaceVariant
     val reply = remember(view.latestReply) {
         view.latestReply.replace(Regex("\\n\\s*\\n\\s*\\n+"), "\n\n").trim()
@@ -880,7 +882,7 @@ private fun CallbackPromptCard(view: AgentPromptView, modifier: Modifier = Modif
                     else L.components.messageBubble.showMoreLinecountLines(reply.lines().size),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = ClaudeTerracotta,
+                    color = windowColors.primary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(role = Role.Button) { expanded = !expanded }
@@ -917,6 +919,7 @@ fun AssistantMessageFooter(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1001,7 +1004,7 @@ fun AssistantMessageFooter(
                         TextButton(onClick = {
                             confirmRetry = false
                             onRetry(message)
-                        }) { Text(L.components.messageBubble.regenerate, color = ClaudeTerracotta, fontWeight = FontWeight.Bold) }
+                        }) { Text(L.components.messageBubble.regenerate, color = windowColors.primary, fontWeight = FontWeight.Bold) }
                     },
                     dismissButton = { TextButton(onClick = { confirmRetry = false }) { Text(L.common.cancel) } }
                 )
@@ -1017,7 +1020,7 @@ fun AssistantMessageFooter(
                     Icon(
                         imageVector = Icons.Outlined.DataObject,
                         contentDescription = L.components.messageBubble.viewRawRequestPayload,
-                        tint = ai.antigem.theme.AppColors.accentTeal,
+                        tint = windowColors.accentTeal,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1044,6 +1047,7 @@ fun ModelTypingIndicator(
     modelId: String,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     var phraseIndex by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -1063,8 +1067,8 @@ fun ModelTypingIndicator(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        color = ClaudeTerracotta.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.22f))
+        color = windowColors.primary.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.22f))
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -1077,6 +1081,7 @@ fun ModelTypingIndicator(
 
 @Composable
 private fun WaitingDotsText(phrase: String) {
+    val windowColors = LocalWindowColors.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val dots by produceState(initialValue = ".") {
         // the dots pause with the screen too
@@ -1094,7 +1099,7 @@ private fun WaitingDotsText(phrase: String) {
         text = "$phrase$dots",
         fontSize = 12.5.sp,
         fontWeight = FontWeight.SemiBold,
-        color = ClaudeTerracotta,
+        color = windowColors.primary,
         letterSpacing = 0.2.sp,
         // the dots change every half second: TalkBack gets the phrase only
         modifier = Modifier.clearAndSetSemantics { contentDescription = phrase }
@@ -1128,13 +1133,14 @@ fun TokenUsageTelemetryPill(
     usage: ai.antigem.domain.model.TokenUsage,
     onViewPayload: (() -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     val cachePct = if (usage.promptTokens > 0 && usage.cachedTokens > 0) {
         ((usage.cachedTokens.toDouble() / (usage.promptTokens + usage.cachedTokens)) * 100).toInt().coerceIn(0, 100)
     } else 0
 
-    val inputColor = ai.antigem.theme.AppColors.info
-    val outputColor = ai.antigem.theme.AppColors.success
-    val cacheColor = ai.antigem.theme.AppColors.warning
+    val inputColor = windowColors.info
+    val outputColor = windowColors.success
+    val cacheColor = windowColors.warning
     // the telemetry row sits on the chat surface: keep each hue but blend it only as far as 4.5:1 needs
     val telemetrySurface = MaterialTheme.colorScheme.background
     val inputOnSurface = inputColor.readableAccentOn(telemetrySurface)
@@ -1178,7 +1184,7 @@ fun TokenUsageTelemetryPill(
             // what the reply cost, when the agent reports it (OpenCode, Claude) and Settings → Appearance turns it on
             // (off by default: the details sheet shows it either way)
             if (showCost) usage.costUsd?.takeIf { it > 0 }?.let { cost ->
-                TelemetryMetric(Icons.Outlined.AttachMoney, formatCost(cost), ai.antigem.theme.AppColors.accentTeal.readableAccentOn(telemetrySurface))
+                TelemetryMetric(Icons.Outlined.AttachMoney, formatCost(cost), windowColors.accentTeal.readableAccentOn(telemetrySurface))
             }
             usage.model?.takeIf { it.isNotBlank() }?.let { model ->
                 Text(
@@ -1249,6 +1255,7 @@ fun ContextSummaryCheckpointBanner(
     summaryText: String,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     var expanded by remember { mutableStateOf(false) }
 
     Surface(
@@ -1264,7 +1271,7 @@ fun ContextSummaryCheckpointBanner(
             ) { expanded = !expanded },
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.35f))
+        border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.35f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(
@@ -1275,7 +1282,7 @@ fun ContextSummaryCheckpointBanner(
                     text = L.components.messageBubble.contextCompactedHistorySummarized,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = ClaudeTerracotta,
+                    color = windowColors.primary,
                     // read without the 🧠 ("brain")
                     modifier = Modifier.weight(1f).clearAndSetSemantics {
                         contentDescription = L.components.messageBubble.contextCompactedHistorySummarized.replace("🧠", "").trim()
@@ -1513,6 +1520,7 @@ private fun UserMessageDocumentItem(
     attachment: ai.antigem.domain.model.ChatAttachment
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val fileLinkHandler = LocalFileLinkHandler.current
     val scope = rememberCoroutineScope()
 
@@ -1607,7 +1615,7 @@ private fun UserMessageDocumentItem(
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.InsertDriveFile,
                 contentDescription = null,
-                tint = ClaudeTerracotta,
+                tint = windowColors.primary,
                 modifier = Modifier.size(24.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
