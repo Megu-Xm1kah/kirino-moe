@@ -1,7 +1,9 @@
 package ai.antigem.ui.drawer
 
 import ai.antigem.theme.SurfaceKind
+import ai.antigem.theme.SurfaceMaterial
 import ai.antigem.theme.hasSurfaceWallpaper
+import ai.antigem.theme.rememberSurfaceMaterial
 import ai.antigem.theme.sidebarWallpaper
 import ai.antigem.theme.surfaceAmbient
 import ai.antigem.data.clipboard.SafeClipboard
@@ -1057,13 +1059,27 @@ fun ChatHistoryDrawer(
     }
 
     // the sidebar's wallpaper (its own appearance, else the theme's shared wallpaper): drawn behind a see-through
-    // sheet, cut to its shape.
+    // sheet, cut to its shape. Material opacity, border and corner radius come from appearance.sidebar.
     val showSidebarWallpaper = hasSurfaceWallpaper(SurfaceKind.SIDEBAR)
+    val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
+    val sidebarShape = sidebarMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: DrawerDefaults.shape
+    val sidebarBorderWidth = sidebarMaterial.borderDp ?: 0.dp
+    val sidebarBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
     ModalDrawerSheet(
         modifier = modifier
             .fillMaxWidth(0.82f)
-            .then(if (showSidebarWallpaper) Modifier.clip(DrawerDefaults.shape).sidebarWallpaper() else Modifier),
-        drawerContainerColor = if (showSidebarWallpaper) Color.Transparent else MaterialTheme.colorScheme.surface,
+            .then(
+                if (showSidebarWallpaper || sidebarMaterial.cornerDp != null) Modifier.clip(sidebarShape)
+                else Modifier
+            )
+            .then(if (showSidebarWallpaper) Modifier.sidebarWallpaper() else Modifier)
+            .then(
+                if (sidebarBorderWidth > 0.dp) Modifier.border(sidebarBorderWidth, sidebarBorderColor, sidebarShape)
+                else Modifier
+            ),
+        drawerShape = sidebarShape,
+        drawerContainerColor = if (showSidebarWallpaper) Color.Transparent
+            else SurfaceMaterial.withOpacity(MaterialTheme.colorScheme.surface, sidebarMaterial.opacity),
         drawerTonalElevation = 0.dp
     ) {
         Column(

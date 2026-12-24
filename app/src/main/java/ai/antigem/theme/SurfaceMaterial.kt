@@ -9,6 +9,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -39,6 +45,19 @@ data class ChatBubbleMaterial(
     val cornerDp: Dp? = null,
     val density: ChatDensity = ChatDensity.NORMAL
 )
+
+/**
+ * The material part of a surface's [SurfaceStyle] (chat, sidebar or terminal): its opacity, border width and corner
+ * radius. Every value is null when the theme leaves it unset, which keeps that surface's existing look.
+ */
+data class SurfaceMaterialSpec(
+    val opacity: Float? = null,
+    val borderDp: Dp? = null,
+    val cornerDp: Dp? = null
+) {
+    /** True when at least one material field is set. */
+    val customized: Boolean get() = opacity != null || borderDp != null || cornerDp != null
+}
 
 /**
  * Resolves and paints chat bubble backgrounds from the active theme's appearance.
@@ -87,6 +106,20 @@ object SurfaceMaterial {
     /** Border width: the explicit [ChatBubbleMaterial.borderDp], else 1 dp for outlined and 0 dp otherwise. */
     fun borderWidth(material: ChatBubbleMaterial): Dp =
         material.borderDp ?: if (material.style == BubbleStyle.OUTLINED) 1.dp else 0.dp
+
+    /** The material of [surface] on [theme], or an all-null spec when it is unset. */
+    fun materialOf(theme: AppTheme, surface: SurfaceKind): SurfaceMaterialSpec {
+        val style = SurfaceWallpaper.styleOf(theme, surface) ?: return SurfaceMaterialSpec()
+        return SurfaceMaterialSpec(
+            opacity = style.opacity?.coerceIn(0f, 1f),
+            borderDp = style.borderDp?.coerceIn(0f, 4f)?.let { it.dp },
+            cornerDp = style.cornerDp?.coerceIn(0f, 48f)?.let { it.dp }
+        )
+    }
+
+    /** [color] with the material's [opacity] applied to its alpha (null keeps [color] unchanged). */
+    fun withOpacity(color: Color, opacity: Float?): Color =
+        if (opacity == null) color else color.copy(alpha = color.alpha * opacity.coerceIn(0f, 1f))
 }
 
 /** The current theme's chat bubble material and density (remembered per theme). */
@@ -94,6 +127,29 @@ object SurfaceMaterial {
 fun rememberChatBubbleMaterial(): ChatBubbleMaterial {
     val theme = ThemeManager.current
     return remember(theme) { SurfaceMaterial.chatOf(theme) }
+}
+
+/** The current theme's material for [surface] (remembered per theme and surface). */
+@Composable
+fun rememberSurfaceMaterial(surface: SurfaceKind): SurfaceMaterialSpec {
+    val theme = ThemeManager.current
+    return remember(theme, surface) { SurfaceMaterial.materialOf(theme, surface) }
+}
+
+/**
+ * Draws a material background and optional border for [shape]. Used by surfaces (chat top bar, etc.) that paint
+ * their own material layer so foreground content stays fully opaque and untouched.
+ */
+fun DrawScope.drawSurfaceMaterial(
+    shape: Shape,
+    fill: Color,
+    borderWidth: Dp,
+    borderColor: Color
+) {
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val path = Path().apply { addOutline(outline) }
+    if (fill.alpha > 0f) drawPath(path, fill)
+    if (borderWidth > 0.dp) drawPath(path, borderColor, style = Stroke(width = borderWidth.toPx()))
 }
 
 /**

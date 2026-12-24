@@ -72,10 +72,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -5393,20 +5395,38 @@ private fun ChatTopBar(
         label = "top_bar_line"
     )
     val topBarLineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val chatMaterial = rememberSurfaceMaterial(SurfaceKind.CHAT)
+    val materialShape = chatMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: RectangleShape
+    val materialFill = SurfaceMaterial.withOpacity(
+        if (chatMaterial.opacity == null && hasThemeWallpaper()) Color.Transparent
+        else MaterialTheme.colorScheme.background,
+        chatMaterial.opacity
+    )
+    val materialBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+    val materialModifier = if (chatMaterial.customized) Modifier.drawBehind {
+        drawSurfaceMaterial(
+            shape = materialShape,
+            fill = materialFill,
+            borderWidth = chatMaterial.borderDp ?: 0.dp,
+            borderColor = materialBorderColor
+        )
+    } else Modifier
     TopAppBar(
         // shorter than Material's 64dp: one line of title and the small project pill need less
         expandedHeight = 52.dp,
-        modifier = Modifier.drawWithContent {
-            drawContent()
-            if (topBarLineAlpha > 0f) {
-                drawLine(
-                    color = topBarLineColor.copy(alpha = topBarLineColor.alpha * topBarLineAlpha),
-                    start = androidx.compose.ui.geometry.Offset(0f, size.height - 0.5f),
-                    end = androidx.compose.ui.geometry.Offset(size.width, size.height - 0.5f),
-                    strokeWidth = 1f
-                )
-            }
-        },
+        modifier = Modifier
+            .then(materialModifier)
+            .drawWithContent {
+                drawContent()
+                if (topBarLineAlpha > 0f) {
+                    drawLine(
+                        color = topBarLineColor.copy(alpha = topBarLineColor.alpha * topBarLineAlpha),
+                        start = androidx.compose.ui.geometry.Offset(0f, size.height - 0.5f),
+                        end = androidx.compose.ui.geometry.Offset(size.width, size.height - 0.5f),
+                        strokeWidth = 1f
+                    )
+                }
+            },
         title = {
             val displayedChatTitle = remember(currentConv?.title, conversations, currentConv?.id) {
                 val fromList = conversations.firstOrNull { it.id == currentConv?.id }
@@ -5896,8 +5916,8 @@ private fun ChatTopBar(
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            // see-through over the theme's wallpaper (TEST, see ThemeExtras)
-            containerColor = ai.antigem.theme.chatPartBackground()
+            // see-through over the theme's wallpaper (TEST, see ThemeExtras); a custom material paints its own layer
+            containerColor = if (chatMaterial.customized) Color.Transparent else ai.antigem.theme.chatPartBackground()
         )
     )
 }

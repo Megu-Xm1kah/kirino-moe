@@ -273,6 +273,10 @@ fun ChatInputBar(
     val haptic = LocalHapticFeedback.current
     // one crisp theme-derived hairline around the composer
     val composerBorder = ai.antigem.theme.AppColors.border.copy(alpha = if (isDark) 0.55f else 0.8f)
+    val chatMaterial = rememberSurfaceMaterial(SurfaceKind.CHAT)
+    val composerShape = chatMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: RoundedCornerShape(24.dp)
+    val composerColor = SurfaceMaterial.withOpacity(ai.antigem.theme.AppColors.card, chatMaterial.opacity)
+    val composerBorderWidth = chatMaterial.borderDp ?: 1.dp
 
     // Audio recording & Speech-to-Text state
     var recordMode by remember { mutableStateOf(AudioRecordMode.VOICE_NOTE) }
@@ -711,9 +715,9 @@ fun ChatInputBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (expanded) Modifier.weight(1f) else Modifier),
-                shape = RoundedCornerShape(24.dp),
-                color = ai.antigem.theme.AppColors.card,
-                border = BorderStroke(1.dp, composerBorder)
+                shape = composerShape,
+                color = composerColor,
+                border = if (composerBorderWidth > 0.dp) BorderStroke(composerBorderWidth, composerBorder) else null
             ) {
                 if (isRecordingAudio) {
                     val infiniteTransition = rememberInfiniteTransition(label = "recPulse")
