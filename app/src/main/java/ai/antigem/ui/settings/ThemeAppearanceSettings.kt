@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -23,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -167,6 +170,10 @@ internal fun AppearanceSlider(
     val windowColors = LocalWindowColors.current
     var editValue by remember { mutableStateOf(false) }
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.6f else 0.3f)
+    val interactionSource = remember { MutableInteractionSource() }
+    val currentValue = (value ?: inheritedValue).coerceIn(range.start, range.endInclusive)
+    val sliderState = rememberSliderState(value = currentValue, trackRange = range)
+    sliderState.value = currentValue
     val sliderColors = SliderDefaults.colors(
         thumbColor = windowColors.primary,
         activeTrackColor = windowColors.primary,
@@ -212,12 +219,13 @@ internal fun AppearanceSlider(
             }
         }
         Slider(
-            value = value ?: inheritedValue,
+            state = sliderState,
             onValueChange = { if (enabled) onChange(it.coerceIn(range.start, range.endInclusive)) },
-            onValueChangeFinished = onChangeFinished,
-            valueRange = range,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
             enabled = enabled,
+            onValueChangeFinished = onChangeFinished,
             colors = sliderColors,
+            interactionSource = interactionSource,
             thumb = {
                 Box(
                     Modifier
@@ -233,8 +241,7 @@ internal fun AppearanceSlider(
                     enabled = enabled,
                     colors = sliderColors
                 )
-            },
-            modifier = Modifier.fillMaxWidth().height(48.dp)
+            }
         )
     }
     if (editValue) {

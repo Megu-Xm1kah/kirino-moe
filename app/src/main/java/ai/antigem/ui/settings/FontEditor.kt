@@ -102,7 +102,7 @@ internal fun FontEditorDialog(
         weight = tuning.weight,
         italic = tuning.italic
     )
-    val usedLocalFontIds = draftFontValues(draft).mapNotNull { ThemeFonts.localFontId(it) }.toSet()
+    val usedLocalFontIds = draft.draftFontValues().mapNotNull { ThemeFonts.localFontId(it) }.toSet()
 
     LaunchedEffect(context, localFontsVersion) {
         localFonts = withContext(Dispatchers.IO) { ThemeFonts.localFontIds(context) }
@@ -519,7 +519,7 @@ internal fun FontEditorDialog(
             confirmButton = {
                 TextButton(onClick = {
                     deleteCandidate = null
-                    val protectedValues = draftFontValues(draft)
+                    val protectedValues = draft.draftFontValues()
                     scope.launch {
                         val deleted = runCatching {
                             ThemeFonts.deleteUnused(context, id, protectedValues)
