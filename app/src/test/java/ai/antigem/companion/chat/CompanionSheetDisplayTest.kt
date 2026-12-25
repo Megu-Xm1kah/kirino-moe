@@ -107,4 +107,24 @@ class CompanionSheetDisplayTest {
         assertEquals(0.86f, nan.cardOpacity, 0f)
         assertEquals(16f, nan.cardBlurDp, 0f)
     }
+
+    @Test
+    fun stripsLeadingAssistantSectionTags() {
+        assertEquals("Hey there!", stripCompanionAssistantPrefix("[ANSWER] Hey there!"))
+        assertEquals("All set.", stripCompanionAssistantPrefix("[DONE] All set."))
+        assertEquals("Case-insensitive works.", stripCompanionAssistantPrefix("  [answer]\nCase-insensitive works."))
+        assertEquals("Stacked tags stripped.", stripCompanionAssistantPrefix("[UPDATE] [NOTE] Stacked tags stripped."))
+    }
+
+    @Test
+    fun preservesNormalMidSentenceAndTagOnlyAssistantContent() {
+        val prose = "Normal reply without tags."
+        assertEquals(prose, stripCompanionAssistantPrefix(prose))
+
+        val midSentence = "Here is why [ANSWER] appears mid-sentence."
+        assertEquals(midSentence, stripCompanionAssistantPrefix(midSentence))
+
+        assertEquals("[ANSWER]", stripCompanionAssistantPrefix("[ANSWER]"))
+        assertEquals("[DONE]   ", stripCompanionAssistantPrefix("[DONE]   "))
+    }
 }

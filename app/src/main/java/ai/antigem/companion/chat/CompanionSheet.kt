@@ -140,6 +140,22 @@ private const val COMPANION_CONTEXT_CLOSING_TAG = "</companion_context>"
 private const val RUNTIME_STATE_OPEN_TAG = "<runtime_state>"
 private const val RUNTIME_STATE_CLOSE_TAG = "</runtime_state>"
 
+private val COMPANION_ASSISTANT_SECTION_TAG_PREFIX = Regex(
+    pattern = """^\s*(?:\[(?:ANSWER|DONE|UPDATE|NOTE|NEXT|PLAN|VERIFY)\]\s*)+""",
+    option = RegexOption.IGNORE_CASE
+)
+
+/**
+ * Strips stray leading engineering section tags (such as `[ANSWER]` or `[DONE]`) from assistant
+ * replies so companion messages read as natural prose. Tags appearing mid-sentence are preserved,
+ * and tag-only content is returned unchanged rather than blanking the bubble.
+ */
+internal fun stripCompanionAssistantPrefix(content: String): String {
+    val match = COMPANION_ASSISTANT_SECTION_TAG_PREFIX.find(content) ?: return content
+    val stripped = content.substring(match.range.last + 1)
+    return if (stripped.isBlank()) content else stripped
+}
+
 /**
  * Hides the injected companion context wrapper and live runtime state block from a user bubble.
  *
@@ -314,7 +330,8 @@ private fun CompanionSheetContent(
     val cardBaseSurface = cardTint?.copy(alpha = 0.14f)?.compositeOver(windowColors.surface) ?: windowColors.surface
     val cardFillColor = when (cardLook) {
         CompanionCardStyle.GLASS ->
-            cardAccent.copy(alpha = 0.06f).compositeOver(cardBaseSurface.copy(alpha = cardOpacity))
+            cardAccent.copy(alpha = 0.08f)
+                .compositeOver(cardBaseSurface.copy(alpha = cardOpacity.coerceAtLeast(0.72f)))
         CompanionCardStyle.SOLID -> cardBaseSurface.copy(alpha = (cardOpacity + 0.08f).coerceAtMost(1f))
         CompanionCardStyle.MINIMAL ->
             (cardTint?.copy(alpha = 0.08f)?.compositeOver(windowColors.background) ?: windowColors.background)
@@ -394,6 +411,8 @@ private fun CompanionSheetContent(
                         canSend = canSend,
                         talkBackOn = talkBackOn,
                         fillAvailable = true,
+                        expanded = true,
+                        cardAccent = cardAccent,
                         onResetSession = onResetSession
                     )
                 }
@@ -402,7 +421,7 @@ private fun CompanionSheetContent(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.35f))
+                    .background(Color.Black.copy(alpha = 0.48f))
                     .clickable(
                         interactionSource = scrimInteraction,
                         indication = null,
@@ -488,6 +507,8 @@ private fun CompanionSheetContent(
                                 canSend = canSend,
                                 talkBackOn = talkBackOn,
                                 fillAvailable = false,
+                                expanded = false,
+                                cardAccent = cardAccent,
                                 onResetSession = onResetSession
                             )
                         }
@@ -586,6 +607,8 @@ private fun ColumnScope.CompanionSheetBody(
     canSend: Boolean,
     talkBackOn: Boolean,
     fillAvailable: Boolean,
+    expanded: Boolean,
+    cardAccent: Color,
     onResetSession: (() -> Unit)?
 ) {
     val windowColors = LocalWindowColors.current
@@ -695,39 +718,49 @@ private fun ColumnScope.CompanionSheetBody(
         hasRawOverride = composerOverride != null,
         tintColor = composerStyle?.tintColor
     )
-    val composerSurfaceColor =
+    val floatingComposerFill = cardAccent.copy(alpha = 0.08f)
+        .compositeOver(windowColors.background.copy(alpha = 0.58f))
+    val floatingComposerBorder = BorderStroke(1.dp, cardAccent.copy(alpha = 0.28f))
+    val composerSurfaceColor = if (expanded) {
         if (composerUsesComponentMaterial || chatMaterial.customized) Color.Transparent else windowColors.card
-    val composerModifier = when {
-        composerUsesComponentMaterial -> Modifier.componentMaterial(
-            key = ComponentStyles.COMPOSER,
-            shape = composerShape,
-            fallbackFill = windowColors.card,
-            fallbackWidth = composerBorderWidth
-        )
-        chatMaterial.customized -> Modifier
-            .wallpaperBackdropMaterial(
-                surface = SurfaceKind.CHAT,
+    } else {
+        floatingComposerFill
+    }
+    val composerModifier = if (expanded) {
+        when {
+            composerUsesComponentMaterial -> Modifier.componentMaterial(
+                key = ComponentStyles.COMPOSER,
                 shape = composerShape,
-                fill = windowColors.card,
-                opacity = chatMaterial.opacity,
-                borderWidth = 0.dp,
-                borderColor = Color.Transparent,
-                blurDp = chatMaterial.blurDp
+                fallbackFill = windowColors.card,
+                fallbackWidth = composerBorderWidth
             )
-            .appearanceBorder(
+            chatMaterial.customized -> Modifier
+                .wallpaperBackdropMaterial(
+                    surface = SurfaceKind.CHAT,
+                    shape = composerShape,
+                    fill = windowColors.card,
+                    opacity = chatMaterial.opacity,
+                    borderWidth = 0.dp,
+                    borderColor = Color.Transparent,
+                    blurDp = chatMaterial.blurDp
+                )
+                .appearanceBorder(
+                    style = composerStyle,
+                    edge = AppearanceEdge.COMPONENT,
+                    shape = composerShape,
+                    fallbackColor = themeComposerBorder,
+                    fallbackWidth = composerBorderWidth
+                )
+            else -> Modifier.appearanceBorder(
                 style = composerStyle,
                 edge = AppearanceEdge.COMPONENT,
                 shape = composerShape,
                 fallbackColor = themeComposerBorder,
                 fallbackWidth = composerBorderWidth
             )
-        else -> Modifier.appearanceBorder(
-            style = composerStyle,
-            edge = AppearanceEdge.COMPONENT,
-            shape = composerShape,
-            fallbackColor = themeComposerBorder,
-            fallbackWidth = composerBorderWidth
-        )
+        }
+    } else {
+        Modifier
     }
 
     Spacer(Modifier.height(8.dp))
@@ -741,7 +774,7 @@ private fun ColumnScope.CompanionSheetBody(
                 .then(composerModifier),
             shape = composerShape,
             color = composerSurfaceColor,
-            border = null
+            border = if (expanded) null else floatingComposerBorder
         ) {
             OutlinedTextField(
                 value = draftHolder.text,
@@ -983,9 +1016,10 @@ private fun CompanionMessageRow(message: ChatMessage) {
             }
         }
         MessageRole.ASSISTANT -> {
-            if (message.content.isNotBlank()) {
+            val displayed = stripCompanionAssistantPrefix(message.content)
+            if (displayed.isNotBlank()) {
                 MarkdownContent(
-                    content = message.content,
+                    content = displayed,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1051,7 +1085,7 @@ private fun Modifier.companionFrostedScrim(blurDp: Float, color: Color): Modifie
         val steps = 4
         for (i in steps downTo 1) {
             val grow = blurDp.dp.toPx() * i / steps
-            val alpha = 0.10f * (blurDp / 28f).coerceIn(0f, 1f) + 0.02f
+            val alpha = 0.14f * (blurDp / 28f).coerceIn(0f, 1f) + 0.03f
             val rect = androidx.compose.ui.geometry.Rect(-grow, -grow, size.width + grow, size.height + grow)
             drawRoundRect(
                 color = color.copy(alpha = alpha),
