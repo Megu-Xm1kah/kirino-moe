@@ -94,6 +94,10 @@ data class MascotSettings(
     val soundEffectsEnabled: Boolean = true,
     /** Enables autonomous Shimeji-style roaming, hops, and spontaneous tricks when idle. */
     val playfulRoamEnabled: Boolean = true,
+    /** Blurs the underlying app window behind the system overlay card (API 31+). */
+    val blurOverlayBackground: Boolean = false,
+    /** Behind-window blur radius in dp when [blurOverlayBackground] is enabled, clamped to 0..32. */
+    val overlayBackgroundBlurDp: Float = 16f,
 )
 
 /** Parses `#RRGGBB` into an opaque [Color]; null for blank or invalid input. */
@@ -146,6 +150,8 @@ object MascotPreferences {
     private const val KEY_CARD_CORNER_DP = "card_corner_dp"
     private const val KEY_SOUND_EFFECTS_ENABLED = "sound_effects_enabled"
     private const val KEY_PLAYFUL_ROAM_ENABLED = "playful_roam_enabled"
+    private const val KEY_BLUR_OVERLAY_BACKGROUND = "blur_overlay_background"
+    private const val KEY_OVERLAY_BACKGROUND_BLUR_DP = "overlay_background_blur_dp"
     private const val KEY_POSITION_X = "x"
     private const val KEY_POSITION_Y = "y"
 
@@ -194,6 +200,8 @@ object MascotPreferences {
             .putFloat(KEY_CARD_CORNER_DP, clean.cardCornerDp)
             .putBoolean(KEY_SOUND_EFFECTS_ENABLED, clean.soundEffectsEnabled)
             .putBoolean(KEY_PLAYFUL_ROAM_ENABLED, clean.playfulRoamEnabled)
+            .putBoolean(KEY_BLUR_OVERLAY_BACKGROUND, clean.blurOverlayBackground)
+            .putFloat(KEY_OVERLAY_BACKGROUND_BLUR_DP, clean.overlayBackgroundBlurDp)
             .apply()
     }
 
@@ -263,6 +271,7 @@ object MascotPreferences {
         quietEndHour = value.quietEndHour.coerceIn(0, 23),
         cardHeightFraction = value.cardHeightFraction.finiteOr(0.62f).coerceIn(0.42f, 0.85f),
         cardCornerDp = value.cardCornerDp.finiteOr(24f).coerceIn(12f, 36f),
+        overlayBackgroundBlurDp = value.overlayBackgroundBlurDp.finiteOr(16f).coerceIn(0f, 32f),
     )
 
     private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
@@ -289,6 +298,8 @@ object MascotPreferences {
             cardCornerDp = prefs.getFloat(KEY_CARD_CORNER_DP, 24f),
             soundEffectsEnabled = prefs.getBoolean(KEY_SOUND_EFFECTS_ENABLED, true),
             playfulRoamEnabled = prefs.getBoolean(KEY_PLAYFUL_ROAM_ENABLED, true),
+            blurOverlayBackground = prefs.getBoolean(KEY_BLUR_OVERLAY_BACKGROUND, false),
+            overlayBackgroundBlurDp = prefs.getFloat(KEY_OVERLAY_BACKGROUND_BLUR_DP, 16f),
         ),
     )
 

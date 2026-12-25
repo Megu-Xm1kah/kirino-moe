@@ -533,7 +533,11 @@ private fun CompanionSheetContent(
                 }
             }
         } else {
-            val backdropAlpha = if (isOverlayMode) 0.10f else 0.48f
+            val backdropAlpha = if (isOverlayMode) {
+                if (mascotSettings.blurOverlayBackground) 0.16f else 0.06f
+            } else {
+                0.48f
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -830,6 +834,61 @@ private fun CompanionSheetHeader(
                             onUpdateMascotSettings(mascotSettings.copy(playfulRoamEnabled = it))
                         }
                     )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onUpdateMascotSettings(mascotSettings.copy(blurOverlayBackground = !mascotSettings.blurOverlayBackground))
+                        }
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Blur background",
+                        fontSize = 13.sp,
+                        color = windowColors.onBackground,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = mascotSettings.blurOverlayBackground,
+                        onCheckedChange = {
+                            onUpdateMascotSettings(mascotSettings.copy(blurOverlayBackground = it))
+                        }
+                    )
+                }
+                if (mascotSettings.blurOverlayBackground) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 2.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "BG Blur",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = windowColors.textSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${mascotSettings.overlayBackgroundBlurDp.roundToInt()} dp",
+                                fontSize = 11.sp,
+                                color = windowColors.textSecondary
+                            )
+                        }
+                        Slider(
+                            value = mascotSettings.overlayBackgroundBlurDp.coerceIn(0f, 32f),
+                            onValueChange = { raw ->
+                                val bounded = raw.roundToInt().toFloat().coerceIn(0f, 32f)
+                                if (bounded != mascotSettings.overlayBackgroundBlurDp) {
+                                    onUpdateMascotSettings(mascotSettings.copy(overlayBackgroundBlurDp = bounded))
+                                }
+                            },
+                            valueRange = 0f..32f,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
                 HorizontalDivider(
                     color = windowColors.border.copy(alpha = 0.3f),

@@ -156,6 +156,29 @@ class CompanionSheetDisplayTest {
     }
 
     @Test
+    fun sanitizeClampsOverlayBackgroundBlurAndDefaultsOff() {
+        val defaults = MascotSettings()
+        assertFalse(defaults.blurOverlayBackground)
+        assertEquals(16f, defaults.overlayBackgroundBlurDp, 0f)
+
+        val low = MascotPreferences.sanitize(
+            MascotSettings(blurOverlayBackground = true, overlayBackgroundBlurDp = -10f)
+        )
+        assertTrue(low.blurOverlayBackground)
+        assertEquals(0f, low.overlayBackgroundBlurDp, 0f)
+
+        val high = MascotPreferences.sanitize(
+            MascotSettings(overlayBackgroundBlurDp = 99f)
+        )
+        assertEquals(32f, high.overlayBackgroundBlurDp, 0f)
+
+        val nan = MascotPreferences.sanitize(
+            MascotSettings(overlayBackgroundBlurDp = Float.NaN)
+        )
+        assertEquals(16f, nan.overlayBackgroundBlurDp, 0f)
+    }
+
+    @Test
     fun stripsLeadingAssistantSectionTags() {
         assertEquals("Hey there!", stripCompanionAssistantPrefix("[ANSWER] Hey there!"))
         assertEquals("All set.", stripCompanionAssistantPrefix("[DONE] All set."))
