@@ -1,9 +1,14 @@
 package ai.antigem.companion.overlay
 
 import ai.antigem.companion.mascot.CompanionAwarenessLevel
+import ai.antigem.companion.mascot.DragShakeDetector
+import ai.antigem.companion.mascot.HardSlamTracker
+import ai.antigem.companion.mascot.MascotParticleSystem
+import ai.antigem.companion.mascot.MascotPhysics
 import ai.antigem.companion.mascot.MascotPoint
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotSettings
+import ai.antigem.companion.mascot.RawVelocityTracker
 import ai.antigem.companion.mascot.shouldPlayMascotSfx
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -303,6 +308,39 @@ class CompanionSystemOverlayLogicTest {
                 areaLeft = 0f, areaTop = 0f, areaRight = 1080f, areaBottom = 1920f, sizePx = 200f, seed = 1,
             ),
         )
+    }
+
+    @Test
+    fun rawVelocityTrackerMeasuresScreenSpaceFlingVelocity() {
+        val tracker = RawVelocityTracker(alpha = 0.5f)
+        tracker.addSample(100f, 500f, 1000L)
+        tracker.addSample(140f, 480f, 1016L) // +2500 px/s X, -1250 px/s Y
+        tracker.addSample(180f, 460f, 1032L)
+        tracker.addSample(220f, 440f, 1048L)
+        assertTrue("Expected positive screen-space vx > 1500, got ${tracker.vx}", tracker.vx > 1_500f)
+        assertTrue("Expected negative screen-space vy < -700, got ${tracker.vy}", tracker.vy < -700f)
+
+        // Stale pause (>180ms) clears stale fling momentum.
+        tracker.addSample(221f, 440f, 1400L)
+        assertEquals(0f, tracker.vx, 0.001f)
+        assertEquals(0f, tracker.vy, 0.001f)
+    }
+
+    @Test
+    fun particleSystemEmitsStepsAndExpiresCleanly() {
+        val vfx = MascotParticleSystem()
+        assertEquals(0, vfx.activeCount)
+
+        vfx.emitBounceImpact(100f, 100f, 1.4f)
+        vfx.emitDizzyStars(100f, 60f)
+        vfx.emitAngryPuff(100f, 50f)
+        vfx.emitLandDust(100f, 180f)
+        assertTrue(vfx.activeCount > 0)
+        assertTrue(vfx.activeCount <= MascotParticleSystem.MAX_PARTICLES)
+
+        // Advance 2.5 seconds in 50ms steps -> all particles expire.
+        repeat(50) { vfx.step(0.05f) }
+        assertEquals(0, vfx.activeCount)
     }
 
     @Test

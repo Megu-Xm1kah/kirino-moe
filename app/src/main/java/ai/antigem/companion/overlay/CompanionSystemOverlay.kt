@@ -12,19 +12,23 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.VelocityTracker
 import android.view.View
 import android.view.animation.OvershootInterpolator
 import ai.antigem.companion.mascot.CompanionAwarenessLevel
+import ai.antigem.companion.mascot.DragShakeDetector
+import ai.antigem.companion.mascot.HardSlamTracker
 import ai.antigem.companion.mascot.MascotFlingStep
+import ai.antigem.companion.mascot.MascotParticleSystem
 import ai.antigem.companion.mascot.MascotPhysics
 import ai.antigem.companion.mascot.MascotPoint
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotSfx
 import ai.antigem.companion.mascot.MascotSoundEffects
+import ai.antigem.companion.mascot.RawVelocityTracker
 import ai.antigem.companion.mascot.isWithinQuietHours
 import ai.antigem.ui.overlay.OverlayWindow
 import ai.antigem.ui.overlay.canOverlay
@@ -47,18 +51,22 @@ import kotlin.random.Random
  * System-wide Android `WindowManager` overlay for Gemini Chan when Kirino is in the background.
  *
  * Reuses [OverlayWindow], [canOverlay], [overlayArea], and [overlayParams] so the mascot floats
- * freely over other apps with silky 2D fling/glide physics, elastic 4-wall bounces, velocity-reactive
- * tilt and squash-and-stretch, smart edge-strip peeking, cozy procedural SFX, and 1-tap / 2-tap /
- * 3-tap gestures (mini sheet, open Kirino, or random playful interaction).
+ * freely over other apps with true screen-space fling/glide physics, elastic 4-wall bounces,
+ * mid-air spin, shake-to-angry and hard-slam-to-dizzy reactions, particle VFX, cozy procedural SFX,
+ * autonomous Shimeji roaming, and 1-tap / 2-tap / 3-tap gestures.
  */
 object CompanionSystemOverlay {
     private const val ASSET_DIR = "companions/gemini-chan"
     private const val TAP_DISAMBIGUATION_WINDOW_MS = 260L
     private const val INTERACTION_DURATION_MS = 1_100L
     private const val SURPRISED_DURATION_MS = 900L
+    private const val LANDING_DURATION_MS = 420L
+    private const val DIZZY_DURATION_MS = 1_800L
+    private const val ANGRY_DURATION_MS = 2_400L
     private const val WAVE_DURATION_MS = 1_400L
     private const val NAP_DURATION_MS = 4_500L
-    private const val FRAME_TICK_MS = 140L
+    private const val FRAME_TICK_MS = 125L
+    private const val WINDOW_MARGIN_DP = 14f
 
     private var appInForeground = false
     private var overlayCardOpen = false
@@ -66,7 +74,7 @@ object CompanionSystemOverlay {
     private var win: OverlayWindow? = null
     private var spriteView: CompanionOverlaySpriteView? = null
     private var flingFrame: Choreographer.FrameCallback? = null
-    private var tracker: VelocityTracker? = null
+    private var vfxFrame: Choreographer.FrameCallback? = null
     private var overlayScope: CoroutineScope? = null
     private var systemReceiver: BroadcastReceiver? = null
     private var receiverContext: Context? = null
@@ -79,16 +87,23 @@ object CompanionSystemOverlay {
     private var quietMode = false
     private var dragging = false
     private var temporaryPoseActive = false
+    private var activeTempPose: CompanionOverlayPose? = null
     private var edgeStripPx = 48
+    private var spriteMarginPx = 28
     private var lastAreaWidth = 0
     private var lastAreaHeight = 0
     private var lastInteraction: OverlayInteraction? = null
     private var lastRoamAction: OverlayRoamAction? = null
 
+    private val rawTracker = RawVelocityTracker()
+    private val shakeDetector = DragShakeDetector()
+    private val hardSlamTracker = HardSlamTracker()
+    private val particles = MascotParticleSystem()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun onAppForegrounded() {
         appInForeground = true
+        CompanionOverlayCardWindow.hide()
         hide(savePlace = true)
     }
 
@@ -121,31 +136,38 @@ object CompanionSystemOverlay {
         quietMode = settings.quiet
         screenOff = false
         temporaryPoseActive = false
+        activeTempPose = null
         tapCount = 0
+        rawTracker.reset()
+        shakeDetector.reset()
+        hardSlamTracker.reset()
+        particles.clear()
 
         val metrics = app.resources.displayMetrics
         val density = metrics.density
         edgeStripPx = (OVERLAY_EDGE_STRIP_DP * density).roundToInt().coerceAtLeast(1)
-        val size = (settings.sizeDp * density).roundToInt().coerceAtLeast((48 * density).roundToInt())
+        spriteMarginPx = (WINDOW_MARGIN_DP * density).roundToInt().coerceAtLeast(8)
+        val spriteSize = (settings.sizeDp * density).roundToInt().coerceAtLeast((48 * density).roundToInt())
+        val windowSize = spriteSize + spriteMarginPx * 2
         val area = app.overlayArea() ?: Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
         lastAreaWidth = area.width()
         lastAreaHeight = area.height()
 
         val (initX, initY) = normalizedToOverlayPx(
             normalized = MascotPreferences.readPosition(app),
-            width = size,
-            height = size,
+            width = windowSize,
+            height = windowSize,
             areaLeft = area.left,
             areaTop = area.top,
             areaRight = area.right,
             areaBottom = area.bottom,
         )
-        val p = overlayParams(size, size, title = "Gemini Chan").apply {
+        val p = overlayParams(windowSize, windowSize, title = "Gemini Chan").apply {
             x = initX
             y = initY
         }
 
-        val view = CompanionOverlaySpriteView(app).apply {
+        val view = CompanionOverlaySpriteView(app, spriteMarginPx, particles).apply {
             alpha = settings.opacity.coerceIn(0.1f, 1f)
         }
         spriteView = view
@@ -165,22 +187,21 @@ object CompanionSystemOverlay {
         var startY = 0
         var moved = false
         val slop = 8 * density
-        val tracker = VelocityTracker.obtain()
-        this.tracker = tracker
 
         view.setOnTouchListener { v, e ->
             if (!app.canOverlay()) {
                 hide(savePlace = false)
                 return@setOnTouchListener false
             }
-            if (e.actionMasked == MotionEvent.ACTION_DOWN) tracker.clear()
-            tracker.addMovement(e)
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     reclampIfAreaChanged(app)
                     dragging = true
                     cancelRoamTimer()
                     cancelTemporaryPose()
+                    rawTracker.reset()
+                    rawTracker.addSample(e.rawX, e.rawY, e.eventTime)
+                    shakeDetector.reset()
                     downX = e.rawX
                     downY = e.rawY
                     startX = p.x
@@ -191,21 +212,28 @@ object CompanionSystemOverlay {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    rawTracker.addSample(e.rawX, e.rawY, e.eventTime)
                     val dx = e.rawX - downX
                     val dy = e.rawY - downY
                     if (!moved && (abs(dx) > slop || abs(dy) > slop)) {
                         moved = true
                         cancelPendingTap()
                         cancelTemporaryPose()
-                        view.setPose(CompanionOverlayPose.IDLE, mirror = false)
+                        MascotSoundEffects.play(app, MascotSfx.PICKUP)
+                        view.setPose(CompanionOverlayPose.DRAG, mirror = false)
                     }
                     if (moved) {
                         val liveArea = app.overlayArea() ?: area
+                        val targetX = (startX + dx).roundToInt()
+                        val targetY = (startY + dy).roundToInt()
+                        // Spring-tethered keychain follow for silky drag feel.
+                        val lerpedX = p.x + ((targetX - p.x) * 0.72f).roundToInt()
+                        val lerpedY = p.y + ((targetY - p.y) * 0.72f).roundToInt()
                         val (clampedX, clampedY) = clampOverlayPosition(
-                            x = (startX + dx).roundToInt(),
-                            y = (startY + dy).roundToInt(),
-                            width = size,
-                            height = size,
+                            x = lerpedX,
+                            y = lerpedY,
+                            width = windowSize,
+                            height = windowSize,
                             areaLeft = liveArea.left,
                             areaTop = liveArea.top,
                             areaRight = liveArea.right,
@@ -215,25 +243,33 @@ object CompanionSystemOverlay {
                         p.y = clampedY
                         safeUpdateWindow(win)
                         if (!quietMode) {
-                            tracker.computeCurrentVelocity(1000)
-                            val targetTilt = computeOverlayVelocityTilt(tracker.xVelocity)
-                            v.rotation = v.rotation + (targetTilt - v.rotation) * 0.3f
+                            val targetTilt = computeOverlayVelocityTilt(rawTracker.vx)
+                            v.rotation = v.rotation + (targetTilt - v.rotation) * 0.35f
+                            if (shakeDetector.onMove(e.rawX, e.eventTime)) {
+                                triggerAngryReaction(v, view)
+                            }
                         }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     dragging = false
+                    rawTracker.addSample(e.rawX, e.rawY, e.eventTime)
                     v.animate().scaleX(1f).scaleY(1f).setInterpolator(OvershootInterpolator(2f)).setDuration(200).start()
-                    tracker.computeCurrentVelocity(1000)
-                    val vx = tracker.xVelocity.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
-                    val vy = tracker.yVelocity.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
+                    val vx = rawTracker.vx.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
+                    val vy = rawTracker.vy.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
                     if (e.actionMasked == MotionEvent.ACTION_UP && !moved) {
                         handleTapUp(v, view)
                         scheduleNextRoam(app)
                     } else if (moved) {
-                        if (!quietMode && isFastOverlayFling(vx, vy)) {
-                            triggerTemporaryPose(view, CompanionOverlayPose.SURPRISED, SURPRISED_DURATION_MS)
+                        val fastSpin = !quietMode && MascotPhysics.fastThrowAngularVelocity(vx, vy) != 0f
+                        if (!quietMode && activeTempPose != CompanionOverlayPose.ANGRY) {
+                            if (fastSpin) {
+                                MascotSoundEffects.play(app, MascotSfx.WHOOSH)
+                                triggerTemporaryPose(view, CompanionOverlayPose.SURPRISED, SURPRISED_DURATION_MS)
+                            } else if (isFastOverlayFling(vx, vy)) {
+                                triggerTemporaryPose(view, CompanionOverlayPose.SURPRISED, SURPRISED_DURATION_MS)
+                            }
                         }
                         if (quietMode) {
                             v.rotation = 0f
@@ -253,8 +289,6 @@ object CompanionSystemOverlay {
 
         val added = OverlayWindow.add(app, view, p)
         if (added == null) {
-            tracker.recycle()
-            this.tracker = null
             scope.cancel()
             overlayScope = null
             spriteView = null
@@ -275,14 +309,14 @@ object CompanionSystemOverlay {
         dragging = false
         cancelRoamTimer()
         cancelFling()
+        cancelVfxLoop()
         cancelPendingTap()
         cancelTemporaryPose()
         stopFrameLoop()
         unregisterSystemReceiver()
         overlayScope?.cancel()
         overlayScope = null
-        tracker?.recycle()
-        tracker = null
+        particles.clear()
         if (savePlace) savePlace()
         win?.remove()
         win = null
@@ -327,8 +361,13 @@ object CompanionSystemOverlay {
         MascotSoundEffects.play(ctx, MascotSfx.TAP)
         overlayCardOpen = true
         hide(savePlace = true)
-        runCatching { ctx.startActivity(CompanionOverlayActivity.intent(ctx)) }
-            .onFailure { overlayCardOpen = false }
+        runCatching {
+            CompanionOverlayCardWindow.show(ctx) {
+                onOverlayCardClosed(ctx)
+            }
+        }.onFailure {
+            overlayCardOpen = false
+        }
     }
 
     private fun openKirinoApp(v: View) {
@@ -344,6 +383,17 @@ object CompanionSystemOverlay {
             )
             ctx.startActivity(intent)
         }
+    }
+
+    private fun triggerAngryReaction(v: View, view: CompanionOverlaySpriteView) {
+        v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        MascotSoundEffects.play(v.context.applicationContext, MascotSfx.ANGRY_HMPH)
+        if (!quietMode) {
+            particles.emitAngryPuff(view.width / 2f, view.height * 0.25f)
+            ensureVfxLoop()
+            playHopSquash(v, liftPx = 10f * v.resources.displayMetrics.density)
+        }
+        triggerTemporaryPose(view, CompanionOverlayPose.ANGRY, ANGRY_DURATION_MS)
     }
 
     private fun triggerRandomInteraction(v: View, view: CompanionOverlaySpriteView) {
@@ -363,6 +413,10 @@ object CompanionSystemOverlay {
         MascotSoundEffects.play(ctx, sfx)
 
         if (!quietMode) {
+            if (interaction == OverlayInteraction.PET_HEART || interaction == OverlayInteraction.GIGGLE) {
+                particles.emitPetBurst(view.width / 2f, view.height * 0.35f)
+                ensureVfxLoop()
+            }
             when (interaction) {
                 OverlayInteraction.TWIRL -> {
                     v.animate()
@@ -440,10 +494,12 @@ object CompanionSystemOverlay {
     ) {
         cancelTemporaryPose()
         temporaryPoseActive = true
+        activeTempPose = pose
         view.setPose(pose, mirror = false)
         val reset = Runnable {
             poseResetRunnable = null
             temporaryPoseActive = false
+            activeTempPose = null
             if (spriteView === view) {
                 applyRestingPose(view)
             }
@@ -456,6 +512,7 @@ object CompanionSystemOverlay {
         poseResetRunnable?.let { mainHandler.removeCallbacks(it) }
         poseResetRunnable = null
         temporaryPoseActive = false
+        activeTempPose = null
     }
 
     private fun applyRestingPose(view: CompanionOverlaySpriteView) {
@@ -474,8 +531,8 @@ object CompanionSystemOverlay {
 
     /**
      * Smooth 60-120Hz Choreographer-driven 2D fling glide with exponential air friction, elastic
-     * 4-wall bounces, velocity-reactive tilt, and free-float settling (only peeking when parked
-     * within the narrow edge strip).
+     * 4-wall bounces, mid-air spin/tumble, particle VFX, dizzy/angry slam escalation, and
+     * free-float settling.
      */
     private fun startFlingGlide(initialVx: Float, initialVy: Float) {
         val w = win ?: return
@@ -487,6 +544,9 @@ object CompanionSystemOverlay {
         var posY = p.y.toFloat()
         var vx = initialVx
         var vy = initialVy
+        var angularVel = MascotPhysics.fastThrowAngularVelocity(vx, vy)
+        var spinAngle = view.rotation
+        var trailTick = 0
         var lastNanos = 0L
 
         val frame = object : Choreographer.FrameCallback {
@@ -534,15 +594,52 @@ object CompanionSystemOverlay {
                     return
                 }
 
-                val targetTilt = computeOverlayVelocityTilt(vx)
-                view.rotation = view.rotation + (targetTilt - view.rotation) * 0.25f
+                if (angularVel != 0f) {
+                    val (nextRot, nextAng) = MascotPhysics.stepSpin(spinAngle, angularVel, dt)
+                    spinAngle = nextRot
+                    angularVel = nextAng
+                    view.rotation = spinAngle
+                } else {
+                    val targetTilt = computeOverlayVelocityTilt(vx)
+                    view.rotation = view.rotation + (targetTilt - view.rotation) * 0.25f
+                }
+
+                if (hypot(vx, vy) > 1_500f && (++trailTick % 3 == 0)) {
+                    particles.emitSpeedTrail(view.width / 2f, view.height / 2f)
+                    ensureVfxLoop()
+                }
 
                 if (step.bouncedHorizontal || step.bouncedVertical) {
-                    triggerBounceSquash(view, horizontal = step.bouncedHorizontal)
-                    if (step.impactSpeed >= OVERLAY_STRONG_BOUNCE_SPEED_PX_S) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        MascotSoundEffects.play(ctx, MascotSfx.BOUNCE)
-                        triggerTemporaryPose(view, CompanionOverlayPose.SURPRISED, SURPRISED_DURATION_MS)
+                    val impactStrength = (step.impactSpeed / 1_400f).coerceIn(0.6f, 1.8f)
+                    particles.emitBounceImpact(view.width / 2f, view.height / 2f, impactStrength)
+                    ensureVfxLoop()
+
+                    val nowMs = SystemClock.uptimeMillis()
+                    when {
+                        step.impactSpeed >= MascotPhysics.HARD_SLAM_SPEED_PX_S -> {
+                            triggerBounceSquash(view, horizontal = step.bouncedHorizontal, heavy = true)
+                            if (hardSlamTracker.recordSlam(nowMs)) {
+                                triggerAngryReaction(view, view)
+                            } else {
+                                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                                MascotSoundEffects.play(ctx, MascotSfx.BONK_STUN)
+                                particles.emitDizzyStars(view.width / 2f, spriteMarginPx + (view.height - spriteMarginPx * 2) * 0.15f)
+                                ensureVfxLoop()
+                                triggerTemporaryPose(view, CompanionOverlayPose.DIZZY, DIZZY_DURATION_MS)
+                            }
+                        }
+                        step.impactSpeed >= OVERLAY_STRONG_BOUNCE_SPEED_PX_S -> {
+                            triggerBounceSquash(view, horizontal = step.bouncedHorizontal, heavy = false)
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            MascotSoundEffects.play(ctx, MascotSfx.BOUNCE)
+                            if (activeTempPose != CompanionOverlayPose.DIZZY && activeTempPose != CompanionOverlayPose.ANGRY) {
+                                triggerTemporaryPose(view, CompanionOverlayPose.SURPRISED, SURPRISED_DURATION_MS)
+                            }
+                        }
+                        else -> {
+                            triggerBounceSquash(view, horizontal = step.bouncedHorizontal, heavy = false)
+                            MascotSoundEffects.play(ctx, MascotSfx.BOUNCE)
+                        }
                     }
                 }
 
@@ -551,7 +648,14 @@ object CompanionSystemOverlay {
                 } else {
                     flingFrame = null
                     view.animate().rotation(0f).setDuration(140).start()
-                    if (!temporaryPoseActive) applyRestingPose(view)
+                    particles.emitLandDust(view.width / 2f, (view.height - spriteMarginPx).toFloat())
+                    ensureVfxLoop()
+                    if (hypot(initialVx, initialVy) > 160f) {
+                        MascotSoundEffects.play(ctx, MascotSfx.LAND_SOFT)
+                    }
+                    if (!temporaryPoseActive) {
+                        triggerTemporaryPose(view, CompanionOverlayPose.LANDING, LANDING_DURATION_MS)
+                    }
                     savePlace()
                     scheduleNextRoam(ctx)
                 }
@@ -561,9 +665,39 @@ object CompanionSystemOverlay {
         Choreographer.getInstance().postFrameCallback(frame)
     }
 
-    private fun triggerBounceSquash(view: View, horizontal: Boolean) {
-        val sx = if (horizontal) 0.86f else 1.14f
-        val sy = if (horizontal) 1.14f else 0.86f
+    private fun ensureVfxLoop() {
+        if (vfxFrame != null || win == null || screenOff || quietMode) return
+        var lastNanos = 0L
+        val frame = object : Choreographer.FrameCallback {
+            override fun doFrame(nanos: Long) {
+                val view = spriteView
+                if (win == null || view == null || screenOff || quietMode) {
+                    vfxFrame = null
+                    return
+                }
+                val dt = if (lastNanos == 0L) 1f / 60f else ((nanos - lastNanos) / 1e9f).coerceIn(0f, 0.05f)
+                lastNanos = nanos
+                val stillActive = particles.step(dt)
+                view.invalidate()
+                if (stillActive) {
+                    Choreographer.getInstance().postFrameCallback(this)
+                } else {
+                    vfxFrame = null
+                }
+            }
+        }
+        vfxFrame = frame
+        Choreographer.getInstance().postFrameCallback(frame)
+    }
+
+    private fun cancelVfxLoop() {
+        vfxFrame?.let { Choreographer.getInstance().removeFrameCallback(it) }
+        vfxFrame = null
+    }
+
+    private fun triggerBounceSquash(view: View, horizontal: Boolean, heavy: Boolean) {
+        val sx = if (horizontal) (if (heavy) 0.78f else 0.86f) else (if (heavy) 1.22f else 1.14f)
+        val sy = if (horizontal) (if (heavy) 1.22f else 1.14f) else (if (heavy) 0.78f else 0.86f)
         view.animate()
             .scaleX(sx)
             .scaleY(sy)
@@ -752,6 +886,7 @@ object CompanionSystemOverlay {
                     Intent.ACTION_SCREEN_OFF -> {
                         screenOff = true
                         stopFrameLoop()
+                        cancelVfxLoop()
                         cancelRoamTimer()
                     }
                     Intent.ACTION_SCREEN_ON -> {
@@ -820,7 +955,11 @@ object CompanionSystemOverlay {
         val twirl = decodeAssetBitmap(context, "$ASSET_DIR/twirl.png") ?: wave ?: pet ?: idle
         val giggle = decodeAssetBitmap(context, "$ASSET_DIR/giggle.png") ?: pet ?: idle
         val sleep = decodeAssetBitmap(context, "$ASSET_DIR/sleep.png") ?: idle
-        val map = HashMap<CompanionOverlayPose, Bitmap>(9)
+        val drag = decodeAssetBitmap(context, "$ASSET_DIR/drag.png") ?: idle
+        val landing = decodeAssetBitmap(context, "$ASSET_DIR/landing.png") ?: idle
+        val dizzy = decodeAssetBitmap(context, "$ASSET_DIR/dizzy.png") ?: surprised ?: idle
+        val angry = decodeAssetBitmap(context, "$ASSET_DIR/angry.png") ?: surprised ?: idle
+        val map = HashMap<CompanionOverlayPose, Bitmap>(13)
         if (idle != null) map[CompanionOverlayPose.IDLE] = idle
         if (peek != null) map[CompanionOverlayPose.PEEK] = peek
         if (pet != null) map[CompanionOverlayPose.PET] = pet
@@ -830,6 +969,10 @@ object CompanionSystemOverlay {
         if (twirl != null) map[CompanionOverlayPose.TWIRL] = twirl
         if (giggle != null) map[CompanionOverlayPose.GIGGLE] = giggle
         if (sleep != null) map[CompanionOverlayPose.SLEEP] = sleep
+        if (drag != null) map[CompanionOverlayPose.DRAG] = drag
+        if (landing != null) map[CompanionOverlayPose.LANDING] = landing
+        if (dizzy != null) map[CompanionOverlayPose.DIZZY] = dizzy
+        if (angry != null) map[CompanionOverlayPose.ANGRY] = angry
         return map
     }
 
@@ -856,6 +999,10 @@ internal enum class CompanionOverlayPose {
     TWIRL,
     GIGGLE,
     SLEEP,
+    DRAG,
+    LANDING,
+    DIZZY,
+    ANGRY,
 }
 
 internal enum class OverlayRoamAction {
@@ -1125,8 +1272,15 @@ internal fun nextSpriteFrameIndex(currentIndex: Int, frameCount: Int, quiet: Boo
     return (safeCurrent + 1) % frameCount
 }
 
-/** Lightweight custom `View` rendering Gemini Chan's pixel-art sprite sheets without smoothing. */
-private class CompanionOverlaySpriteView(context: Context) : View(context) {
+/**
+ * Lightweight custom `View` rendering Gemini Chan's pixel-art sprite sheets centered inside a
+ * padded transparent margin alongside [MascotParticleSystem] VFX so spin/rings/stars never clip.
+ */
+private class CompanionOverlaySpriteView(
+    context: Context,
+    private val marginPx: Int,
+    private val particles: MascotParticleSystem,
+) : View(context) {
     private val pixelPaint = Paint().apply {
         isFilterBitmap = false
         isAntiAlias = false
@@ -1168,23 +1322,25 @@ private class CompanionOverlaySpriteView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val bmp = activeBitmap() ?: return
-        if (bmp.isRecycled || width <= 0 || height <= 0) return
+        val bmp = activeBitmap()
+        if (bmp != null && !bmp.isRecycled && width > 0 && height > 0) {
+            val count = spriteFrameCount(bmp.width, bmp.height)
+            val safeFrame = frameIndex.coerceIn(0, count - 1)
+            val frameW = (bmp.width / count).coerceAtLeast(1)
 
-        val count = spriteFrameCount(bmp.width, bmp.height)
-        val safeFrame = frameIndex.coerceIn(0, count - 1)
-        val frameW = (bmp.width / count).coerceAtLeast(1)
+            val pad = marginPx.coerceIn(0, (minOf(width, height) / 3))
+            srcRect.set(safeFrame * frameW, 0, (safeFrame + 1) * frameW, bmp.height)
+            dstRect.set(pad, pad, width - pad, height - pad)
 
-        srcRect.set(safeFrame * frameW, 0, (safeFrame + 1) * frameW, bmp.height)
-        dstRect.set(0, 0, width, height)
-
-        if (mirrorHorizontal) {
-            canvas.save()
-            canvas.scale(-1f, 1f, width / 2f, height / 2f)
-            canvas.drawBitmap(bmp, srcRect, dstRect, pixelPaint)
-            canvas.restore()
-        } else {
-            canvas.drawBitmap(bmp, srcRect, dstRect, pixelPaint)
+            if (mirrorHorizontal) {
+                canvas.save()
+                canvas.scale(-1f, 1f, width / 2f, height / 2f)
+                canvas.drawBitmap(bmp, srcRect, dstRect, pixelPaint)
+                canvas.restore()
+            } else {
+                canvas.drawBitmap(bmp, srcRect, dstRect, pixelPaint)
+            }
         }
+        particles.drawOnAndroidCanvas(canvas)
     }
 }

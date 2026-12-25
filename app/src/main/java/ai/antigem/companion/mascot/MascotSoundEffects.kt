@@ -25,6 +25,11 @@ enum class MascotSfx {
     PET_SPARKLE,
     HAPPY_CHIME,
     GIGGLE,
+    PICKUP,
+    WHOOSH,
+    BONK_STUN,
+    ANGRY_HMPH,
+    LAND_SOFT,
 }
 
 /**
@@ -121,6 +126,35 @@ object MascotSoundEffects {
                 ToneSpec(freqStart = 880f, freqEnd = 987.77f, durationMs = 55),
                 ToneSpec(freqStart = 1046.5f, freqEnd = 1174.66f, durationMs = 55),
                 ToneSpec(freqStart = 880f, freqEnd = 1046.5f, durationMs = 75),
+            ),
+        )
+        MascotSfx.PICKUP -> renderNotes(
+            listOf(
+                ToneSpec(freqStart = 520f, freqEnd = 840f, durationMs = 65),
+            ),
+        )
+        MascotSfx.WHOOSH -> renderNotes(
+            listOf(
+                ToneSpec(freqStart = 340f, freqEnd = 920f, durationMs = 75),
+                ToneSpec(freqStart = 920f, freqEnd = 420f, durationMs = 75),
+            ),
+        )
+        MascotSfx.BONK_STUN -> renderNotes(
+            listOf(
+                ToneSpec(freqStart = 250f, freqEnd = 130f, durationMs = 80),
+                ToneSpec(freqStart = 1174.66f, freqEnd = 1479.98f, durationMs = 65),
+                ToneSpec(freqStart = 1318.51f, freqEnd = 1046.5f, durationMs = 75),
+            ),
+        )
+        MascotSfx.ANGRY_HMPH -> renderNotes(
+            listOf(
+                ToneSpec(freqStart = 440f, freqEnd = 330f, durationMs = 75),
+                ToneSpec(freqStart = 310f, freqEnd = 220f, durationMs = 90),
+            ),
+        )
+        MascotSfx.LAND_SOFT -> renderNotes(
+            listOf(
+                ToneSpec(freqStart = 320f, freqEnd = 200f, durationMs = 55),
             ),
         )
     }

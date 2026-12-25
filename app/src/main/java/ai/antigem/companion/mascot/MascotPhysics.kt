@@ -94,6 +94,15 @@ object MascotPhysics {
     /** Wall impact speed (px/s) above which a bounce triggers a strong-impact reaction. */
     const val STRONG_BOUNCE_SPEED_PX_S: Float = 750f
 
+    /** Release speed (px/s) above which a fast throw imparts mid-air spin and whoosh SFX. */
+    const val FAST_THROW_SPIN_SPEED_PX_S: Float = 1_900f
+
+    /** Wall impact speed (px/s) above which a wall slam stuns Gemini Chan into `dizzy`. */
+    const val HARD_SLAM_SPEED_PX_S: Float = 1_800f
+
+    /** Exponential decay rate (1/s) for mid-air spin angular velocity. */
+    const val SPIN_FRICTION: Float = 4.2f
+
     /** Breathing scaleY amplitude (`0.985..1.015`). */
     const val BREATH_SCALE_AMPLITUDE: Float = 0.015f
 
@@ -128,6 +137,40 @@ object MascotPhysics {
     fun isFling(velocityX: Float, velocityY: Float, thresholdPxPerSecond: Float = FLING_SPEED_PX_S): Boolean {
         val speed = sqrt(velocityX * velocityX + velocityY * velocityY)
         return !speed.isNaN() && speed >= thresholdPxPerSecond
+    }
+
+    /**
+     * Computes an initial mid-air spin angular velocity (deg/s) for fast throws (`speed > 1900 px/s`),
+     * returning `0f` for gentle drags or normal throws.
+     */
+    fun fastThrowAngularVelocity(vx: Float, vy: Float): Float {
+        if (!vx.isFinite() || !vy.isFinite()) return 0f
+        val speed = hypot(vx, vy)
+        if (speed <= FAST_THROW_SPIN_SPEED_PX_S) return 0f
+        val sign = if (vx < 0f) -1f else 1f
+        val normalized = ((speed - FAST_THROW_SPIN_SPEED_PX_S) / 2_400f).coerceIn(0f, 1f)
+        return sign * (420f + normalized * 540f)
+    }
+
+    /**
+     * Integrates mid-air spin [rotationDeg] and exponentially decays [angularVelocityDegPerSec].
+     * Returns `(nextRotationDeg, nextAngularVelocityDegPerSec)`.
+     */
+    fun stepSpin(
+        rotationDeg: Float,
+        angularVelocityDegPerSec: Float,
+        dtSeconds: Float,
+        friction: Float = SPIN_FRICTION,
+    ): Pair<Float, Float> {
+        val dt = dtSeconds.coerceIn(0f, 0.05f)
+        val decayed = if (angularVelocityDegPerSec.isFinite()) {
+            angularVelocityDegPerSec * exp(-friction * dt)
+        } else {
+            0f
+        }
+        val nextAngular = if (abs(decayed) < 12f) 0f else decayed
+        val nextRot = (if (rotationDeg.isFinite()) rotationDeg else 0f) + nextAngular * dt
+        return nextRot to nextAngular
     }
 
     /**
@@ -346,4 +389,140 @@ fun resolveMascotDock(
         positionPx = MascotPhysics.dockedPosition(state, positionPx, spriteWidthPx, spriteHeightPx, safeBounds),
         tiltDegrees = MascotPhysics.dockTilt(state),
     )
+}
+
+/**
+ * Screen-space EMA velocity tracker using `(rawX, rawY, timeMs)`.
+ *
+ * Unlike Android's window-local `VelocityTracker` (which reads zero velocity when a floating
+ * `WindowManager` window moves underneath the finger), this tracker computes true screen-space
+ * release speed in pixels/second.
+ */
+class RawVelocityTracker(private val alpha: Float = 0.45f) {
+    private var hasLast = false
+    private var lastX = 0f
+    private var lastY = 0f
+    private var lastTimeMs = 0L
+
+    var vx: Float = 0f
+        private set
+    var vy: Float = 0f
+        private set
+
+    fun reset() {
+        hasLast = false
+        lastX = 0f
+        lastY = 0f
+        lastTimeMs = 0L
+        vx = 0f
+        vy = 0f
+    }
+
+    fun addSample(rawX: Float, rawY: Float, timeMs: Long) {
+        if (!rawX.isFinite() || !rawY.isFinite()) return
+        if (!hasLast) {
+            hasLast = true
+            lastX = rawX
+            lastY = rawY
+            lastTimeMs = timeMs
+            vx = 0f
+            vy = 0f
+            return
+        }
+        val dtMs = timeMs - lastTimeMs
+        if (dtMs <= 0L) return
+        if (dtMs > 180L) {
+            // Finger paused too long before release: decay stale velocity cleanly.
+            vx = 0f
+            vy = 0f
+        } else {
+            val instVx = (rawX - lastX) * 1000f / dtMs.toFloat()
+            val instVy = (rawY - lastY) * 1000f / dtMs.toFloat()
+            val a = alpha.coerceIn(0.05f, 1f)
+            vx += (instVx - vx) * a
+            vy += (instVy - vy) * a
+        }
+        lastX = rawX
+        lastY = rawY
+        lastTimeMs = timeMs
+    }
+}
+
+/**
+ * Detects rapid horizontal shake reversals while dragging (e.g. `>= 4` reversals within `850ms`)
+ * to trigger Gemini Chan's pouty/angry reaction.
+ */
+class DragShakeDetector(
+    private val minReversalDeltaPx: Float = 24f,
+    private val windowMs: Long = 850L,
+    private val requiredReversals: Int = 4,
+) {
+    private var hasLast = false
+    private var anchorX = 0f
+    private var lastDirection = 0
+    private val reversalTimes = ArrayDeque<Long>()
+
+    fun reset() {
+        hasLast = false
+        anchorX = 0f
+        lastDirection = 0
+        reversalTimes.clear()
+    }
+
+    /** Records a horizontal drag position at [timeMs]; returns `true` when a shake burst triggers. */
+    fun onMove(x: Float, timeMs: Long): Boolean {
+        if (!x.isFinite()) return false
+        if (!hasLast) {
+            hasLast = true
+            anchorX = x
+            lastDirection = 0
+            return false
+        }
+        val dx = x - anchorX
+        if (abs(dx) < minReversalDeltaPx) return false
+        val dir = if (dx > 0f) 1 else -1
+        anchorX = x
+        if (lastDirection != 0 && dir != lastDirection) {
+            reversalTimes.addLast(timeMs)
+            while (reversalTimes.isNotEmpty() && timeMs - reversalTimes.first() > windowMs) {
+                reversalTimes.removeFirst()
+            }
+            lastDirection = dir
+            if (reversalTimes.size >= requiredReversals) {
+                reversalTimes.clear()
+                return true
+            }
+        } else {
+            lastDirection = dir
+        }
+        return false
+    }
+}
+
+/**
+ * Tracks repeated hard wall slams within a rolling window (e.g. `3` slams within `5000ms`) so
+ * repeated bonks escalate from `dizzy` to pouty `angry`.
+ */
+class HardSlamTracker(
+    private val windowMs: Long = 5_000L,
+    private val thresholdCount: Int = 3,
+) {
+    private val timestamps = ArrayDeque<Long>()
+
+    fun reset() {
+        timestamps.clear()
+    }
+
+    /** Records one hard slam at [timeMs]; returns `true` when the escalation threshold is reached. */
+    fun recordSlam(timeMs: Long): Boolean {
+        timestamps.addLast(timeMs)
+        while (timestamps.isNotEmpty() && timeMs - timestamps.first() > windowMs) {
+            timestamps.removeFirst()
+        }
+        if (timestamps.size >= thresholdCount) {
+            timestamps.clear()
+            return true
+        }
+        return false
+    }
 }

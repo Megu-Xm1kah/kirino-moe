@@ -206,4 +206,42 @@ class MascotPhysicsTest {
         assertEquals(100f, top.y, eps)
         assertTrue(top.vy > 0f)
     }
+
+    @Test
+    fun fastThrowSpinAndDecayBehaveSmoothly() {
+        assertEquals(0f, MascotPhysics.fastThrowAngularVelocity(1_000f, 200f), eps)
+        val spinRight = MascotPhysics.fastThrowAngularVelocity(2_500f, 0f)
+        assertTrue(spinRight > 400f)
+        val spinLeft = MascotPhysics.fastThrowAngularVelocity(-2_500f, 0f)
+        assertTrue(spinLeft < -400f)
+
+        val (rot, nextAng) = MascotPhysics.stepSpin(0f, spinRight, 1f / 60f)
+        assertTrue(rot > 0f)
+        assertTrue(nextAng in 0f..spinRight)
+    }
+
+    @Test
+    fun shakeDetectorTriggersAngryAfterRapidReversals() {
+        val detector = DragShakeDetector(minReversalDeltaPx = 20f, windowMs = 850L, requiredReversals = 4)
+        assertTrue(!detector.onMove(100f, 1000L))
+        assertTrue(!detector.onMove(140f, 1080L)) // right
+        assertTrue(!detector.onMove(100f, 1160L)) // rev 1 (left)
+        assertTrue(!detector.onMove(140f, 1240L)) // rev 2 (right)
+        assertTrue(!detector.onMove(100f, 1320L)) // rev 3 (left)
+        assertTrue(detector.onMove(140f, 1400L))  // rev 4 (right) -> angry!
+    }
+
+    @Test
+    fun hardSlamTrackerEscalatesToAngryOnThreeSlamsWithinWindow() {
+        val tracker = HardSlamTracker(windowMs = 5_000L, thresholdCount = 3)
+        assertTrue(!tracker.recordSlam(1_000L))
+        assertTrue(!tracker.recordSlam(2_500L))
+        assertTrue(tracker.recordSlam(4_200L))
+
+        // After escalation, old slams outside 5s expire cleanly.
+        assertTrue(!tracker.recordSlam(10_000L))
+        assertTrue(!tracker.recordSlam(16_000L))
+        assertTrue(!tracker.recordSlam(18_000L))
+        assertTrue(tracker.recordSlam(19_500L))
+    }
 }
