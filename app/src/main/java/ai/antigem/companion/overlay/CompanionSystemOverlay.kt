@@ -20,6 +20,7 @@ import android.view.View
 import android.view.animation.OvershootInterpolator
 import ai.antigem.companion.mascot.MascotFlingStep
 import ai.antigem.companion.mascot.MascotPhysics
+import ai.antigem.companion.mascot.MascotPoint
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.ui.overlay.OverlayWindow
 import ai.antigem.ui.overlay.canOverlay
@@ -45,10 +46,6 @@ import kotlin.math.roundToInt
  * into [CompanionOverlayActivity].
  */
 object CompanionSystemOverlay {
-    private const val PREFS = "companion_system_overlay"
-    private const val KEY_X = "overlay_x"
-    private const val KEY_Y = "overlay_y"
-
     private const val ASSET_DIR = "companions/gemini-chan"
     private const val DOUBLE_TAP_WINDOW_MS = 260L
     private const val PET_DURATION_MS = 900L
@@ -116,13 +113,19 @@ object CompanionSystemOverlay {
         edgeStripPx = (OVERLAY_EDGE_STRIP_DP * density).roundToInt().coerceAtLeast(1)
         val size = (settings.sizeDp * density).roundToInt().coerceAtLeast((48 * density).roundToInt())
         val area = app.overlayArea() ?: Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
-        val maxX = (area.right - size).coerceAtLeast(area.left)
-        val maxY = (area.bottom - size).coerceAtLeast(area.top)
 
-        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val (initX, initY) = normalizedToOverlayPx(
+            normalized = MascotPreferences.readPosition(app),
+            width = size,
+            height = size,
+            areaLeft = area.left,
+            areaTop = area.top,
+            areaRight = area.right,
+            areaBottom = area.bottom,
+        )
         val p = overlayParams(size, size, title = "Gemini Chan").apply {
-            x = prefs.getInt(KEY_X, maxX).coerceIn(area.left, maxX)
-            y = prefs.getInt(KEY_Y, area.centerY() - size / 2).coerceIn(area.top, maxY)
+            x = initX
+            y = initY
         }
 
         val view = CompanionOverlaySpriteView(app).apply {
@@ -499,10 +502,20 @@ object CompanionSystemOverlay {
 
     private fun savePlace() {
         val w = win ?: return
-        w.view.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_X, w.params.x)
-            .putInt(KEY_Y, w.params.y)
-            .apply()
+        val app = w.view.context.applicationContext
+        val metrics = app.resources.displayMetrics
+        val area = app.overlayArea() ?: Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        val normalized = overlayPxToNormalized(
+            x = w.params.x,
+            y = w.params.y,
+            width = w.params.width,
+            height = w.params.height,
+            areaLeft = area.left,
+            areaTop = area.top,
+            areaRight = area.right,
+            areaBottom = area.bottom,
+        )
+        MascotPreferences.updatePosition(app, normalized)
     }
 
     private fun loadSpriteSheets(context: Context): Map<CompanionOverlayPose, Bitmap> {
@@ -545,6 +558,43 @@ internal enum class OverlayRestEdge {
     FREE,
     PEEK_LEFT,
     PEEK_RIGHT,
+}
+
+/** Converts overlay window top-left pixels inside an overlay area into normalized `0f..1f` coordinates. */
+internal fun overlayPxToNormalized(
+    x: Int,
+    y: Int,
+    width: Int,
+    height: Int,
+    areaLeft: Int,
+    areaTop: Int,
+    areaRight: Int,
+    areaBottom: Int,
+): MascotPoint {
+    val availW = (areaRight - areaLeft - width).toFloat()
+    val availH = (areaBottom - areaTop - height).toFloat()
+    val normX = if (availW > 0f) ((x - areaLeft) / availW).coerceIn(0f, 1f) else 0f
+    val normY = if (availH > 0f) ((y - areaTop) / availH).coerceIn(0f, 1f) else 0f
+    return MascotPoint(normX, normY)
+}
+
+/** Maps normalized `0f..1f` coordinates into clamped overlay window top-left pixels inside an overlay area. */
+internal fun normalizedToOverlayPx(
+    normalized: MascotPoint,
+    width: Int,
+    height: Int,
+    areaLeft: Int,
+    areaTop: Int,
+    areaRight: Int,
+    areaBottom: Int,
+): Pair<Int, Int> {
+    val availW = (areaRight - areaLeft - width).coerceAtLeast(0)
+    val availH = (areaBottom - areaTop - height).coerceAtLeast(0)
+    val normX = if (normalized.x.isFinite()) normalized.x.coerceIn(0f, 1f) else 0f
+    val normY = if (normalized.y.isFinite()) normalized.y.coerceIn(0f, 1f) else 0f
+    val px = areaLeft + (availW * normX).roundToInt()
+    val py = areaTop + (availH * normY).roundToInt()
+    return px to py
 }
 
 /**

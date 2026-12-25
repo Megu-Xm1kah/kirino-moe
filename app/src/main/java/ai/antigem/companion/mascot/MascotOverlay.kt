@@ -279,7 +279,7 @@ fun MascotOverlay(
 
     // Authoritative resting position: normalized against the stable layout bounds and unaffected
     // by transient IME/composer clamping.
-    var restingNormalized by remember(initialPositionNormalized) {
+    var restingNormalized by remember {
         mutableStateOf(MascotPosition.clampNormalized(initialPositionNormalized))
     }
     // Pixel position while dragging or while the release spring is running; null at rest.
@@ -319,12 +319,19 @@ fun MascotOverlay(
     val edgeThresholdPx = with(density) { MascotEdgeDockThreshold.toPx() }
     val perchThresholdPx = with(density) { MascotPerchThreshold.toPx() }
 
-    // An external position change (e.g. reset position) that we did not report ourselves drops
-    // the dock so she reappears exactly where the caller placed her.
+    // An external position change (e.g. system overlay drag while backgrounded, or reset position)
+    // that we did not report ourselves immediately syncs restingNormalized (when not dragging) and
+    // drops any stale dock or in-flight settle so she reappears seamlessly at the new coordinates.
     LaunchedEffect(initialPositionNormalized) {
         val requested = MascotPosition.clampNormalized(initialPositionNormalized)
+        if (dragging) return@LaunchedEffect
         val last = lastSettledNormalized
         if (last == null || abs(last.x - requested.x) > 0.001f || abs(last.y - requested.y) > 0.001f) {
+            settleJob?.cancel()
+            settleJob = null
+            livePosition = null
+            restingNormalized = requested
+            lastSettledNormalized = requested
             dockState = MascotDockState.FREE
         }
     }

@@ -1,5 +1,6 @@
 package ai.antigem.companion.overlay
 
+import ai.antigem.companion.mascot.MascotPoint
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotSettings
 import org.junit.Assert.assertEquals
@@ -119,6 +120,57 @@ class CompanionSystemOverlayLogicTest {
         // Quiet mode always holds frame 0.
         assertEquals(0, nextSpriteFrameIndex(currentIndex = 0, frameCount = 4, quiet = true))
         assertEquals(0, nextSpriteFrameIndex(currentIndex = 2, frameCount = 4, quiet = true))
+    }
+
+    @Test
+    fun overlayPositionRoundTripsNormalizedAcrossEdgesCenterInsetsAndZeroSpan() {
+        val eps = 0.002f
+        // Insets: area [40, 100] .. [1040, 1900], sprite 200x200 -> availW = 800, availH = 1600.
+        val cases = listOf(
+            MascotPoint(0f, 0f) to (40 to 100),
+            MascotPoint(1f, 1f) to (840 to 1700),
+            MascotPoint(0.5f, 0.5f) to (440 to 900),
+            MascotPoint(0.25f, 0.75f) to (240 to 1300),
+        )
+        for ((norm, expectedPx) in cases) {
+            val px = normalizedToOverlayPx(
+                normalized = norm,
+                width = 200,
+                height = 200,
+                areaLeft = 40,
+                areaTop = 100,
+                areaRight = 1040,
+                areaBottom = 1900,
+            )
+            assertEquals(expectedPx, px)
+
+            val back = overlayPxToNormalized(
+                x = px.first,
+                y = px.second,
+                width = 200,
+                height = 200,
+                areaLeft = 40,
+                areaTop = 100,
+                areaRight = 1040,
+                areaBottom = 1900,
+            )
+            assertEquals(norm.x, back.x, eps)
+            assertEquals(norm.y, back.y, eps)
+        }
+
+        // Zero / negative available span never divides by zero or produces NaN.
+        val zeroSpanNorm = overlayPxToNormalized(
+            x = 40, y = 100, width = 300, height = 300,
+            areaLeft = 40, areaTop = 100, areaRight = 240, areaBottom = 200,
+        )
+        assertEquals(0f, zeroSpanNorm.x, 0f)
+        assertEquals(0f, zeroSpanNorm.y, 0f)
+
+        val zeroSpanPx = normalizedToOverlayPx(
+            normalized = MascotPoint(0.5f, 0.5f), width = 300, height = 300,
+            areaLeft = 40, areaTop = 100, areaRight = 240, areaBottom = 200,
+        )
+        assertEquals(40 to 100, zeroSpanPx)
     }
 
     @Test
