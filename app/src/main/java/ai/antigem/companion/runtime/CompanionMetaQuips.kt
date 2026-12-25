@@ -1,5 +1,7 @@
 package ai.antigem.companion.runtime
 
+import ai.antigem.companion.mascot.CompanionAwarenessLevel
+
 /** App and tactile triggers that can emit a zero-LLM-call Gemini Chan speech-cloud quip. */
 enum class CompanionMetaTrigger(
     val isHighPriority: Boolean = false,
@@ -47,8 +49,25 @@ class CompanionMetaQuipEngine(
         trigger: CompanionMetaTrigger,
         nowMs: Long,
         quietMode: Boolean = false,
+        awarenessLevel: CompanionAwarenessLevel = CompanionAwarenessLevel.AWARE,
+        inQuietHours: Boolean = false,
     ): CompanionQuip? {
+        if (inQuietHours || awarenessLevel == CompanionAwarenessLevel.SILENT) return null
         if (quietMode && !trigger.allowedInQuietMode) return null
+
+        val effectiveCooldownMs = when (awarenessLevel) {
+            CompanionAwarenessLevel.EXPRESSIVE -> minOf(cooldownMs, (cooldownMs / 2L).coerceAtLeast(EXPRESSIVE_MIN_COOLDOWN_MS))
+            CompanionAwarenessLevel.AWARE,
+            CompanionAwarenessLevel.SILENT -> cooldownMs
+        }
+        val effectivePerTriggerCooldownMs = when (awarenessLevel) {
+            CompanionAwarenessLevel.EXPRESSIVE -> minOf(
+                perTriggerCooldownMs,
+                (perTriggerCooldownMs / 2L).coerceAtLeast(EXPRESSIVE_MIN_COOLDOWN_MS),
+            )
+            CompanionAwarenessLevel.AWARE,
+            CompanionAwarenessLevel.SILENT -> perTriggerCooldownMs
+        }
 
         val lastAny = lastAnyQuipAtMs
         val lastForTrigger = lastQuipAtByTrigger[trigger]
@@ -57,8 +76,8 @@ class CompanionMetaQuipEngine(
             if (lastAny != null && nowMs - lastAny < highPriorityThrottleMs) return null
             if (lastForTrigger != null && nowMs - lastForTrigger < highPriorityThrottleMs) return null
         } else {
-            if (lastAny != null && nowMs - lastAny < cooldownMs) return null
-            if (lastForTrigger != null && nowMs - lastForTrigger < perTriggerCooldownMs) return null
+            if (lastAny != null && nowMs - lastAny < effectiveCooldownMs) return null
+            if (lastForTrigger != null && nowMs - lastForTrigger < effectivePerTriggerCooldownMs) return null
         }
 
         val variants = variantsFor(trigger)
@@ -86,6 +105,7 @@ class CompanionMetaQuipEngine(
 
     companion object {
         const val MAX_QUIP_CHARS: Int = 75
+        const val EXPRESSIVE_MIN_COOLDOWN_MS: Long = 15_000L
 
         fun variantsFor(trigger: CompanionMetaTrigger): List<String> = when (trigger) {
             CompanionMetaTrigger.PETTED -> listOf(

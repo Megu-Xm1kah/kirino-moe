@@ -23,6 +23,36 @@ enum class CompanionCardStyle(val id: String) {
     }
 }
 
+/** How frequently Gemini Chan reacts to app activity with speech-cloud quips. */
+enum class CompanionAwarenessLevel(val id: String) {
+    SILENT("silent"),
+    AWARE("aware"),
+    EXPRESSIVE("expressive");
+
+    companion object {
+        /** Resolves a persisted [id]; unknown or missing ids fall back to [AWARE]. */
+        fun fromId(id: String?): CompanionAwarenessLevel = entries.firstOrNull { it.id == id } ?: AWARE
+    }
+}
+
+/**
+ * Returns true when [hourOfDay] (0..23) falls within the quiet-hours window `[startHour, endHour)`.
+ * Supports both overnight wraps (e.g. `23..7`) and daytime ranges (e.g. `9..17`). Returns `false`
+ * when [enabled] is false or `startHour == endHour`.
+ */
+fun isWithinQuietHours(hourOfDay: Int, enabled: Boolean, startHour: Int, endHour: Int): Boolean {
+    if (!enabled) return false
+    val hour = hourOfDay.coerceIn(0, 23)
+    val start = startHour.coerceIn(0, 23)
+    val end = endHour.coerceIn(0, 23)
+    if (start == end) return false
+    return if (start < end) {
+        hour in start until end
+    } else {
+        hour >= start || hour < end
+    }
+}
+
 /**
  * User-facing mascot settings. Position is deliberately not part of this class: the normalized
  * settled position is stored separately (see [MascotPreferences.currentPosition] /
@@ -42,6 +72,14 @@ data class MascotSettings(
     val cardTintHex: String = "",
     /** Speech cloud opacity, clamped to 0.5..1. */
     val bubbleOpacity: Float = 0.92f,
+    /** How often Gemini Chan reacts to app activity with speech clouds. */
+    val awarenessLevel: CompanionAwarenessLevel = CompanionAwarenessLevel.AWARE,
+    /** Suppresses speech clouds during the configured quiet-hours window. */
+    val quietHoursEnabled: Boolean = false,
+    /** Start hour (0..23, inclusive) of the quiet-hours window. */
+    val quietStartHour: Int = 23,
+    /** End hour (0..23, exclusive) of the quiet-hours window. */
+    val quietEndHour: Int = 7,
 )
 
 /** Parses `#RRGGBB` into an opaque [Color]; null for blank or invalid input. */
@@ -83,6 +121,10 @@ object MascotPreferences {
     private const val KEY_CARD_BLUR_DP = "card_blur_dp"
     private const val KEY_CARD_TINT_HEX = "card_tint_hex"
     private const val KEY_BUBBLE_OPACITY = "bubble_opacity"
+    private const val KEY_AWARENESS_LEVEL = "awareness_level"
+    private const val KEY_QUIET_HOURS_ENABLED = "quiet_hours_enabled"
+    private const val KEY_QUIET_START_HOUR = "quiet_start_hour"
+    private const val KEY_QUIET_END_HOUR = "quiet_end_hour"
     private const val KEY_POSITION_X = "x"
     private const val KEY_POSITION_Y = "y"
 
@@ -120,6 +162,10 @@ object MascotPreferences {
             .putFloat(KEY_CARD_BLUR_DP, clean.cardBlurDp)
             .putString(KEY_CARD_TINT_HEX, clean.cardTintHex)
             .putFloat(KEY_BUBBLE_OPACITY, clean.bubbleOpacity)
+            .putString(KEY_AWARENESS_LEVEL, clean.awarenessLevel.id)
+            .putBoolean(KEY_QUIET_HOURS_ENABLED, clean.quietHoursEnabled)
+            .putInt(KEY_QUIET_START_HOUR, clean.quietStartHour)
+            .putInt(KEY_QUIET_END_HOUR, clean.quietEndHour)
             .apply()
     }
 
@@ -185,6 +231,8 @@ object MascotPreferences {
             ?.let { value.cardTintHex.trim().uppercase() }
             ?: "",
         bubbleOpacity = value.bubbleOpacity.finiteOr(0.92f).coerceIn(0.5f, 1f),
+        quietStartHour = value.quietStartHour.coerceIn(0, 23),
+        quietEndHour = value.quietEndHour.coerceIn(0, 23),
     )
 
     private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
@@ -200,6 +248,10 @@ object MascotPreferences {
             cardBlurDp = prefs.getFloat(KEY_CARD_BLUR_DP, 16f),
             cardTintHex = prefs.getString(KEY_CARD_TINT_HEX, "") ?: "",
             bubbleOpacity = prefs.getFloat(KEY_BUBBLE_OPACITY, 0.92f),
+            awarenessLevel = CompanionAwarenessLevel.fromId(prefs.getString(KEY_AWARENESS_LEVEL, null)),
+            quietHoursEnabled = prefs.getBoolean(KEY_QUIET_HOURS_ENABLED, false),
+            quietStartHour = prefs.getInt(KEY_QUIET_START_HOUR, 23),
+            quietEndHour = prefs.getInt(KEY_QUIET_END_HOUR, 7),
         ),
     )
 

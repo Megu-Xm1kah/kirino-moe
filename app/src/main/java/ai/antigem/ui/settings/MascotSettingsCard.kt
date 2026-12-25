@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.companion.chat.LocalOpenCompanion
+import ai.antigem.companion.mascot.CompanionAwarenessLevel
 import ai.antigem.companion.mascot.CompanionCardStyle
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotSettings
@@ -425,6 +426,113 @@ fun MascotSettingsCard(cardBg: Color) {
 
             SearchableSetting(
                 SettingsSection.THEMES,
+                L.settings.mascot.awarenessLevel,
+                hint = L.settings.mascot.awarenessLevelHint,
+                keywords = "companion awareness silent aware expressive quips speech"
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        L.settings.mascot.awarenessLevel,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        L.settings.mascot.awarenessLevelHint,
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CompanionAwarenessLevel.entries.forEach { level ->
+                            val selected = settings.awarenessLevel == level
+                            val primary = MaterialTheme.colorScheme.primary
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) primary.copy(alpha = 0.16f) else Color.Transparent,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) primary.copy(alpha = 0.7f)
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { if (!selected) update(settings.copy(awarenessLevel = level)) }
+                            ) {
+                                Text(
+                                    when (level) {
+                                        CompanionAwarenessLevel.SILENT -> L.settings.mascot.awarenessSilent
+                                        CompanionAwarenessLevel.AWARE -> L.settings.mascot.awarenessAware
+                                        CompanionAwarenessLevel.EXPRESSIVE -> L.settings.mascot.awarenessExpressive
+                                    },
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 9.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            SearchableSetting(
+                SettingsSection.THEMES,
+                L.settings.mascot.quietHours,
+                hint = L.settings.mascot.quietHoursHint,
+                keywords = "companion quiet hours schedule sleep mute night"
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                L.settings.mascot.quietHours,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                L.settings.mascot.quietHoursHint,
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            )
+                        }
+                        Switch(
+                            checked = settings.quietHoursEnabled,
+                            onCheckedChange = { update(settings.copy(quietHoursEnabled = it)) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary
+                            )
+                        )
+                    }
+                    if (settings.quietHoursEnabled) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HourStepper(
+                                label = L.settings.mascot.quietStartHour,
+                                hour = settings.quietStartHour,
+                                onHourChange = { update(settings.copy(quietStartHour = it)) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            HourStepper(
+                                label = L.settings.mascot.quietEndHour,
+                                hour = settings.quietEndHour,
+                                onHourChange = { update(settings.copy(quietEndHour = it)) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            SearchableSetting(
+                SettingsSection.THEMES,
                 L.settings.mascot.quiet,
                 hint = L.settings.mascot.quietHint,
                 keywords = "mascot quiet calm animations motion"
@@ -452,6 +560,69 @@ fun MascotSettingsCard(cardBg: Color) {
                         )
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HourStepper(
+    label: String,
+    hour: Int,
+    onHourChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cleanHour = hour.coerceIn(0, 23)
+    val formatted = "${cleanHour.toString().padStart(2, '0')}:00"
+    val borderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                label,
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "-",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onHourChange((cleanHour + 23) % 24) }
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+                Text(
+                    formatted,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    "+",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onHourChange((cleanHour + 1) % 24) }
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
             }
         }
     }

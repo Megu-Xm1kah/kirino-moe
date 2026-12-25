@@ -1,5 +1,6 @@
 package ai.antigem.companion.runtime
 
+import ai.antigem.companion.mascot.CompanionAwarenessLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -98,6 +99,97 @@ class CompanionMetaQuipsTest {
             seen += quip.text
         }
         assertEquals(variants.toSet(), seen)
+    }
+
+    @Test
+    fun silentAwarenessAndQuietHoursSuppressAllQuips() {
+        val engine = CompanionMetaQuipEngine(
+            cooldownMs = 1_000L,
+            perTriggerCooldownMs = 1_000L,
+            highPriorityThrottleMs = 1_000L,
+        )
+
+        assertNull(
+            engine.maybeQuip(
+                CompanionMetaTrigger.APPROVAL_WAITING,
+                nowMs = 1_000L,
+                awarenessLevel = CompanionAwarenessLevel.SILENT,
+            ),
+        )
+        assertNull(
+            engine.maybeQuip(
+                CompanionMetaTrigger.PETTED,
+                nowMs = 5_000L,
+                awarenessLevel = CompanionAwarenessLevel.SILENT,
+            ),
+        )
+        assertNull(
+            engine.maybeQuip(
+                CompanionMetaTrigger.APPROVAL_WAITING,
+                nowMs = 10_000L,
+                awarenessLevel = CompanionAwarenessLevel.EXPRESSIVE,
+                inQuietHours = true,
+            ),
+        )
+        assertNull(
+            engine.maybeQuip(
+                CompanionMetaTrigger.SCREEN_IDE,
+                nowMs = 15_000L,
+                awarenessLevel = CompanionAwarenessLevel.AWARE,
+                inQuietHours = true,
+            ),
+        )
+    }
+
+    @Test
+    fun expressiveAwarenessUsesShorterCooldownWithMinimumFloor() {
+        // Default 18s cooldown -> EXPRESSIVE floors at 15s (shorter than AWARE's 18s).
+        val defaultEngine = CompanionMetaQuipEngine()
+        assertNotNull(
+            defaultEngine.maybeQuip(
+                CompanionMetaTrigger.SCREEN_TERMINAL,
+                nowMs = 1_000L,
+                awarenessLevel = CompanionAwarenessLevel.EXPRESSIVE,
+            ),
+        )
+        assertNull(
+            defaultEngine.maybeQuip(
+                CompanionMetaTrigger.SCREEN_IDE,
+                nowMs = 15_999L,
+                awarenessLevel = CompanionAwarenessLevel.EXPRESSIVE,
+            ),
+        )
+        assertNotNull(
+            defaultEngine.maybeQuip(
+                CompanionMetaTrigger.SCREEN_IDE,
+                nowMs = 16_000L,
+                awarenessLevel = CompanionAwarenessLevel.EXPRESSIVE,
+            ),
+        )
+
+        // Larger 40s cooldown -> EXPRESSIVE halves it to 20s.
+        val slowEngine = CompanionMetaQuipEngine(cooldownMs = 40_000L, perTriggerCooldownMs = 60_000L)
+        assertNotNull(
+            slowEngine.maybeQuip(
+                CompanionMetaTrigger.SCREEN_TERMINAL,
+                nowMs = 1_000L,
+                awarenessLevel = CompanionAwarenessLevel.EXPRESSIVE,
+            ),
+        )
+        assertNull(
+            slowEngine.maybeQuip(
+                CompanionMetaTrigger.SCREEN_IDE,
+                nowMs = 20_999L,
+                awarenessLevel = CompanionAwarenessLevel.EXPRESSIVE,
+            ),
+        )
+        assertNotNull(
+            slowEngine.maybeQuip(
+                CompanionMetaTrigger.SCREEN_IDE,
+                nowMs = 21_000L,
+                awarenessLevel = CompanionAwarenessLevel.EXPRESSIVE,
+            ),
+        )
     }
 
     @Test

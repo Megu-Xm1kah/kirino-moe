@@ -35,7 +35,9 @@ import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotReaction
 import ai.antigem.companion.mascot.MascotRuntime
 import ai.antigem.companion.mascot.MascotStates
+import ai.antigem.companion.mascot.isWithinQuietHours
 import ai.antigem.companion.mascot.rememberMascotActivity
+import java.util.Calendar
 import ai.antigem.companion.profile.CompanionProfiles
 import ai.antigem.companion.runtime.CompanionActivitySnapshot
 import ai.antigem.companion.runtime.CompanionMetaQuipEngine
@@ -596,10 +598,22 @@ internal fun CompanionWindowHost(
 
     val quipEngine = remember { CompanionMetaQuipEngine() }
     var activeQuip by remember { mutableStateOf<CompanionQuip?>(null) }
-    val quietMode = MascotPreferences.current().quiet
+    val mascotSettings = MascotPreferences.current()
     val fireQuip: (CompanionMetaTrigger) -> Unit = { trigger ->
         if (!sheetVisible) {
-            quipEngine.maybeQuip(trigger, System.currentTimeMillis(), quietMode)?.let { activeQuip = it }
+            val inQuietHours = isWithinQuietHours(
+                hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+                enabled = mascotSettings.quietHoursEnabled,
+                startHour = mascotSettings.quietStartHour,
+                endHour = mascotSettings.quietEndHour,
+            )
+            quipEngine.maybeQuip(
+                trigger = trigger,
+                nowMs = System.currentTimeMillis(),
+                quietMode = mascotSettings.quiet,
+                awarenessLevel = mascotSettings.awarenessLevel,
+                inQuietHours = inQuietHours,
+            )?.let { activeQuip = it }
         }
     }
 
