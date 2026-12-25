@@ -23,7 +23,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
@@ -372,6 +374,16 @@ private fun CompanionOverlayCardContent(
     )
 
     val hostReady = activeConnection != null && phase == CompanionHostPhase.READY
+    var showOpeningNotice by remember { mutableStateOf(false) }
+    LaunchedEffect(phase) {
+        if (phase == CompanionHostPhase.OPENING) {
+            showOpeningNotice = false
+            kotlinx.coroutines.delay(450L)
+            showOpeningNotice = true
+        } else {
+            showOpeningNotice = false
+        }
+    }
     if (hostReady && activeConnection != null && sheetVisible) {
         val sidebarState = rememberCompanionSidebarState(
             viewModel = chatViewModel,
@@ -392,7 +404,9 @@ private fun CompanionOverlayCardContent(
                 onResetSession = { controller.resetSession() }
             )
         }
-    } else if (phase != CompanionHostPhase.CLOSED && phase != CompanionHostPhase.READY) {
+    } else if (phase != CompanionHostPhase.CLOSED && phase != CompanionHostPhase.READY &&
+        (phase != CompanionHostPhase.OPENING || showOpeningNotice)
+    ) {
         CompanionOverlayCardStatusDialog(
             phase = phase,
             onRetry = { controller.retry() },
