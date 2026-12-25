@@ -3,6 +3,7 @@ package ai.antigem.companion.mascot
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -128,7 +129,6 @@ fun MascotOverlay(
     hidden: Boolean = false,
 ) {
     val loaded = sprite ?: return
-    if (hidden) return
 
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -279,10 +279,15 @@ fun MascotOverlay(
     }
 
     val description = contentDescription
-    val spriteModifier = Modifier
-        .size(width = size, height = size * aspectRatio)
-        .graphicsLayer { alpha = opacity.coerceIn(0f, 1f) }
-        .semantics(mergeDescendants = true) {
+    val visibilityAlpha by animateFloatAsState(
+        targetValue = if (hidden) 0f else 1f,
+        animationSpec = if (reducedMotion) tween(0) else tween(160),
+        label = "mascotVisibility",
+    )
+    val hitboxSemantics = if (hidden) {
+        Modifier
+    } else {
+        Modifier.semantics(mergeDescendants = true) {
             this.contentDescription = description
             role = Role.Button
             onClick(label = description) {
@@ -298,7 +303,11 @@ fun MascotOverlay(
                 )
             }
         }
-        .mascotGestures(
+    }
+    val hitboxGestures = if (hidden) {
+        Modifier
+    } else {
+        Modifier.mascotGestures(
             enabled = resumed,
             onTap = onOpen,
             onDoubleTap = {
@@ -388,6 +397,12 @@ fun MascotOverlay(
                 landing = false
             },
         )
+    }
+    val spriteModifier = Modifier
+        .size(width = size, height = size * aspectRatio)
+        .graphicsLayer { alpha = opacity.coerceIn(0f, 1f) * visibilityAlpha }
+        .then(hitboxSemantics)
+        .then(hitboxGestures)
 
     Box(
         modifier = modifier
@@ -399,25 +414,27 @@ fun MascotOverlay(
                 .offset { IntOffset(displayPx.x.roundToInt(), displayPx.y.roundToInt()) }
                 .then(spriteModifier),
         ) {
-            MascotSprite(
-                sprite = loaded,
-                modifier = Modifier.fillMaxSize(),
-                requestedState = requestedState,
-                reducedMotion = reducedMotion,
-                onStateFinished = { finishedState ->
-                    when {
-                        finishedState == MascotStates.LANDING -> landing = false
-                        playingEvent?.state == finishedState -> playingEvent = null
-                    }
-                },
-            )
+            if (containerSize.width > 0 && containerSize.height > 0) {
+                MascotSprite(
+                    sprite = loaded,
+                    modifier = Modifier.fillMaxSize(),
+                    requestedState = requestedState,
+                    reducedMotion = reducedMotion,
+                    onStateFinished = { finishedState ->
+                        when {
+                            finishedState == MascotStates.LANDING -> landing = false
+                            playingEvent?.state == finishedState -> playingEvent = null
+                        }
+                    },
+                )
+            }
             if (petProgress > 0f && !reducedMotion) {
                 Canvas(Modifier.fillMaxSize()) {
                     drawMascotPetHearts(petProgress)
                 }
             }
         }
-        if (speechBubble != null && livePosition == null) {
+        if (!hidden && speechBubble != null && livePosition == null) {
             val placement = computeSpeechBubblePlacement(
                 containerSize = containerSize,
                 safeInsets = safeInsets,

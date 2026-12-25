@@ -1001,16 +1001,6 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
-                                // Mascot and Gemini Chan companion host over the normal screens. The mascot reads
-                                // MascotPreferences itself; the sheet is opened only explicitly (tap or LocalOpenCompanion).
-                                // It sits outside every page's visibility gate, under the overview, switcher and dialogs.
-                                CompanionWindowHost(
-                                    controller = companionHostController,
-                                    chatViewModel = chatViewModel,
-                                    chatBottomAreaTop = chatBottomAreaTop,
-                                    currentViewMode = currentViewMode
-                                )
-
                                 // Floating App Switcher Across Whole App (always on; renders on top of Chat, IDE, Terminal, Browser)
                                 // Its Terminal needs a shell: SSH, server mode, or the local Linux tools (turned on here when
                                 // installed but off); without any, it offers to install the Linux tools instead.
@@ -1210,6 +1200,18 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
+
+                                // Mascot and Gemini Chan companion host above the normal screens and the right sidebar
+                                // (Core) / switcher overlay so Gemini Chan floats cleanly over it, while staying under
+                                // the blocking dialogs below. The mascot reads MascotPreferences itself; the sheet opens
+                                // only explicitly (tap or LocalOpenCompanion).
+                                CompanionWindowHost(
+                                    controller = companionHostController,
+                                    chatViewModel = chatViewModel,
+                                    chatBottomAreaTop = chatBottomAreaTop,
+                                    currentViewMode = currentViewMode
+                                )
+
                                 if (showSwitcherToolsInstall) {
                                     ai.antigem.ui.settings.LocalToolsInstallDialog(
                                         authPreferences = chatViewModel.authPreferences,
