@@ -48,11 +48,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -61,6 +71,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -97,12 +108,14 @@ import ai.antigem.companion.mascot.parseCompanionTintColor
 import ai.antigem.companion.mascot.BundledMascotResult
 import ai.antigem.companion.mascot.MascotActivity
 import ai.antigem.companion.mascot.MascotPreferences
+import ai.antigem.companion.mascot.MascotSettings
 import ai.antigem.companion.mascot.MascotSprite
 import ai.antigem.companion.mascot.MascotSpriteSet
 import ai.antigem.companion.mascot.rememberCompanionPortrait
 import ai.antigem.companion.runtime.CompanionActivitySnapshot
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
+import ai.antigem.domain.model.ToolCall
 import ai.antigem.i18n.L
 import ai.antigem.theme.AppearanceEdge
 import ai.antigem.theme.ChatBubbleMaterial
@@ -159,6 +172,45 @@ private val COMPANION_ASSISTANT_SECTION_TAG_PREFIX = Regex(
     pattern = """^\s*(?:\[(?:ANSWER|DONE|UPDATE|NOTE|NEXT|PLAN|VERIFY|EXECUTE|ASSUME|RISK|DEFER|FAIL|BLOCKED|QUESTION)\]\s*)+""",
     option = RegexOption.IGNORE_CASE
 )
+
+private val COMPANION_ANY_THOUGHT_COMMENT_BLOCK = Regex(
+    pattern = """<!--\s*thought\b[^>]*-->.*?(?:<!--\s*/thought\s*-->|\z)""",
+    options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+)
+
+private val COMPANION_ANY_THOUGHT_COMMENT_TAG = Regex(
+    pattern = """<!--\s*/?thought\b[^>]*-->""",
+    option = RegexOption.IGNORE_CASE
+)
+
+private val COMPANION_ANY_THINK_TAG_BLOCK = Regex(
+    pattern = """<(think|thought|thinking)\b[^>]*>.*?(?:</\1\s*>|\z)""",
+    options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+)
+
+private val COMPANION_TOOL_CALL_COMMENT = Regex(
+    pattern = """<!--\s*tool_call\b[^>]*-->""",
+    option = RegexOption.IGNORE_CASE
+)
+
+/**
+ * Formats an assistant message body for [CompanionSheet]:
+ * - Always strips raw `<!-- tool_call:... -->` HTML comment markers so they never leak into prose.
+ * - When [showThinking] is false, strips thought/think blocks cleanly so `Thought for ...` cards stay hidden.
+ * - Strips stray leading engineering section tags via [stripCompanionAssistantPrefix].
+ */
+internal fun formatCompanionAssistantContent(content: String, showThinking: Boolean): String {
+    var text = content.replace(COMPANION_TOOL_CALL_COMMENT, "")
+    if (!showThinking) {
+        text = text
+            .replace(COMPANION_ANY_THOUGHT_COMMENT_BLOCK, "")
+            .replace(COMPANION_ANY_THOUGHT_COMMENT_TAG, "")
+            .replace(COMPANION_ANY_THINK_TAG_BLOCK, "")
+    }
+    text = text.replace(Regex("\n{3,}"), "\n\n").trim()
+    if (text.isEmpty()) return ""
+    return stripCompanionAssistantPrefix(text).trim()
+}
 
 /**
  * Strips stray leading engineering section tags (such as `[ANSWER]` or `[DONE]`) from assistant
@@ -312,15 +364,22 @@ private fun CompanionSheetContent(
     val hasPendingRequests = pendingApprovals.isNotEmpty() || pendingQuestions.isNotEmpty()
     val requestHandlerAvailable = rememberCompanionRequestHandlerAvailable(requests)
 
-    // Only user/assistant text is shown: raw tool, system and summary messages never reach the UI or scroll logic.
-    val visibleMessages = messages.filter {
-        (it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT) && it.content.isNotBlank()
-    }
     val listState = rememberLazyListState()
     val talkBackOn = rememberTalkBackOn()
     val mascotSettings = MascotPreferences.current()
+    val showThinking = mascotSettings.showSheetThinking
+    val showToolCalls = mascotSettings.showSheetToolCalls
+    val onUpdateMascotSettings: (MascotSettings) -> Unit = { MascotPreferences.update(context, it) }
     val mascotSizeDp = mascotSettings.sizeDp
     val reducedMotion = rememberCompanionSystemReducedMotion() || mascotSettings.quiet
+    // Only user/assistant text (and assistant tool-call messages when enabled) reach the UI and scroll logic.
+    val visibleMessages = messages.filter {
+        when (it.role) {
+            MessageRole.USER -> it.content.isNotBlank()
+            MessageRole.ASSISTANT -> it.content.isNotBlank() || (showToolCalls && it.toolCalls.isNotEmpty())
+            else -> false
+        }
+    }
     var expanded by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
     val sidebarState = LocalCompanionSidebarState.current
@@ -416,6 +475,9 @@ private fun CompanionSheetContent(
                         mascotSprite = mascotSprite,
                         portrait = portrait,
                         mascotActivity = mascotActivity,
+                        mascotSettings = mascotSettings,
+                        onUpdateMascotSettings = onUpdateMascotSettings,
+                        onResetSession = onResetSession,
                         expanded = true,
                         infoOpen = infoOpen,
                         onToggleInfo = { infoOpen = !infoOpen },
@@ -455,6 +517,8 @@ private fun CompanionSheetContent(
                         fillAvailable = true,
                         expanded = true,
                         cardAccent = cardAccent,
+                        showThinking = showThinking,
+                        showToolCalls = showToolCalls,
                         onResetSession = onResetSession
                     )
                 }
@@ -525,6 +589,9 @@ private fun CompanionSheetContent(
                                 mascotSprite = null,
                                 portrait = null,
                                 mascotActivity = mascotActivity,
+                                mascotSettings = mascotSettings,
+                                onUpdateMascotSettings = onUpdateMascotSettings,
+                                onResetSession = onResetSession,
                                 expanded = false,
                                 infoOpen = infoOpen,
                                 onToggleInfo = { infoOpen = !infoOpen },
@@ -564,6 +631,8 @@ private fun CompanionSheetContent(
                                 fillAvailable = false,
                                 expanded = false,
                                 cardAccent = cardAccent,
+                                showThinking = showThinking,
+                                showToolCalls = showToolCalls,
                                 onResetSession = onResetSession
                             )
                         }
@@ -590,6 +659,9 @@ private fun CompanionSheetHeader(
     mascotSprite: MascotSpriteSet?,
     portrait: ImageBitmap?,
     mascotActivity: MascotActivity,
+    mascotSettings: MascotSettings,
+    onUpdateMascotSettings: (MascotSettings) -> Unit,
+    onResetSession: (() -> Unit)?,
     expanded: Boolean,
     infoOpen: Boolean,
     onToggleInfo: () -> Unit,
@@ -600,6 +672,7 @@ private fun CompanionSheetHeader(
     compact: Boolean
 ) {
     val windowColors = LocalWindowColors.current
+    var gearOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -639,6 +712,150 @@ private fun CompanionSheetHeader(
                 .weight(1f)
                 .semantics { heading() }
         )
+        Box {
+            IconButton(
+                onClick = { gearOpen = !gearOpen },
+                modifier = Modifier.a11yMinTouchTarget(talkBackOn)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Settings,
+                    contentDescription = L.common.settings,
+                    tint = if (gearOpen) windowColors.primary else windowColors.onBackground.copy(alpha = 0.75f)
+                )
+            }
+            DropdownMenu(
+                expanded = gearOpen,
+                onDismissRequest = { gearOpen = false },
+                containerColor = windowColors.surface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, windowColors.border.copy(alpha = 0.4f)),
+                modifier = Modifier.widthIn(min = 230.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onUpdateMascotSettings(mascotSettings.copy(showSheetThinking = !mascotSettings.showSheetThinking))
+                        }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Show thinking",
+                        fontSize = 13.sp,
+                        color = windowColors.onBackground,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = mascotSettings.showSheetThinking,
+                        onCheckedChange = {
+                            onUpdateMascotSettings(mascotSettings.copy(showSheetThinking = it))
+                        }
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onUpdateMascotSettings(mascotSettings.copy(showSheetToolCalls = !mascotSettings.showSheetToolCalls))
+                        }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Show tool calls",
+                        fontSize = 13.sp,
+                        color = windowColors.onBackground,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = mascotSettings.showSheetToolCalls,
+                        onCheckedChange = {
+                            onUpdateMascotSettings(mascotSettings.copy(showSheetToolCalls = it))
+                        }
+                    )
+                }
+                HorizontalDivider(
+                    color = windowColors.border.copy(alpha = 0.3f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = L.settings.mascot.cardStyle,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = windowColors.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CompanionCardStyle.entries.forEach { style ->
+                            val selected = mascotSettings.cardStyle == style
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) windowColors.primary.copy(alpha = 0.16f) else Color.Transparent,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) windowColors.primary.copy(alpha = 0.7f)
+                                    else windowColors.border.copy(alpha = 0.4f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        if (!selected) onUpdateMascotSettings(mascotSettings.copy(cardStyle = style))
+                                    }
+                            ) {
+                                Text(
+                                    text = when (style) {
+                                        CompanionCardStyle.GLASS -> L.settings.mascot.cardStyleGlass
+                                        CompanionCardStyle.SOLID -> L.settings.mascot.cardStyleSolid
+                                        CompanionCardStyle.MINIMAL -> L.settings.mascot.cardStyleMinimal
+                                    },
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) windowColors.primary else windowColors.onBackground,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (onResetSession != null) {
+                    HorizontalDivider(
+                        color = windowColors.border.copy(alpha = 0.3f),
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = L.components.terminalSessionsDrawer.newSession,
+                                fontSize = 13.sp,
+                                color = windowColors.onBackground
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = null,
+                                tint = windowColors.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = {
+                            gearOpen = false
+                            onResetSession()
+                        }
+                    )
+                }
+            }
+        }
         IconToggleButton(
             checked = infoOpen,
             onCheckedChange = { onToggleInfo() },
@@ -691,6 +908,8 @@ private fun ColumnScope.CompanionSheetBody(
     fillAvailable: Boolean,
     expanded: Boolean,
     cardAccent: Color,
+    showThinking: Boolean,
+    showToolCalls: Boolean,
     onResetSession: (() -> Unit)?
 ) {
     val windowColors = LocalWindowColors.current
@@ -766,7 +985,11 @@ private fun ColumnScope.CompanionSheetBody(
             }
         }
         items(visibleMessages, key = { it.id }) { message ->
-            CompanionMessageRow(message)
+            CompanionMessageRow(
+                message = message,
+                showThinking = showThinking,
+                showToolCalls = showToolCalls
+            )
         }
         if (streaming) {
             item(key = "streaming") {
@@ -1064,7 +1287,11 @@ private fun Modifier.companionBubbleAppearance(bubbleMaterial: ChatBubbleMateria
 }
 
 @Composable
-private fun CompanionMessageRow(message: ChatMessage) {
+private fun CompanionMessageRow(
+    message: ChatMessage,
+    showThinking: Boolean,
+    showToolCalls: Boolean
+) {
     val windowColors = LocalWindowColors.current
     when (message.role) {
         MessageRole.USER -> {
@@ -1098,15 +1325,139 @@ private fun CompanionMessageRow(message: ChatMessage) {
             }
         }
         MessageRole.ASSISTANT -> {
-            val displayed = stripCompanionAssistantPrefix(message.content)
-            if (displayed.isNotBlank()) {
-                MarkdownContent(
-                    content = displayed,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            val displayed = formatCompanionAssistantContent(message.content, showThinking = showThinking)
+            val toolCalls = if (showToolCalls) message.toolCalls else emptyList()
+            if (displayed.isBlank() && toolCalls.isEmpty()) return
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (toolCalls.isNotEmpty()) {
+                    CompanionToolCallsPill(toolCalls = toolCalls)
+                }
+                if (displayed.isNotBlank()) {
+                    MarkdownContent(
+                        content = displayed,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
         else -> Unit
+    }
+}
+
+@Composable
+private fun CompanionToolCallsPill(toolCalls: List<ToolCall>) {
+    val windowColors = LocalWindowColors.current
+    var expanded by remember { mutableStateOf(false) }
+    val count = toolCalls.size
+    val label = if (count == 1) "1 tool call" else "$count tool calls"
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = windowColors.primary.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.22f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Build,
+                    contentDescription = null,
+                    tint = windowColors.primary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = windowColors.onBackground.copy(alpha = 0.85f),
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (expanded) L.common.collapse else L.common.expand,
+                    tint = windowColors.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            if (expanded) {
+                HorizontalDivider(color = windowColors.border.copy(alpha = 0.22f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    toolCalls.forEach { call ->
+                        val preview = call.filePath?.takeIf { it.isNotBlank() }?.substringAfterLast('/')
+                            ?: call.command.trim().replace(Regex("\\s+"), " ")
+                        val outputPreview = call.output.trim().replace(Regex("\\s+"), " ")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            when (call.status.uppercase()) {
+                                "RUNNING" -> CircularProgressIndicator(
+                                    modifier = Modifier.padding(top = 2.dp).size(11.dp),
+                                    strokeWidth = 1.5.dp,
+                                    color = windowColors.primary
+                                )
+                                "FAILED", "TERMINATED" -> Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = call.status,
+                                    tint = windowColors.danger,
+                                    modifier = Modifier.padding(top = 1.dp).size(13.dp)
+                                )
+                                else -> Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = call.status,
+                                    tint = windowColors.primary.copy(alpha = 0.85f),
+                                    modifier = Modifier.padding(top = 1.dp).size(13.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = call.name.ifBlank { "tool" },
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = windowColors.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (preview.isNotBlank()) {
+                                    Text(
+                                        text = preview,
+                                        fontSize = 11.sp,
+                                        color = windowColors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (outputPreview.isNotBlank()) {
+                                    Text(
+                                        text = outputPreview,
+                                        fontSize = 10.5.sp,
+                                        color = windowColors.textSecondary.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

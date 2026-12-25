@@ -82,6 +82,10 @@ data class MascotSettings(
     val quietEndHour: Int = 7,
     /** Shows Gemini Chan as a system-wide floating overlay when Kirino is backgrounded. */
     val systemOverlayEnabled: Boolean = false,
+    /** Shows assistant thought blocks inside the companion chat sheet. */
+    val showSheetThinking: Boolean = false,
+    /** Shows compact collapsible tool-call pills inside the companion chat sheet. */
+    val showSheetToolCalls: Boolean = true,
 )
 
 /** Parses `#RRGGBB` into an opaque [Color]; null for blank or invalid input. */
@@ -128,6 +132,8 @@ object MascotPreferences {
     private const val KEY_QUIET_START_HOUR = "quiet_start_hour"
     private const val KEY_QUIET_END_HOUR = "quiet_end_hour"
     private const val KEY_SYSTEM_OVERLAY = "mascot_system_overlay"
+    private const val KEY_SHOW_SHEET_THINKING = "show_sheet_thinking"
+    private const val KEY_SHOW_SHEET_TOOL_CALLS = "show_sheet_tool_calls"
     private const val KEY_POSITION_X = "x"
     private const val KEY_POSITION_Y = "y"
 
@@ -170,6 +176,8 @@ object MascotPreferences {
             .putInt(KEY_QUIET_START_HOUR, clean.quietStartHour)
             .putInt(KEY_QUIET_END_HOUR, clean.quietEndHour)
             .putBoolean(KEY_SYSTEM_OVERLAY, clean.systemOverlayEnabled)
+            .putBoolean(KEY_SHOW_SHEET_THINKING, clean.showSheetThinking)
+            .putBoolean(KEY_SHOW_SHEET_TOOL_CALLS, clean.showSheetToolCalls)
             .apply()
     }
 
@@ -257,6 +265,8 @@ object MascotPreferences {
             quietStartHour = prefs.getInt(KEY_QUIET_START_HOUR, 23),
             quietEndHour = prefs.getInt(KEY_QUIET_END_HOUR, 7),
             systemOverlayEnabled = prefs.getBoolean(KEY_SYSTEM_OVERLAY, false),
+            showSheetThinking = prefs.getBoolean(KEY_SHOW_SHEET_THINKING, false),
+            showSheetToolCalls = prefs.getBoolean(KEY_SHOW_SHEET_TOOL_CALLS, true),
         ),
     )
 

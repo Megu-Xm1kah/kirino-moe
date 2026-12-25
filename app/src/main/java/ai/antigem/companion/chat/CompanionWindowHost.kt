@@ -395,6 +395,10 @@ private val COMPANION_THINK_TAG_BLOCK = Regex(
     "<(think|thought|thinking)\\b[^>]*>.*?(?:</\\1\\s*>|\\z)",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
 )
+private val COMPANION_HTML_COMMENT = Regex(
+    "<!--.*?-->",
+    setOf(RegexOption.DOT_MATCHES_ALL)
+)
 private val COMPANION_LEADING_SECTION_TAGS = Regex(
     "^\\s*(?:\\[(?:ANSWER|DONE|UPDATE|NOTE|NEXT|PLAN|VERIFY|EXECUTE|ASSUME|RISK|DEFER|FAIL|BLOCKED|QUESTION)\\]\\s*)+",
     RegexOption.IGNORE_CASE
@@ -454,6 +458,7 @@ internal fun companionBubbleSnippet(content: String): String {
         .replace(COMPANION_THOUGHT_COMMENT_BLOCK, " ")
         .replace(COMPANION_THOUGHT_COMMENT_TAG, " ")
         .replace(COMPANION_THINK_TAG_BLOCK, " ")
+        .replace(COMPANION_HTML_COMMENT, " ")
         .replace(COMPANION_LEADING_SECTION_TAGS, "")
     val normalized = cleaned.replace(Regex("\\s+"), " ").trim()
     if (normalized.length <= COMPANION_BUBBLE_MAX_CHARS) return normalized

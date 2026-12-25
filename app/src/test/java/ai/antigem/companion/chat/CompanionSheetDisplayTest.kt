@@ -169,4 +169,28 @@ class CompanionSheetDisplayTest {
         val tagOnlyAfterThought = "<!-- thought:12 -->hm<!-- /thought -->\n[ANSWER]   "
         assertEquals(tagOnlyAfterThought, stripCompanionAssistantPrefix(tagOnlyAfterThought))
     }
+
+    @Test
+    fun formatCompanionAssistantContentHidesThoughtsWhenDisabledAndStripsMarkers() {
+        val raw = "<!-- thought:9642 -->Checking tone<!-- /thought -->\n<!-- tool_call:4 -->\n[ANSWER] Hey there!"
+        assertEquals("Hey there!", formatCompanionAssistantContent(raw, showThinking = false))
+
+        val thinkOnly = "<think>planning quietly</think>\n<!-- tool_call:1 -->"
+        assertEquals("", formatCompanionAssistantContent(thinkOnly, showThinking = false))
+    }
+
+    @Test
+    fun formatCompanionAssistantContentPreservesThoughtsWhenEnabledAndStripsMarkers() {
+        val raw = "<!-- thought:9642 -->Checking tone<!-- /thought -->\n<!-- tool_call:4 -->\n[ANSWER] Hey there!"
+        assertEquals(
+            "<!-- thought:9642 -->Checking tone<!-- /thought -->\n\nHey there!",
+            formatCompanionAssistantContent(raw, showThinking = true)
+        )
+
+        val withThinkTag = "<think>step 1</think>\n<!-- tool_call:2 -->\n[DONE] Ready!"
+        assertEquals(
+            "<think>step 1</think>\n\nReady!",
+            formatCompanionAssistantContent(withThinkTag, showThinking = true)
+        )
+    }
 }

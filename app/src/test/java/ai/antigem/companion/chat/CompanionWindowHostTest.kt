@@ -411,4 +411,19 @@ class CompanionWindowHostTest {
         assertEquals("a3", bubble?.first)
         assertEquals("Ready to help!", bubble?.second)
     }
+
+    @Test
+    fun bubbleTextStripsToolCallAndHtmlCommentMarkers() {
+        val markersOnly = listOf(
+            assistant("a1", "<!-- tool_call:4 --> <!-- tool_call:5 -->")
+        )
+        assertNull(deriveCompanionBubbleText(markersOnly, 0, 0, null, null))
+
+        val withProse = listOf(
+            assistant("a2", "<!-- tool_call:4 --> Done!")
+        )
+        val bubble = deriveCompanionBubbleText(withProse, 0, 0, null, null)
+        assertEquals("a2", bubble?.first)
+        assertEquals("Done!", bubble?.second)
+    }
 }

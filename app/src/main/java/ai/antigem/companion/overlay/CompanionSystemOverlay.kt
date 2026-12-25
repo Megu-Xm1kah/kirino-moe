@@ -240,6 +240,7 @@ object CompanionSystemOverlay {
             overlayCardOpen = true
             hide(savePlace = true)
             runCatching { ctx.startActivity(CompanionOverlayActivity.intent(ctx)) }
+                .onFailure { overlayCardOpen = false }
         }
         pendingSingleTap = runnable
         mainHandler.postDelayed(runnable, DOUBLE_TAP_WINDOW_MS)
