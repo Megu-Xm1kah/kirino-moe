@@ -394,6 +394,23 @@ class CompanionStore internal constructor(
         }
 
     /**
+     * Returns all persisted session conversation IDs stored for [companionId], including any stale
+     * binding still on disk, without creating files.
+     */
+    suspend fun allBindingConversationIds(companionId: String): Set<String> =
+        withContext(Dispatchers.IO) {
+            validateCompanionId(companionId)
+            withProfileLock(companionId) { ctx ->
+                val stored = try {
+                    readStoredSessionBindingLocked(ctx, companionId)
+                } catch (_: CompanionStorageException) {
+                    null
+                }
+                stored?.conversationId?.trim()?.takeIf { it.isNotEmpty() }?.let(::setOf) ?: emptySet()
+            }
+        }
+
+    /**
      * Compare-and-sets the metadata-only `sessions/active.json` binding for an existing profile
      * under the shared per-profile lock against the current context revision. This preserves the
      * pre-revision API; callers that read context before binding should use the revision-checked

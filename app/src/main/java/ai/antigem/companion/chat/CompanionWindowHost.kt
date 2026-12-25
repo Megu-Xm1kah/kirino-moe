@@ -42,6 +42,7 @@ import ai.antigem.companion.runtime.CompanionMetaTrigger
 import ai.antigem.companion.runtime.CompanionQuip
 import ai.antigem.companion.runtime.buildCompanionRuntimeDigest
 import ai.antigem.companion.runtime.rememberCompanionActivitySnapshot
+import ai.antigem.data.agent.HiddenChats
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatMessage
@@ -66,6 +67,7 @@ val LocalOpenCompanion: ProvidableCompositionLocal<(() -> Unit)?> = compositionL
 internal interface CompanionWindowConnection {
     val session: CompanionSession
     val requests: CompanionRequests
+    val conversationId: StateFlow<String>
     val requiresReopen: StateFlow<Boolean>
     val streaming: StateFlow<Boolean>
     val pendingApprovals: StateFlow<List<CompanionPendingRequest>>
@@ -76,6 +78,7 @@ internal interface CompanionWindowConnection {
 private class BackendWindowConnection(private val backend: CompanionBackend) : CompanionWindowConnection {
     override val session: CompanionSession get() = backend.session
     override val requests: CompanionRequests get() = backend
+    override val conversationId: StateFlow<String> get() = backend.session.conversationId
     override val requiresReopen: StateFlow<Boolean> get() = backend.requiresReopen
     override val streaming: StateFlow<Boolean> get() = backend.session.streaming
     override val pendingApprovals: StateFlow<List<CompanionPendingRequest>> get() = backend.pendingApprovals
@@ -377,6 +380,23 @@ private fun mascotPriority(state: String): Int {
 
 private const val COMPANION_BUBBLE_MAX_CHARS = 110
 
+private val COMPANION_THOUGHT_COMMENT_BLOCK = Regex(
+    "<!--\\s*thought\\b[^>]*-->.*?(?:<!--\\s*/thought\\s*-->|\\z)",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+)
+private val COMPANION_THOUGHT_COMMENT_TAG = Regex(
+    "<!--\\s*/?thought\\b[^>]*-->",
+    RegexOption.IGNORE_CASE
+)
+private val COMPANION_THINK_TAG_BLOCK = Regex(
+    "<(think|thought|thinking)\\b[^>]*>.*?(?:</\\1\\s*>|\\z)",
+    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+)
+private val COMPANION_LEADING_SECTION_TAGS = Regex(
+    "^\\s*(?:\\[(?:ANSWER|DONE|UPDATE|NOTE|NEXT|PLAN|VERIFY|EXECUTE|ASSUME|RISK|DEFER|FAIL|BLOCKED|QUESTION)\\]\\s*)+",
+    RegexOption.IGNORE_CASE
+)
+
 /**
  * What the collapsed mascot's speech cloud should say, as `key to displayText`, or null for nothing.
  *
@@ -405,6 +425,7 @@ internal fun deriveCompanionBubbleText(
         if (message.id == lastSeenAssistantId) return null
         key = message.id
         text = companionBubbleSnippet(message.content)
+        if (text.isBlank()) return null
     }
     if (key == dismissedBubbleKey) return null
     return key to text
@@ -426,7 +447,12 @@ internal fun metaTriggerForViewMode(mode: AppViewMode): CompanionMetaTrigger? = 
 }
 
 internal fun companionBubbleSnippet(content: String): String {
-    val normalized = content.replace(Regex("\\s+"), " ").trim()
+    val cleaned = content
+        .replace(COMPANION_THOUGHT_COMMENT_BLOCK, " ")
+        .replace(COMPANION_THOUGHT_COMMENT_TAG, " ")
+        .replace(COMPANION_THINK_TAG_BLOCK, " ")
+        .replace(COMPANION_LEADING_SECTION_TAGS, "")
+    val normalized = cleaned.replace(Regex("\\s+"), " ").trim()
     if (normalized.length <= COMPANION_BUBBLE_MAX_CHARS) return normalized
     return normalized.take(COMPANION_BUBBLE_MAX_CHARS - 1).trimEnd() + "…"
 }
@@ -508,11 +534,30 @@ internal fun CompanionWindowHost(
         onDispose { controller.release() }
     }
 
+    val context = LocalContext.current
+    LaunchedEffect(context) {
+        val ids = try {
+            CompanionProfiles.store(context).allBindingConversationIds(CompanionProfiles.DEFAULT_ID)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptySet()
+        }
+        ids.forEach(HiddenChats::addCompanionId)
+    }
+
     val phase by controller.phase.collectAsStateWithLifecycle()
     val sheetVisible by controller.sheetVisible.collectAsStateWithLifecycle()
     val connection by controller.connection.collectAsStateWithLifecycle()
 
     val activeConnection = connection
+    val emptyConversationId = remember { MutableStateFlow("") }
+    val activeConversationId by (activeConnection?.conversationId ?: emptyConversationId).collectAsStateWithLifecycle()
+    LaunchedEffect(activeConversationId) {
+        if (activeConversationId.isNotBlank()) {
+            HiddenChats.addCompanionId(activeConversationId)
+        }
+    }
     val emptyApprovals = remember { MutableStateFlow<List<CompanionPendingRequest>>(emptyList()) }
     val emptyQuestions = remember { MutableStateFlow<List<CompanionPendingRequest>>(emptyList()) }
     val emptyStreaming = remember { MutableStateFlow(false) }

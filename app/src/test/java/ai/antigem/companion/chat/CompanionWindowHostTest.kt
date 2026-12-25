@@ -65,6 +65,7 @@ class CompanionWindowHostTest {
     private class FakeConnection : CompanionWindowConnection {
         override val session = FakeSession()
         override val requests = FakeRequests()
+        override val conversationId = MutableStateFlow("companion-conv")
         override val requiresReopen = MutableStateFlow(false)
         override val streaming = MutableStateFlow(false)
         override val pendingApprovals = MutableStateFlow<List<CompanionPendingRequest>>(emptyList())
@@ -377,5 +378,37 @@ class CompanionWindowHostTest {
         assertNull(
             deriveCompanionBubbleText(messages, 1, 0, null, "approval")
         )
+    }
+
+    @Test
+    fun bubbleSnippetStripsAgyThoughtBlocksThinkTagsAndSectionTags() {
+        val agyReply = "<!-- thought:9642 -->\nInternal reasoning\nline 2\n<!-- /thought -->\n[ANSWER] All set!"
+        assertEquals("All set!", companionBubbleSnippet(agyReply))
+
+        val thinkReply = "<think>step 1\nstep 2</think>\n[DONE] [NOTE] Build is green."
+        assertEquals("Build is green.", companionBubbleSnippet(thinkReply))
+
+        val unclosedThought = "<!-- thought:streaming:1200 -->\nStill thinking about it..."
+        assertEquals("", companionBubbleSnippet(unclosedThought))
+    }
+
+    @Test
+    fun bubbleTextReturnsNullForThoughtOnlyAssistantReply() {
+        val thoughtOnly = listOf(
+            assistant("a1", "<!-- thought:9642 -->\nOnly internal thoughts\n<!-- /thought -->")
+        )
+        assertNull(deriveCompanionBubbleText(thoughtOnly, 0, 0, null, null))
+
+        val thinkOnly = listOf(
+            assistant("a2", "<think>Just thinking</think>   ")
+        )
+        assertNull(deriveCompanionBubbleText(thinkOnly, 0, 0, null, null))
+
+        val withProse = listOf(
+            assistant("a3", "<!-- thought:42 -->hidden<!-- /thought -->\n[UPDATE] Ready to help!")
+        )
+        val bubble = deriveCompanionBubbleText(withProse, 0, 0, null, null)
+        assertEquals("a3", bubble?.first)
+        assertEquals("Ready to help!", bubble?.second)
     }
 }

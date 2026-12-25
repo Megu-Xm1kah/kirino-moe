@@ -9,6 +9,7 @@ import ai.antigem.companion.profile.CompanionStore
 import ai.antigem.companion.profile.MAX_SESSION_BINDING_FIELD_LENGTH
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.HiddenChats
 import ai.antigem.data.agent.agy.AgyChatBackend
 import ai.antigem.data.agent.codex.CodexBridgeClient
 import ai.antigem.data.agent.codex.CodexChatBackend
@@ -394,6 +395,7 @@ class CompanionBackendFactory(context: Context) {
         return try {
             val revision = source.readRevision(id)
             val current = source.readSessionBinding(id)
+            current?.conversationId?.let(HiddenChats::addCompanionId)
             source.compareAndSetSessionBinding(id, revision, current, null)
         } catch (e: CancellationException) {
             throw e
@@ -698,6 +700,7 @@ class CompanionBackendFactory(context: Context) {
                 if (conflict != null) {
                     refuse(conflict)
                 } else {
+                    HiddenChats.addCompanionId(exactBinding.conversationId)
                     onResume(exactBinding.conversationId)
                     BindingSettle.Ready(exactBinding, exactBinding.conversationId)
                 }
@@ -706,6 +709,7 @@ class CompanionBackendFactory(context: Context) {
                 if (createdId.isNullOrBlank()) {
                     refuse(CompanionUnavailableReason.UNSUPPORTED_MODEL)
                 } else {
+                    HiddenChats.addCompanionId(createdId)
                     val desired = CompanionSessionBinding(
                         harness = harness,
                         model = model,
