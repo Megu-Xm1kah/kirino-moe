@@ -183,8 +183,8 @@ class AuthPreferences(private val context: Context) {
          */
         val DEFAULT_FLOATING_SWITCHER_ITEMS = listOf("chat", "ide", "terminal", "browser", "notes", "files", "private", "teams")
 
-        /** The chat header's shortcuts until the user picks them: "newchat" is saved, "core" joined later on by default. */
-        val DEFAULT_CHAT_HEADER_ITEMS = listOf("newchat", "core")
+        /** The chat header's shortcuts until the user picks them ("core" is opt-in via Settings). */
+        val DEFAULT_CHAT_HEADER_ITEMS = listOf("newchat")
 
         /**
          * Connect to PC: while a paired PC is in use, the connection settings below come from it (Server mode through an
@@ -1387,11 +1387,8 @@ class AuthPreferences(private val context: Context) {
         context.dataStore.edit { it[CHAT_HEADER_HIDDEN] = hidden }
     }
 
-    private fun parseChatHeaderItems(raw: String): List<String> {
-        val items = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        // Core joined the header later, on by default: it is added until a save records the user's choice.
-        return if ("core" in items || syncPrefs.getBoolean("chat_header_items_has_core", false)) items else items + "core"
-    }
+    private fun parseChatHeaderItems(raw: String): List<String> =
+        raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
     suspend fun saveChatHeaderItems(items: List<String>) {
         val raw = items.joinToString(",")

@@ -1125,11 +1125,7 @@ fun ChatHistoryDrawer(
                 .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 6.dp)
         ) {
             if (selectionActive) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .componentMaterial(ComponentStyles.SIDEBAR_HEADER, RoundedCornerShape(12.dp), Color.Transparent)
-                ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
                     SelectionHeader(
                         count = selectedChatIds.size,
                         selectAllCount = selectableIds.size,
@@ -1149,7 +1145,6 @@ fun ChatHistoryDrawer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .componentMaterial(ComponentStyles.SIDEBAR_HEADER, RoundedCornerShape(12.dp), Color.Transparent)
                     .padding(start = 2.dp, top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1275,6 +1270,12 @@ fun ChatHistoryDrawer(
                 }
             }
             } // end of the non-selecting header
+
+            HorizontalDivider(
+                thickness = 0.75.dp,
+                color = windowColors.border.copy(alpha = 0.25f),
+                modifier = Modifier.padding(top = 8.dp)
+            )
 
             // ---------------- search field: opens from the header's search icon ----------------
             val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -1897,7 +1898,6 @@ fun ChatHistoryDrawer(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .componentMaterial(ComponentStyles.SIDEBAR_HEADER, RoundedCornerShape(8.dp), Color.Transparent)
                                                 .then(
                                                     if (chats.size > 5) {
                                                         Modifier
@@ -1908,7 +1908,7 @@ fun ChatHistoryDrawer(
                                                             }
                                                     } else Modifier
                                                 )
-                                                .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 4.dp)
+                                                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp)
                                                 .semantics { heading() },
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -1919,20 +1919,20 @@ fun ChatHistoryDrawer(
                                                     else -> Icons.Default.Folder
                                                 },
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                                modifier = Modifier.size(15.dp)
+                                                tint = windowColors.textSecondary.copy(alpha = 0.78f),
+                                                modifier = Modifier.size(12.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(7.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
                                             Text(
                                                 text = when (groupName) {
                                                     PINNED_GROUP -> L.drawer.chatHistoryDrawer.pinned
                                                     "General" -> L.drawer.chatHistoryDrawer.general // group key stays English
                                                     else -> groupName
                                                 },
-                                                fontSize = 13.sp,
+                                                fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                                letterSpacing = 0.2.sp,
+                                                color = windowColors.textSecondary.copy(alpha = 0.78f),
+                                                letterSpacing = 0.5.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false)
@@ -2084,17 +2084,13 @@ fun ChatHistoryDrawer(
             }
 
             HorizontalDivider(
-                thickness = 0.5.dp,
-                color = windowColors.onBackground.copy(alpha = 0.1f)
+                thickness = 0.75.dp,
+                color = windowColors.border.copy(alpha = 0.25f)
             )
 
             // Bottom Bar: batch actions while selecting, else Settings (Left) & Profile/Login (Right)
             if (selectionActive) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .componentMaterial(ComponentStyles.SIDEBAR_FOOTER, RoundedCornerShape(12.dp), Color.Transparent)
-                ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
                     SelectionActionRow(
                         archivedView = showArchived,
                         allPinned = allPinnedSelected,
@@ -2107,7 +2103,6 @@ fun ChatHistoryDrawer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .componentMaterial(ComponentStyles.SIDEBAR_FOOTER, RoundedCornerShape(12.dp), Color.Transparent)
                     .padding(vertical = 8.dp, horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -2511,8 +2506,7 @@ private fun DateSectionHeader(section: DateSection, first: Boolean) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .componentMaterial(ComponentStyles.SIDEBAR_HEADER, RoundedCornerShape(8.dp), Color.Transparent)
-            .padding(start = 10.dp, end = 10.dp, top = if (first) 2.dp else 14.dp, bottom = 4.dp)
+            .padding(start = 12.dp, end = 12.dp, top = if (first) 4.dp else 12.dp, bottom = 4.dp)
             .semantics { heading() },
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2520,17 +2514,23 @@ private fun DateSectionHeader(section: DateSection, first: Boolean) {
             Icon(
                 imageVector = Icons.Outlined.PushPin,
                 contentDescription = null,
-                tint = windowColors.textSecondary.copy(alpha = 0.65f),
-                modifier = Modifier.size(13.dp)
+                tint = windowColors.textSecondary.copy(alpha = 0.78f),
+                modifier = Modifier.size(12.dp)
             )
             Spacer(modifier = Modifier.width(5.dp))
         }
         Text(
             text = section.label(),
-            fontSize = 11.5.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.3.sp,
-            color = windowColors.textSecondary.copy(alpha = 0.65f)
+            letterSpacing = 0.5.sp,
+            color = windowColors.textSecondary.copy(alpha = 0.78f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            thickness = 0.5.dp,
+            color = windowColors.border.copy(alpha = 0.22f)
         )
     }
 }

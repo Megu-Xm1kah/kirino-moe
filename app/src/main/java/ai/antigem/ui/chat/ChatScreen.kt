@@ -2484,61 +2484,6 @@ fun ChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .themeWallpaper()
-                // A leftward swipe anywhere on the chat opens the Core panel (no edge hunt, no header tap).
-                // Nothing is consumed until the drag is clearly horizontal and past the threshold, so
-                // vertical scrolling, taps and sideways code blocks keep their own gestures.
-                .pointerInput(coreOpen, showSettingsDialog, showArtifactsDrawer, showThemePanel, showPcSheet, drawerState.isOpen, drawerState.targetValue) {
-                    // isOpen is only true once fully open: also stay out of the way while it animates open
-                    if (coreOpen || showSettingsDialog || showArtifactsDrawer || showThemePanel || showPcSheet ||
-                        drawerState.isOpen || drawerState.targetValue == DrawerValue.Open) return@pointerInput
-                    val thresholdPx = 48.dp.toPx()
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        var totalX = 0f
-                        var totalY = 0f
-                        var claimed = false
-                        while (true) {
-                            // Initial pass: see the drag before the chat's scrollables do. We only decide
-                            // in the Final pass, once a child (a table, a code block, the list) had its
-                            // chance to consume it: a horizontal scrollable keeps its gesture.
-                            val initial = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                            val change = initial.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                // finger up: settle the panel open or closed from where it is
-                                if (claimed) {
-                                    coreDragging = false
-                                    if (coreDragFraction > 0.25f) {
-                                        coreOpen = true
-                                        scope.launch { drawerState.close() }
-                                    }
-                                }
-                                break
-                            }
-                            val delta = change.positionChange()
-                            totalX += delta.x
-                            totalY += delta.y
-                            if (claimed) {
-                                // the panel follows the finger; keep consuming so nothing scrolls under it
-                                if (size.width > 0) coreDragFraction = (-totalX / size.width).coerceIn(0f, 1f)
-                                awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
-                                    .changes.firstOrNull { it.id == down.id }?.consume()
-                                continue
-                            }
-                            if (totalX > -thresholdPx || -totalX <= kotlin.math.abs(totalY) * 1.5f) continue
-                            // leftward, past the threshold, clearly more horizontal than vertical:
-                            // claim it only if nothing under it took the gesture
-                            val final = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
-                            val fchange = final.changes.firstOrNull { it.id == down.id } ?: break
-                            if (fchange.isConsumed) break
-                            fchange.consume()
-                            claimed = true
-                            coreDragging = true
-                            if (size.width > 0) coreDragFraction = (thresholdPx / size.width).coerceIn(0f, 1f)
-                            statusMenuOpen = false
-                            focusedStatusAgent = null
-                        }
-                    }
-                }
         ) {
             ChatDrawerHost(
                 viewModel = viewModel,
@@ -5723,7 +5668,7 @@ private fun ChatTopBar(
                         }
                     }
                 }
-                // the Core panel (right sidebar), a Chat Header Icons item, on by default. A sibling
+                // the Core panel (right sidebar), a Chat Header Icons item, off by default. A sibling
                 // of the workspace pill, never over it (inside its Box the two would stack).
                 if ("core" in chatHeaderItems) {
                     Spacer(modifier = Modifier.width(4.dp))
