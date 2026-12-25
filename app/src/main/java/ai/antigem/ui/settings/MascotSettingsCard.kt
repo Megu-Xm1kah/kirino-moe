@@ -277,7 +277,7 @@ fun MascotSettingsCard(cardBg: Color) {
                     Slider(
                         value = settings.cardOpacity.coerceIn(0.45f, 1f),
                         onValueChange = { raw ->
-                            val bounded = (raw * 100).roundToInt() / 100f.coerceIn(0.45f, 1f)
+                            val bounded = ((raw * 100).roundToInt() / 100f).coerceIn(0.45f, 1f)
                             if (bounded != settings.cardOpacity) update(settings.copy(cardOpacity = bounded))
                         },
                         valueRange = 0.45f..1f,
@@ -409,7 +409,7 @@ fun MascotSettingsCard(cardBg: Color) {
                     Slider(
                         value = settings.bubbleOpacity.coerceIn(0.5f, 1f),
                         onValueChange = { raw ->
-                            val bounded = (raw * 100).roundToInt() / 100f.coerceIn(0.5f, 1f)
+                            val bounded = ((raw * 100).roundToInt() / 100f).coerceIn(0.5f, 1f)
                             if (bounded != settings.bubbleOpacity) update(settings.copy(bubbleOpacity = bounded))
                         },
                         valueRange = 0.5f..1f,
