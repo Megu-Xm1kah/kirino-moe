@@ -210,14 +210,36 @@ class MascotPhysicsTest {
     @Test
     fun fastThrowSpinAndDecayBehaveSmoothly() {
         assertEquals(0f, MascotPhysics.fastThrowAngularVelocity(1_000f, 200f), eps)
-        val spinRight = MascotPhysics.fastThrowAngularVelocity(2_500f, 0f)
-        assertTrue(spinRight > 400f)
-        val spinLeft = MascotPhysics.fastThrowAngularVelocity(-2_500f, 0f)
-        assertTrue(spinLeft < -400f)
+        val spinRight = MascotPhysics.fastThrowAngularVelocity(2_800f, 0f)
+        assertTrue("Expected fast throw spin >= 720 deg/s, was $spinRight", spinRight >= 720f)
+        val spinLeft = MascotPhysics.fastThrowAngularVelocity(-2_800f, 0f)
+        assertTrue("Expected fast throw spin <= -720 deg/s, was $spinLeft", spinLeft <= -720f)
 
         val (rot, nextAng) = MascotPhysics.stepSpin(0f, spinRight, 1f / 60f)
         assertTrue(rot > 0f)
         assertTrue(nextAng in 0f..spinRight)
+    }
+
+    @Test
+    fun bounceSpinBoostKicksOnStrongBouncesOnly() {
+        // Below 1100 px/s impact leaves angular velocity unchanged.
+        assertEquals(200f, MascotPhysics.computeBounceSpinBoost(900f, 200f, 1f), eps)
+
+        // Strong impact adds a lively spin kick in bounceDir.
+        val boostedRight = MascotPhysics.computeBounceSpinBoost(1_800f, 0f, 1f)
+        assertTrue("Expected strong bounce kick in 360..720, was $boostedRight", boostedRight in 360f..720f)
+
+        val boostedLeft = MascotPhysics.computeBounceSpinBoost(2_400f, 500f, -1f)
+        assertTrue("Expected bounce to flip and boost spin <= -720, was $boostedLeft", boostedLeft <= -720f)
+    }
+
+    @Test
+    fun shortestAngleToUprightNormalizesIntoShortestArc() {
+        assertEquals(10f, MascotPhysics.shortestAngleToUpright(370f), eps)
+        assertEquals(-10f, MascotPhysics.shortestAngleToUpright(350f), eps)
+        assertEquals(0f, MascotPhysics.shortestAngleToUpright(720f), eps)
+        assertEquals(10f, MascotPhysics.shortestAngleToUpright(-350f), eps)
+        assertEquals(0f, MascotPhysics.shortestAngleToUpright(Float.NaN), eps)
     }
 
     @Test

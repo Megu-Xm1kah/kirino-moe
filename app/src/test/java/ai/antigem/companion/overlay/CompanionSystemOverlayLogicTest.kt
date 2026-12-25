@@ -352,4 +352,27 @@ class CompanionSystemOverlayLogicTest {
         assertTrue(enabled.systemOverlayEnabled)
         assertEquals(MascotPreferences.MAX_SIZE_DP, enabled.sizeDp)
     }
+
+    @Test
+    fun fastThrowSpinCompletesFull360AndShortestUprightRecovery() {
+        val initialSpin = MascotPhysics.fastThrowAngularVelocity(2_800f, 0f)
+        assertTrue("Expected >= 720 deg/s, was $initialSpin", kotlin.math.abs(initialSpin) >= 720f)
+
+        var rot = 0f
+        var ang = initialSpin
+        repeat(90) {
+            val (nextRot, nextAng) = MascotPhysics.stepSpin(rot, ang, 1f / 60f)
+            rot = nextRot
+            ang = nextAng
+        }
+        assertTrue("Expected full 360+ rotation over flight, was $rot", rot >= 360f)
+
+        val boosted = MascotPhysics.computeBounceSpinBoost(1_900f, ang, -1f)
+        assertTrue("Expected bounce spin boost < -360, was $boosted", boosted <= -360f)
+
+        assertEquals(10f, MascotPhysics.shortestAngleToUpright(370f), 0.001f)
+        assertEquals(-10f, MascotPhysics.shortestAngleToUpright(350f), 0.001f)
+        assertEquals(0f, MascotPhysics.shortestAngleToUpright(720f), 0.001f)
+        assertEquals(10f, MascotPhysics.shortestAngleToUpright(-350f), 0.001f)
+    }
 }

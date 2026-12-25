@@ -95,13 +95,13 @@ object MascotPhysics {
     const val STRONG_BOUNCE_SPEED_PX_S: Float = 750f
 
     /** Release speed (px/s) above which a fast throw imparts mid-air spin and whoosh SFX. */
-    const val FAST_THROW_SPIN_SPEED_PX_S: Float = 1_900f
+    const val FAST_THROW_SPIN_SPEED_PX_S: Float = 1_300f
 
     /** Wall impact speed (px/s) above which a wall slam stuns Gemini Chan into `dizzy`. */
     const val HARD_SLAM_SPEED_PX_S: Float = 1_800f
 
     /** Exponential decay rate (1/s) for mid-air spin angular velocity. */
-    const val SPIN_FRICTION: Float = 4.2f
+    const val SPIN_FRICTION: Float = 1.65f
 
     /** Breathing scaleY amplitude (`0.985..1.015`). */
     const val BREATH_SCALE_AMPLITUDE: Float = 0.015f
@@ -140,16 +140,47 @@ object MascotPhysics {
     }
 
     /**
-     * Computes an initial mid-air spin angular velocity (deg/s) for fast throws (`speed > 1900 px/s`),
-     * returning `0f` for gentle drags or normal throws.
+     * Computes an initial mid-air spin angular velocity (deg/s) for fast throws (`speed > 1300 px/s`),
+     * scaling up to `540..1440 deg/s` for full 360°+ cartwheel rotations, returning `0f` for gentle
+     * drags or slow throws.
      */
     fun fastThrowAngularVelocity(vx: Float, vy: Float): Float {
         if (!vx.isFinite() || !vy.isFinite()) return 0f
         val speed = hypot(vx, vy)
         if (speed <= FAST_THROW_SPIN_SPEED_PX_S) return 0f
         val sign = if (vx < 0f) -1f else 1f
-        val normalized = ((speed - FAST_THROW_SPIN_SPEED_PX_S) / 2_400f).coerceIn(0f, 1f)
-        return sign * (420f + normalized * 540f)
+        val normalized = ((speed - FAST_THROW_SPIN_SPEED_PX_S) / 2_700f).coerceIn(0f, 1f)
+        return sign * (540f + normalized * 900f)
+    }
+
+    /**
+     * Adds a lively spin kick (`±360..720 deg/s`) on high-speed wall bounces (`impactSpeed > 1100 px/s`)
+     * in the direction of [bounceDir].
+     */
+    internal fun computeBounceSpinBoost(
+        impactSpeed: Float,
+        currentAngularVel: Float,
+        bounceDir: Float,
+    ): Float {
+        val base = if (currentAngularVel.isFinite()) currentAngularVel else 0f
+        if (!impactSpeed.isFinite() || impactSpeed <= 1_100f) return base
+        val dir = if (bounceDir < 0f) -1f else 1f
+        val normalized = ((impactSpeed - 1_100f) / 1_900f).coerceIn(0f, 1f)
+        val kick = dir * (360f + normalized * 360f)
+        val carried = abs(base) * 0.45f * dir
+        return (carried + kick).coerceIn(-1_800f, 1_800f)
+    }
+
+    /**
+     * Normalizes an accumulated rotation [angleDeg] into `-180..180` so upright recovery always
+     * takes the shortest arc back to `0°` instead of unwinding multiple full turns backward.
+     */
+    internal fun shortestAngleToUpright(angleDeg: Float): Float {
+        if (!angleDeg.isFinite()) return 0f
+        var normalized = angleDeg % 360f
+        if (normalized > 180f) normalized -= 360f
+        if (normalized < -180f) normalized += 360f
+        return if (normalized == -0f) 0f else normalized
     }
 
     /**

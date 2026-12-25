@@ -594,22 +594,35 @@ object CompanionSystemOverlay {
                     return
                 }
 
+                val speed = hypot(vx, vy)
                 if (angularVel != 0f) {
-                    val (nextRot, nextAng) = MascotPhysics.stepSpin(spinAngle, angularVel, dt)
-                    spinAngle = nextRot
-                    angularVel = nextAng
+                    if (abs(angularVel) < 120f && speed < 220f) {
+                        angularVel = 0f
+                        spinAngle = MascotPhysics.shortestAngleToUpright(spinAngle)
+                        view.rotation = spinAngle
+                    } else {
+                        val (nextRot, nextAng) = MascotPhysics.stepSpin(spinAngle, angularVel, dt)
+                        spinAngle = nextRot
+                        angularVel = nextAng
+                        view.rotation = spinAngle
+                    }
+                } else if (abs(spinAngle) > 0.5f) {
+                    spinAngle = MascotPhysics.shortestAngleToUpright(spinAngle) * kotlin.math.exp(-12f * dt)
+                    if (abs(spinAngle) < 0.5f) spinAngle = 0f
                     view.rotation = spinAngle
                 } else {
                     val targetTilt = computeOverlayVelocityTilt(vx)
                     view.rotation = view.rotation + (targetTilt - view.rotation) * 0.25f
                 }
 
-                if (hypot(vx, vy) > 1_500f && (++trailTick % 3 == 0)) {
+                if ((speed > 1_500f || abs(angularVel) > 240f) && (++trailTick % 3 == 0)) {
                     particles.emitSpeedTrail(view.width / 2f, view.height / 2f)
                     ensureVfxLoop()
                 }
 
                 if (step.bouncedHorizontal || step.bouncedVertical) {
+                    val bounceDir = if (vx != 0f) (if (vx < 0f) -1f else 1f) else (if (vy < 0f) -1f else 1f)
+                    angularVel = MascotPhysics.computeBounceSpinBoost(step.impactSpeed, angularVel, bounceDir)
                     val impactStrength = (step.impactSpeed / 1_400f).coerceIn(0.6f, 1.8f)
                     particles.emitBounceImpact(view.width / 2f, view.height / 2f, impactStrength)
                     ensureVfxLoop()
@@ -647,6 +660,7 @@ object CompanionSystemOverlay {
                     Choreographer.getInstance().postFrameCallback(this)
                 } else {
                     flingFrame = null
+                    view.rotation = MascotPhysics.shortestAngleToUpright(view.rotation)
                     view.animate().rotation(0f).setDuration(140).start()
                     particles.emitLandDust(view.width / 2f, (view.height - spriteMarginPx).toFloat())
                     ensureVfxLoop()

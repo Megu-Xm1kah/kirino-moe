@@ -873,21 +873,29 @@ fun MascotOverlay(
                             dragVelocityX = vx
                             livePosition = MascotPoint(posX, posY)
 
+                            val speed = kotlin.math.hypot(vx, vy)
                             if (angularVel != 0f) {
-                                val (nextRot, nextAng) = MascotPhysics.stepSpin(spinRotation, angularVel, dt)
-                                spinRotation = nextRot
-                                angularVel = nextAng
+                                if (abs(angularVel) < 120f && speed < 220f) {
+                                    angularVel = 0f
+                                    spinRotation = MascotPhysics.shortestAngleToUpright(spinRotation)
+                                } else {
+                                    val (nextRot, nextAng) = MascotPhysics.stepSpin(spinRotation, angularVel, dt)
+                                    spinRotation = nextRot
+                                    angularVel = nextAng
+                                }
                             } else if (spinRotation != 0f) {
-                                spinRotation *= 0.8f
+                                spinRotation = MascotPhysics.shortestAngleToUpright(spinRotation) * kotlin.math.exp(-12f * dt)
                                 if (abs(spinRotation) < 0.5f) spinRotation = 0f
                             }
 
-                            if (kotlin.math.hypot(vx, vy) > 1_500f && (++trailTick % 3 == 0)) {
+                            if ((speed > 1_500f || abs(angularVel) > 240f) && (++trailTick % 3 == 0)) {
                                 particles.emitSpeedTrail(currentSpriteWidth / 2f, currentSpriteHeight / 2f)
                                 particleSignal += 1
                             }
 
                             if (step.bouncedHorizontal || step.bouncedVertical) {
+                                val bounceDir = if (vx != 0f) (if (vx < 0f) -1f else 1f) else (if (vy < 0f) -1f else 1f)
+                                angularVel = MascotPhysics.computeBounceSpinBoost(step.impactSpeed, angularVel, bounceDir)
                                 playSquash()
                                 val impactStrength = (step.impactSpeed / 1_400f).coerceIn(0.6f, 1.8f)
                                 particles.emitBounceImpact(currentSpriteWidth / 2f, currentSpriteHeight / 2f, impactStrength)
