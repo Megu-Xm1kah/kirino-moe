@@ -1157,16 +1157,6 @@ fun FileExplorer(
                     }
                 }
             }
-        },
-        floatingActionButton = {
-            AnimatedVisibility(!selecting && !searching && loaded, enter = fadeIn(), exit = fadeOut()) {
-                FloatingActionButton(
-                    onClick = { createOpen = true },
-                    shape = RoundedCornerShape(18.dp),
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ) { Icon(Icons.Outlined.Add, contentDescription = L.common.create) }
-            }
         }
     ) { padding ->
         CompositionLocalProvider(LocalExplorerSide provides side) {

@@ -19,6 +19,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +49,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ai.antigem.i18n.L
+
+private val SidebarFolderClosedAmber = Color(0xFFE8B959)
+private val SidebarFolderOpenAmber = Color(0xFFF3CA6C)
 
 enum class SidebarTab {
     EXPLORER,
@@ -98,8 +103,9 @@ fun ProjectSidebar(
     ) {
         // --- 1. Project Selector Header ---
         Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(10.dp),
+            color = windowColors.surface.copy(alpha = 0.55f),
+            border = BorderStroke(0.75.dp, windowColors.border.copy(alpha = 0.22f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 6.dp)
@@ -108,35 +114,39 @@ fun ProjectSidebar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { projectsDropdownExpanded = true }
-                    .padding(10.dp),
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Default.FolderSpecial,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
+                    tint = SidebarFolderClosedAmber,
+                    modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = activeProject?.name ?: L.ide.projectSidebar.selectProject,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = activeProject?.path ?: L.ide.projectSidebar.noProjectOpened,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 Icon(
                     imageVector = Icons.Default.ArrowDropDown,
-                    contentDescription = null
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
                 )
 
                 DropdownMenu(
@@ -232,67 +242,78 @@ fun ProjectSidebar(
         }
 
         // --- 2. Sidebar Navigation Tabs (Explorer vs Source Control) ---
-        Row(
+        Surface(
+            shape = RoundedCornerShape(9.dp),
+            color = windowColors.surface.copy(alpha = 0.45f),
+            border = BorderStroke(0.75.dp, windowColors.border.copy(alpha = 0.22f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(bottom = 6.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = if (selectedTab == SidebarTab.EXPLORER) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .a11yMinTouchTarget(talkBackOn)
-                    .selectable(selected = selectedTab == SidebarTab.EXPLORER, role = Role.Tab) { selectedTab = SidebarTab.EXPLORER }
+                    .fillMaxWidth()
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(vertical = 5.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                val explorerSelected = selectedTab == SidebarTab.EXPLORER
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = if (explorerSelected) windowColors.primary.copy(alpha = 0.16f) else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .a11yMinTouchTarget(talkBackOn)
+                        .selectable(selected = explorerSelected, role = Role.Tab) { selectedTab = SidebarTab.EXPLORER }
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Folder,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = if (selectedTab == SidebarTab.EXPLORER) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = L.ide.projectSidebar.explorer,
-                        fontSize = 11.5.sp,
-                        fontWeight = if (selectedTab == SidebarTab.EXPLORER) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selectedTab == SidebarTab.EXPLORER) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.padding(vertical = 5.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Folder,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = if (explorerSelected) SidebarFolderClosedAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = L.ide.projectSidebar.explorer,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (explorerSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (explorerSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-            }
 
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = if (selectedTab == SidebarTab.SOURCE_CONTROL) windowColors.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier
-                    .weight(1f)
-                    .a11yMinTouchTarget(talkBackOn)
-                    .selectable(selected = selectedTab == SidebarTab.SOURCE_CONTROL, role = Role.Tab) { selectedTab = SidebarTab.SOURCE_CONTROL }
-            ) {
-                Row(
-                    modifier = Modifier.padding(vertical = 5.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                val gitSelected = selectedTab == SidebarTab.SOURCE_CONTROL
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = if (gitSelected) windowColors.primary.copy(alpha = 0.16f) else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .a11yMinTouchTarget(talkBackOn)
+                        .selectable(selected = gitSelected, role = Role.Tab) { selectedTab = SidebarTab.SOURCE_CONTROL }
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.AltRoute,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = if (selectedTab == SidebarTab.SOURCE_CONTROL) windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = L.ide.projectSidebar.git,
-                        fontSize = 11.5.sp,
-                        fontWeight = if (selectedTab == SidebarTab.SOURCE_CONTROL) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selectedTab == SidebarTab.SOURCE_CONTROL) windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.padding(vertical = 5.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AltRoute,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = if (gitSelected) windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = L.ide.projectSidebar.git,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (gitSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (gitSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -310,16 +331,17 @@ fun ProjectSidebar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 2.dp),
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = L.ide.projectSidebar.files,
+                    text = L.ide.projectSidebar.files.uppercase(),
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontSize = 11.sp
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    fontSize = 10.5.sp
                 )
 
                 Row {
@@ -396,7 +418,10 @@ fun ProjectSidebar(
                 }
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 3.dp),
+                color = windowColors.border.copy(alpha = 0.16f)
+            )
 
             // --- 4. File Tree: one flat lazy list (only the rows on screen are drawn), folders read when opened ---
             val rootEntries = fileTree.rootEntries
@@ -736,17 +761,34 @@ fun FileTreeNodeItem(
     var menuExpanded by remember { mutableStateOf(false) }
     val isActive = activeFilePath == node.path
 
+    val indentGuideColor = windowColors.border.copy(alpha = 0.16f)
+
     Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                // 48dp (or taller for big text) while TalkBack is on
-                .then(if (talkBackOn) Modifier.heightIn(min = 48.dp) else Modifier.height(32.dp))
+                .then(if (talkBackOn) Modifier.heightIn(min = 48.dp) else Modifier)
+                .drawBehind {
+                    if (depth > 0) {
+                        val strokePx = 1.dp.toPx()
+                        val stepPx = 14.dp.toPx()
+                        val offsetPx = 7.dp.toPx()
+                        for (level in 0 until depth) {
+                            val x = level * stepPx + offsetPx
+                            drawLine(
+                                color = indentGuideColor,
+                                start = Offset(x, 0f),
+                                end = Offset(x, size.height),
+                                strokeWidth = strokePx
+                            )
+                        }
+                    }
+                }
                 .padding(start = (depth * 14).dp)
                 .background(
-                    if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                    if (isActive) windowColors.primary.copy(alpha = 0.14f)
                     else Color.Transparent,
-                    shape = RoundedCornerShape(4.dp)
+                    shape = RoundedCornerShape(5.dp)
                 )
                 .clickable {
                     if (node.isDir) {
@@ -755,33 +797,33 @@ fun FileTreeNodeItem(
                         onOpenFile(node)
                     }
                 }
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (node.isDir) {
                 Icon(
                     imageVector = if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier.size(14.dp)
                 )
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(3.dp))
                 Icon(
                     imageVector = if (isExpanded) Icons.Default.FolderOpen else Icons.Default.Folder,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(18.dp)
+                    tint = if (isExpanded) SidebarFolderOpenAmber else SidebarFolderClosedAmber,
+                    modifier = Modifier.size(16.dp)
                 )
             } else {
-                Spacer(modifier = Modifier.width(20.dp))
+                Spacer(modifier = Modifier.width(17.dp))
                 if (isOpening) {
-                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.5.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp)
                 } else {
                     Icon(
                         imageVector = getFileIcon(node.name),
                         contentDescription = null,
                         tint = getFileIconColor(node.name),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
@@ -791,9 +833,9 @@ fun FileTreeNodeItem(
             Text(
                 text = node.name,
                 style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
-                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                fontSize = 13.5.sp,
+                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -843,7 +885,7 @@ fun FileTreeNodeItem(
                                 Icon(
                                     imageVector = Icons.Default.CreateNewFolder,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary,
+                                    tint = SidebarFolderClosedAmber,
                                     modifier = Modifier.size(18.dp)
                                 )
                             },
@@ -952,10 +994,10 @@ fun getFileIcon(filename: String): ImageVector {
         "js", "ts", "jsx", "tsx" -> Icons.Default.Javascript
         "html", "htm" -> Icons.Default.Html
         "css", "scss" -> Icons.Default.Style
-        "kt", "java" -> Icons.Default.IntegrationInstructions
-        "json" -> Icons.Default.DataObject
-        "md" -> Icons.Default.Description
-        "sh", "bash" -> Icons.Default.Terminal
+        "kt", "kts", "java" -> Icons.Default.IntegrationInstructions
+        "json", "yaml", "yml", "toml" -> Icons.Default.DataObject
+        "md", "txt" -> Icons.Default.Description
+        "sh", "bash", "zsh" -> Icons.Default.Terminal
         "cpp", "c", "h" -> Icons.Default.Memory
         "png", "jpg", "jpeg", "svg" -> Icons.Default.Image
         else -> Icons.Default.InsertDriveFile
@@ -966,15 +1008,14 @@ fun getFileIcon(filename: String): ImageVector {
 fun getFileIconColor(filename: String): Color {
     val ext = filename.substringAfterLast('.', "").lowercase()
     return when (ext) {
-        "py" -> Color(0xFF3572A5)
-        "js", "ts" -> Color(0xFFF1E05A)
-        "html" -> Color(0xFFE34C26)
-        "css" -> Color(0xFF563D7C)
-        "kt", "java" -> Color(0xFFA97BFF)
-        "json" -> Color(0xFF00B0FF)
-        "md" -> Color(0xFF00E676)
-        "sh" -> Color(0xFFFF9100)
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+        "kt", "kts", "java" -> Color(0xFFB39DDB)
+        "json", "yaml", "yml", "toml" -> Color(0xFFE8B959)
+        "md", "txt" -> Color(0xFF64B5F6)
+        "py", "sh", "bash", "zsh" -> Color(0xFF4ADE80)
+        "js", "ts", "jsx", "tsx" -> Color(0xFFE8C868)
+        "html", "htm" -> Color(0xFFE07A5F)
+        "css", "scss" -> Color(0xFF81A1C1)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
     }
 }
 

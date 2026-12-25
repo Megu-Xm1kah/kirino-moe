@@ -18,6 +18,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -79,6 +81,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import ai.antigem.i18n.L
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.semantics
@@ -1229,66 +1232,64 @@ internal fun ExplorerTreePane(
     onCopiedMessage: (String) -> Unit = {}
 ) {
     val side = LocalExplorerSide.current
+    val windowColors = LocalWindowColors.current
     val rows = remember(rootEntries, expanded, loading) { flattenTree(rootEntries, 0, expanded, side, loading) }
-    var rootsOpen by remember { mutableStateOf(true) }
     val folderName = rootPath.trimEnd('/').substringAfterLast('/').ifBlank { "/" }
 
     LazyColumn(modifier = modifier, contentPadding = PaddingValues(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 96.dp)) {
         if (quickRoots.isNotEmpty()) {
             item(key = "quick_roots") {
-                Column(Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { rootsOpen = !rootsOpen }.padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            if (rootsOpen) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            null,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            L.files.explorerDialogs.places,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                        )
-                    }
-                    AnimatedVisibility(visible = rootsOpen) {
-                        Column {
-                            quickRoots.forEach { r ->
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onPickQuickRoot(r) }.padding(vertical = 6.dp, horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        when (r.side) {
-                                            ExplorerSide.PHONE -> Icons.Outlined.PhoneAndroid
-                                            ExplorerSide.CLOUD -> Icons.Filled.Cloud
-                                            ExplorerSide.BRIDGE -> Icons.Outlined.Computer
-                                        },
-                                        null,
-                                        modifier = Modifier.size(15.dp),
-                                        tint = if (r.side == ExplorerSide.CLOUD) Color(0xFF38BDF8) else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(r.label, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(quickRoots, key = { "${it.side.name}|${it.path}" }) { r ->
+                        Surface(
+                            onClick = { onPickQuickRoot(r) },
+                            shape = RoundedCornerShape(50),
+                            color = windowColors.surface.copy(alpha = 0.55f),
+                            border = BorderStroke(0.75.dp, windowColors.border.copy(alpha = 0.22f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    when (r.side) {
+                                        ExplorerSide.PHONE -> Icons.Outlined.PhoneAndroid
+                                        ExplorerSide.CLOUD -> Icons.Filled.Cloud
+                                        ExplorerSide.BRIDGE -> Icons.Outlined.Computer
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = if (r.side == ExplorerSide.CLOUD) Color(0xFF38BDF8) else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = r.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                 }
             }
         }
-        // the current folder: accented, rounded, its children indented inside
+        // the current folder: soft frosted frame, its children indented inside
         item(key = "tree_root") {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)), RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(windowColors.background.copy(alpha = 0.52f))
+                    .border(BorderStroke(0.75.dp, windowColors.border.copy(alpha = 0.22f)), RoundedCornerShape(10.dp))
                     .padding(vertical = 4.dp, horizontal = 2.dp)
             ) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1395,7 +1396,13 @@ private fun RailAction(icon: ImageVector, label: String, enabled: Boolean = true
     ) {
         Icon(icon, contentDescription = label, modifier = Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(2.dp))
-        Text(label, fontSize = 9.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = label,
+            fontSize = 9.5.sp,
+            maxLines = 1,
+            softWrap = false,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -1417,22 +1424,24 @@ internal fun ExplorerActionRail(
     onShare: () -> Unit,
     onAskAgent: (() -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     Column(
         Modifier
-            .width(52.dp)
+            .width(54.dp)
             .fillMaxHeight()
+            .background(windowColors.surface.copy(alpha = 0.65f))
             .verticalScroll(rememberScrollState())
             .padding(vertical = 4.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         RailAction(Icons.Outlined.ArrowUpward, L.common.back, enabled) { onUp() }
-        RailAction(Icons.Outlined.Sort, L.files.fileExplorer.sortView, enabled) { onSort() }
+        RailAction(Icons.Outlined.Sort, "Sort", enabled) { onSort() }
         RailAction(Icons.Outlined.Refresh, L.common.refresh, enabled) { onRefresh() }
-        RailAction(Icons.Outlined.NoteAdd, L.common.create, enabled) { onNew() }
+        RailAction(Icons.Outlined.NoteAdd, "New", enabled) { onNew() }
         RailAction(Icons.Outlined.ContentCopy, L.common.copy, enabled) { onCopy() }
-        RailAction(Icons.AutoMirrored.Outlined.DriveFileMove, L.files.fileExplorer.moveTo, enabled) { onMove() }
-        RailAction(Icons.Outlined.FolderZip, L.files.fileExplorer.compressToZip, enabled) { onCompress() }
+        RailAction(Icons.AutoMirrored.Outlined.DriveFileMove, "Move", enabled) { onMove() }
+        RailAction(Icons.Outlined.FolderZip, "Zip", enabled) { onCompress() }
         RailAction(Icons.Outlined.DriveFileRenameOutline, L.common.rename, enabled && canRename) { onRename() }
         RailAction(Icons.Outlined.Delete, L.common.delete, enabled) { onDelete() }
         RailAction(Icons.Outlined.Search, L.common.search, enabled) { onSearch() }
