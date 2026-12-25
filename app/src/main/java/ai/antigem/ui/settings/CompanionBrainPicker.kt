@@ -259,15 +259,22 @@ internal fun CompanionBrainPicker(
             }
             SearchableSetting(
                 SettingsSection.THEMES,
-                L.models.thinkingSelectorBottom.thinkingReasoningLevel,
+                L.settings.companionProfile.brainEffort,
+                hint = L.settings.companionProfile.brainEffortHint,
                 keywords = "companion effort thinking reasoning level"
             ) {
                 Column {
                     Text(
-                        L.models.thinkingSelectorBottom.thinkingReasoningLevel,
+                        L.settings.companionProfile.brainEffort,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        L.settings.companionProfile.brainEffortHint,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
                     )
                     Spacer(Modifier.width(4.dp))
                     FlowRow(
@@ -275,7 +282,7 @@ internal fun CompanionBrainPicker(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        BrainChoice(L.common.default, effort.isBlank()) { onEffortChange("") }
+                        BrainChoice(L.settings.companionProfile.brainEffortDefault, effort.isBlank()) { onEffortChange("") }
                         effortOptions.distinct().forEach { level ->
                             BrainChoice(level, effort == level) { onEffortChange(level) }
                         }

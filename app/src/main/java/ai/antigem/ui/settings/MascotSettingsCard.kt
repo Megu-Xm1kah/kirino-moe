@@ -184,43 +184,50 @@ fun MascotSettingsCard(cardBg: Color) {
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    "Card style",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CompanionCardStyle.entries.forEach { style ->
-                        val selected = settings.cardStyle == style
-                        val primary = MaterialTheme.colorScheme.primary
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) primary.copy(alpha = 0.16f) else Color.Transparent,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) primary.copy(alpha = 0.7f)
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { if (!selected) update(settings.copy(cardStyle = style)) }
-                        ) {
-                            Text(
-                                when (style) {
-                                    CompanionCardStyle.GLASS -> "Glass"
-                                    CompanionCardStyle.SOLID -> "Solid"
-                                    CompanionCardStyle.MINIMAL -> "Minimal"
-                                },
-                                fontSize = 12.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
+            SearchableSetting(
+                SettingsSection.THEMES,
+                L.settings.mascot.cardStyle,
+                hint = L.settings.mascot.cardStyleHint,
+                keywords = "companion gemini chan card style glass solid minimal"
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        L.settings.mascot.cardStyle,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CompanionCardStyle.entries.forEach { style ->
+                            val selected = settings.cardStyle == style
+                            val primary = MaterialTheme.colorScheme.primary
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) primary.copy(alpha = 0.16f) else Color.Transparent,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) primary.copy(alpha = 0.7f)
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                                ),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 9.dp)
-                            )
+                                    .weight(1f)
+                                    .clickable { if (!selected) update(settings.copy(cardStyle = style)) }
+                            ) {
+                                Text(
+                                    when (style) {
+                                        CompanionCardStyle.GLASS -> L.settings.mascot.cardStyleGlass
+                                        CompanionCardStyle.SOLID -> L.settings.mascot.cardStyleSolid
+                                        CompanionCardStyle.MINIMAL -> L.settings.mascot.cardStyleMinimal
+                                    },
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 9.dp)
+                                )
+                            }
                         }
                     }
                 }

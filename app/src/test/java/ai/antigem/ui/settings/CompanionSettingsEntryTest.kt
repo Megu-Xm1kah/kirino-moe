@@ -1,6 +1,8 @@
 package ai.antigem.ui.settings
 
 import ai.antigem.i18n.L
+import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -135,4 +137,50 @@ class CompanionSettingsEntryTest {
             )
         )
     }
+
+    @Test
+    fun cardStyleAndThinkingLevelKeysExistInEnJsonAndSources() {
+        val strings = sourceFile("app/src/main/assets/i18n/en.json").readText()
+        listOf(
+            "settings.mascot.cardStyle" to L.settings.mascot.cardStyle,
+            "settings.mascot.cardStyleHint" to L.settings.mascot.cardStyleHint,
+            "settings.mascot.cardStyleGlass" to L.settings.mascot.cardStyleGlass,
+            "settings.mascot.cardStyleSolid" to L.settings.mascot.cardStyleSolid,
+            "settings.mascot.cardStyleMinimal" to L.settings.mascot.cardStyleMinimal,
+            "settings.companionProfile.brainEffort" to L.settings.companionProfile.brainEffort,
+            "settings.companionProfile.brainEffortHint" to L.settings.companionProfile.brainEffortHint,
+            "settings.companionProfile.brainEffortDefault" to L.settings.companionProfile.brainEffortDefault
+        ).forEach { (key, value) ->
+            assertTrue("expected non-blank $key", value.isNotBlank())
+            val entry = "\"$key\": \"$value\""
+            assertEquals("expected one en.json entry $entry", 1, strings.windowed(entry.length).count { it == entry })
+        }
+
+        val mascotCardSource = sourceFile("app/src/main/java/ai/antigem/ui/settings/MascotSettingsCard.kt").readText()
+        listOf(
+            "L.settings.mascot.cardStyle",
+            "L.settings.mascot.cardStyleHint",
+            "L.settings.mascot.cardStyleGlass",
+            "L.settings.mascot.cardStyleSolid",
+            "L.settings.mascot.cardStyleMinimal"
+        ).forEach { ref ->
+            assertTrue("expected $ref in MascotSettingsCard.kt", mascotCardSource.contains(ref))
+        }
+        listOf("\"Card style\"", "\"Glass\"", "\"Solid\"", "\"Minimal\"").forEach { hardcoded ->
+            assertFalse("unexpected hardcoded $hardcoded in MascotSettingsCard.kt", mascotCardSource.contains(hardcoded))
+        }
+
+        val brainPickerSource = sourceFile("app/src/main/java/ai/antigem/ui/settings/CompanionBrainPicker.kt").readText()
+        listOf(
+            "L.settings.companionProfile.brainEffort",
+            "L.settings.companionProfile.brainEffortHint",
+            "L.settings.companionProfile.brainEffortDefault"
+        ).forEach { ref ->
+            assertTrue("expected $ref in CompanionBrainPicker.kt", brainPickerSource.contains(ref))
+        }
+    }
+
+    private fun sourceFile(path: String): File =
+        listOf(File(path), File("..", path), File("../..", path)).firstOrNull { it.isFile }
+            ?: error("source file $path not found from ${File(".").absolutePath}")
 }
