@@ -36,16 +36,16 @@ class CodexCompanionBackend internal constructor(
     val personaConfigured: StateFlow<Boolean>,
     private val approvalHandler: MutableStateFlow<Boolean>,
     private val profileGuard: CompanionProfileGuard? = null
-) : CompanionRequests {
+) : CompanionBackend {
     @Volatile private var closed = false
 
-    private val _pendingApprovals = MutableStateFlow<List<CodexPending>>(emptyList())
+    private val _pendingApprovals = MutableStateFlow<List<CompanionPendingRequest>>(emptyList())
     /** Approvals of the companion's own current thread and running turn. */
-    override val pendingApprovals: StateFlow<List<CodexPending>> = _pendingApprovals.asStateFlow()
+    override val pendingApprovals: StateFlow<List<CompanionPendingRequest>> = _pendingApprovals.asStateFlow()
 
-    private val _pendingQuestions = MutableStateFlow<List<CodexPending>>(emptyList())
+    private val _pendingQuestions = MutableStateFlow<List<CompanionPendingRequest>>(emptyList())
     /** Native questions of the companion's own current thread and running turn. */
-    override val pendingQuestions: StateFlow<List<CodexPending>> = _pendingQuestions.asStateFlow()
+    override val pendingQuestions: StateFlow<List<CompanionPendingRequest>> = _pendingQuestions.asStateFlow()
 
     /**
      * True after the profile revision changed or the backend was closed. A host observes this to
@@ -65,8 +65,8 @@ class CodexCompanionBackend internal constructor(
                 ownedPendingRequests(questions.filter { it.isQuestion }, threadId, turnId)
         }.collect { (ownedApprovals, ownedQuestions) ->
             if (!closed) {
-                _pendingApprovals.value = ownedApprovals
-                _pendingQuestions.value = ownedQuestions
+                _pendingApprovals.value = ownedApprovals.map(::codexPendingRequest)
+                _pendingQuestions.value = ownedQuestions.map(::codexPendingRequest)
             }
         }
     }
@@ -88,10 +88,12 @@ class CodexCompanionBackend internal constructor(
     }
 
     /** Explicit one-time allow or deny for one exact pending approval of the owned thread and turn. */
-    override fun decide(request: CodexPending, allow: Boolean): Boolean {
-        if (!isAvailable() || request.isQuestion) return false
+    override fun decide(request: CompanionPendingRequest, allow: Boolean): Boolean {
+        if (!isAvailable() || request.harness != CODEX_COMPANION_HARNESS || request.isQuestion) return false
+        val pending = request.token as? CodexPending ?: return false
+        if (request != codexPendingRequest(pending)) return false
         return backend.decidePendingApproval(
-            request = request,
+            request = pending,
             allow = allow,
             ownerThreadId = session.conversationId.value,
             ownerTurnId = backend.activeTurnId.value
@@ -99,10 +101,12 @@ class CodexCompanionBackend internal constructor(
     }
 
     /** Native answer, or the explicit skip when [answers] is null, for one exact pending question. */
-    override fun answer(request: CodexPending, answers: Map<String, List<String>>?): Boolean {
-        if (!isAvailable() || !request.isQuestion) return false
+    override fun answer(request: CompanionPendingRequest, answers: Map<String, List<String>>?): Boolean {
+        if (!isAvailable() || request.harness != CODEX_COMPANION_HARNESS || !request.isQuestion) return false
+        val pending = request.token as? CodexPending ?: return false
+        if (request != codexPendingRequest(pending)) return false
         return backend.answerPendingQuestion(
-            request = request,
+            request = pending,
             answers = answers,
             ownerThreadId = session.conversationId.value,
             ownerTurnId = backend.activeTurnId.value

@@ -32,7 +32,6 @@ import ai.antigem.companion.mascot.MascotStates
 import ai.antigem.companion.mascot.rememberMascotActivity
 import ai.antigem.companion.profile.CompanionProfiles
 import ai.antigem.companion.runtime.rememberCompanionActivitySnapshot
-import ai.antigem.data.agent.codex.CodexPending
 import ai.antigem.domain.model.ChatActivity
 import ai.antigem.i18n.L
 import ai.antigem.ui.chat.ChatViewModel
@@ -55,18 +54,18 @@ internal interface CompanionWindowConnection {
     val requests: CompanionRequests
     val requiresReopen: StateFlow<Boolean>
     val streaming: StateFlow<Boolean>
-    val pendingApprovals: StateFlow<List<CodexPending>>
-    val pendingQuestions: StateFlow<List<CodexPending>>
+    val pendingApprovals: StateFlow<List<CompanionPendingRequest>>
+    val pendingQuestions: StateFlow<List<CompanionPendingRequest>>
     fun close()
 }
 
-private class CodexWindowConnection(private val backend: CodexCompanionBackend) : CompanionWindowConnection {
+private class BackendWindowConnection(private val backend: CompanionBackend) : CompanionWindowConnection {
     override val session: CompanionSession get() = backend.session
     override val requests: CompanionRequests get() = backend
     override val requiresReopen: StateFlow<Boolean> get() = backend.requiresReopen
     override val streaming: StateFlow<Boolean> get() = backend.session.streaming
-    override val pendingApprovals: StateFlow<List<CodexPending>> get() = backend.pendingApprovals
-    override val pendingQuestions: StateFlow<List<CodexPending>> get() = backend.pendingQuestions
+    override val pendingApprovals: StateFlow<List<CompanionPendingRequest>> get() = backend.pendingApprovals
+    override val pendingQuestions: StateFlow<List<CompanionPendingRequest>> get() = backend.pendingQuestions
     override fun close() = backend.close()
 }
 
@@ -278,7 +277,7 @@ internal fun rememberCompanionWindowController(lifecycleOwner: LifecycleOwner): 
                     lifecycleOwner = lifecycleOwner
                 )) {
                     is CompanionBackendResult.Ready ->
-                        CompanionOpenOutcome.Ready(CodexWindowConnection(result.backend))
+                        CompanionOpenOutcome.Ready(BackendWindowConnection(result.backend))
                     is CompanionBackendResult.Unavailable ->
                         CompanionOpenOutcome.Unavailable(result.reason)
                 }
@@ -347,8 +346,8 @@ internal fun CompanionWindowHost(
     val sheetVisible by controller.sheetVisible.collectAsStateWithLifecycle()
     val connection by controller.connection.collectAsStateWithLifecycle()
 
-    val emptyApprovals = remember { MutableStateFlow<List<CodexPending>>(emptyList()) }
-    val emptyQuestions = remember { MutableStateFlow<List<CodexPending>>(emptyList()) }
+    val emptyApprovals = remember { MutableStateFlow<List<CompanionPendingRequest>>(emptyList()) }
+    val emptyQuestions = remember { MutableStateFlow<List<CompanionPendingRequest>>(emptyList()) }
     val emptyStreaming = remember { MutableStateFlow(false) }
     val pendingApprovals by (connection?.pendingApprovals ?: emptyApprovals).collectAsStateWithLifecycle()
     val pendingQuestions by (connection?.pendingQuestions ?: emptyQuestions).collectAsStateWithLifecycle()

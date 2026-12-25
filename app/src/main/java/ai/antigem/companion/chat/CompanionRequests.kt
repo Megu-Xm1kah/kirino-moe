@@ -15,6 +15,23 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
+ * One harness-agnostic approval or question request shown by the companion sheet.
+ *
+ * [token] is the backend's exact live request object used for fail-closed equality checks when deciding or
+ * answering; [approvalSpec] and [questionSpecs] are the already-normalized display data. No raw backend JSON is
+ * ever rendered from [rawPayload].
+ */
+data class CompanionPendingRequest(
+    val id: String,
+    val harness: String,
+    val isQuestion: Boolean,
+    val approvalSpec: CompanionApprovalSpec? = null,
+    val questionSpecs: List<CompanionQuestionSpec> = emptyList(),
+    val rawPayload: String? = null,
+    val token: Any? = null
+)
+
+/**
  * The approval and question requests of one companion session.
  *
  * [decide] only ever sends an explicit one-time allow or deny, and [answer] answers or skips one exact native
@@ -23,21 +40,33 @@ import kotlinx.serialization.json.put
  * refused without touching any backend.
  */
 interface CompanionRequests {
-    /** Approvals of the companion's own current thread and turn. */
-    val pendingApprovals: StateFlow<List<CodexPending>>
+    /** Approvals of the companion's own current conversation/turn. */
+    val pendingApprovals: StateFlow<List<CompanionPendingRequest>>
 
-    /** Native user-input questions of the companion's own current thread and turn. */
-    val pendingQuestions: StateFlow<List<CodexPending>>
+    /** Native user-input questions of the companion's own current conversation/turn. */
+    val pendingQuestions: StateFlow<List<CompanionPendingRequest>>
 
     /** Explicit one-time allow ([allow] = true) or deny for one exact pending approval. */
-    fun decide(request: CodexPending, allow: Boolean): Boolean
+    fun decide(request: CompanionPendingRequest, allow: Boolean): Boolean
 
     /** Answers one exact pending question request; `null` [answers] is the explicit skip. */
-    fun answer(request: CodexPending, answers: Map<String, List<String>>?): Boolean
+    fun answer(request: CompanionPendingRequest, answers: Map<String, List<String>>?): Boolean
 
     /** Tells the companion whether its approval/question handlers are wired and ready. */
     fun setApprovalHandlerAvailable(available: Boolean)
 }
+
+/** Adapts one native Codex pending request to the harness-agnostic companion request model. */
+internal fun codexPendingRequest(request: CodexPending): CompanionPendingRequest =
+    CompanionPendingRequest(
+        id = request.key,
+        harness = CODEX_COMPANION_HARNESS,
+        isQuestion = request.isQuestion,
+        approvalSpec = if (request.isQuestion) null else companionApprovalSpec(request),
+        questionSpecs = if (request.isQuestion) companionQuestionSpecs(request) else emptyList(),
+        rawPayload = request.params.toString(),
+        token = request
+    )
 
 /** Approval methods this companion backend can answer with an explicit one-time allow or deny. */
 internal val COMPANION_APPROVAL_METHODS: Set<String> = setOf(

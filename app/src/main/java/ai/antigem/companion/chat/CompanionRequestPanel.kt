@@ -63,9 +63,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-internal data class CompanionRequestField(val label: String, val value: String)
+data class CompanionRequestField(val label: String, val value: String)
 
-internal data class CompanionApprovalSpec(
+data class CompanionApprovalSpec(
     val title: String,
     val target: String? = null,
     val preview: String? = null,
@@ -77,9 +77,9 @@ internal data class CompanionApprovalSpec(
     val approveForTurn: Boolean = false
 )
 
-internal data class CompanionQuestionOption(val label: String, val description: String?)
+data class CompanionQuestionOption(val label: String, val description: String?)
 
-internal data class CompanionQuestionSpec(
+data class CompanionQuestionSpec(
     val id: String,
     val prompt: String,
     val header: String?,
@@ -335,8 +335,8 @@ private fun questionOptionOf(element: kotlinx.serialization.json.JsonElement): C
 @Composable
 internal fun CompanionRequestPanel(
     requests: CompanionRequests,
-    approvals: List<CodexPending>,
-    questions: List<CodexPending>,
+    approvals: List<CompanionPendingRequest>,
+    questions: List<CompanionPendingRequest>,
     enabled: Boolean
 ) {
     if (approvals.isEmpty() && questions.isEmpty()) return
@@ -364,12 +364,17 @@ internal fun CompanionRequestPanel(
 @Composable
 private fun CompanionApprovalCard(
     requests: CompanionRequests,
-    request: CodexPending,
+    request: CompanionPendingRequest,
     enabled: Boolean
 ) {
     val windowColors = LocalWindowColors.current
     val talkBackOn = rememberTalkBackOn()
-    val spec = remember(requests, request) { companionApprovalSpec(request) }
+    val spec = remember(requests, request) {
+        request.approvalSpec ?: CompanionApprovalSpec(
+            title = L.settings.companionSheet.allowAction,
+            allowAllowed = false
+        )
+    }
     // Keyed by the full request and owner: reusing a request key in another thread/turn/params or backend resets.
     var submitting by remember(requests, request) { mutableStateOf(false) }
     var failed by remember(requests, request) { mutableStateOf(false) }
@@ -526,12 +531,12 @@ private fun CompanionApprovalCard(
 @Composable
 private fun CompanionQuestionCard(
     requests: CompanionRequests,
-    request: CodexPending,
+    request: CompanionPendingRequest,
     enabled: Boolean
 ) {
     val windowColors = LocalWindowColors.current
     val talkBackOn = rememberTalkBackOn()
-    val specs = remember(requests, request) { companionQuestionSpecs(request) }
+    val specs = remember(requests, request) { request.questionSpecs }
     // Keyed by the full request and owner: a new question set, thread/turn or backend never inherits stale state.
     var selections by remember(requests, request) { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
     var drafts by remember(requests, request) { mutableStateOf<Map<String, String>>(emptyMap()) }

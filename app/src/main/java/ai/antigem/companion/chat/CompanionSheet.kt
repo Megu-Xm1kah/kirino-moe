@@ -146,7 +146,7 @@ private fun CompanionSheetContent(
     val streaming by session.streaming.collectAsStateWithLifecycle()
     val canSend by session.canSend.collectAsStateWithLifecycle()
     val problem by session.problem.collectAsStateWithLifecycle()
-    val emptyRequests = remember { MutableStateFlow<List<ai.antigem.data.agent.codex.CodexPending>>(emptyList()) }
+    val emptyRequests = remember { MutableStateFlow<List<CompanionPendingRequest>>(emptyList()) }
     val pendingApprovals by (requests?.pendingApprovals ?: emptyRequests).collectAsStateWithLifecycle()
     val pendingQuestions by (requests?.pendingQuestions ?: emptyRequests).collectAsStateWithLifecycle()
     val hasPendingRequests = pendingApprovals.isNotEmpty() || pendingQuestions.isNotEmpty()

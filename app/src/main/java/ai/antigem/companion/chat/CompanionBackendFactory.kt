@@ -7,11 +7,16 @@ import ai.antigem.companion.profile.CompanionProfiles
 import ai.antigem.companion.profile.CompanionSessionBinding
 import ai.antigem.companion.profile.CompanionStore
 import ai.antigem.companion.profile.MAX_SESSION_BINDING_FIELD_LENGTH
+import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.agy.AgyChatBackend
 import ai.antigem.data.agent.codex.CodexBridgeClient
 import ai.antigem.data.agent.codex.CodexChatBackend
 import ai.antigem.data.agent.codex.CodexIsolation
 import ai.antigem.data.agent.codex.CodexPreferences
+import ai.antigem.data.agent.opencode.OpenCodeChatBackend
+import ai.antigem.data.agent.opencode.OpenCodeBridgeClient
+import ai.antigem.data.agent.opencode.OpenCodePreferences
 import ai.antigem.data.agent.dsh.CloudCooldownTracker
 import ai.antigem.data.preferences.AuthPreferences
 import androidx.lifecycle.LifecycleOwner
@@ -23,9 +28,19 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 
-/** The only harness the first companion backend adapter supports. */
+/** Supported companion harness identifiers stored in the profile binding. */
 const val CODEX_COMPANION_HARNESS = "codex"
+const val OPENCODE_COMPANION_HARNESS = "opencode"
+const val AGY_COMPANION_HARNESS = "agy"
+
+private val SUPPORTED_COMPANION_HARNESSES = setOf(
+    CODEX_COMPANION_HARNESS,
+    OPENCODE_COMPANION_HARNESS,
+    AGY_COMPANION_HARNESS
+)
 
 /** Bounded companion context passed as session developer instructions. */
 const val MAX_COMPANION_CONTEXT_BYTES = 6000
@@ -49,7 +64,7 @@ enum class CompanionUnavailableReason {
 
 /** Result of one explicit companion connect. */
 sealed interface CompanionBackendResult {
-    data class Ready(val backend: CodexCompanionBackend) : CompanionBackendResult
+    data class Ready(val backend: CompanionBackend) : CompanionBackendResult
     data class Unavailable(val reason: CompanionUnavailableReason) : CompanionBackendResult
 }
 
@@ -58,9 +73,8 @@ fun localCodexHostKey(): String =
     CloudCooldownTracker.hostKeyFor(AuthPreferences.currentBridgeHttpUrl)
 
 /**
- * The first companion backend adapter. Only Codex's own local models are supported: custom provider
- * models (`@provider/model`) and every other harness return [CompanionUnavailableReason.UNSUPPORTED_MODEL]
- * or [CompanionUnavailableReason.UNSUPPORTED_HARNESS], never a silent substitution.
+ * Codex companion model validation. Custom provider models (`@provider/model`) are rejected; each
+ * harness validates its own exact model shape and never substitutes another model.
  */
 fun isSupportedLocalCodexModel(model: String): Boolean {
     val m = model.trim()
@@ -70,6 +84,32 @@ fun isSupportedLocalCodexModel(model: String): Boolean {
         !m.startsWith("@") &&
         '/' !in m &&
         m.none { it.isWhitespace() || it.isISOControl() }
+}
+
+/** OpenCode model ids are exact `provider/model` names with no edge whitespace or control characters. */
+fun isSupportedOpenCodeModel(model: String): Boolean {
+    val m = model.trim()
+    if (m != model || m.isEmpty() || m.length > 128) return false
+    if (m.any { it.isWhitespace() || it.isISOControl() || it == '@' }) return false
+    val parts = m.split('/')
+    return parts.size >= 2 && parts.all { it.isNotEmpty() }
+}
+
+/** AGY model ids are exact hub model names/enums with no edge whitespace or control characters. */
+fun isSupportedAgyModel(model: String): Boolean {
+    val m = model.trim()
+    return m == model &&
+        m.isNotEmpty() &&
+        m.length <= 128 &&
+        !m.startsWith("@") &&
+        m.none { it.isWhitespace() || it.isISOControl() }
+}
+
+internal fun isSupportedCompanionModel(harness: String, model: String): Boolean = when (harness) {
+    CODEX_COMPANION_HARNESS -> isSupportedLocalCodexModel(model)
+    OPENCODE_COMPANION_HARNESS -> isSupportedOpenCodeModel(model)
+    AGY_COMPANION_HARNESS -> isSupportedAgyModel(model)
+    else -> false
 }
 
 /**
@@ -152,14 +192,15 @@ internal suspend fun readCompanionOpen(
         return CompanionOpenResult.Unavailable(CompanionUnavailableReason.PROFILE_UNREADABLE)
     } ?: return CompanionOpenResult.Unavailable(CompanionUnavailableReason.PROFILE_NOT_FOUND)
 
-    if (profile.config.harness != CODEX_COMPANION_HARNESS) {
+    val harness = profile.config.harness
+    if (harness !in SUPPORTED_COMPANION_HARNESSES) {
         return CompanionOpenResult.Unavailable(CompanionUnavailableReason.UNSUPPORTED_HARNESS)
     }
     val model = profile.config.model
     if (requestedModel != null && requestedModel != model) {
         return CompanionOpenResult.Unavailable(CompanionUnavailableReason.UNSUPPORTED_MODEL)
     }
-    if (!isSupportedLocalCodexModel(model)) {
+    if (!isSupportedCompanionModel(harness, model)) {
         return CompanionOpenResult.Unavailable(CompanionUnavailableReason.UNSUPPORTED_MODEL)
     }
     if (profile.persona.isBlank()) {
@@ -230,19 +271,20 @@ internal suspend fun commitCompanionBinding(
 }
 
 /**
- * Builds an isolated Codex companion session only when explicitly asked through [connect].
+ * Builds an isolated companion session only when explicitly asked through [connect].
  *
  * It reads the profile store through one observed revision:
  * - the revision is captured before the profile, context and binding reads, and every binding CAS
  *   uses that exact `expectedRevision`; a changed revision rejects the open and disposes the backend;
- * - the profile must exist and select `codex` plus one exact local Codex model;
+ * - the profile must exist and select `codex`, `opencode`, or `agy` plus one exact model valid for
+ *   that harness;
  * - an existing binding is resumed only if its exact harness, model, host key and conversation id
  *   match and the revision is still the observed one;
- * - the persona/context is bounded and passed only as the Codex thread's session developer
- *   instructions, with memory notes clearly treated as untrusted data;
+ * - the persona/context is bounded and treated as untrusted data: Codex receives it as session
+ *   developer instructions, OpenCode/AGY prepend it only to the first fresh turn;
  * - active sessions watch the revision flow and tear down their backend when it changes, exposing
- *   [CodexCompanionBackend.requiresReopen] for an explicit reopen instead of reconnecting or
- *   sending on their own.
+ *   [CompanionBackend.requiresReopen] for an explicit reopen instead of reconnecting or sending on
+ *   their own.
  */
 class CompanionBackendFactory(context: Context) {
     private val appContext: Context = context.applicationContext
@@ -279,15 +321,68 @@ class CompanionBackendFactory(context: Context) {
         if (!stillCurrent) {
             return CompanionBackendResult.Unavailable(CompanionUnavailableReason.PROFILE_CHANGED)
         }
+        val harness = snapshot.profile.config.harness
         val model = snapshot.profile.config.model
         val exactBinding = snapshot.existingBinding?.takeIf {
-            it.harness == CODEX_COMPANION_HARNESS &&
+            it.harness == harness &&
                 it.model == model &&
                 it.hostKey == host &&
                 it.conversationId.isNotBlank()
         }
 
         val backendScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        return when (harness) {
+            CODEX_COMPANION_HARNESS -> connectCodex(
+                app = app,
+                source = source,
+                id = id,
+                host = host,
+                model = model,
+                snapshot = snapshot,
+                exactBinding = exactBinding,
+                backendScope = backendScope,
+                lifecycleOwner = lifecycleOwner
+            )
+            OPENCODE_COMPANION_HARNESS -> connectOpenCode(
+                app = app,
+                source = source,
+                id = id,
+                host = host,
+                model = model,
+                snapshot = snapshot,
+                exactBinding = exactBinding,
+                backendScope = backendScope,
+                lifecycleOwner = lifecycleOwner
+            )
+            AGY_COMPANION_HARNESS -> connectAgy(
+                app = app,
+                source = source,
+                id = id,
+                host = host,
+                model = model,
+                snapshot = snapshot,
+                exactBinding = exactBinding,
+                backendScope = backendScope,
+                lifecycleOwner = lifecycleOwner
+            )
+            else -> {
+                backendScope.cancel()
+                CompanionBackendResult.Unavailable(CompanionUnavailableReason.UNSUPPORTED_HARNESS)
+            }
+        }
+    }
+
+    private suspend fun connectCodex(
+        app: Application,
+        source: CompanionSessionSource,
+        id: String,
+        host: String,
+        model: String,
+        snapshot: CompanionOpenSnapshot,
+        exactBinding: CompanionSessionBinding?,
+        backendScope: CoroutineScope,
+        lifecycleOwner: LifecycleOwner
+    ): CompanionBackendResult {
         val backend = CodexChatBackend(
             application = app,
             backendScope = backendScope,
@@ -307,9 +402,241 @@ class CompanionBackendFactory(context: Context) {
             config = JsonObject(emptyMap())
         )
 
-        val binding: CompanionSessionBinding
-        val conversationId: String
-        try {
+        val settled = settleCompanionBinding(
+            source = source,
+            id = id,
+            host = host,
+            model = model,
+            harness = CODEX_COMPANION_HARNESS,
+            snapshot = snapshot,
+            exactBinding = exactBinding,
+            release = { releaseBackend(backend, backendScope) },
+            onResume = { conversationId ->
+                safely { backend.selectConversation(conversationId) }
+            },
+            createFresh = {
+                val createdId = backend.createChatNow(projectPath = null, modelId = model)
+                if (createdId.isBlank() || backend.selectedModelId.value != model) {
+                    null
+                } else {
+                    createdId
+                }
+            }
+        )
+        if (settled is BindingSettle.Refused) return settled.result
+
+        val ready = settled as BindingSettle.Ready
+        val driver = backend
+        return finishCompanionConnection(
+            source = source,
+            id = id,
+            lifecycleOwner = lifecycleOwner,
+            backendScope = backendScope,
+            snapshot = snapshot,
+            binding = ready.binding,
+            conversationId = ready.conversationId,
+            driver = driver,
+            modelReady = backend.modelReady,
+            release = { releaseBackend(backend, backendScope) },
+            createCompanion = { controller, persona, approvals, guard ->
+                CodexCompanionBackend(
+                    companionId = id,
+                    binding = ready.binding,
+                    backend = backend,
+                    backendScope = backendScope,
+                    session = controller,
+                    personaConfigured = persona,
+                    approvalHandler = approvals,
+                    profileGuard = guard
+                )
+            }
+        )
+    }
+
+    private suspend fun connectOpenCode(
+        app: Application,
+        source: CompanionSessionSource,
+        id: String,
+        host: String,
+        model: String,
+        snapshot: CompanionOpenSnapshot,
+        exactBinding: CompanionSessionBinding?,
+        backendScope: CoroutineScope,
+        lifecycleOwner: LifecycleOwner
+    ): CompanionBackendResult {
+        val backend = OpenCodeChatBackend(
+            application = app,
+            backendScope = backendScope,
+            store = ChatSessionStore(),
+            prefs = OpenCodePreferences(app),
+            client = OpenCodeBridgeClient(),
+            rememberChoices = false,
+            // Companion question forms are not answerable here; deny them at the session boundary too.
+            extraRules = listOf(buildJsonObject {
+                put("action", JsonPrimitive("question"))
+                put("resource", JsonPrimitive("*"))
+                put("effect", JsonPrimitive("deny"))
+            }),
+            toolPreviews = true
+        )
+        val settled = settleCompanionBinding(
+            source = source,
+            id = id,
+            host = host,
+            model = model,
+            harness = OPENCODE_COMPANION_HARNESS,
+            snapshot = snapshot,
+            exactBinding = exactBinding,
+            release = { releaseBackend(backend, backendScope) },
+            onResume = { conversationId ->
+                safely { backend.selectConversation(conversationId) }
+                safely { backend.selectModel(model) }
+            },
+            createFresh = {
+                backend.startNewChat()
+                backend.selectModel(model)
+                val createdId = backend.currentConversation.value?.id.orEmpty()
+                if (createdId.isBlank() || backend.selectedModelId.value != model) {
+                    null
+                } else {
+                    createdId
+                }
+            }
+        )
+        if (settled is BindingSettle.Refused) return settled.result
+
+        val ready = settled as BindingSettle.Ready
+        val driver = CompanionContextBackend(
+            delegate = backend,
+            instructions = snapshot.instructions,
+            injectOnFirstTurn = exactBinding == null
+        )
+        return finishCompanionConnection(
+            source = source,
+            id = id,
+            lifecycleOwner = lifecycleOwner,
+            backendScope = backendScope,
+            snapshot = snapshot,
+            binding = ready.binding,
+            conversationId = ready.conversationId,
+            driver = driver,
+            modelReady = MutableStateFlow(true),
+            release = { releaseBackend(backend, backendScope) },
+            createCompanion = { controller, persona, approvals, guard ->
+                OpenCodeCompanionBackend(
+                    companionId = id,
+                    binding = ready.binding,
+                    backend = backend,
+                    backendScope = backendScope,
+                    session = controller,
+                    personaConfigured = persona,
+                    approvalHandler = approvals,
+                    profileGuard = guard
+                )
+            }
+        )
+    }
+
+    private suspend fun connectAgy(
+        app: Application,
+        source: CompanionSessionSource,
+        id: String,
+        host: String,
+        model: String,
+        snapshot: CompanionOpenSnapshot,
+        exactBinding: CompanionSessionBinding?,
+        backendScope: CoroutineScope,
+        lifecycleOwner: LifecycleOwner
+    ): CompanionBackendResult {
+        val backend = AgyChatBackend(
+            application = app,
+            backendScope = backendScope,
+            authPrefs = AuthPreferences(app),
+            store = ChatSessionStore(),
+            isNetworkConnectedProvider = { true },
+            onHubOnline = {},
+            toolPreviews = true
+        )
+        val settled = settleCompanionBinding(
+            source = source,
+            id = id,
+            host = host,
+            model = model,
+            harness = AGY_COMPANION_HARNESS,
+            snapshot = snapshot,
+            exactBinding = exactBinding,
+            release = { releaseBackend(backend, backendScope) },
+            onResume = { conversationId ->
+                safely { backend.selectConversation(conversationId) }
+                safely { backend.selectModel(model) }
+            },
+            createFresh = {
+                backend.startNewChat()
+                backend.selectModel(model)
+                val createdId = backend.currentConversation.value?.id.orEmpty()
+                if (createdId.isBlank() || backend.selectedModelId.value != model) {
+                    null
+                } else {
+                    createdId
+                }
+            }
+        )
+        if (settled is BindingSettle.Refused) return settled.result
+
+        val ready = settled as BindingSettle.Ready
+        val driver = CompanionContextBackend(
+            delegate = backend,
+            instructions = snapshot.instructions,
+            injectOnFirstTurn = exactBinding == null
+        )
+        return finishCompanionConnection(
+            source = source,
+            id = id,
+            lifecycleOwner = lifecycleOwner,
+            backendScope = backendScope,
+            snapshot = snapshot,
+            binding = ready.binding,
+            conversationId = ready.conversationId,
+            driver = driver,
+            modelReady = MutableStateFlow(true),
+            release = { releaseBackend(backend, backendScope) },
+            createCompanion = { controller, persona, approvals, guard ->
+                AgyCompanionBackend(
+                    companionId = id,
+                    binding = ready.binding,
+                    backend = backend,
+                    backendScope = backendScope,
+                    session = controller,
+                    personaConfigured = persona,
+                    approvalHandler = approvals,
+                    profileGuard = guard
+                )
+            }
+        )
+    }
+
+    private sealed interface BindingSettle {
+        data class Ready(val binding: CompanionSessionBinding, val conversationId: String) : BindingSettle
+        data class Refused(val result: CompanionBackendResult.Unavailable) : BindingSettle
+    }
+
+    private suspend fun settleCompanionBinding(
+        source: CompanionSessionSource,
+        id: String,
+        host: String,
+        model: String,
+        harness: String,
+        snapshot: CompanionOpenSnapshot,
+        exactBinding: CompanionSessionBinding?,
+        release: () -> Unit,
+        onResume: (String) -> Unit,
+        createFresh: () -> String?
+    ): BindingSettle {
+        fun refuse(reason: CompanionUnavailableReason): BindingSettle {
+            release()
+            return BindingSettle.Refused(CompanionBackendResult.Unavailable(reason))
+        }
+        return try {
             if (exactBinding != null) {
                 val conflict = commitCompanionBinding(
                     source = source,
@@ -319,95 +646,105 @@ class CompanionBackendFactory(context: Context) {
                     desired = exactBinding
                 )
                 if (conflict != null) {
-                    releaseBackend(backend, backendScope)
-                    return CompanionBackendResult.Unavailable(conflict)
+                    refuse(conflict)
+                } else {
+                    onResume(exactBinding.conversationId)
+                    BindingSettle.Ready(exactBinding, exactBinding.conversationId)
                 }
-                binding = exactBinding
-                conversationId = exactBinding.conversationId
-                safely { backend.selectConversation(conversationId) }
             } else {
-                val createdId = backend.createChatNow(projectPath = null, modelId = model)
-                if (createdId.isBlank() || backend.selectedModelId.value != model) {
-                    releaseBackend(backend, backendScope)
-                    return CompanionBackendResult.Unavailable(CompanionUnavailableReason.UNSUPPORTED_MODEL)
+                val createdId = createFresh()
+                if (createdId.isNullOrBlank()) {
+                    refuse(CompanionUnavailableReason.UNSUPPORTED_MODEL)
+                } else {
+                    val desired = CompanionSessionBinding(
+                        harness = harness,
+                        model = model,
+                        hostKey = host,
+                        conversationId = createdId
+                    )
+                    val conflict = commitCompanionBinding(
+                        source = source,
+                        id = id,
+                        expectedRevision = snapshot.expectedRevision,
+                        expected = snapshot.existingBinding,
+                        desired = desired
+                    )
+                    if (conflict != null) {
+                        refuse(conflict)
+                    } else {
+                        BindingSettle.Ready(desired, createdId)
+                    }
                 }
-                val desired = CompanionSessionBinding(
-                    harness = CODEX_COMPANION_HARNESS,
-                    model = model,
-                    hostKey = host,
-                    conversationId = createdId
-                )
-                val conflict = commitCompanionBinding(
-                    source = source,
-                    id = id,
-                    expectedRevision = snapshot.expectedRevision,
-                    expected = snapshot.existingBinding,
-                    desired = desired
-                )
-                if (conflict != null) {
-                    releaseBackend(backend, backendScope)
-                    return CompanionBackendResult.Unavailable(conflict)
-                }
-                binding = desired
-                conversationId = createdId
-                safely { backend.selectConversation(conversationId) }
             }
         } catch (e: CancellationException) {
-            releaseBackend(backend, backendScope)
+            release()
             throw e
         } catch (_: Exception) {
-            releaseBackend(backend, backendScope)
-            return CompanionBackendResult.Unavailable(CompanionUnavailableReason.SESSION_CREATE_FAILED)
+            refuse(CompanionUnavailableReason.SESSION_CREATE_FAILED)
         }
+    }
 
+    private suspend fun finishCompanionConnection(
+        source: CompanionSessionSource,
+        id: String,
+        lifecycleOwner: LifecycleOwner,
+        backendScope: CoroutineScope,
+        snapshot: CompanionOpenSnapshot,
+        binding: CompanionSessionBinding,
+        conversationId: String,
+        driver: AgentChatBackend,
+        modelReady: StateFlow<Boolean>,
+        release: () -> Unit,
+        createCompanion: (
+            CompanionSessionController,
+            MutableStateFlow<Boolean>,
+            MutableStateFlow<Boolean>,
+            CompanionProfileGuard
+        ) -> CompanionBackend
+    ): CompanionBackendResult {
         val revisionFlow = try {
             source.observeRevision(id)
         } catch (e: CancellationException) {
-            releaseBackend(backend, backendScope)
+            release()
             throw e
         } catch (_: Exception) {
-            releaseBackend(backend, backendScope)
+            release()
             return CompanionBackendResult.Unavailable(CompanionUnavailableReason.PROFILE_UNREADABLE)
         }
         if (revisionFlow.value != snapshot.expectedRevision) {
-            releaseBackend(backend, backendScope)
+            release()
             return CompanionBackendResult.Unavailable(CompanionUnavailableReason.PROFILE_CHANGED)
         }
         val profileGuard = CompanionProfileGuard(snapshot.expectedRevision, revisionFlow)
-
         val personaConfigured = MutableStateFlow(true)
         val approvalHandlerAvailable = MutableStateFlow(false)
         val controller = CompanionSessionController(
-            backend = backend,
+            backend = driver,
             conversationId = conversationId,
             lifecycleOwner = lifecycleOwner,
             scope = backendScope,
             personaConfigured = personaConfigured,
             approvalHandlerAvailable = approvalHandlerAvailable,
             profileGuard = profileGuard,
-            // This adapter creates its conversation with its final server id and never trusts automatic remaps.
+            // These adapters create their conversation with its final id and never trust automatic remaps.
             isIdAdoption = { _, _ -> false },
-            modelReady = backend.modelReady
+            modelReady = modelReady
         )
-        val companionBackend = CodexCompanionBackend(
-            companionId = id,
-            binding = binding,
-            backend = backend,
-            backendScope = backendScope,
-            session = controller,
-            personaConfigured = personaConfigured,
-            approvalHandler = approvalHandlerAvailable,
-            profileGuard = profileGuard
+        val companionBackend = createCompanion(
+            controller,
+            personaConfigured,
+            approvalHandlerAvailable,
+            profileGuard
         )
         if (!profileGuard.isCurrent()) {
             cleanup { companionBackend.close() }
-            releaseBackend(backend, backendScope)
+            release()
             return CompanionBackendResult.Unavailable(CompanionUnavailableReason.PROFILE_CHANGED)
         }
         return CompanionBackendResult.Ready(companionBackend)
     }
 
-    private fun releaseBackend(backend: CodexChatBackend, scope: CoroutineScope) {
+    private fun releaseBackend(backend: AgentChatBackend, scope: CoroutineScope) {
         try {
             cleanup { backend.stop() }
             cleanup { backend.detach() }

@@ -3,7 +3,6 @@ package ai.antigem.companion.chat
 import ai.antigem.companion.mascot.MascotActivity
 import ai.antigem.companion.mascot.MascotEvent
 import ai.antigem.companion.mascot.MascotStates
-import ai.antigem.data.agent.codex.CodexPending
 import ai.antigem.domain.model.ChatMessage
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -33,10 +32,10 @@ class CompanionWindowHostTest {
     }
 
     private class FakeRequests : CompanionRequests {
-        override val pendingApprovals = MutableStateFlow<List<CodexPending>>(emptyList())
-        override val pendingQuestions = MutableStateFlow<List<CodexPending>>(emptyList())
-        override fun decide(request: CodexPending, allow: Boolean): Boolean = false
-        override fun answer(request: CodexPending, answers: Map<String, List<String>>?): Boolean = false
+        override val pendingApprovals = MutableStateFlow<List<CompanionPendingRequest>>(emptyList())
+        override val pendingQuestions = MutableStateFlow<List<CompanionPendingRequest>>(emptyList())
+        override fun decide(request: CompanionPendingRequest, allow: Boolean): Boolean = false
+        override fun answer(request: CompanionPendingRequest, answers: Map<String, List<String>>?): Boolean = false
         override fun setApprovalHandlerAvailable(available: Boolean) {}
     }
 
@@ -45,8 +44,8 @@ class CompanionWindowHostTest {
         override val requests = FakeRequests()
         override val requiresReopen = MutableStateFlow(false)
         override val streaming = MutableStateFlow(false)
-        override val pendingApprovals = MutableStateFlow<List<CodexPending>>(emptyList())
-        override val pendingQuestions = MutableStateFlow<List<CodexPending>>(emptyList())
+        override val pendingApprovals = MutableStateFlow<List<CompanionPendingRequest>>(emptyList())
+        override val pendingQuestions = MutableStateFlow<List<CompanionPendingRequest>>(emptyList())
         var closeCalls = 0
         override fun close() {
             closeCalls++
