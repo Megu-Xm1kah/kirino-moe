@@ -1,5 +1,6 @@
 package ai.antigem.ui.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Landscape
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Star
@@ -19,9 +22,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +64,7 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
     var toDelete by remember { mutableStateOf<AppTheme?>(null) }
     var renameTarget by remember { mutableStateOf<AppTheme?>(null) }
     var favorites by remember { mutableStateOf(ThemeGalleryFavorites.load(context)) }
+    var showAllThemes by rememberSaveable { mutableStateOf(false) }
 
     // One draft for fonts and all other appearance controls so saving one never drops the other's unsaved choices.
     // Keyed by the theme id (not object identity) so renaming the active theme preserves the unsaved draft.
@@ -150,6 +156,8 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
             selectedId = lightId,
             cardBg = cardBg,
             favorites = favorites,
+            showAll = showAllThemes,
+            onToggleShowAll = { showAllThemes = !showAllThemes },
             onPick = ::pick,
             onFavorite = ::toggleThemeFavorite,
             onRename = { renameTarget = it },
@@ -167,6 +175,8 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
             selectedId = darkId,
             cardBg = cardBg,
             favorites = favorites,
+            showAll = showAllThemes,
+            onToggleShowAll = { showAllThemes = !showAllThemes },
             onPick = ::pick,
             onFavorite = ::toggleThemeFavorite,
             onRename = { renameTarget = it },
@@ -248,20 +258,45 @@ private fun GalleryHeader(title: String, hint: String) {
     }
 }
 
+private const val COLLAPSED_THEME_LIMIT = 6
+
+private fun collapsedThemeSlice(
+    themes: List<AppTheme>,
+    selectedId: String,
+    favorites: Set<String>,
+    limit: Int = COLLAPSED_THEME_LIMIT
+): List<AppTheme> {
+    if (themes.size <= limit) return themes
+    val prioritized = buildList {
+        themes.firstOrNull { it.id == selectedId }?.let { add(it) }
+        themes.forEach { if (it.id in favorites && it.id != selectedId) add(it) }
+        themes.forEach { if (it.id != selectedId && it.id !in favorites) add(it) }
+    }
+    return prioritized.take(limit)
+}
+
 @Composable
 private fun ThemeGrid(
     themes: List<AppTheme>,
     selectedId: String,
     cardBg: Color,
     favorites: Set<String>,
+    showAll: Boolean,
+    onToggleShowAll: () -> Unit,
     onPick: (AppTheme) -> Unit,
     onFavorite: (AppTheme) -> Unit,
     onRename: (AppTheme) -> Unit,
     onDuplicate: (AppTheme) -> Unit,
     onDelete: (AppTheme) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
+    val canCollapse = themes.size > COLLAPSED_THEME_LIMIT
+    val visibleThemes = remember(themes, selectedId, favorites, showAll) {
+        if (showAll || !canCollapse) themes else collapsedThemeSlice(themes, selectedId, favorites)
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        themes.chunked(2).forEach { row ->
+        visibleThemes.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 row.forEach { t ->
                     val itemModifier = Modifier.weight(1f)
@@ -281,6 +316,40 @@ private fun ThemeGrid(
                     }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        if (canCollapse) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    onClick = onToggleShowAll,
+                    shape = RoundedCornerShape(999.dp),
+                    color = windowColors.surface.copy(alpha = 0.65f),
+                    border = BorderStroke(0.75.dp, windowColors.border.copy(alpha = 0.25f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (showAll) "Show fewer" else "Show all ${themes.size} themes",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Icon(
+                            imageVector = if (showAll) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
         }
     }

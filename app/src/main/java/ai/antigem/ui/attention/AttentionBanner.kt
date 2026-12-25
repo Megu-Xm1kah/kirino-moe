@@ -3,25 +3,30 @@ package ai.antigem.ui.attention
 import ai.antigem.data.attention.AgentNotifier
 import ai.antigem.data.attention.AttentionHub
 import ai.antigem.i18n.L
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -79,8 +84,13 @@ fun AttentionBanner() {
     Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp), contentAlignment = Alignment.TopCenter) {
         AnimatedVisibility(
             visible = banner != null,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut()
+            enter = slideInVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ) { -it } + fadeIn(tween(180)),
+            exit = slideOutVertically(tween(180)) { -it } + fadeOut(tween(150))
         ) {
             // a new banner starts from rest (not where the last one was swiped to)
             last[0]?.let { b -> key(b.key) { BannerCard(b) } }
@@ -115,18 +125,21 @@ private fun BannerCard(b: AgentNotifier.Banner) {
     }
 
     // where the card was dragged to (it follows the finger and fades as it leaves)
+    val windowColors = LocalWindowColors.current
     val dx = remember { Animatable(0f) }
     val dy = remember { Animatable(0f) }
     val density = LocalDensity.current
     val flingPx = with(density) { 700.dp.toPx() }
     val pullDownPx = with(density) { 14.dp.toPx() }
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(18.dp)
+    val item = b.item
+    val hasInlineActions = b.canAnswer && item != null
 
     Surface(
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
+        color = windowColors.surface.copy(alpha = 0.90f),
+        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.35f)),
+        shadowElevation = 10.dp,
         modifier = Modifier
             .widthIn(max = 560.dp)
             .fillMaxWidth()
@@ -194,51 +207,106 @@ private fun BannerCard(b: AgentNotifier.Banner) {
             .clip(shape)
             .clickable(onClick = open)
     ) {
-        Column {
-            Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(32.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(b.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = b.title,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (b.text.isNotBlank()) {
                         Text(
-                            b.text, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis
+                            text = b.text,
+                            fontSize = 11.5.sp,
+                            color = windowColors.textSecondary,
+                            maxLines = if (hasInlineActions) 2 else 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = { AgentNotifier.dismissBanner() }) {
-                        Icon(Icons.Default.Close, contentDescription = L.attention.banner.dismiss, modifier = Modifier.size(18.dp))
-                    }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    val item = b.item
-                    if (b.canAnswer && item != null) {
-                        if (AttentionHub.isYesNo(item)) {
-                            TextButton(onClick = { act("deny") }) { Text(if (item.kind == AttentionHub.PLAN) L.attention.agentNotifier.keepPlanning else L.attention.notifier.deny) }
-                            FilledTonalButton(onClick = { act("approve") }) { Text(L.attention.notifier.approve) }
-                        } else {
-                            item.options.take(3).forEach { o ->
-                                TextButton(onClick = { act("answer", o) }) { Text(o, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    onClick = open,
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = L.attention.notifier.open,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                    onClick = { AgentNotifier.dismissBanner() },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = L.attention.banner.dismiss,
+                        tint = windowColors.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            if (hasInlineActions && item != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val compactPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    if (AttentionHub.isYesNo(item)) {
+                        TextButton(
+                            onClick = { act("deny") },
+                            contentPadding = compactPadding,
+                            modifier = Modifier.heightIn(min = 32.dp)
+                        ) {
+                            Text(
+                                text = if (item.kind == AttentionHub.PLAN) L.attention.agentNotifier.keepPlanning else L.attention.notifier.deny,
+                                fontSize = 12.sp
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { act("approve") },
+                            contentPadding = compactPadding,
+                            modifier = Modifier.heightIn(min = 32.dp)
+                        ) {
+                            Text(L.attention.notifier.approve, fontSize = 12.sp)
+                        }
+                    } else {
+                        item.options.take(3).forEach { o ->
+                            TextButton(
+                                onClick = { act("answer", o) },
+                                contentPadding = compactPadding,
+                                modifier = Modifier.heightIn(min = 32.dp)
+                            ) {
+                                Text(o, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
-                    TextButton(onClick = open) { Text(L.attention.notifier.open) }
                 }
             }
-            // a small handle: the card can be swiped away
-            Box(
-                Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(bottom = 6.dp)
-                    .size(width = 32.dp, height = 4.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f))
-            )
         }
     }
 }
