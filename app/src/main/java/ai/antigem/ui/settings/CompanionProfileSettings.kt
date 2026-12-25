@@ -139,6 +139,7 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
     var persona by remember { mutableStateOf("") }
     var harness by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("") }
+    var effort by remember { mutableStateOf("") }
     var disabled by remember { mutableStateOf<Set<CompanionMemoryCategory>>(emptySet()) }
     var loadError by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf(false) }
@@ -155,6 +156,7 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
             persona = profile?.persona.orEmpty()
             harness = profile?.config?.harness.orEmpty()
             model = profile?.config?.model.orEmpty()
+            effort = profile?.config?.effort.orEmpty()
             disabled = profile?.config?.disabledMemoryCategories ?: emptySet()
         } catch (e: CancellationException) {
             throw e
@@ -177,6 +179,7 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
         persona != baseline.persona ||
         harness != baseline.config.harness ||
         model != baseline.config.model ||
+        effort != baseline.config.effort ||
         disabled != baseline.config.disabledMemoryCategories
 
     fun save() {
@@ -195,6 +198,7 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
                     config = (expected?.config ?: CompanionConfig()).copy(
                         harness = harness,
                         model = model,
+                        effort = effort,
                         disabledMemoryCategories = disabled
                     )
                 )
@@ -302,11 +306,19 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
                             model = model,
                             onHarnessChange = {
                                 harness = it
+                                effort = ""
                                 savedNotice = false
                                 saveError = false
                             },
                             onModelChange = {
                                 model = it
+                                effort = ""
+                                savedNotice = false
+                                saveError = false
+                            },
+                            effort = effort,
+                            onEffortChange = {
+                                effort = it
                                 savedNotice = false
                                 saveError = false
                             }

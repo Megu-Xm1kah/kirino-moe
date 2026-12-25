@@ -497,7 +497,8 @@ internal fun CompanionWindowHost(
             snapshot = snapshot,
             requests = activeConnection.requests,
             onDismiss = { controller.dismissSheet() },
-            mascotActivity = mascotActivity
+            mascotActivity = mascotActivity,
+            onResetSession = { controller.resetSession() }
         )
     }
 
