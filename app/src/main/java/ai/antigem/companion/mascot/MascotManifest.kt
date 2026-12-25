@@ -47,6 +47,10 @@ data class MascotManifest(
 
     fun hasState(name: String): Boolean = states.containsKey(name)
 
+    /** Pick once per interaction so recomposition keeps the same animation. */
+    fun randomInteraction(): String =
+        MascotStates.RANDOM_INTERACTIONS.filter(::hasState).randomOrNull() ?: IDLE_STATE
+
     /**
      * Sample validation cases (parse [raw] with [parse]):
      *

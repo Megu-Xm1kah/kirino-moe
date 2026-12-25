@@ -220,11 +220,41 @@ class MascotManifestTest {
     }
 
     @Test
+    fun parsesOptionalRandomInteractions() {
+        val result = MascotManifest.parse(
+            """
+            {
+              "version": 1, "id": "gemini-chan", "frameWidth": 128, "frameHeight": 128,
+              "anchorX": 64, "anchorY": 120,
+              "states": {
+                "idle": {"sheet": "idle.png", "frames": 4, "fps": 8, "loop": true},
+                "happy_jump": {"sheet": "happy_jump.png", "frames": 8, "fps": 10, "loop": false, "holdMs": 1000},
+                "twirl": {"sheet": "twirl.png", "frames": 8, "fps": 10, "loop": false, "holdMs": 1000},
+                "giggle": {"sheet": "giggle.png", "frames": 8, "fps": 9, "loop": false, "holdMs": 1100}
+              }
+            }
+            """.trimIndent(),
+        )
+        val manifest = (result as MascotManifestResult.Valid).manifest
+        for (name in listOf(MascotStates.HAPPY_JUMP, MascotStates.TWIRL, MascotStates.GIGGLE)) {
+            val state = manifest.states.getValue(name)
+            assertEquals("$name.png", state.sheet)
+            assertEquals(8, state.frames)
+            assertEquals(if (name == MascotStates.GIGGLE) 9 else 10, state.fps)
+            assertEquals(if (name == MascotStates.GIGGLE) 1100 else 1000, state.holdMs)
+            assertFalse(state.loop)
+            assertTrue(name in MascotStates.ONE_SHOT)
+        }
+        assertTrue(manifest.randomInteraction() in MascotStates.RANDOM_INTERACTIONS)
+    }
+
+    @Test
     fun v1ManifestWithoutOptionalPostureStatesRemainsValidAndFallsBackToIdle() {
         val result = MascotManifest.parse(MascotPlaybackTest.GEMINI_CHAN_MANIFEST)
         assertTrue(result is MascotManifestResult.Valid)
         val manifest = (result as MascotManifestResult.Valid).manifest
 
+        assertEquals(MascotStates.IDLE, manifest.randomInteraction())
         for (state in listOf(
             MascotStates.PEEK,
             MascotStates.SIT,
@@ -232,6 +262,9 @@ class MascotManifestTest {
             MascotStates.SLEEP,
             MascotStates.WAVE,
             MascotStates.SURPRISED,
+            MascotStates.HAPPY_JUMP,
+            MascotStates.TWIRL,
+            MascotStates.GIGGLE,
         )) {
             assertFalse("$state should be absent in legacy v1 pack", manifest.hasState(state))
             assertEquals(MascotStates.IDLE, manifest.effectiveStateName(state))

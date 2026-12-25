@@ -26,13 +26,13 @@
     },
     "thinking": {
       "sheet": "thinking.png",
-      "frames": 4,
+      "frames": 8,
       "fps": 8,
       "loop": true
     },
     "working": {
       "sheet": "working.png",
-      "frames": 4,
+      "frames": 8,
       "fps": 8,
       "loop": true
     },
@@ -44,7 +44,7 @@
     },
     "success": {
       "sheet": "success.png",
-      "frames": 4,
+      "frames": 8,
       "fps": 8,
       "loop": false
     },
@@ -74,29 +74,50 @@
     },
     "pet": {
       "sheet": "pet.png",
-      "frames": 4,
+      "frames": 8,
       "fps": 8,
       "loop": false
     },
     "sleep": {
       "sheet": "sleep.png",
-      "frames": 4,
+      "frames": 8,
       "fps": 5,
       "loop": true
     },
     "wave": {
       "sheet": "wave.png",
-      "frames": 4,
+      "frames": 8,
       "fps": 7,
       "loop": false,
       "holdMs": 1400
     },
     "surprised": {
       "sheet": "surprised.png",
-      "frames": 4,
+      "frames": 8,
       "fps": 9,
       "loop": false,
       "holdMs": 900
+    },
+    "happy_jump": {
+      "sheet": "happy_jump.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": false,
+      "holdMs": 1000
+    },
+    "twirl": {
+      "sheet": "twirl.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": false,
+      "holdMs": 1000
+    },
+    "giggle": {
+      "sheet": "giggle.png",
+      "frames": 8,
+      "fps": 9,
+      "loop": false,
+      "holdMs": 1100
     }
   }
 }

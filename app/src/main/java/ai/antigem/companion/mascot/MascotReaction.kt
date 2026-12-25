@@ -25,12 +25,17 @@ object MascotStates {
     const val SLEEP = "sleep"
     const val WAVE = "wave"
     const val SURPRISED = "surprised"
+    const val HAPPY_JUMP = "happy_jump"
+    const val TWIRL = "twirl"
+    const val GIGGLE = "giggle"
+
+    val RANDOM_INTERACTIONS = setOf(HAPPY_JUMP, TWIRL, GIGGLE)
 
     /** States an external activity can stay in until it changes. */
     val ONGOING: Set<String> = setOf(IDLE, THINKING, WORKING, WAITING, APPROVAL)
 
     /** States that play once and then return to the latest ongoing state. */
-    val ONE_SHOT: Set<String> = setOf(SUCCESS, ERROR)
+    val ONE_SHOT: Set<String> = setOf(SUCCESS, ERROR) + RANDOM_INTERACTIONS
 }
 
 /**
@@ -38,8 +43,7 @@ object MascotStates {
  *
  * [id] keys the event: it must strictly increase for every new event (a monotonically changing
  * counter supplied by the caller). The same id is never shown twice, including after
- * recomposition, rotation or a reduced-motion skip. [state] must be [MascotStates.SUCCESS] or
- * [MascotStates.ERROR].
+ * recomposition, rotation or a reduced-motion skip. [state] must belong to [MascotStates.ONE_SHOT].
  */
 data class MascotEvent(
     val id: Long,
