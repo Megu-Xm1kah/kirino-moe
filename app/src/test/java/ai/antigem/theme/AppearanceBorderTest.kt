@@ -174,9 +174,11 @@ class AppearanceBorderTest {
             fallbackColor = fallback,
             fallbackWidthDp = 0f
         )!!
-        assertEquals(0.5f, solid.startColor.alpha, delta)
-        assertEquals(Color(0xFFFF0000).copy(alpha = 0.5f), solid.startColor)
-        assertEquals(Color(0xFF0000FF).copy(alpha = 0.5f), solid.endColor)
+        val expectedStart = Color(0xFFFF0000).copy(alpha = 0.5f)
+        val expectedEnd = Color(0xFF0000FF).copy(alpha = 0.5f)
+        assertEquals(expectedStart.alpha, solid.startColor.alpha, 0f)
+        assertEquals(expectedStart, solid.startColor)
+        assertEquals(expectedEnd, solid.endColor)
 
         val fallbackColor = resolveAppearanceBorderSpec(
             mode = "gradient",
@@ -188,8 +190,9 @@ class AppearanceBorderTest {
             fallbackColor = fallback,
             fallbackWidthDp = 0f
         )!!
-        assertEquals(fallback, fallbackColor.startColor)
-        assertEquals(fallback, fallbackColor.endColor)
+        val expectedFallback = fallback.copy(alpha = fallback.alpha * 1f)
+        assertEquals(expectedFallback, fallbackColor.startColor)
+        assertEquals(expectedFallback, fallbackColor.endColor)
 
         val transparent = resolveAppearanceBorderSpec(
             mode = "outline",

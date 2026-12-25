@@ -1,5 +1,6 @@
 package ai.antigem.theme
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -98,18 +99,18 @@ class DrawerBackdropTest {
 
     @Test
     fun tintColorParsesHexAndAppliesOpacity() {
+        val expected = Color(0xFFAABBCC)
         val parsed = parseTintHex("#aabbcc")
-        assertEquals(0xAA / 255f, parsed?.red ?: -1f, 0.0001f)
-        assertEquals(0xBB / 255f, parsed?.green ?: -1f, 0.0001f)
-        assertEquals(0xCC / 255f, parsed?.blue ?: -1f, 0.0001f)
-        assertEquals(1f, parsed?.alpha ?: -1f, 0.0001f)
+        assertEquals(expected, parsed)
         assertEquals(null, parseTintHex("AABBCC"))
         assertEquals(null, parseTintHex("#AABBC"))
-        assertEquals(1f, DrawerBackdrop.tintColorOf(SurfaceStyle(tintColor = "#AABBCC"))?.alpha ?: -1f, 0.0001f)
         assertEquals(
-            0.5f,
-            DrawerBackdrop.tintColorOf(SurfaceStyle(tintColor = "#AABBCC", tintOpacity = 0.5f))?.alpha ?: -1f,
-            0.0001f
+            expected.copy(alpha = 1f),
+            DrawerBackdrop.tintColorOf(SurfaceStyle(tintColor = "#AABBCC"))
+        )
+        assertEquals(
+            expected.copy(alpha = 0.5f),
+            DrawerBackdrop.tintColorOf(SurfaceStyle(tintColor = "#AABBCC", tintOpacity = 0.5f))
         )
         assertEquals(null, DrawerBackdrop.tintColorOf(SurfaceStyle(tintColor = "#AABBCC", tintOpacity = 0f)))
         assertEquals(null, DrawerBackdrop.tintColorOf(SurfaceStyle(tintOpacity = 0.5f)))

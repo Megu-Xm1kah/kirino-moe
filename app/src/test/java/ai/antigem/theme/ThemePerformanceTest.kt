@@ -8,8 +8,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ThemePerformanceTest {
-    private val delta = 0.0001f
-
     @Test
     fun preferenceKeysAndDefaultsAreStable() {
         assertEquals("theme_performance", ThemePerformance.PREFS_NAME)
@@ -84,36 +82,29 @@ class ThemePerformanceTest {
     fun readableFallbackKeepsOpaqueBehaviorAndRaisesGlass() {
         val opaque = Color(0xFF112233)
         val opaqueFallback = materialBlurFallbackFill(opaque, opacity = null)
-        assertEquals(0.88f, opaqueFallback.alpha, delta)
-        assertEquals(opaque.red, opaqueFallback.red, delta)
-        assertEquals(opaque.green, opaqueFallback.green, delta)
-        assertEquals(opaque.blue, opaqueFallback.blue, delta)
+        assertEquals(opaque.copy(alpha = 0.88f), opaqueFallback)
 
         val opaqueHalf = materialBlurFallbackFill(opaque, opacity = 0.5f)
-        assertEquals(0.5f, opaqueHalf.alpha, delta)
+        assertEquals(opaque.copy(alpha = 0.5f), opaqueHalf)
 
         val glass = opaque.copy(alpha = 0.55f)
         val glassFallback = materialBlurFallbackFill(glass, opacity = null)
-        assertEquals(0.88f, glassFallback.alpha, delta)
-        assertEquals(glass.red, glassFallback.red, delta)
+        assertEquals(opaque.copy(alpha = 0.88f), glassFallback)
 
         val glassHalf = materialBlurFallbackFill(glass, opacity = 0.5f)
-        assertEquals(0.44f, glassHalf.alpha, delta)
+        assertEquals(opaque.copy(alpha = 0.44f), glassHalf)
 
         assertEquals(
-            0f,
-            materialBlurFallbackFill(glass, opacity = 0f).alpha,
-            delta
+            opaque.copy(alpha = 0f),
+            materialBlurFallbackFill(glass, opacity = 0f)
         )
         assertEquals(
-            0.88f,
-            materialBlurFallbackFill(glass, opacity = Float.NaN).alpha,
-            delta
+            opaque.copy(alpha = 0.88f),
+            materialBlurFallbackFill(glass, opacity = Float.NaN)
         )
         assertEquals(
-            0f,
-            materialBlurFallbackFill(Color.Transparent, opacity = null).alpha,
-            delta
+            Color.Transparent,
+            materialBlurFallbackFill(Color.Transparent, opacity = null)
         )
     }
 }

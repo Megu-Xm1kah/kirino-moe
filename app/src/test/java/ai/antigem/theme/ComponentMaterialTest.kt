@@ -23,17 +23,24 @@ class ComponentMaterialTest {
             tintOpacity = 0.5f,
             fallbackFill = Color.Transparent
         )
-        assertEquals(0x11 / 255f, fill.red, delta)
-        assertEquals(0x22 / 255f, fill.green, delta)
-        assertEquals(0x33 / 255f, fill.blue, delta)
-        assertEquals(0.5f, fill.alpha, delta)
+        val expectedFill = Color(0xFF112233)
+            .copy(alpha = 0.5f)
+            .compositeOver(Color.Transparent)
+        assertEquals(expectedFill, fill)
+        assertEquals(expectedFill.red, fill.red, 0f)
+        assertEquals(expectedFill.green, fill.green, 0f)
+        assertEquals(expectedFill.blue, fill.blue, 0f)
+        assertEquals(expectedFill.alpha, fill.alpha, 0f)
 
         val opaque = resolveComponentFill(
             tintColor = "#FF0000",
             tintOpacity = null,
             fallbackFill = Color.Transparent
         )
-        assertEquals(Color(0xFFFF0000), opaque)
+        assertEquals(
+            Color(0xFFFF0000).copy(alpha = 1f).compositeOver(Color.Transparent),
+            opaque
+        )
     }
 
     @Test
@@ -47,7 +54,7 @@ class ComponentMaterialTest {
             fallbackFill = base
         )
         assertEquals(expected, fill)
-        assertEquals(1f, fill.alpha, delta)
+        assertEquals(expected.alpha, fill.alpha, 0f)
         assertTrue(fill != base)
         assertTrue(fill != tint)
     }
@@ -71,15 +78,12 @@ class ComponentMaterialTest {
             fallback,
             resolveComponentFill(tintColor = "#112233", tintOpacity = -2f, fallbackFill = fallback)
         )
-        assertEquals(
-            1f,
-            resolveComponentFill(
-                tintColor = "#112233",
-                tintOpacity = 4f,
-                fallbackFill = Color.Transparent
-            ).alpha,
-            delta
+        val clamped = resolveComponentFill(
+            tintColor = "#112233",
+            tintOpacity = 4f,
+            fallbackFill = Color.Transparent
         )
+        assertEquals(Color(0xFF112233).copy(alpha = 1f).compositeOver(Color.Transparent), clamped)
     }
 
     @Test
@@ -213,6 +217,9 @@ class ComponentMaterialTest {
         assertNotNull(originalWidth)
         assertEquals(1f, originalWidth!!.widthDp, delta)
         assertEquals(AppearanceBorderMode.OUTLINE, originalWidth.renderMode)
-        assertEquals(borderFallback, originalWidth.startColor)
+        assertEquals(
+            borderFallback.copy(alpha = borderFallback.alpha * 1f),
+            originalWidth.startColor
+        )
     }
 }

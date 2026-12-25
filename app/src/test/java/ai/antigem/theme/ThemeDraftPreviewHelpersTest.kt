@@ -1,5 +1,6 @@
 package ai.antigem.theme
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -24,7 +25,7 @@ class ThemeDraftPreviewHelpersTest {
         assertNotNull(topBar.style)
         assertEquals(0.4f, topBar.material.opacity ?: -1f, 0.0001f)
         assertEquals(2f, topBar.material.borderDp?.value ?: -1f, 0f)
-        assertEquals(0.5f, topBar.tint?.alpha ?: -1f, 0.0001f)
+        assertEquals(Color(0xFFAABBCC).copy(alpha = 0.5f), topBar.tint)
     }
 
     @Test
@@ -42,7 +43,7 @@ class ThemeDraftPreviewHelpersTest {
         )
         val row = resolvePreviewComponent(withRow, ComponentStyles.SIDEBAR_ROW, rawOnly = true)
         assertNotNull(row.style)
-        assertEquals(0.25f, row.tint?.alpha ?: -1f, 0.0001f)
+        assertEquals(Color(0xFFFF0000).copy(alpha = 0.25f), row.tint)
     }
 
     @Test
@@ -81,17 +82,15 @@ class ThemeDraftPreviewHelpersTest {
 
     @Test
     fun previewComponentFillUsesOpacityBlurAndStaysTransparentByDefault() {
-        val fallback = androidx.compose.ui.graphics.Color(0xFF336699)
+        val fallback = Color(0xFF336699)
         assertNull(previewComponentFill(SurfaceMaterialSpec(), fallback))
         assertEquals(
-            0.5f,
-            previewComponentFill(SurfaceMaterialSpec(opacity = 0.5f), fallback)?.alpha ?: -1f,
-            0.0001f
+            fallback.copy(alpha = fallback.alpha * 0.5f),
+            previewComponentFill(SurfaceMaterialSpec(opacity = 0.5f), fallback)
         )
         assertEquals(
-            0.8f,
-            previewComponentFill(SurfaceMaterialSpec(blurDp = 8.dp), fallback)?.alpha ?: -1f,
-            0.0001f
+            fallback.copy(alpha = fallback.alpha * 0.80f),
+            previewComponentFill(SurfaceMaterialSpec(blurDp = 8.dp), fallback)
         )
     }
 
