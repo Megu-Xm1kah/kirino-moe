@@ -1204,105 +1204,431 @@ private fun MainSettingsMenu(
             title = SettingsSection.MEMBERS.title) { onNavigate(SettingsSection.MEMBERS) }
     )
 
-    SettingsSectionList(
-        scrollState = scrollState,
-        cardBg = cardBg,
-        header = {
-            Column {
-                if (onSearch != null) {
-                    ai.antigem.ui.settings.search.SettingsSearchPill(onSearch)
-                    Spacer(Modifier.height(10.dp))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingsQuickTile(
-                        icon = Icons.Outlined.Dns, tint = c.info,
-                        label = L.settings.dialog.quickRuntime, value = runtimeTile,
-                        statusColor = serverColor, cardBg = cardBg,
-                        onClick = { onNavigate(SettingsSection.SERVERS) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    SettingsQuickTile(
-                        icon = Icons.Outlined.SmartToy, tint = MaterialTheme.colorScheme.primary,
-                        label = L.settings.dialog.agents, value = agentsSummary,
-                        cardBg = cardBg, onClick = { onNavigate(SettingsSection.AGENTS) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    SettingsQuickTile(
-                        icon = Icons.Outlined.Palette, tint = c.accentPink,
-                        label = L.settings.dialog.quickTheme,
-                        value = ai.antigem.theme.ThemeManager.current.name,
-                        cardBg = cardBg, onClick = { onNavigate(SettingsSection.THEMES) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                // Agents & AI is rendered here in the header (same place in the scroll order as the first
-                // section was) so its harness rows can show real AgentMarks instead of generic icons.
-                Spacer(Modifier.height(14.dp))
-                AgentsAiCard(cardBg, agentsAiRows)
-            }
-        },
-        sections = listOf(
-            SettingsSectionSpec(
-                title = L.settings.dialog.appearance,
-                items = listOf(
-                    row(SettingsSection.THEMES, Icons.Outlined.Palette, c.accentPink, ai.antigem.theme.ThemeManager.current.name),
-                    row(SettingsSection.APPEARANCE, Icons.Outlined.Tune, c.accentAlt),
-                    row(SettingsSection.HOME_SCREEN, Icons.Outlined.Widgets, c.accentTeal),
-                    row(SettingsSection.LANGUAGE, Icons.Outlined.Translate, c.accentTeal,
-                        ai.antigem.i18n.LanguageManager.currentId.let { id -> ai.antigem.i18n.LanguageManager.languages.firstOrNull { it.id == id }?.name ?: if (id == ai.antigem.i18n.LanguageManager.ENGLISH) L.settings.dialog.english else id })
-                )
-            ),
-            SettingsSectionSpec(
-                title = L.settings.dialog.workspaceRuntime,
-                items = listOfNotNull(
-                    // where agents run (Termux, Ubuntu chroot or a server), and whether the app reaches it
-                    row(SettingsSection.SERVERS, Icons.Outlined.Dns, c.info,
-                        runtimeName + if (serverColor == c.success) "" else " · $serverValue", serverColor),
-                    pcRow,
-                    // Cloud Desktop: a remote desktop from a cloud machine (InstaBox); opens its own Setup window
-                    SettingsRowItem(Icons.Outlined.Cloud, c.accentTeal, L.settings.x11Desktop.cloudDesktop, "InstaBox") {
-                        appContext.startActivity(ai.antigem.ui.cloud.CloudDesktopActivity.intent(appContext))
-                    },
-                    row(SettingsSection.TERMINAL, Icons.Outlined.Terminal, c.accentIndigo,
-                        if (useSshTerminal || ai.antigem.data.preferences.AuthPreferences.currentRemoteMode) "SSH" else L.settings.dialog.local),
-                    githubRow,
-                    checkpointsRow,
-                    row(SettingsSection.FILE_PICKER, Icons.Outlined.FolderShared, c.warning, if (filePickerOn) L.common.on else L.common.off)
-                )
-            ),
-            SettingsSectionSpec(
-                title = L.settings.dialog.extensionsTools,
-                items = listOf(
-                    row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning),
-                    row(SettingsSection.UNIFIED_REGISTRY, Icons.Outlined.Hub, c.accentTeal),
-                    stemRow
-                )
-            ),
-            SettingsSectionSpec(
-                title = L.settings.dialog.developerDevice,
-                items = devItems,
-                collapsible = true,
-                initiallyExpanded = false,
-                collapsedSummary = "${devItems.size}",
-                expanded = devSectionExpanded,
-                onToggleExpanded = onToggleDevSection
-            ),
-            SettingsSectionSpec(
-                title = L.settings.dialog.dataAbout,
-                items = listOfNotNull(
-                    // backups are of the phone's own Linux environment, so only with it installed and not in server mode
-                    if (isLocalToolsInstalled && !ai.antigem.data.preferences.AuthPreferences.currentRemoteMode)
-                        row(SettingsSection.BACKUPS, Icons.Outlined.Backup, c.info) else null,
-                    row(SettingsSection.DATA_PROTECTION, Icons.Outlined.Security, c.success),
-                    row(SettingsSection.TROUBLESHOOT, Icons.Outlined.HealthAndSafety, c.warning),
-                    row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}"),
-                    // unlocked in About (the version, 7 taps); Diagnostics & Performance is in it
-                    if (ai.antigem.data.debug.DeveloperOptions.enabled) row(SettingsSection.DEVELOPER, Icons.Outlined.DeveloperMode, c.accentIndigo,
-                        if (isFloatingDiagnosticsEnabled) L.settings.dialog.hudOn else null, if (isFloatingDiagnosticsEnabled) c.success else null) else null
-                )
+    val sections = listOf(
+        SettingsSectionSpec(
+            title = L.settings.dialog.appearance,
+            items = listOf(
+                row(SettingsSection.THEMES, Icons.Outlined.Palette, c.accentPink, ai.antigem.theme.ThemeManager.current.name),
+                row(SettingsSection.APPEARANCE, Icons.Outlined.Tune, c.accentAlt),
+                row(SettingsSection.HOME_SCREEN, Icons.Outlined.Widgets, c.accentTeal),
+                row(SettingsSection.LANGUAGE, Icons.Outlined.Translate, c.accentTeal,
+                    ai.antigem.i18n.LanguageManager.currentId.let { id -> ai.antigem.i18n.LanguageManager.languages.firstOrNull { it.id == id }?.name ?: if (id == ai.antigem.i18n.LanguageManager.ENGLISH) L.settings.dialog.english else id })
+            )
+        ),
+        SettingsSectionSpec(
+            title = L.settings.dialog.workspaceRuntime,
+            items = listOfNotNull(
+                // where agents run (Termux, Ubuntu chroot or a server), and whether the app reaches it
+                row(SettingsSection.SERVERS, Icons.Outlined.Dns, c.info,
+                    runtimeName + if (serverColor == c.success) "" else " · $serverValue", serverColor),
+                pcRow,
+                // Cloud Desktop: a remote desktop from a cloud machine (InstaBox); opens its own Setup window
+                SettingsRowItem(Icons.Outlined.Cloud, c.accentTeal, L.settings.x11Desktop.cloudDesktop, "InstaBox") {
+                    appContext.startActivity(ai.antigem.ui.cloud.CloudDesktopActivity.intent(appContext))
+                },
+                row(SettingsSection.TERMINAL, Icons.Outlined.Terminal, c.accentIndigo,
+                    if (useSshTerminal || ai.antigem.data.preferences.AuthPreferences.currentRemoteMode) "SSH" else L.settings.dialog.local),
+                githubRow,
+                checkpointsRow,
+                row(SettingsSection.FILE_PICKER, Icons.Outlined.FolderShared, c.warning, if (filePickerOn) L.common.on else L.common.off)
+            )
+        ),
+        SettingsSectionSpec(
+            title = L.settings.dialog.extensionsTools,
+            items = listOf(
+                row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning),
+                row(SettingsSection.UNIFIED_REGISTRY, Icons.Outlined.Hub, c.accentTeal),
+                stemRow
+            )
+        ),
+        SettingsSectionSpec(
+            title = L.settings.dialog.developerDevice,
+            items = devItems,
+            collapsible = true,
+            initiallyExpanded = false,
+            collapsedSummary = "${devItems.size}",
+            expanded = devSectionExpanded,
+            onToggleExpanded = onToggleDevSection
+        ),
+        SettingsSectionSpec(
+            title = L.settings.dialog.dataAbout,
+            items = listOfNotNull(
+                // backups are of the phone's own Linux environment, so only with it installed and not in server mode
+                if (isLocalToolsInstalled && !ai.antigem.data.preferences.AuthPreferences.currentRemoteMode)
+                    row(SettingsSection.BACKUPS, Icons.Outlined.Backup, c.info) else null,
+                row(SettingsSection.DATA_PROTECTION, Icons.Outlined.Security, c.success),
+                row(SettingsSection.TROUBLESHOOT, Icons.Outlined.HealthAndSafety, c.warning),
+                row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}"),
+                // unlocked in About (the version, 7 taps); Diagnostics & Performance is in it
+                if (ai.antigem.data.debug.DeveloperOptions.enabled) row(SettingsSection.DEVELOPER, Icons.Outlined.DeveloperMode, c.accentIndigo,
+                    if (isFloatingDiagnosticsEnabled) L.settings.dialog.hudOn else null, if (isFloatingDiagnosticsEnabled) c.success else null) else null
             )
         )
     )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .bouncyVerticalScroll(scrollState)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        if (onSearch != null) {
+            EditorialSearchBar(onSearch = onSearch)
+            Spacer(Modifier.height(10.dp))
+        }
+        EditorialStatusStrip(
+            runtimeLabel = runtimeTile,
+            runtimeStatusColor = serverColor,
+            agentsLabel = agentsSummary,
+            themeLabel = ai.antigem.theme.ThemeManager.current.name,
+            onRuntimeClick = { onNavigate(SettingsSection.SERVERS) },
+            onAgentsClick = { onNavigate(SettingsSection.AGENTS) },
+            onThemeClick = { onNavigate(SettingsSection.THEMES) }
+        )
+        AgentsAiCard(agentsAiRows)
+        sections.filter { it.items.isNotEmpty() }.forEach { section ->
+            if (section.collapsible) {
+                Spacer(Modifier.height(16.dp))
+                EditorialCollapsibleSectionCard(section)
+            } else {
+                EditorialSectionCard(section)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+/** Sleek translucent search bar for the main Settings screen. */
+@Composable
+private fun EditorialSearchBar(onSearch: () -> Unit) {
+    val c = ai.antigem.theme.LocalWindowColors.current
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(c.surface.copy(alpha = 0.72f))
+            .border(BorderStroke(0.75.dp, c.border.copy(alpha = 0.25f)), shape)
+            .clickable(onClick = onSearch)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Search,
+            contentDescription = null,
+            tint = c.textSecondary.copy(alpha = 0.72f),
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = L.settings.search.searchSettings,
+            fontSize = 14.sp,
+            color = c.textSecondary.copy(alpha = 0.72f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** Compact single-row glass status strip replacing the 3 tall summary tiles. */
+@Composable
+private fun EditorialStatusStrip(
+    runtimeLabel: String,
+    runtimeStatusColor: Color,
+    agentsLabel: String,
+    themeLabel: String,
+    onRuntimeClick: () -> Unit,
+    onAgentsClick: () -> Unit,
+    onThemeClick: () -> Unit
+) {
+    val c = ai.antigem.theme.LocalWindowColors.current
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val stripShape = RoundedCornerShape(16.dp)
+    val chipShape = RoundedCornerShape(11.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(stripShape)
+            .background(c.surface.copy(alpha = 0.72f))
+            .border(BorderStroke(0.75.dp, c.border.copy(alpha = 0.25f)), stripShape)
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Runtime chip
+        Row(
+            modifier = Modifier
+                .clip(chipShape)
+                .clickable(onClick = onRuntimeClick)
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(runtimeStatusColor))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = runtimeLabel,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(Modifier.width(0.5.dp).height(16.dp).background(c.border.copy(alpha = 0.24f)))
+        // Agents chip
+        Row(
+            modifier = Modifier
+                .clip(chipShape)
+                .clickable(onClick = onAgentsClick)
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.SmartToy,
+                contentDescription = null,
+                tint = c.primary,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = agentsLabel,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = onSurface.copy(alpha = 0.88f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(Modifier.width(0.5.dp).height(16.dp).background(c.border.copy(alpha = 0.24f)))
+        // Theme chip (takes remaining width so long theme names breathe cleanly)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(chipShape)
+                .clickable(onClick = onThemeClick)
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Palette,
+                contentDescription = null,
+                tint = c.accentPink,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = themeLabel,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = onSurface.copy(alpha = 0.88f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorialSectionEyebrow(title: String) {
+    val c = ai.antigem.theme.LocalWindowColors.current
+    Text(
+        text = title.uppercase(Locale.getDefault()),
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.7.sp,
+        color = c.textSecondary.copy(alpha = 0.72f),
+        modifier = Modifier.padding(start = 6.dp, top = 16.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun EditorialGroupCard(content: @Composable ColumnScope.() -> Unit) {
+    val c = ai.antigem.theme.LocalWindowColors.current
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(c.surface.copy(alpha = 0.78f))
+            .border(BorderStroke(0.75.dp, c.border.copy(alpha = 0.22f)), shape),
+        content = content
+    )
+}
+
+@Composable
+private fun EditorialRowDivider() {
+    val c = ai.antigem.theme.LocalWindowColors.current
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 48.dp, end = 14.dp),
+        thickness = 0.5.dp,
+        color = c.border.copy(alpha = 0.14f)
+    )
+}
+
+@Composable
+private fun EditorialStatusPill(text: String, color: Color) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(5.5.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = text,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 130.dp)
+        )
+    }
+}
+
+@Composable
+private fun EditorialSectionCard(section: SettingsSectionSpec) {
+    Column(Modifier.fillMaxWidth()) {
+        section.title?.let { EditorialSectionEyebrow(it) }
+        EditorialGroupCard {
+            section.items.forEachIndexed { index, item ->
+                EditorialSettingsRow(item)
+                if (index < section.items.lastIndex) EditorialRowDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorialCollapsibleSectionCard(section: SettingsSectionSpec) {
+    val c = ai.antigem.theme.LocalWindowColors.current
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    var localExpanded by remember { mutableStateOf(section.initiallyExpanded) }
+    val expanded = section.expanded ?: localExpanded
+    val toggleExpanded: () -> Unit = {
+        val onToggle = section.onToggleExpanded
+        if (onToggle != null) onToggle() else localExpanded = !localExpanded
+    }
+    val chevron by animateFloatAsState(if (expanded) 180f else 0f, label = "editorialSectionChevron")
+    EditorialGroupCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = toggleExpanded)
+                .padding(start = 14.dp, end = 12.dp, top = 13.dp, bottom = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = section.title.orEmpty(),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (!expanded && !section.collapsedSummary.isNullOrBlank()) {
+                Text(
+                    text = section.collapsedSummary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.textSecondary.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(c.border.copy(alpha = 0.16f))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Icon(
+                imageVector = Icons.Filled.ExpandMore,
+                contentDescription = null,
+                tint = onSurface.copy(alpha = 0.42f),
+                modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = chevron }
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column {
+                HorizontalDivider(thickness = 0.5.dp, color = c.border.copy(alpha = 0.14f))
+                section.items.forEachIndexed { index, item ->
+                    EditorialSettingsRow(item)
+                    if (index < section.items.lastIndex) EditorialRowDivider()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorialSettingsRow(item: SettingsRowItem) {
+    val c = ai.antigem.theme.LocalWindowColors.current
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = item.onClick)
+            .heightIn(min = 48.dp)
+            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.size(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = item.icon,
+                contentDescription = null,
+                tint = item.tint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!item.subtitle.isNullOrBlank()) {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = item.subtitle,
+                    fontSize = 12.sp,
+                    color = c.textSecondary.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        val value = item.value
+        if (!value.isNullOrBlank()) {
+            Spacer(Modifier.width(8.dp))
+            val valueColor = item.valueColor
+            if (valueColor != null) {
+                EditorialStatusPill(value, valueColor)
+            } else {
+                Text(
+                    text = value,
+                    fontSize = 12.5.sp,
+                    color = c.textSecondary.copy(alpha = 0.75f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 150.dp)
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = onSurface.copy(alpha = 0.30f),
+            modifier = Modifier.padding(start = 4.dp).size(18.dp)
+        )
+    }
 }
 
 /** One row of the main page's Agents & AI card: a harness row carries its [agent] (shown as a real mark), others a plain [icon]. */
@@ -1317,65 +1643,53 @@ private class AgentsAiRowData(
     val onNavigate: () -> Unit
 )
 
-/** The main page's Agents & AI card (same frame as a settings section card), with real harness marks. */
+/** The main page's Agents & AI card (same editorial glass frame as other section cards), with real harness marks. */
 @Composable
-private fun AgentsAiCard(cardBg: Color, rows: List<AgentsAiRowData>) {
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val shape = RoundedCornerShape(18.dp)
+private fun AgentsAiCard(rows: List<AgentsAiRowData>) {
     Column(Modifier.fillMaxWidth()) {
-        Text(
-            L.settings.dialog.agentsAi, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-            color = onSurface.copy(alpha = 0.55f),
-            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
-        )
-        Column(
-            Modifier.fillMaxWidth().clip(shape).background(cardBg)
-                .border(BorderStroke(1.dp, onSurface.copy(alpha = 0.06f)), shape)
-        ) {
+        EditorialSectionEyebrow(L.settings.dialog.agentsAi)
+        EditorialGroupCard {
             rows.forEachIndexed { index, row ->
                 HarnessSettingsRow(row)
                 if (index < rows.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = if (row.agent != null) 62.dp else 60.dp),
-                        thickness = 0.6.dp,
-                        color = onSurface.copy(alpha = 0.07f)
-                    )
+                    EditorialRowDivider()
                 }
             }
         }
     }
 }
 
-/** One Agents & AI row: the same layout as a settings row, but a harness shows its real [AgentMark]. */
+/** One Agents & AI row: editorial bare icon layout, with real [AgentMark] for harness rows. */
 @Composable
 private fun HarnessSettingsRow(row: AgentsAiRowData) {
+    val c = ai.antigem.theme.LocalWindowColors.current
     val onSurface = MaterialTheme.colorScheme.onSurface
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = row.onNavigate).heightIn(min = 52.dp)
-            .padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+        Modifier.fillMaxWidth().clickable(onClick = row.onNavigate).heightIn(min = 48.dp)
+            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val agent = row.agent
-        if (agent != null) {
-            AgentMark(agent, size = 34.dp)
-        } else {
-            Box(
-                Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(row.tint.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(row.icon ?: Icons.Outlined.SmartToy, null, tint = row.tint, modifier = Modifier.size(19.dp))
+        Box(
+            modifier = Modifier.size(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (agent != null) {
+                AgentMark(agent, size = 22.dp)
+            } else {
+                Icon(row.icon ?: Icons.Outlined.SmartToy, null, tint = row.tint, modifier = Modifier.size(20.dp))
             }
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                row.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = onSurface,
+                row.title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = onSurface,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             if (!row.subtitle.isNullOrBlank()) {
                 Spacer(Modifier.height(1.dp))
                 Text(
-                    row.subtitle, fontSize = 12.sp, color = onSurface.copy(alpha = 0.5f),
+                    row.subtitle, fontSize = 12.sp, color = c.textSecondary.copy(alpha = 0.72f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -1385,29 +1699,17 @@ private fun HarnessSettingsRow(row: AgentsAiRowData) {
             Spacer(Modifier.width(8.dp))
             val valueColor = row.valueColor
             if (valueColor != null) {
-                // compact soft-tinted status pill: dot + short state text
-                Row(
-                    Modifier.clip(RoundedCornerShape(999.dp)).background(valueColor.copy(alpha = 0.12f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(valueColor))
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        value, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = valueColor,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 130.dp)
-                    )
-                }
+                EditorialStatusPill(value, valueColor)
             } else {
                 Text(
-                    value, fontSize = 12.5.sp, color = onSurface.copy(alpha = 0.55f),
+                    value, fontSize = 12.5.sp, color = c.textSecondary.copy(alpha = 0.75f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp)
                 )
             }
         }
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-            tint = onSurface.copy(alpha = 0.35f), modifier = Modifier.padding(start = 2.dp).size(20.dp)
+            tint = onSurface.copy(alpha = 0.30f), modifier = Modifier.padding(start = 4.dp).size(18.dp)
         )
     }
 }
