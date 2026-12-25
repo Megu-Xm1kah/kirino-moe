@@ -269,10 +269,11 @@ fun FileExplorer(
     // the IDE edits files on the bridge's machine and (from the Cloud tab) the remote host's, never this phone's
     val ideAvailable = onOpenedInIde != null && (side == ExplorerSide.BRIDGE || side == ExplorerSide.CLOUD)
 
-    // ----- Twig tree view: inline expanded folders and the paths being loaded -----
+    // ----- Twig tree view: inline expanded folders, loading paths, and inline properties -----
     // keyed "${side.name}|$path": the listing of one expanded folder, loaded on demand
     var expandedTree by remember { mutableStateOf<Map<String, List<ExplorerEntry>>>(emptyMap()) }
     var loadingTreePaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var inspectedPath by remember { mutableStateOf<String?>(null) }
 
     // ----- listing state -----
     var path by remember {
@@ -343,6 +344,7 @@ fun FileExplorer(
             loadError = null
             loaded = true
             selected.clear()
+            inspectedPath = null
             ExplorerPrefs.setLastPath(keyOf(side), l.path)
             if (multiTab && activeTab in tabs.indices) {
                 tabs[activeTab] = tabs[activeTab].copy(side = side, path = l.path)
@@ -1285,7 +1287,13 @@ fun FileExplorer(
                                     } else {
                                         go(r.path)
                                     }
-                                }
+                                },
+                                inspectedPath = inspectedPath,
+                                onToggleInspect = { e ->
+                                    inspectedPath = toggleInlinePropertiesPath(inspectedPath, e.path)
+                                },
+                                onCloseInspect = { inspectedPath = null },
+                                onCopiedMessage = { msg -> snack(msg) }
                             )
                             ExplorerActionRail(
                                 enabled = busy == null,
@@ -1344,12 +1352,32 @@ fun FileExplorer(
                         ) {
                             // one continuous list: folders come first through the sort order, no section headers
                             items(visible, key = { it.path }) { e ->
+                                val isInspected = inspectedPath == e.path
                                 EntryRow(
                                     e, selected.containsKey(e.path), selecting, settings.thumbnails,
                                     dimmed = pickingFolder && !e.isDir, cut = e.path in cutPaths,
                                     subtitleOverride = if (searching && deep) e.path.removePrefix(path).trim('/').substringBeforeLast('/', "").let { rel -> if (rel.isBlank()) entrySubtitle(e) else "in $rel" } else null,
+                                    inspected = isInspected,
+                                    onToggleInspect = { inspectedPath = toggleInlinePropertiesPath(inspectedPath, e.path) },
                                     onClick = { rowClick(e) }, onLongClick = { rowLong(e) }, onMore = { actionsFor = e }
                                 )
+                                AnimatedVisibility(
+                                    visible = isInspected,
+                                    enter = expandVertically() + fadeIn(),
+                                    exit = shrinkVertically() + fadeOut()
+                                ) {
+                                    InlinePropertiesPanel(
+                                        entry = e,
+                                        onClose = { inspectedPath = null },
+                                        onCopied = { msg -> snack(msg) },
+                                        onEnterFolder = if (e.isDir) {
+                                            {
+                                                inspectedPath = null
+                                                go(e.path)
+                                            }
+                                        } else null
+                                    )
+                                }
                             }
                             item(key = "summary") { SummaryFooter(summary) }
                         }
