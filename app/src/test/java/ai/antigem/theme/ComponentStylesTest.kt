@@ -242,8 +242,8 @@ class ComponentStylesTest {
             "\"components\", \"component\" -> components = componentsAfter(raw, o, components, problems)",
             "private fun componentsAfter(",
             "private fun componentAfter(",
-            "unknown component \\\"$raw\\\"",
-            "unknown component field \\\"$raw\\\"",
+            "unknown component \\\"\$raw\\\"",
+            "unknown component field \\\"\$raw\\\"",
             "if (o.isNull(raw)) {",
             "out.remove(componentKey)",
             "components = components"

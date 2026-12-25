@@ -184,8 +184,8 @@ class ThemeTypographyTest {
             "\"typography\" -> typography = typographyAfter(raw, o, typography, problems)",
             "private fun typographyAfter(",
             "private fun tuningAfter(",
-            "unknown typography role \\\"$raw\\\"",
-            "unknown typography field \\\"$raw\\\"",
+            "unknown typography role \\\"\$raw\\\"",
+            "unknown typography field \\\"\$raw\\\"",
             "tuning = tuning.copy(italic = value)",
             "tuning = tuning.copy(italic = null)"
         ).forEach { text -> assertTrue("missing from ThemeMcp.kt: $text", mcp.contains(text)) }

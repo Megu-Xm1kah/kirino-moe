@@ -1,5 +1,6 @@
 package ai.antigem.theme
 
+import ai.antigem.ui.settings.AppearanceBorderPalette
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
