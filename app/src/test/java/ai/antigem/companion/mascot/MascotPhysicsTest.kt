@@ -155,4 +155,55 @@ class MascotPhysicsTest {
         assertTrue(MascotPhysics.isFling(1500f, 0f))
         assertTrue(!MascotPhysics.isFling(300f, 300f))
     }
+
+    @Test
+    fun stepFlingDecaysAndSettlesFreeInMiddle() {
+        var x = 300f
+        var y = 600f
+        var vx = 800f
+        var vy = 400f
+        var settled = false
+        for (i in 0 until 240) {
+            val step = MascotPhysics.stepFling(
+                x = x, y = y, vx = vx, vy = vy,
+                minX = 0f, maxX = 800f, minY = 100f, maxY = 1600f,
+                dtSeconds = 1f / 60f,
+            )
+            x = step.x
+            y = step.y
+            vx = step.vx
+            vy = step.vy
+            if (step.settled) {
+                settled = true
+                break
+            }
+        }
+        assertTrue("Fling should settle within 4s", settled)
+        assertEquals(0f, vx, eps)
+        assertEquals(0f, vy, eps)
+        assertTrue(x in 350f..750f)
+        assertEquals(MascotDockState.FREE, resolve(x = x, y = y).state)
+    }
+
+    @Test
+    fun stepFlingBouncesElasticallyOffAllFourEdges() {
+        val right = MascotPhysics.stepFling(
+            x = 795f, y = 500f, vx = 2000f, vy = 0f,
+            minX = 0f, maxX = 800f, minY = 100f, maxY = 1600f,
+            dtSeconds = 1f / 60f,
+        )
+        assertTrue(right.bouncedHorizontal)
+        assertEquals(800f, right.x, eps)
+        assertTrue(right.vx < 0f)
+        assertTrue(right.impactSpeed >= MascotPhysics.STRONG_BOUNCE_SPEED_PX_S)
+
+        val top = MascotPhysics.stepFling(
+            x = 400f, y = 102f, vx = 0f, vy = -2000f,
+            minX = 0f, maxX = 800f, minY = 100f, maxY = 1600f,
+            dtSeconds = 1f / 60f,
+        )
+        assertTrue(top.bouncedVertical)
+        assertEquals(100f, top.y, eps)
+        assertTrue(top.vy > 0f)
+    }
 }

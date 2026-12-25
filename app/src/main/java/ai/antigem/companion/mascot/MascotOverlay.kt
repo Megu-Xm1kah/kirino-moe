@@ -39,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -92,7 +93,7 @@ private val MascotSparkleGold = Color(0xFFFFD54F)
 private val MascotSparkleLavender = Color(0xFFC7B3FF)
 
 /** Pixel distance from a safe edge within which a settled mascot peeks off that edge. */
-private val MascotEdgeDockThreshold = 20.dp
+private val MascotEdgeDockThreshold = 18.dp
 
 /** Pixel distance from the safe bottom within which a settled mascot perches on the composer. */
 private val MascotPerchThreshold = 32.dp
@@ -393,7 +394,7 @@ fun MascotOverlay(
         label = "mascotDockShiftY",
     )
     val tilt = animateFloatAsState(
-        targetValue = if (dragging && motionAllowed) {
+        targetValue = if ((dragging || livePosition != null) && motionAllowed) {
             MascotPhysics.dragTilt(dragVelocityX)
         } else {
             MascotPhysics.dockTilt(effectiveDock)
@@ -718,29 +719,54 @@ fun MascotOverlay(
                             surprised = true
                         }
                     }
-                    val target = MascotPosition.flingTarget(
-                        start = released,
-                        velocityX = velocity.x,
-                        velocityY = velocity.y,
-                        bounds = currentSafeBounds,
-                        itemWidth = currentSpriteWidth,
-                        itemHeight = currentSpriteHeight,
-                    )
                     settleJob = scope.launch {
-                        val animatable = Animatable(released.toOffset(), Offset.VectorConverter)
-                        animatable.animateTo(
-                            targetValue = target.toOffset(),
-                            animationSpec = MascotSettleSpring,
-                            initialVelocity = velocity,
-                        ) {
-                            livePosition = currentSafeBounds.clamp(
-                                position = MascotPoint(value.x, value.y),
-                                itemWidth = currentSpriteWidth,
-                                itemHeight = currentSpriteHeight,
+                        var posX = released.x
+                        var posY = released.y
+                        var vx = velocity.x.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
+                        var vy = velocity.y.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
+                        var lastNanos = 0L
+                        while (true) {
+                            val dt = withFrameNanos { nanos ->
+                                val delta = if (lastNanos == 0L) 1f / 60f else (nanos - lastNanos) / 1e9f
+                                lastNanos = nanos
+                                delta.coerceIn(0f, 0.05f)
+                            }
+                            val bounds = currentSafeBounds
+                            val maxX = (bounds.right - currentSpriteWidth).coerceAtLeast(bounds.left)
+                            val maxY = (bounds.bottom - currentSpriteHeight).coerceAtLeast(bounds.top)
+                            val step = MascotPhysics.stepFling(
+                                x = posX,
+                                y = posY,
+                                vx = vx,
+                                vy = vy,
+                                minX = bounds.left,
+                                maxX = maxX,
+                                minY = bounds.top,
+                                maxY = maxY,
+                                dtSeconds = dt,
                             )
+                            posX = step.x
+                            posY = step.y
+                            vx = step.vx
+                            vy = step.vy
+                            dragVelocityX = vx
+                            livePosition = MascotPoint(posX, posY)
+                            if (step.bouncedHorizontal || step.bouncedVertical) {
+                                playSquash()
+                                if (step.impactSpeed >= MascotPhysics.STRONG_BOUNCE_SPEED_PX_S &&
+                                    loaded.manifest.hasState(MascotStates.SURPRISED)
+                                ) {
+                                    val holdMs = loaded.manifest.states[MascotStates.SURPRISED]?.holdMs?.toLong()
+                                        ?: MascotSurprisedHoldMs
+                                    surprisedUntilMs = SystemClock.uptimeMillis() + holdMs
+                                    surprised = true
+                                }
+                            }
+                            if (step.settled) break
                         }
+                        dragVelocityX = 0f
                         val finalPx = currentSafeBounds.clamp(
-                            position = target,
+                            position = MascotPoint(posX, posY),
                             itemWidth = currentSpriteWidth,
                             itemHeight = currentSpriteHeight,
                         )

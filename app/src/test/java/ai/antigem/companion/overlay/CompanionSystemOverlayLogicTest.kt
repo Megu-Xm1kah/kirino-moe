@@ -10,16 +10,91 @@ import org.junit.Test
 class CompanionSystemOverlayLogicTest {
 
     @Test
-    fun edgeSnapTargetPicksNearerEdge() {
-        // Screen area [0, 1080), sprite width 200 -> right edge is 880, center is 540.
-        assertEquals(0, computeEdgeSnapTarget(currentX = 100, width = 200, areaLeft = 0, areaRight = 1080))
-        assertEquals(0, computeEdgeSnapTarget(currentX = 439, width = 200, areaLeft = 0, areaRight = 1080))
-        assertEquals(880, computeEdgeSnapTarget(currentX = 440, width = 200, areaLeft = 0, areaRight = 1080))
-        assertEquals(880, computeEdgeSnapTarget(currentX = 850, width = 200, areaLeft = 0, areaRight = 1080))
+    fun restEdgeFreeFloatsInMiddleAndPeeksOnlyWithinEdgeStrip() {
+        // Screen area [0, 1080), sprite width 200 -> maxX = 880, edgeStrip = 48px.
+        assertEquals(OverlayRestEdge.PEEK_LEFT, resolveOverlayRestEdge(x = 0, width = 200, areaLeft = 0, areaRight = 1080, edgeStripPx = 48))
+        assertEquals(OverlayRestEdge.PEEK_LEFT, resolveOverlayRestEdge(x = 48, width = 200, areaLeft = 0, areaRight = 1080, edgeStripPx = 48))
+        // Away from both edges -> stays FREE (no forced edge dock!).
+        assertEquals(OverlayRestEdge.FREE, resolveOverlayRestEdge(x = 49, width = 200, areaLeft = 0, areaRight = 1080, edgeStripPx = 48))
+        assertEquals(OverlayRestEdge.FREE, resolveOverlayRestEdge(x = 440, width = 200, areaLeft = 0, areaRight = 1080, edgeStripPx = 48))
+        assertEquals(OverlayRestEdge.FREE, resolveOverlayRestEdge(x = 831, width = 200, areaLeft = 0, areaRight = 1080, edgeStripPx = 48))
+        // Within right strip -> PEEK_RIGHT.
+        assertEquals(OverlayRestEdge.PEEK_RIGHT, resolveOverlayRestEdge(x = 832, width = 200, areaLeft = 0, areaRight = 1080, edgeStripPx = 48))
+        assertEquals(OverlayRestEdge.PEEK_RIGHT, resolveOverlayRestEdge(x = 880, width = 200, areaLeft = 0, areaRight = 1080, edgeStripPx = 48))
+    }
 
-        // Inset area [40, 1040), width 200 -> left 40, right 840.
-        assertEquals(40, computeEdgeSnapTarget(currentX = 200, width = 200, areaLeft = 40, areaRight = 1040))
-        assertEquals(840, computeEdgeSnapTarget(currentX = 600, width = 200, areaLeft = 40, areaRight = 1040))
+    @Test
+    fun stepOverlayFlingDecaysAndBouncesOffAllFourWalls() {
+        // Free-space decay reduces velocity smoothly.
+        val glide = stepOverlayFling(
+            x = 400f, y = 600f,
+            vx = 1000f, vy = -500f,
+            minX = 0f, maxX = 880f, minY = 0f, maxY = 1600f,
+            dtSeconds = 1f / 60f,
+        )
+        assertFalse(glide.bouncedHorizontal)
+        assertFalse(glide.bouncedVertical)
+        assertFalse(glide.settled)
+        assertTrue(glide.x > 400f)
+        assertTrue(glide.y < 600f)
+        assertTrue(glide.vx in 0f..1000f)
+
+        // Right wall bounce reflects vx negative with restitution.
+        val rightBounce = stepOverlayFling(
+            x = 875f, y = 600f,
+            vx = 1500f, vy = 0f,
+            minX = 0f, maxX = 880f, minY = 0f, maxY = 1600f,
+            dtSeconds = 1f / 60f,
+        )
+        assertTrue(rightBounce.bouncedHorizontal)
+        assertEquals(880f, rightBounce.x, 0.001f)
+        assertTrue(rightBounce.vx < 0f)
+        assertTrue(rightBounce.impactSpeed > 1000f)
+
+        // Left wall bounce reflects vx positive.
+        val leftBounce = stepOverlayFling(
+            x = 2f, y = 600f,
+            vx = -1200f, vy = 0f,
+            minX = 0f, maxX = 880f, minY = 0f, maxY = 1600f,
+            dtSeconds = 1f / 60f,
+        )
+        assertTrue(leftBounce.bouncedHorizontal)
+        assertEquals(0f, leftBounce.x, 0.001f)
+        assertTrue(leftBounce.vx > 0f)
+
+        // Top and bottom wall bounces reflect vy.
+        val topBounce = stepOverlayFling(
+            x = 400f, y = 2f,
+            vx = 0f, vy = -1200f,
+            minX = 0f, maxX = 880f, minY = 0f, maxY = 1600f,
+            dtSeconds = 1f / 60f,
+        )
+        assertTrue(topBounce.bouncedVertical)
+        assertEquals(0f, topBounce.y, 0.001f)
+        assertTrue(topBounce.vy > 0f)
+
+        val bottomBounce = stepOverlayFling(
+            x = 400f, y = 1598f,
+            vx = 0f, vy = 1200f,
+            minX = 0f, maxX = 880f, minY = 0f, maxY = 1600f,
+            dtSeconds = 1f / 60f,
+        )
+        assertTrue(bottomBounce.bouncedVertical)
+        assertEquals(1600f, bottomBounce.y, 0.001f)
+        assertTrue(bottomBounce.vy < 0f)
+    }
+
+    @Test
+    fun velocityTiltAndFastFlingSurprisedThreshold() {
+        assertEquals(0f, computeOverlayVelocityTilt(0f), 0.001f)
+        assertEquals(0f, computeOverlayVelocityTilt(Float.NaN), 0.001f)
+        assertEquals(OVERLAY_MAX_TILT_DEGREES, computeOverlayVelocityTilt(5000f), 0.001f)
+        assertEquals(-OVERLAY_MAX_TILT_DEGREES, computeOverlayVelocityTilt(-5000f), 0.001f)
+
+        assertFalse(isFastOverlayFling(1000f, 500f))
+        assertTrue(isFastOverlayFling(1500f, 0f))
+        assertTrue(isFastOverlayFling(1000f, 1100f))
+        assertFalse(isFastOverlayFling(Float.NaN, 2000f))
     }
 
     @Test

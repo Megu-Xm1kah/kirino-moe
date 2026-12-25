@@ -18,6 +18,8 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.animation.OvershootInterpolator
+import ai.antigem.companion.mascot.MascotFlingStep
+import ai.antigem.companion.mascot.MascotPhysics
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.ui.overlay.OverlayWindow
 import ai.antigem.ui.overlay.canOverlay
@@ -31,14 +33,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
  * System-wide Android `WindowManager` overlay for Gemini Chan when Kirino is in the background.
  *
  * Reuses [OverlayWindow], [canOverlay], [overlayArea], and [overlayParams] so the mascot floats
- * cleanly over other apps without taking focus, snaps to screen edges with a damped spring,
- * supports double-tap petting, and opens [CompanionOverlayActivity] on single tap.
+ * freely over other apps with silky 2D fling/glide physics, elastic 4-wall bounces, velocity-reactive
+ * tilt and squash-and-stretch, smart edge-strip peeking, double-tap petting, and single-tap launch
+ * into [CompanionOverlayActivity].
  */
 object CompanionSystemOverlay {
     private const val PREFS = "companion_system_overlay"
@@ -46,10 +50,10 @@ object CompanionSystemOverlay {
     private const val KEY_Y = "overlay_y"
 
     private const val ASSET_DIR = "companions/gemini-chan"
-    private const val SPRING_K = 300f
-    private const val SPRING_C = 18f
     private const val DOUBLE_TAP_WINDOW_MS = 260L
     private const val PET_DURATION_MS = 900L
+    private const val SURPRISED_DURATION_MS = 900L
+    private const val WAVE_DURATION_MS = 1_400L
     private const val FRAME_TICK_MS = 140L
 
     private var appInForeground = false
@@ -57,16 +61,18 @@ object CompanionSystemOverlay {
 
     private var win: OverlayWindow? = null
     private var spriteView: CompanionOverlaySpriteView? = null
-    private var springFrame: Choreographer.FrameCallback? = null
+    private var flingFrame: Choreographer.FrameCallback? = null
     private var tracker: VelocityTracker? = null
     private var overlayScope: CoroutineScope? = null
     private var screenReceiver: BroadcastReceiver? = null
     private var receiverContext: Context? = null
     private var pendingSingleTap: Runnable? = null
-    private var petResetRunnable: Runnable? = null
+    private var poseResetRunnable: Runnable? = null
     private var tickRunnable: Runnable? = null
     private var screenOff = false
     private var quietMode = false
+    private var temporaryPoseActive = false
+    private var edgeStripPx = 48
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -103,9 +109,11 @@ object CompanionSystemOverlay {
         val settings = MascotPreferences.read(app)
         quietMode = settings.quiet
         screenOff = false
+        temporaryPoseActive = false
 
         val metrics = app.resources.displayMetrics
         val density = metrics.density
+        edgeStripPx = (OVERLAY_EDGE_STRIP_DP * density).roundToInt().coerceAtLeast(1)
         val size = (settings.sizeDp * density).roundToInt().coerceAtLeast((48 * density).roundToInt())
         val area = app.overlayArea() ?: Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
         val maxX = (area.right - size).coerceAtLeast(area.left)
@@ -119,10 +127,6 @@ object CompanionSystemOverlay {
 
         val view = CompanionOverlaySpriteView(app).apply {
             alpha = settings.opacity.coerceIn(0.1f, 1f)
-            setPose(
-                pose = CompanionOverlayPose.PEEK,
-                mirror = shouldMirrorPeek(p.x, size, area.left, area.right),
-            )
         }
         spriteView = view
 
@@ -155,7 +159,7 @@ object CompanionSystemOverlay {
                     startX = p.x
                     startY = p.y
                     moved = false
-                    cancelSpring()
+                    cancelFling()
                     v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).start()
                     true
                 }
@@ -165,6 +169,7 @@ object CompanionSystemOverlay {
                     if (!moved && (abs(dx) > slop || abs(dy) > slop)) {
                         moved = true
                         cancelPendingSingleTap()
+                        cancelTemporaryPose()
                         view.setPose(CompanionOverlayPose.IDLE, mirror = false)
                     }
                     if (moved) {
@@ -172,15 +177,21 @@ object CompanionSystemOverlay {
                         val curMaxX = (liveArea.right - size).coerceAtLeast(liveArea.left)
                         val curMaxY = (liveArea.bottom - size).coerceAtLeast(liveArea.top)
                         p.x = (startX + dx).roundToInt().coerceIn(liveArea.left, curMaxX)
-                        p.y = (startY + dy).roundToInt().coerceIn(liveArea.top, curMaxY)
+                        p.y = (startY + dy).roundToInt().coerceAtLeast(liveArea.top).coerceAtMost(curMaxY)
                         win?.update()
+                        if (!quietMode) {
+                            tracker.computeCurrentVelocity(1000)
+                            val targetTilt = computeOverlayVelocityTilt(tracker.xVelocity)
+                            v.rotation = v.rotation + (targetTilt - v.rotation) * 0.3f
+                        }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.animate().scaleX(1f).scaleY(1f).setInterpolator(OvershootInterpolator(2f)).setDuration(200).start()
                     tracker.computeCurrentVelocity(1000)
-                    val fling = tracker.xVelocity
+                    val vx = tracker.xVelocity.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
+                    val vy = tracker.yVelocity.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
                     if (e.actionMasked == MotionEvent.ACTION_UP && !moved) {
                         val now = System.currentTimeMillis()
                         if (now - lastTapUpAtMs <= DOUBLE_TAP_WINDOW_MS) {
@@ -192,7 +203,16 @@ object CompanionSystemOverlay {
                             scheduleSingleTap(v)
                         }
                     } else {
-                        snapToEdge(fling)
+                        if (!quietMode && isFastOverlayFling(vx, vy)) {
+                            triggerTemporaryPose(view, CompanionOverlayPose.SURPRISED, SURPRISED_DURATION_MS)
+                        }
+                        if (quietMode) {
+                            v.rotation = 0f
+                            applyRestingPose(view)
+                            savePlace()
+                        } else {
+                            startFlingGlide(vx, vy)
+                        }
                     }
                     true
                 }
@@ -210,15 +230,19 @@ object CompanionSystemOverlay {
             return
         }
         win = added
+        if (!quietMode) {
+            triggerTemporaryPose(view, CompanionOverlayPose.WAVE, WAVE_DURATION_MS)
+        } else {
+            applyRestingPose(view)
+        }
         registerScreenReceiver(app)
         startFrameLoop()
     }
 
     fun hide(savePlace: Boolean = true) {
-        cancelSpring()
+        cancelFling()
         cancelPendingSingleTap()
-        petResetRunnable?.let { mainHandler.removeCallbacks(it) }
-        petResetRunnable = null
+        cancelTemporaryPose()
         stopFrameLoop()
         unregisterScreenReceiver()
         overlayScope?.cancel()
@@ -253,66 +277,163 @@ object CompanionSystemOverlay {
 
     private fun triggerPet(v: View, view: CompanionOverlaySpriteView) {
         v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-        val w = win
-        val area = v.context.overlayArea()
-        val mirror = if (w != null && area != null) {
-            shouldMirrorPeek(w.params.x, w.params.width, area.left, area.right)
-        } else {
-            false
+        if (!quietMode) {
+            v.animate()
+                .scaleX(1.12f)
+                .scaleY(0.88f)
+                .setDuration(90)
+                .withEndAction {
+                    v.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setInterpolator(OvershootInterpolator(2.4f))
+                        .setDuration(240)
+                        .start()
+                }
+                .start()
         }
-        view.setPose(CompanionOverlayPose.PET, mirror = false)
-        petResetRunnable?.let { mainHandler.removeCallbacks(it) }
-        val reset = Runnable {
-            petResetRunnable = null
-            if (spriteView === view) {
-                view.setPose(CompanionOverlayPose.PEEK, mirror = mirror)
-            }
-        }
-        petResetRunnable = reset
-        mainHandler.postDelayed(reset, PET_DURATION_MS)
+        triggerTemporaryPose(view, CompanionOverlayPose.PET, PET_DURATION_MS)
     }
 
-    private fun snapToEdge(fling: Float) {
-        val w = win ?: return
-        val p = w.params
-        val area = w.view.context.overlayArea() ?: return
-        val target = computeEdgeSnapTarget(p.x, p.width, area.left, area.right)
-        cancelSpring()
-        val sx = OverlaySpring1().apply {
-            v = p.x.toFloat()
-            vel = fling.coerceIn(-8000f, 8000f)
+    private fun triggerTemporaryPose(
+        view: CompanionOverlaySpriteView,
+        pose: CompanionOverlayPose,
+        durationMs: Long,
+    ) {
+        cancelTemporaryPose()
+        temporaryPoseActive = true
+        view.setPose(pose, mirror = false)
+        val reset = Runnable {
+            poseResetRunnable = null
+            temporaryPoseActive = false
+            if (spriteView === view) {
+                applyRestingPose(view)
+            }
         }
-        var last = 0L
+        poseResetRunnable = reset
+        mainHandler.postDelayed(reset, durationMs)
+    }
+
+    private fun cancelTemporaryPose() {
+        poseResetRunnable?.let { mainHandler.removeCallbacks(it) }
+        poseResetRunnable = null
+        temporaryPoseActive = false
+    }
+
+    private fun applyRestingPose(view: CompanionOverlaySpriteView) {
+        val w = win ?: return
+        val area = w.view.context.overlayArea()
+        if (area == null) {
+            view.setPose(CompanionOverlayPose.IDLE, mirror = false)
+            return
+        }
+        when (resolveOverlayRestEdge(w.params.x, w.params.width, area.left, area.right, edgeStripPx)) {
+            OverlayRestEdge.PEEK_LEFT -> view.setPose(CompanionOverlayPose.PEEK, mirror = false)
+            OverlayRestEdge.PEEK_RIGHT -> view.setPose(CompanionOverlayPose.PEEK, mirror = true)
+            OverlayRestEdge.FREE -> view.setPose(CompanionOverlayPose.IDLE, mirror = false)
+        }
+    }
+
+    /**
+     * Smooth 60-120Hz Choreographer-driven 2D fling glide with exponential air friction, elastic
+     * 4-wall bounces, velocity-reactive tilt, and free-float settling (only peeking when parked
+     * within the narrow edge strip).
+     */
+    private fun startFlingGlide(initialVx: Float, initialVy: Float) {
+        val w = win ?: return
+        val view = spriteView ?: return
+        val p = w.params
+        cancelFling()
+
+        var posX = p.x.toFloat()
+        var posY = p.y.toFloat()
+        var vx = initialVx
+        var vy = initialVy
+        var lastNanos = 0L
+
         val frame = object : Choreographer.FrameCallback {
             override fun doFrame(nanos: Long) {
                 if (win !== w) return
-                val dt = if (last == 0L) 1f / 60f else ((nanos - last) / 1e9f).coerceIn(0f, 0.05f)
-                last = nanos
-                sx.step(target.toFloat(), SPRING_K, SPRING_C, dt)
+                val dt = if (lastNanos == 0L) 1f / 60f else ((nanos - lastNanos) / 1e9f).coerceIn(0f, 0.05f)
+                lastNanos = nanos
+
+                val area = w.view.context.overlayArea()
+                if (area == null) {
+                    flingFrame = null
+                    view.rotation = 0f
+                    if (!temporaryPoseActive) applyRestingPose(view)
+                    savePlace()
+                    return
+                }
                 val maxX = (area.right - p.width).coerceAtLeast(area.left)
-                p.x = sx.v.roundToInt().coerceIn(area.left, maxX)
+                val maxY = (area.bottom - p.height).coerceAtLeast(area.top)
+
+                val step = stepOverlayFling(
+                    x = posX,
+                    y = posY,
+                    vx = vx,
+                    vy = vy,
+                    minX = area.left.toFloat(),
+                    maxX = maxX.toFloat(),
+                    minY = area.top.toFloat(),
+                    maxY = maxY.toFloat(),
+                    dtSeconds = dt,
+                )
+                posX = step.x
+                posY = step.y
+                vx = step.vx
+                vy = step.vy
+
+                p.x = posX.roundToInt().coerceIn(area.left, maxX)
+                p.y = posY.roundToInt().coerceIn(area.top, maxY)
                 w.update()
-                if (!sx.settled(0.5f)) {
+
+                val targetTilt = computeOverlayVelocityTilt(vx)
+                view.rotation = view.rotation + (targetTilt - view.rotation) * 0.25f
+
+                if (step.bouncedHorizontal || step.bouncedVertical) {
+                    triggerBounceSquash(view, horizontal = step.bouncedHorizontal)
+                    if (step.impactSpeed >= OVERLAY_STRONG_BOUNCE_SPEED_PX_S) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        triggerTemporaryPose(view, CompanionOverlayPose.SURPRISED, SURPRISED_DURATION_MS)
+                    }
+                }
+
+                if (!step.settled) {
                     Choreographer.getInstance().postFrameCallback(this)
                 } else {
-                    p.x = target
-                    w.update()
-                    springFrame = null
-                    spriteView?.setPose(
-                        pose = CompanionOverlayPose.PEEK,
-                        mirror = shouldMirrorPeek(target, p.width, area.left, area.right),
-                    )
+                    flingFrame = null
+                    view.animate().rotation(0f).setDuration(140).start()
+                    if (!temporaryPoseActive) applyRestingPose(view)
                     savePlace()
                 }
             }
         }
-        springFrame = frame
+        flingFrame = frame
         Choreographer.getInstance().postFrameCallback(frame)
     }
 
-    private fun cancelSpring() {
-        springFrame?.let { Choreographer.getInstance().removeFrameCallback(it) }
-        springFrame = null
+    private fun triggerBounceSquash(view: View, horizontal: Boolean) {
+        val sx = if (horizontal) 0.86f else 1.14f
+        val sy = if (horizontal) 1.14f else 0.86f
+        view.animate()
+            .scaleX(sx)
+            .scaleY(sy)
+            .setDuration(70)
+            .withEndAction {
+                view.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setInterpolator(OvershootInterpolator(2.2f))
+                    .setDuration(220)
+                    .start()
+            }
+            .start()
+    }
+
+    private fun cancelFling() {
+        flingFrame?.let { Choreographer.getInstance().removeFrameCallback(it) }
+        flingFrame = null
     }
 
     private fun startFrameLoop() {
@@ -388,10 +509,14 @@ object CompanionSystemOverlay {
         val idle = decodeAssetBitmap(context, "$ASSET_DIR/idle.png")
         val peek = decodeAssetBitmap(context, "$ASSET_DIR/peek.png") ?: idle
         val pet = decodeAssetBitmap(context, "$ASSET_DIR/pet.png") ?: idle
-        val map = HashMap<CompanionOverlayPose, Bitmap>(3)
+        val surprised = decodeAssetBitmap(context, "$ASSET_DIR/surprised.png") ?: idle
+        val wave = decodeAssetBitmap(context, "$ASSET_DIR/wave.png") ?: idle
+        val map = HashMap<CompanionOverlayPose, Bitmap>(5)
         if (idle != null) map[CompanionOverlayPose.IDLE] = idle
         if (peek != null) map[CompanionOverlayPose.PEEK] = peek
         if (pet != null) map[CompanionOverlayPose.PET] = pet
+        if (surprised != null) map[CompanionOverlayPose.SURPRISED] = surprised
+        if (wave != null) map[CompanionOverlayPose.WAVE] = wave
         return map
     }
 
@@ -403,18 +528,85 @@ object CompanionSystemOverlay {
         }.getOrNull()
 }
 
+internal const val OVERLAY_SURPRISED_SPEED_PX_S: Float = 1_400f
+internal const val OVERLAY_STRONG_BOUNCE_SPEED_PX_S: Float = MascotPhysics.STRONG_BOUNCE_SPEED_PX_S
+internal const val OVERLAY_MAX_TILT_DEGREES: Float = 16f
+internal const val OVERLAY_EDGE_STRIP_DP: Float = 18f
+
 internal enum class CompanionOverlayPose {
     IDLE,
     PEEK,
     PET,
+    SURPRISED,
+    WAVE,
 }
 
-/** Computes the nearer left or right edge target X coordinate inside `[areaLeft, areaRight - width]`. */
-internal fun computeEdgeSnapTarget(currentX: Int, width: Int, areaLeft: Int, areaRight: Int): Int {
-    val rightEdge = (areaRight - width).coerceAtLeast(areaLeft)
-    val centerX = currentX + width / 2
-    val areaCenterX = areaLeft + (areaRight - areaLeft) / 2
-    return if (centerX < areaCenterX) areaLeft else rightEdge
+internal enum class OverlayRestEdge {
+    FREE,
+    PEEK_LEFT,
+    PEEK_RIGHT,
+}
+
+/**
+ * Advances one 2D fling step for the system overlay using exponential air friction and elastic
+ * 4-wall bounces.
+ */
+internal fun stepOverlayFling(
+    x: Float,
+    y: Float,
+    vx: Float,
+    vy: Float,
+    minX: Float,
+    maxX: Float,
+    minY: Float,
+    maxY: Float,
+    dtSeconds: Float,
+): MascotFlingStep = MascotPhysics.stepFling(
+    x = x,
+    y = y,
+    vx = vx,
+    vy = vy,
+    minX = minX,
+    maxX = maxX,
+    minY = minY,
+    maxY = maxY,
+    dtSeconds = dtSeconds,
+)
+
+/** Velocity-reactive rotation (degrees) proportional to horizontal velocity, clamped to ±16°. */
+internal fun computeOverlayVelocityTilt(velX: Float): Float {
+    if (!velX.isFinite()) return 0f
+    return (velX / 2200f).coerceIn(-1f, 1f) * OVERLAY_MAX_TILT_DEGREES
+}
+
+/** True when a fling release is fast enough to trigger the `surprised` pose. */
+internal fun isFastOverlayFling(velX: Float, velY: Float): Boolean {
+    if (!velX.isFinite() || !velY.isFinite()) return false
+    return hypot(velX, velY) > OVERLAY_SURPRISED_SPEED_PX_S
+}
+
+/**
+ * Decides whether a settled system-overlay mascot should peek at the left/right edge or stay
+ * upright in [OverlayRestEdge.FREE] (only peeking when parked within [edgeStripPx] of an edge).
+ */
+internal fun resolveOverlayRestEdge(
+    x: Int,
+    width: Int,
+    areaLeft: Int,
+    areaRight: Int,
+    edgeStripPx: Int,
+): OverlayRestEdge {
+    val strip = edgeStripPx.coerceAtLeast(0)
+    val leftGap = x - areaLeft
+    val rightGap = areaRight - (x + width)
+    val nearLeft = leftGap <= strip
+    val nearRight = rightGap <= strip
+    return when {
+        nearLeft && nearRight -> if (abs(leftGap) <= abs(rightGap)) OverlayRestEdge.PEEK_LEFT else OverlayRestEdge.PEEK_RIGHT
+        nearLeft -> OverlayRestEdge.PEEK_LEFT
+        nearRight -> OverlayRestEdge.PEEK_RIGHT
+        else -> OverlayRestEdge.FREE
+    }
 }
 
 /** Returns true when the sprite sits on the right half of the overlay area and should mirror its peek pose. */
@@ -499,19 +691,4 @@ private class CompanionOverlaySpriteView(context: Context) : View(context) {
             canvas.drawBitmap(bmp, srcRect, dstRect, pixelPaint)
         }
     }
-}
-
-/** A damped spring on one value (semi-implicit Euler). */
-private class OverlaySpring1 {
-    var v = 0f
-    var vel = 0f
-    private var target = 0f
-
-    fun step(target: Float, k: Float, c: Float, dt: Float) {
-        this.target = target
-        vel += (k * (target - v) - c * vel) * dt
-        v += vel * dt
-    }
-
-    fun settled(eps: Float) = abs(vel) < eps * 4f && abs(v - target) < eps
 }

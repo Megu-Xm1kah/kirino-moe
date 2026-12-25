@@ -4,6 +4,8 @@ import androidx.compose.ui.geometry.Offset
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -25,6 +27,18 @@ data class MascotDockResult(
 
 /** Horizontal/vertical scale pair used for squash-and-stretch. */
 data class MascotScale(val x: Float, val y: Float)
+
+/** Result of one 2D fling physics step with exponential air friction and 4-wall elastic bounce. */
+data class MascotFlingStep(
+    val x: Float,
+    val y: Float,
+    val vx: Float,
+    val vy: Float,
+    val bouncedHorizontal: Boolean,
+    val bouncedVertical: Boolean,
+    val impactSpeed: Float,
+    val settled: Boolean,
+)
 
 /** One reaction burst particle, in sprite-relative units (multiply by the sprite size). */
 data class MascotParticle(
@@ -65,6 +79,21 @@ object MascotPhysics {
     /** Release speed (px/s) above which a drag release counts as a fling. */
     const val FLING_SPEED_PX_S: Float = 1200f
 
+    /** Maximum fling speed (px/s) clamped on release. */
+    const val MAX_FLING_SPEED_PX_S: Float = 5_500f
+
+    /** Exponential air-friction rate (1/s) for 2D fling glide (`decay = exp(-FLING_FRICTION * dt)`). */
+    const val FLING_FRICTION: Float = 3.4f
+
+    /** Velocity restitution factor on elastic wall bounce across all 4 screen edges. */
+    const val WALL_BOUNCE_RESTITUTION: Float = 0.58f
+
+    /** Speed (px/s) below which a 2D fling glide comes to rest. */
+    const val FLING_SETTLE_SPEED_PX_S: Float = 40f
+
+    /** Wall impact speed (px/s) above which a bounce triggers a strong-impact reaction. */
+    const val STRONG_BOUNCE_SPEED_PX_S: Float = 750f
+
     /** Breathing scaleY amplitude (`0.985..1.015`). */
     const val BREATH_SCALE_AMPLITUDE: Float = 0.015f
 
@@ -99,6 +128,90 @@ object MascotPhysics {
     fun isFling(velocityX: Float, velocityY: Float, thresholdPxPerSecond: Float = FLING_SPEED_PX_S): Boolean {
         val speed = sqrt(velocityX * velocityX + velocityY * velocityY)
         return !speed.isNaN() && speed >= thresholdPxPerSecond
+    }
+
+    /**
+     * Advances a 2D fling glide by [dtSeconds] with frame-rate-independent exponential air friction
+     * and elastic bounces off all 4 walls `[minX..maxX] x [minY..maxY]`.
+     */
+    fun stepFling(
+        x: Float,
+        y: Float,
+        vx: Float,
+        vy: Float,
+        minX: Float,
+        maxX: Float,
+        minY: Float,
+        maxY: Float,
+        dtSeconds: Float,
+        friction: Float = FLING_FRICTION,
+        restitution: Float = WALL_BOUNCE_RESTITUTION,
+        settleSpeedPxPerSecond: Float = FLING_SETTLE_SPEED_PX_S,
+    ): MascotFlingStep {
+        val dt = dtSeconds.coerceIn(0f, 0.05f)
+        val decay = exp(-friction * dt)
+        var nextVx = if (vx.isFinite()) vx * decay else 0f
+        var nextVy = if (vy.isFinite()) vy * decay else 0f
+        var nextX = (if (x.isFinite()) x else minX) + nextVx * dt
+        var nextY = (if (y.isFinite()) y else minY) + nextVy * dt
+
+        var bouncedH = false
+        var bouncedV = false
+        var impact = 0f
+
+        val loX = minOf(minX, maxX)
+        val hiX = maxOf(minX, maxX)
+        val loY = minOf(minY, maxY)
+        val hiY = maxOf(minY, maxY)
+
+        if (nextX < loX) {
+            nextX = loX
+            if (nextVx < 0f) {
+                impact = maxOf(impact, abs(nextVx))
+                nextVx = -nextVx * restitution
+                bouncedH = true
+            }
+        } else if (nextX > hiX) {
+            nextX = hiX
+            if (nextVx > 0f) {
+                impact = maxOf(impact, abs(nextVx))
+                nextVx = -nextVx * restitution
+                bouncedH = true
+            }
+        }
+
+        if (nextY < loY) {
+            nextY = loY
+            if (nextVy < 0f) {
+                impact = maxOf(impact, abs(nextVy))
+                nextVy = -nextVy * restitution
+                bouncedV = true
+            }
+        } else if (nextY > hiY) {
+            nextY = hiY
+            if (nextVy > 0f) {
+                impact = maxOf(impact, abs(nextVy))
+                nextVy = -nextVy * restitution
+                bouncedV = true
+            }
+        }
+
+        val speed = hypot(nextVx, nextVy)
+        val settled = speed < settleSpeedPxPerSecond
+        if (settled) {
+            nextVx = 0f
+            nextVy = 0f
+        }
+        return MascotFlingStep(
+            x = nextX,
+            y = nextY,
+            vx = nextVx,
+            vy = nextVy,
+            bouncedHorizontal = bouncedH,
+            bouncedVertical = bouncedV,
+            impactSpeed = impact,
+            settled = settled,
+        )
     }
 
     /**
