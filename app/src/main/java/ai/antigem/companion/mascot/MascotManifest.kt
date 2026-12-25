@@ -25,8 +25,9 @@ data class MascotState(
 /**
  * Parsed and validated `manifest.json` (version 1) of a Gemini Chan mascot pack.
  *
- * The `idle` state is mandatory. Any other state that is not declared falls back to `idle`
- * through [resolve] / [effectiveStateName].
+ * The `idle` state is mandatory. All other states (including optional posture and interaction
+ * states such as `peek`, `sit`, `pet`, and `sleep`) are optional; any undeclared state falls back
+ * to `idle` through [resolve] / [effectiveStateName].
  */
 data class MascotManifest(
     val version: Int,

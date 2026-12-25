@@ -346,6 +346,185 @@ class MascotReactionTest {
         assertNull(snapshot.playingEvent)
     }
 
+    @Test
+    fun restingPosturesSelectPeekSitSleepAndFallbackWhenMissing() {
+        val fullManifest = parse(FULL_MANIFEST)
+
+        assertEquals(
+            MascotStates.PEEK,
+            MascotReaction.reduce(
+                manifest = fullManifest,
+                activity = MascotActivity.Idle,
+                dragging = false,
+                landing = false,
+                playingEvent = null,
+                lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+                motionAllowed = true,
+                dockState = MascotDockState.PEEK_LEFT,
+            ).state,
+        )
+        assertEquals(
+            MascotStates.PEEK,
+            MascotReaction.reduce(
+                manifest = fullManifest,
+                activity = MascotActivity.Idle,
+                dragging = false,
+                landing = false,
+                playingEvent = null,
+                lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+                motionAllowed = true,
+                dockState = MascotDockState.PEEK_RIGHT,
+            ).state,
+        )
+        assertEquals(
+            MascotStates.SIT,
+            MascotReaction.reduce(
+                manifest = fullManifest,
+                activity = MascotActivity.Idle,
+                dragging = false,
+                landing = false,
+                playingEvent = null,
+                lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+                motionAllowed = true,
+                dockState = MascotDockState.COMPOSER_PERCH,
+            ).state,
+        )
+        assertEquals(
+            MascotStates.SLEEP,
+            MascotReaction.reduce(
+                manifest = fullManifest,
+                activity = MascotActivity.Idle,
+                dragging = false,
+                landing = false,
+                playingEvent = null,
+                lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+                motionAllowed = true,
+                dockState = MascotDockState.FREE,
+                sleeping = true,
+            ).state,
+        )
+
+        // Older v1 manifests without peek/sit/sleep fall back cleanly to idle.
+        assertEquals(
+            MascotStates.IDLE,
+            MascotReaction.reduce(
+                manifest = manifest,
+                activity = MascotActivity.Idle,
+                dragging = false,
+                landing = false,
+                playingEvent = null,
+                lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+                motionAllowed = true,
+                dockState = MascotDockState.PEEK_LEFT,
+            ).state,
+        )
+        assertEquals(
+            MascotStates.IDLE,
+            MascotReaction.reduce(
+                manifest = manifest,
+                activity = MascotActivity.Idle,
+                dragging = false,
+                landing = false,
+                playingEvent = null,
+                lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+                motionAllowed = true,
+                dockState = MascotDockState.COMPOSER_PERCH,
+            ).state,
+        )
+        assertEquals(
+            MascotStates.IDLE,
+            MascotReaction.reduce(
+                manifest = manifest,
+                activity = MascotActivity.Idle,
+                dragging = false,
+                landing = false,
+                playingEvent = null,
+                lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+                motionAllowed = true,
+                dockState = MascotDockState.FREE,
+                sleeping = true,
+            ).state,
+        )
+    }
+
+    @Test
+    fun petTakesPrecedenceOverExternalActivityAndReturnsToDockedState() {
+        val fullManifest = parse(FULL_MANIFEST)
+        val success = MascotEvent(1L, MascotStates.SUCCESS)
+        val activity = MascotActivity(ongoing = MascotStates.THINKING, event = success)
+
+        // Pet wins over ongoing/pending external events and holds the event pending.
+        val duringPet = MascotReaction.reduce(
+            manifest = fullManifest,
+            activity = activity,
+            dragging = false,
+            landing = false,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = true,
+            petting = true,
+            dockState = MascotDockState.COMPOSER_PERCH,
+        )
+        assertEquals(MascotStates.PET, duringPet.state)
+        assertNull(duringPet.playingEvent)
+        assertEquals(MascotReaction.NO_EVENT_ID, duringPet.lastConsumedEventId)
+
+        // Drag still beats pet.
+        val dragBeatsPet = MascotReaction.reduce(
+            manifest = fullManifest,
+            activity = activity,
+            dragging = true,
+            landing = false,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = true,
+            petting = true,
+            dockState = MascotDockState.COMPOSER_PERCH,
+        )
+        assertEquals(MascotStates.DRAG, dragBeatsPet.state)
+
+        // Once pet finishes with idle activity, perched mascot returns to sit.
+        val afterPet = MascotReaction.reduce(
+            manifest = fullManifest,
+            activity = MascotActivity.Idle,
+            dragging = false,
+            landing = false,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = true,
+            petting = false,
+            dockState = MascotDockState.COMPOSER_PERCH,
+        )
+        assertEquals(MascotStates.SIT, afterPet.state)
+
+        // External ongoing state overrides resting posture when not petting.
+        val activeOverridesRest = MascotReaction.reduce(
+            manifest = fullManifest,
+            activity = MascotActivity(ongoing = MascotStates.APPROVAL),
+            dragging = false,
+            landing = false,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = true,
+            dockState = MascotDockState.PEEK_LEFT,
+            sleeping = true,
+        )
+        assertEquals(MascotStates.APPROVAL, activeOverridesRest.state)
+
+        // Without pet in the manifest, petting falls back cleanly to idle/ongoing.
+        val missingPet = MascotReaction.reduce(
+            manifest = manifest,
+            activity = MascotActivity.Idle,
+            dragging = false,
+            landing = false,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = true,
+            petting = true,
+        )
+        assertEquals(MascotStates.IDLE, missingPet.state)
+    }
+
     private fun parse(raw: String): MascotManifest {
         val result = MascotManifest.parse(raw)
         assertTrue("manifest should parse: $result", result is MascotManifestResult.Valid)
@@ -372,6 +551,33 @@ class MascotReactionTest {
                 "success": {"sheet": "success.png", "frames": 4, "fps": 8, "loop": false},
                 "error": {"sheet": "error.png", "frames": 4, "fps": 8, "loop": false},
                 "approval": {"sheet": "approval.png", "frames": 4, "fps": 8, "loop": true}
+              }
+            }
+        """.trimIndent()
+
+        /** Manifest including the optional peek, sit, pet, and sleep states. */
+        val FULL_MANIFEST = """
+            {
+              "version": 1,
+              "id": "gemini-chan",
+              "frameWidth": 128,
+              "frameHeight": 128,
+              "anchorX": 64,
+              "anchorY": 120,
+              "states": {
+                "idle": {"sheet": "idle.png", "frames": 4, "fps": 8, "loop": true},
+                "drag": {"sheet": "drag.png", "frames": 4, "fps": 8, "loop": true},
+                "landing": {"sheet": "landing.png", "frames": 4, "fps": 10, "loop": false},
+                "thinking": {"sheet": "thinking.png", "frames": 4, "fps": 8, "loop": true},
+                "working": {"sheet": "working.png", "frames": 4, "fps": 8, "loop": true},
+                "waiting": {"sheet": "waiting.png", "frames": 4, "fps": 8, "loop": true},
+                "success": {"sheet": "success.png", "frames": 4, "fps": 8, "loop": false},
+                "error": {"sheet": "error.png", "frames": 4, "fps": 8, "loop": false},
+                "approval": {"sheet": "approval.png", "frames": 4, "fps": 8, "loop": true},
+                "peek": {"sheet": "peek.png", "frames": 4, "fps": 6, "loop": true},
+                "sit": {"sheet": "sit.png", "frames": 4, "fps": 6, "loop": true},
+                "pet": {"sheet": "pet.png", "frames": 4, "fps": 8, "loop": false},
+                "sleep": {"sheet": "sleep.png", "frames": 4, "fps": 5, "loop": true}
               }
             }
         """.trimIndent()

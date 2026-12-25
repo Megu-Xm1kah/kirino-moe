@@ -87,6 +87,9 @@ private val MascotEdgeDockThreshold = 20.dp
 /** Pixel distance from the safe bottom within which a settled mascot perches on the composer. */
 private val MascotPerchThreshold = 32.dp
 
+/** Idle duration without interaction while free and idle before entering `sleep`. */
+private const val MascotSleepIdleTimeoutMs = 45_000L
+
 /**
  * Reusable full-screen, non-interactive mascot overlay.
  *
@@ -227,11 +230,15 @@ fun MascotOverlay(
     // Pixel position while dragging or while the release spring is running; null at rest.
     var livePosition by remember { mutableStateOf<MascotPoint?>(null) }
     var dragStartPx by remember { mutableStateOf(MascotPoint.Zero) }
-    // `landing` plays after a drag/fling settles; a one-shot event may play in between landing
-    // and the ongoing activity. Both are overridden while `livePosition != null` (drag/settle).
+    // `landing` plays after a drag/fling settles; `petting` plays on double-tap pet; a one-shot
+    // event may play in between and the ongoing activity. All are overridden while
+    // `livePosition != null` (drag/settle).
     var landing by remember { mutableStateOf(false) }
+    var petting by remember { mutableStateOf(false) }
     var playingEvent by remember { mutableStateOf<MascotEvent?>(null) }
     var lastConsumedEventId by rememberSaveable { mutableLongStateOf(MascotReaction.NO_EVENT_ID) }
+    var isSleeping by remember { mutableStateOf(false) }
+    var interactionNonce by remember { mutableIntStateOf(0) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
     var petPulse by remember { mutableIntStateOf(0) }
     var petProgress by remember { mutableFloatStateOf(0f) }
@@ -383,6 +390,23 @@ fun MascotOverlay(
         }
     }
 
+    val canSleep = motionAllowed &&
+        !hidden &&
+        livePosition == null &&
+        !landing &&
+        !petting &&
+        playingEvent == null &&
+        effectiveDock == MascotDockState.FREE &&
+        MascotReaction.ongoingState(activity.ongoing, loaded.manifest) == MascotStates.IDLE &&
+        loaded.manifest.hasState(MascotStates.SLEEP)
+
+    LaunchedEffect(canSleep, interactionNonce, activity.event?.id) {
+        isSleeping = false
+        if (!canSleep) return@LaunchedEffect
+        delay(MascotSleepIdleTimeoutMs)
+        isSleeping = true
+    }
+
     val reaction = MascotReaction.reduce(
         manifest = loaded.manifest,
         activity = activity,
@@ -391,6 +415,9 @@ fun MascotOverlay(
         playingEvent = playingEvent,
         lastConsumedEventId = lastConsumedEventId,
         motionAllowed = motionAllowed,
+        petting = petting,
+        dockState = effectiveDock,
+        sleeping = isSleeping,
     )
     val requestedState = reaction.state
 
@@ -408,12 +435,14 @@ fun MascotOverlay(
         }
     }
 
-    // Stop any in-flight settle and never leave a non-looping state (landing/one-shot) frozen on a
-    // paused clock (backgrounded lifecycle, reduced motion or quiet mode).
+    // Stop any in-flight settle and never leave a non-looping state (landing/pet/one-shot) frozen
+    // on a paused clock (backgrounded lifecycle, reduced motion or quiet mode).
     LaunchedEffect(motionAllowed) {
         if (!motionAllowed) {
             landing = false
+            petting = false
             playingEvent = null
+            isSleeping = false
             dragVelocityX = 0f
             squash.snapTo(0f)
             hop.snapTo(0f)
@@ -453,13 +482,21 @@ fun MascotOverlay(
             this.contentDescription = description
             role = Role.Button
             onClick(label = description) {
+                isSleeping = false
+                interactionNonce += 1
                 onOpen()
                 true
             }
             if (petActionLabel != null) {
                 customActions = listOf(
                     CustomAccessibilityAction(label = petActionLabel) {
+                        isSleeping = false
+                        interactionNonce += 1
                         onPet()
+                        if (!reducedMotion && loaded.manifest.hasState(MascotStates.PET)) {
+                            playingEvent = null
+                            petting = true
+                        }
                         currentOnMeta?.invoke(MascotMetaEvent.PETTED)
                         true
                     },
@@ -472,21 +509,38 @@ fun MascotOverlay(
     } else {
         Modifier.mascotGestures(
             enabled = resumed,
-            onTap = onOpen,
+            onTap = {
+                isSleeping = false
+                interactionNonce += 1
+                onOpen()
+            },
             onDoubleTap = {
+                isSleeping = false
+                interactionNonce += 1
                 onPet()
                 if (!reducedMotion) {
                     petPulse += 1
                     playPetHop()
+                    if (loaded.manifest.hasState(MascotStates.PET)) {
+                        playingEvent = null
+                        petting = true
+                    }
                 }
                 currentOnMeta?.invoke(MascotMetaEvent.PETTED)
             },
-            onLongPress = onMenu,
+            onLongPress = {
+                isSleeping = false
+                interactionNonce += 1
+                onMenu()
+            },
             onDragStart = {
+                isSleeping = false
+                interactionNonce += 1
                 settleJob?.cancel()
                 settleJob = null
-                // Drag takes precedence over landing and any one-shot event already playing.
+                // Drag takes precedence over landing, pet, and any one-shot event already playing.
                 landing = false
+                petting = false
                 playingEvent = null
                 // Dragging breaks free of any dock immediately; the dock offset springs back to 0.
                 dockState = MascotDockState.FREE
@@ -612,6 +666,8 @@ fun MascotOverlay(
                 }
                 .then(spriteModifier),
         ) {
+            val mirrorPeekRight = effectiveDock == MascotDockState.PEEK_RIGHT &&
+                loaded.manifest.effectiveStateName(requestedState) == MascotStates.PEEK
             // Living transforms sit on an inner layer so the hitbox's drag deltas stay untransformed.
             Box(
                 modifier = Modifier
@@ -620,7 +676,7 @@ fun MascotOverlay(
                         val breath = breathPhase?.value ?: 0f
                         val squashScale = MascotPhysics.squashScale(squash.value)
                         transformOrigin = TransformOrigin(0.5f, 1f)
-                        scaleX = squashScale.x
+                        scaleX = if (mirrorPeekRight) -squashScale.x else squashScale.x
                         scaleY = squashScale.y * MascotPhysics.breathScaleY(breath)
                         translationY = hop.value - breathLiftPx * breath
                         rotationZ = tilt.value
@@ -635,6 +691,7 @@ fun MascotOverlay(
                         onStateFinished = { finishedState ->
                             when {
                                 finishedState == MascotStates.LANDING -> landing = false
+                                finishedState == MascotStates.PET -> petting = false
                                 playingEvent?.state == finishedState -> playingEvent = null
                             }
                         },

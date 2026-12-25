@@ -1,11 +1,12 @@
 package ai.antigem.companion.mascot
 
 /**
- * State names of the Gemini Chan pack (gemini/art manifest `0f2ab3f2`).
+ * State names of the Gemini Chan pack.
  *
  * Ongoing/looping states: `idle`, `thinking`, `working`, `waiting`, `approval`.
  * One-shot/non-looping reactions: `success`, `error`.
- * Overlay gesture states: `drag` (looping) and `landing` (non-looping).
+ * Overlay gesture states: `drag` (looping), `landing` (non-looping), and `pet` (non-looping).
+ * Optional resting posture states: `peek` (looping), `sit` (looping), `sleep` (looping).
  */
 object MascotStates {
     const val IDLE = "idle"
@@ -17,6 +18,10 @@ object MascotStates {
     const val APPROVAL = "approval"
     const val SUCCESS = "success"
     const val ERROR = "error"
+    const val PEEK = "peek"
+    const val SIT = "sit"
+    const val PET = "pet"
+    const val SLEEP = "sleep"
 
     /** States an external activity can stay in until it changes. */
     val ONGOING: Set<String> = setOf(IDLE, THINKING, WORKING, WAITING, APPROVAL)
@@ -89,6 +94,28 @@ object MascotReaction {
         if (isOngoingState(ongoing) && manifest.hasState(ongoing)) ongoing else MascotStates.IDLE
 
     /**
+     * Resting posture when no gesture, one-shot, or active external state is playing.
+     * Falls back to [MascotStates.IDLE] when the pack does not declare the posture.
+     */
+    fun restingState(
+        dockState: MascotDockState,
+        sleeping: Boolean,
+        manifest: MascotManifest,
+    ): String {
+        val preferred = when {
+            dockState == MascotDockState.PEEK_LEFT || dockState == MascotDockState.PEEK_RIGHT ->
+                MascotStates.PEEK
+            dockState == MascotDockState.COMPOSER_PERCH ->
+                MascotStates.SIT
+            sleeping ->
+                MascotStates.SLEEP
+            else ->
+                MascotStates.IDLE
+        }
+        return manifest.effectiveStateName(preferred)
+    }
+
+    /**
      * One-shot event waiting to be shown once, or null.
      *
      * An event is pending only when its [MascotEvent.id] is strictly greater than
@@ -109,11 +136,17 @@ object MascotReaction {
     /**
      * Resolves the visible state and the next reaction bookkeeping.
      *
+     * Precedence: drag/settle > landing > pet > playing/pending one-shot > active ongoing activity
+     * > resting posture (`peek` / `sit` / `sleep` / `idle`).
+     *
      * @param dragging true while the sprite is being dragged or is spring-settling after release
      * @param landing true while the non-looping `landing` pose is playing
      * @param playingEvent the one-shot event currently playing, or null
      * @param lastConsumedEventId highest event id already started or skipped
      * @param motionAllowed false while paused/backgrounded, in reduced motion or quiet mode
+     * @param petting true while the non-looping `pet` reaction is playing
+     * @param dockState current resting dock posture (`FREE`, `PEEK_LEFT`, `PEEK_RIGHT`, `COMPOSER_PERCH`)
+     * @param sleeping true when idle long enough to enter the `sleep` posture
      */
     fun reduce(
         manifest: MascotManifest,
@@ -123,9 +156,13 @@ object MascotReaction {
         playingEvent: MascotEvent?,
         lastConsumedEventId: Long,
         motionAllowed: Boolean,
+        petting: Boolean = false,
+        dockState: MascotDockState = MascotDockState.FREE,
+        sleeping: Boolean = false,
     ): MascotReactionSnapshot {
+        val activePet = petting && motionAllowed && manifest.hasState(MascotStates.PET)
         val pending = pendingEvent(activity, lastConsumedEventId, manifest)
-        val busy = dragging || landing || playingEvent != null
+        val busy = dragging || landing || activePet || playingEvent != null
         val visibleEvent = when {
             !motionAllowed -> null
             playingEvent != null -> playingEvent
@@ -140,11 +177,14 @@ object MascotReaction {
             playingEvent == null -> pending.id
             else -> lastConsumedEventId
         }
+        val ongoing = ongoingState(activity.ongoing, manifest)
         val state = when {
             dragging -> MascotStates.DRAG
             landing -> MascotStates.LANDING
+            activePet -> MascotStates.PET
             visibleEvent != null -> visibleEvent.state
-            else -> ongoingState(activity.ongoing, manifest)
+            ongoing != MascotStates.IDLE -> ongoing
+            else -> restingState(dockState = dockState, sleeping = sleeping, manifest = manifest)
         }
         return MascotReactionSnapshot(
             state = state,

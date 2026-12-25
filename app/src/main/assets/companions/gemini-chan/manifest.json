@@ -59,6 +59,30 @@
       "frames": 4,
       "fps": 8,
       "loop": true
+    },
+    "peek": {
+      "sheet": "peek.png",
+      "frames": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "sit": {
+      "sheet": "sit.png",
+      "frames": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "pet": {
+      "sheet": "pet.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": false
+    },
+    "sleep": {
+      "sheet": "sleep.png",
+      "frames": 4,
+      "fps": 5,
+      "loop": true
     }
   }
 }

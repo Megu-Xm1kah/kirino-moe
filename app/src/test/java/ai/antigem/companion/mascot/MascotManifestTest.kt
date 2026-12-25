@@ -133,6 +133,68 @@ class MascotManifestTest {
         assertTrue(result is MascotManifestResult.Valid)
     }
 
+    @Test
+    fun parsesOptionalPeekSitPetSleepStates() {
+        val result = MascotManifest.parse(
+            """
+            {
+              "version": 1,
+              "id": "gemini-chan",
+              "frameWidth": 128,
+              "frameHeight": 128,
+              "anchorX": 64,
+              "anchorY": 120,
+              "states": {
+                "idle": {"sheet": "idle.png", "frames": 4, "fps": 8, "loop": true},
+                "peek": {"sheet": "peek.png", "frames": 4, "fps": 6, "loop": true},
+                "sit": {"sheet": "sit.png", "frames": 4, "fps": 6, "loop": true},
+                "pet": {"sheet": "pet.png", "frames": 4, "fps": 8, "loop": false},
+                "sleep": {"sheet": "sleep.png", "frames": 4, "fps": 5, "loop": true}
+              }
+            }
+            """.trimIndent(),
+        )
+        assertTrue(result is MascotManifestResult.Valid)
+        val manifest = (result as MascotManifestResult.Valid).manifest
+
+        val peek = manifest.states.getValue(MascotStates.PEEK)
+        assertEquals("peek.png", peek.sheet)
+        assertEquals(4, peek.frames)
+        assertEquals(6, peek.fps)
+        assertTrue(peek.loop)
+
+        val sit = manifest.states.getValue(MascotStates.SIT)
+        assertEquals("sit.png", sit.sheet)
+        assertEquals(4, sit.frames)
+        assertEquals(6, sit.fps)
+        assertTrue(sit.loop)
+
+        val pet = manifest.states.getValue(MascotStates.PET)
+        assertEquals("pet.png", pet.sheet)
+        assertEquals(4, pet.frames)
+        assertEquals(8, pet.fps)
+        assertFalse(pet.loop)
+
+        val sleep = manifest.states.getValue(MascotStates.SLEEP)
+        assertEquals("sleep.png", sleep.sheet)
+        assertEquals(4, sleep.frames)
+        assertEquals(5, sleep.fps)
+        assertTrue(sleep.loop)
+    }
+
+    @Test
+    fun v1ManifestWithoutOptionalPostureStatesRemainsValidAndFallsBackToIdle() {
+        val result = MascotManifest.parse(MascotPlaybackTest.GEMINI_CHAN_MANIFEST)
+        assertTrue(result is MascotManifestResult.Valid)
+        val manifest = (result as MascotManifestResult.Valid).manifest
+
+        for (state in listOf(MascotStates.PEEK, MascotStates.SIT, MascotStates.PET, MascotStates.SLEEP)) {
+            assertFalse("$state should be absent in legacy v1 pack", manifest.hasState(state))
+            assertEquals(MascotStates.IDLE, manifest.effectiveStateName(state))
+            assertEquals(MascotStates.IDLE, manifest.resolve(state).name)
+        }
+    }
+
     private fun manifestWith(from: String, to: String): String {
         val base = MascotPlaybackTest.GEMINI_CHAN_MANIFEST
         assertTrue("base manifest must contain $from", base.contains(from))
