@@ -3,7 +3,6 @@ package ai.antigem.theme
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -22,8 +21,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * A picture ready to draw behind the chat: the tiny copy for the soft look (always), the sharp picture (only while
- * Soften is off: it is the big one in memory, about 10 MB) and the picture's average colour (for [ChatWallpaper.minFade]).
+ * A picture ready to draw behind the chat: the high-quality copy (always populated for a readable picture; the type
+ * stays nullable for callers built against the old API), the tiny copy used only by Soften / as a fallback, and the
+ * picture's average colour (for [ChatWallpaper.minFade]).
  */
 class WallpaperImage(val sharp: ImageBitmap?, val soft: ImageBitmap, val average: Color)
 
@@ -31,9 +31,11 @@ class WallpaperImage(val sharp: ImageBitmap?, val soft: ImageBitmap, val average
  * What shows behind the chat, the sidebar and the terminal (Settings → Themes): the theme's own wallpaper (a drawn one,
  * or a custom theme's picture), nothing, or the user's own picture.
  *
- * Pictures are kept as small files (at most 1280 px, turned upright): the user's in files/chat_wallpaper.jpg, a custom
- * theme's in files/theme_wallpapers/<theme id>.jpg. Each is drawn under a layer of the theme's background ([fade]) never
- * thinner than readability needs ([minFade]). "Soften" draws the tiny copy scaled up: a blur that costs nothing.
+ * Pictures are kept as private, metadata-free JPEG files (at most 4096 px on their longest side, turned upright, at
+ * most 12 MB): the user's in files/chat_wallpaper.jpg, a custom theme's in files/theme_wallpapers/<theme id>.jpg.
+ * Decoding for drawing is screen-aware and off the main thread, with a bounded decoded-picture cache. Each is drawn
+ * under a layer of the theme's background ([fade]) never thinner than readability needs ([minFade]). "Soften" draws
+ * the tiny copy scaled up: a blur that costs nothing.
  *
  * Every read, write and decode is guarded: a picture that can't be read is skipped (the theme's own wallpaper or none
  * shows instead), never a crash.
@@ -47,8 +49,6 @@ object ChatWallpaper {
     private const val KEY_TERMINAL = "chat_wallpaper_terminal"
     private const val FILE = "chat_wallpaper.jpg"
     private const val THEME_DIR = "theme_wallpapers"
-    /** The tiny copy for the soft look: this many times smaller than the picture. */
-    private const val SOFT_DIVISOR = 12
     /** Contrast the theme's text keeps against the picture's average under the fade (7: well above the usual 4.5, for the picture's brighter and darker spots). */
     private const val TARGET_CONTRAST = 7f
     /** A picture an AI hands to theme_mcp by link or inline: at most this big. */
@@ -63,7 +63,8 @@ object ChatWallpaper {
     /** How much the theme's background covers the picture, 0..1 (raised to [minFade] when drawn). */
     var fade by mutableFloatStateOf(0.55f)
         private set
-    var soften by mutableStateOf(true)
+    /** Soften is off by default; a saved explicit choice (true or false) is honored. */
+    var soften by mutableStateOf(false)
         private set
     /** The wallpaper behind the terminal's text too (Settings → Terminal), more faded there ([terminalWallpaper]). */
     var inTerminal by mutableStateOf(true)
@@ -74,8 +75,11 @@ object ChatWallpaper {
     /** The picture of the custom theme with this id (only the theme on screen is kept). */
     private var themeImage by mutableStateOf<Pair<String, WallpaperImage>?>(null)
     private var themeImageLoading: String? = null
+    private var userLoadGeneration = 0L
+    private var themeLoadGeneration = 0L
 
     /** Loads the saved choice (the picture itself in the background); safe to call again. */
+    @Synchronized
     fun init(context: Context) {
         if (sp != null) return
         val app = context.applicationContext
@@ -84,9 +88,9 @@ object ChatWallpaper {
         appContext = app
         mode = runCatching { Mode.valueOf(p.getString(KEY_MODE, Mode.THEME.name)!!) }.getOrDefault(Mode.THEME)
         fade = p.getFloat(KEY_FADE, 0.55f).coerceIn(0f, 0.95f)
-        soften = p.getBoolean(KEY_BLUR, true)
+        soften = p.getBoolean(KEY_BLUR, false)
         inTerminal = p.getBoolean(KEY_TERMINAL, true)
-        if (mode == Mode.PICTURE) scope.launch { loadUser() }
+        if (mode == Mode.PICTURE) launchUserLoad()
     }
 
     private fun userFile(): File? = appContext?.filesDir?.let { File(it, FILE) }
@@ -103,33 +107,40 @@ object ChatWallpaper {
 
     // ------------------------------------------------------------------------------------------------ pictures
 
-    /** Reads a saved picture and makes it ready to draw (the sharp one only when [keepSharp]); null when unreadable. */
-    private suspend fun readImage(f: File, keepSharp: Boolean): WallpaperImage? = withContext(Dispatchers.Default) {
+    /**
+     * Reads a saved picture and makes it ready to draw: the sharp copy is always populated and the small copy is
+     * kept only for the explicit Soften choice (or as a fallback if the sharp copy cannot be made); null when
+     * unreadable.
+     */
+    private suspend fun readImage(f: File): WallpaperImage? = withContext(Dispatchers.Default) {
         try {
             if (!f.isFile) return@withContext null
-            val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return@withContext null
-            val w = (bmp.width / SOFT_DIVISOR).coerceAtLeast(8)
-            val h = (bmp.height / SOFT_DIVISOR).coerceAtLeast(8)
-            // two steps down: each one averages its pixels (a smoother blur than one big step)
-            val half = Bitmap.createScaledBitmap(bmp, (bmp.width / 3).coerceAtLeast(w), (bmp.height / 3).coerceAtLeast(h), true)
-            val small = Bitmap.createScaledBitmap(half, w, h, true)
-            if (half !== bmp && half !== small) half.recycle()
+            val bmp = WallpaperDecoder.decodeForDisplay(f, screenMaxSide()) ?: return@withContext null
+            val small = WallpaperDecoder.softCopy(bmp) ?: bmp
             val avg = averageOf(small)
-            // the sharp picture stays only when it is drawn (Soften off); otherwise it is let go here
-            val sharp = if (keepSharp) bmp.asImageBitmap() else {
-                if (bmp !== small) bmp.recycle()
-                null
-            }
-            WallpaperImage(sharp, small.asImageBitmap(), avg)
+            WallpaperImage(bmp.asImageBitmap(), small.asImageBitmap(), avg)
         } catch (_: Throwable) {
             // OutOfMemoryError included: no wallpaper beats a crash
             null
         }
     }
 
-    private suspend fun loadUser() {
+    private fun screenMaxSide(): Int {
+        val context = appContext ?: return WallpaperDecoder.MAX_DISPLAY_SIDE
+        val metrics = context.resources.displayMetrics
+        return WallpaperDecoder.displayMaxSide(metrics.widthPixels, metrics.heightPixels)
+    }
+
+    private fun launchUserLoad() {
+        val generation = ++userLoadGeneration
+        scope.launch { loadUser(generation) }
+    }
+
+    private suspend fun loadUser(generation: Long) {
         val f = userFile() ?: return
-        val img = readImage(f, keepSharp = !soften)
+        val img = readImage(f)
+        // a newer pick/reload won while this one was decoding
+        if (generation != userLoadGeneration) return
         if (img == null) {
             // the file is gone or unreadable: back to the theme's own
             if (mode == Mode.PICTURE) select(Mode.THEME)
@@ -139,46 +150,55 @@ object ChatWallpaper {
     }
 
     private fun averageOf(b: Bitmap): Color {
+        if (b.width <= 0 || b.height <= 0) return Color(0, 0, 0)
+        // bounded sampling grid: never read a whole full-screen bitmap into an IntArray
+        val step = (maxOf(b.width, b.height) / 64).coerceAtLeast(1)
+        val row = IntArray(b.width)
         var r = 0L
         var g = 0L
         var bl = 0L
-        val px = IntArray(b.width * b.height)
-        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
-        for (c in px) {
-            r += (c shr 16) and 0xFF
-            g += (c shr 8) and 0xFF
-            bl += c and 0xFF
+        var count = 0L
+        var y = 0
+        while (y < b.height) {
+            b.getPixels(row, 0, b.width, 0, y, b.width, 1)
+            var x = 0
+            while (x < b.width) {
+                val c = row[x]
+                r += (c shr 16) and 0xFF
+                g += (c shr 8) and 0xFF
+                bl += c and 0xFF
+                count++
+                x += step
+            }
+            y += step
         }
-        val n = px.size.coerceAtLeast(1)
+        val n = count.coerceAtLeast(1L)
         return Color((r / n).toInt(), (g / n).toInt(), (bl / n).toInt())
     }
 
-    /** Decodes [uri] small and upright and writes it to [target] (atomically). False when it can't be read or saved. */
+    /**
+     * Decodes [uri] (upright, high quality, bounded) and atomically replaces [target] with a metadata-free JPEG.
+     * False when it can't be read or saved.
+     */
     private suspend fun saveFrom(context: Context, uri: Uri, target: File): Boolean {
-        val bmp = ai.antigem.data.jarvis.JarvisAvatar.decodeSource(context, uri) ?: return false
-        return withContext(Dispatchers.IO) {
-            try {
-                target.parentFile?.mkdirs()
-                val tmp = File(target.parentFile, target.name + ".tmp")
-                tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-                tmp.renameTo(target) || run { target.delete(); tmp.renameTo(target) }
-            } catch (_: Throwable) {
-                false
-            } finally {
-                bmp.recycle()
-            }
+        val bmp = WallpaperDecoder.decodeSource(context, uri) ?: return false
+        return try {
+            WallpaperDecoder.saveAtomically(bmp, target)
+        } finally {
+            bmp.recycle()
         }
     }
 
     /**
-     * Uses the picture at [uri] (decoded small and upright, saved as the wallpaper file) and switches to it. False when
-     * it can't be read or saved (the wallpaper stays as it was).
+     * Uses the picture at [uri] (decoded upright and saved as the high-quality private wallpaper) and switches to it.
+     * False when it can't be read or saved (the wallpaper stays as it was).
      */
     suspend fun setPicture(context: Context, uri: Uri): Boolean {
         val f = userFile() ?: return false
+        val generation = ++userLoadGeneration
         if (!saveFrom(context, uri, f)) return false
-        val img = readImage(f, keepSharp = !soften) ?: return false
-        userImage = img
+        val img = readImage(f) ?: return false
+        if (generation == userLoadGeneration) userImage = img
         select(Mode.PICTURE)
         return true
     }
@@ -194,9 +214,10 @@ object ChatWallpaper {
         themeImage?.let { (id, img) -> if (id == t.id) return img }
         if (themeImageLoading != t.id) {
             themeImageLoading = t.id
+            val generation = ++themeLoadGeneration
             scope.launch {
-                val img = themeFile(t.id)?.let { readImage(it, keepSharp = !soften) }
-                if (themeImageLoading == t.id) {
+                val img = themeFile(t.id)?.let { readImage(it) }
+                if (generation == themeLoadGeneration && themeImageLoading == t.id) {
                     themeImageLoading = null
                     if (img != null) themeImage = t.id to img
                 }
@@ -225,7 +246,9 @@ object ChatWallpaper {
                 src.startsWith("data:") -> {
                     val comma = src.indexOf(',')
                     if (comma < 0 || !src.substring(0, comma).contains("base64")) return "a data: URI must be base64 (data:image/png;base64,...)"
-                    val bytes = withContext(Dispatchers.Default) { android.util.Base64.decode(src.substring(comma + 1), android.util.Base64.DEFAULT) }
+                    val encoded = src.substring(comma + 1)
+                    if (encoded.length.toLong() * 3L / 4L > MAX_DOWNLOAD) return "the picture is too big (over 20 MB)"
+                    val bytes = withContext(Dispatchers.Default) { android.util.Base64.decode(encoded, android.util.Base64.DEFAULT) }
                     if (bytes.size > MAX_DOWNLOAD) return "the picture is too big (over 20 MB)"
                     val t = File(context.cacheDir, "theme_wallpaper_${System.nanoTime()}.img")
                     tmp = t
@@ -241,11 +264,8 @@ object ChatWallpaper {
                 else -> return "wallpaper_image must be an absolute path on this phone, an http(s) link or a data: URI"
             }
             if (!saveFrom(context, uri, target)) return "that file is not a picture the phone can open"
-            // the theme on screen shows the new picture at once
-            withContext(Dispatchers.Main) {
-                if (themeImage?.first == themeId) themeImage = null
-                themeImageLoading = null
-            }
+            // the theme on screen shows the new picture at once (and an older in-flight load can't overwrite it)
+            withContext(Dispatchers.Main) { invalidateThemeImage(themeId) }
             return null
         } catch (e: Throwable) {
             return "could not use the picture: ${e.message ?: e.javaClass.simpleName}"
@@ -302,17 +322,13 @@ object ChatWallpaper {
      * its card in the theme pickers; null when it has none or it can't be read. Read off the main thread; not kept
      * here (the card keeps its finished picture).
      */
-    suspend fun themeThumbnail(t: AppTheme, minSide: Int = 320): ImageBitmap? {
+    suspend fun themeThumbnail(t: AppTheme, minSide: Int = WallpaperDecoder.DEFAULT_THUMBNAIL_SIDE): ImageBitmap? {
         if (t.wallpaper != AppTheme.WALLPAPER_IMAGE) return null
         val f = themeFile(t.id) ?: return null
         return withContext(Dispatchers.IO) {
             try {
                 if (!f.isFile) return@withContext null
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(f.absolutePath, bounds)
-                var sample = 1
-                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= minSide) sample *= 2
-                BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                WallpaperDecoder.decodeThumbnail(f, minSide)?.asImageBitmap()
             } catch (_: Throwable) {
                 // OutOfMemoryError included: a plain card beats a crash
                 null
@@ -320,20 +336,36 @@ object ChatWallpaper {
         }
     }
 
+    private fun invalidateThemeImage(themeId: String) {
+        themeLoadGeneration++
+        if (themeImage?.first == themeId) themeImage = null
+        if (themeImageLoading == themeId) themeImageLoading = null
+    }
+
     /** Removes the custom theme [themeId]'s picture (the theme is deleted, or its wallpaper removed). */
     fun deleteThemeImage(themeId: String) {
         scope.launch {
-            if (themeImage?.first == themeId) themeImage = null
+            invalidateThemeImage(themeId)
             val f = themeFile(themeId) ?: return@launch
-            withContext(Dispatchers.IO) { runCatching { f.delete() } }
+            withContext(Dispatchers.IO) {
+                WallpaperDecoder.evict(f.absolutePath)
+                runCatching { f.delete() }
+            }
         }
     }
 
-    /** Copies theme [from]'s picture to theme [to] (duplicating a theme); false when there was none to copy. */
+    /**
+     * Copies theme [from]'s picture to theme [to] (duplicating a theme) by decoding and atomically writing a fresh
+     * metadata-free JPEG; false when there was none to copy.
+     */
     suspend fun copyThemeImage(from: String, to: String): Boolean = withContext(Dispatchers.IO) {
         val a = themeFile(from) ?: return@withContext false
         val b = themeFile(to) ?: return@withContext false
-        runCatching { if (a.isFile) { b.parentFile?.mkdirs(); a.copyTo(b, overwrite = true); true } else false }.getOrDefault(false)
+        runCatching {
+            if (!a.isFile) return@runCatching false
+            val bmp = WallpaperDecoder.decodeSourceFile(a) ?: return@runCatching false
+            WallpaperDecoder.saveAtomically(bmp, b)
+        }.getOrDefault(false)
     }
 
     // ------------------------------------------------------------------------------------------------ settings
@@ -341,7 +373,7 @@ object ChatWallpaper {
     fun select(m: Mode) {
         mode = m
         sp?.edit()?.putString(KEY_MODE, m.name)?.apply()
-        if (m == Mode.PICTURE && userImage == null) scope.launch { loadUser() }
+        if (m == Mode.PICTURE && userImage == null) launchUserLoad()
     }
 
     fun changeFade(f: Float) {
@@ -352,10 +384,7 @@ object ChatWallpaper {
     fun changeSoften(on: Boolean) {
         soften = on
         sp?.edit()?.putBoolean(KEY_BLUR, on)?.apply()
-        // the sharp picture is kept only while it is drawn: read again with or without it
-        if (userImage != null) scope.launch { userFile()?.let { f -> readImage(f, keepSharp = !on)?.let { userImage = it } } }
-        themeImage = null
-        themeImageLoading = null
+        // WallpaperImage keeps the sharp copy for every picture, so the rendering switch is immediate
     }
 
     fun changeInTerminal(on: Boolean) {

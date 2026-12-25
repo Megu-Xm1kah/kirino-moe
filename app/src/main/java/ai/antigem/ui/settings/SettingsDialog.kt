@@ -430,13 +430,28 @@ internal fun SettingsDialog(
     val isDark = isAppInDarkTheme()
     val cardBg = c.card
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+    // Settings chrome material: a strict no-op unless the theme has a raw "settings" component override.
+    val settingsAppearance = LocalWindowTheme.current.appearance
+    val settingsOverride = settingsAppearance?.componentOverride("settings")
+    val settingsChromeShape = RoundedCornerShape((settingsAppearance?.componentStyle("settings")?.cornerDp ?: 0f).dp)
+    val settingsChromeFill = chatPartBackground()
+    val settingsChromeColor = if (settingsOverride != null) Color.Transparent else settingsChromeFill
 
     // every list in settings bounces at its ends like iOS instead of Android's stretch
     ai.antigem.ui.components.ProvideBouncyOverscroll {
     // the chat's wallpaper behind Settings too (Settings → Chat wallpaper); the page and its top bar then let it show
     Surface(
-        modifier = Modifier.fillMaxSize().pageWallpaper(),
-        color = chatPartBackground()
+        modifier = Modifier
+            .fillMaxSize()
+            .pageWallpaper()
+            .then(
+                if (settingsOverride != null) Modifier.componentMaterial(
+                    key = "settings",
+                    shape = settingsChromeShape,
+                    fallbackFill = settingsChromeFill
+                ) else Modifier
+            ),
+        color = settingsChromeColor
     ) {
         Column(
             modifier = Modifier
@@ -507,7 +522,7 @@ internal fun SettingsDialog(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = chatPartBackground()
+                    containerColor = settingsChromeColor
                 )
             )
 
@@ -954,7 +969,14 @@ internal fun SettingsDialog(
                 Modifier
                     .fillMaxSize()
                     .pageWallpaper()
-                    .background(chatPartBackground())
+                    .background(settingsChromeColor)
+                    .then(
+                        if (settingsOverride != null) Modifier.componentMaterial(
+                            key = "settings",
+                            shape = settingsChromeShape,
+                            fallbackFill = settingsChromeFill
+                        ) else Modifier
+                    )
                     // touches stop here, not on the page underneath
                     .pointerInput(Unit) { detectTapGestures { } }
                     .statusBarsPadding()

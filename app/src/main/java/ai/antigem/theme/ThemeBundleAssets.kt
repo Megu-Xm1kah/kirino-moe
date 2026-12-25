@@ -23,7 +23,7 @@ internal class ThemeBundleException(message: String) : Exception(message)
  * Low-level, bounded and private-storage-only helpers for `.kirinotheme` theme bundles.
  *
  * The archive entry allowlist is fixed: `manifest.json`, `theme.json`, `resolved-colors.json`, optionally
- * `assets/wallpaper.jpg`, and optionally `assets/fonts/<safe-id>.ttf|.otf`. Anything else, duplicate entries,
+ * `assets/wallpaper.jpg`, and optionally `assets/fonts/<safe-id>.ttf|.otf|.ttc`. Anything else, duplicate entries,
  * traversal/unsafe names, and oversized entries are rejected. Extraction writes only to fixed names inside a private
  * staging directory.
  */
@@ -34,25 +34,26 @@ internal object ThemeBundleAssets {
     const val ENTRY_WALLPAPER = "assets/wallpaper.jpg"
     const val ENTRY_FONTS_PREFIX = "assets/fonts/"
 
+    // 3 JSON files + optional wallpaper + up to 3 distinct font references (uiFont, chatFont, monoFont).
     const val MAX_ENTRIES = 8
-    const val MAX_ARCHIVE_BYTES = 48L * 1024L * 1024L
-    const val MAX_TOTAL_BYTES = 48L * 1024L * 1024L
+    const val MAX_ARCHIVE_BYTES = 64L * 1024L * 1024L
+    const val MAX_TOTAL_BYTES = 64L * 1024L * 1024L
     const val MAX_JSON_BYTES = 256L * 1024L
     const val MAX_WALLPAPER_BYTES = 12L * 1024L * 1024L
-    const val MAX_FONTS = 2
+    const val MAX_FONTS = 3
     const val MAX_WALLPAPER_SIDE = 8192
     const val MAX_WALLPAPER_PIXELS = 32_000_000L
     private const val BUFFER_BYTES = 16 * 1024
 
     private const val ENTRY_NAME =
-        "^(manifest\\.json|theme\\.json|resolved-colors\\.json|assets/wallpaper\\.jpg|assets/fonts/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\\.(ttf|otf))$"
+        "^(manifest\\.json|theme\\.json|resolved-colors\\.json|assets/wallpaper\\.jpg|assets/fonts/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\\.(ttf|otf|ttc))$"
     private val ALLOWED_NAME = Regex(ENTRY_NAME)
 
-    /** The archive entry name for a safe local font id and extension ("ttf" or "otf"). */
+    /** The archive entry name for a safe local font id and extension ("ttf", "otf" or "ttc"). */
     fun fontEntry(id: String, extension: String): String {
         if (!ThemeFonts.isSafeId(id)) throw ThemeBundleException("Unsafe font id \"$id\"")
         val ext = extension.lowercase()
-        if (ext != "ttf" && ext != "otf") throw ThemeBundleException("Unsupported font type \"$extension\"")
+        if (ext !in ThemeFontFiles.EXTENSIONS) throw ThemeBundleException("Unsupported font type \"$extension\"")
         return "$ENTRY_FONTS_PREFIX$id.$ext"
     }
 
@@ -115,8 +116,9 @@ internal object ThemeBundleAssets {
                 val extension = when {
                     name == ENTRY_WALLPAPER -> "jpg"
                     name.endsWith(".json") -> "json"
-                    name.endsWith(".ttf") -> "ttf"
-                    name.endsWith(".otf") -> "otf"
+                    name.endsWith(".ttf") -> ThemeFontFiles.TTF
+                    name.endsWith(".otf") -> ThemeFontFiles.OTF
+                    name.endsWith(".ttc") -> ThemeFontFiles.TTC
                     else -> "bin"
                 }
                 val outFile = File(stagingDir, "entry_${entries.size}.$extension")
@@ -158,9 +160,9 @@ internal object ThemeBundleAssets {
         }
     }
 
-    /** Validates font header/parsing off main; throws a bundle error when invalid. */
+    /** Validates font header/parsing off main; throws a bundle error when invalid (collections included). */
     fun validateFont(file: File, label: String) {
-        if (!ThemeFonts.isValidFontFile(file)) throw ThemeBundleException("$label is not a valid TrueType/OpenType font")
+        if (!ThemeFonts.isValidFontFile(file)) throw ThemeBundleException("$label is not a valid TrueType/OpenType font or collection")
         try {
             Typeface.createFromFile(file)
         } catch (_: Throwable) {
@@ -232,6 +234,20 @@ internal object ThemeBundleAssets {
         decoded.recycle()
     }
 
+    /**
+     * Validates a theme wallpaper and removes EXIF/GPS and all other metadata before it is written into a bundle or
+     * stored as a private theme picture. A clean JPEG is returned unchanged (no lossy recompression); a picture that
+     * needs sanitization is decoded upright and re-encoded through [WallpaperDecoder]. Fails closed with
+     * [ThemeBundleException] when sanitization cannot complete, and keeps the same size/format bounds.
+     */
+    fun sanitizeWallpaperBytes(bytes: ByteArray, label: String): ByteArray {
+        validateWallpaperBytes(bytes, label)
+        val clean = WallpaperDecoder.sanitizeForBundle(bytes)
+            ?: throw ThemeBundleException("$label could not be sanitized")
+        if (clean !== bytes) validateWallpaperBytes(clean, label)
+        return clean
+    }
+
     /** Writes [bytes] into an already exclusively created private file, cancellation-checked per chunk. */
     suspend fun writeBytes(file: File, bytes: ByteArray) {
         FileOutputStream(file).use { out ->
@@ -260,7 +276,7 @@ internal object ThemeBundleAssets {
     ): kotlin.Pair<String, File> {
         if (!ThemeFonts.isSafeId(sourceId)) throw ThemeBundleException("Unsafe font id \"$sourceId\"")
         val ext = extension.lowercase()
-        if (ext != "ttf" && ext != "otf") throw ThemeBundleException("Unsupported font type \"$extension\"")
+        if (ext !in ThemeFontFiles.EXTENSIONS) throw ThemeBundleException("Unsupported font type \"$extension\"")
         validateFont(stagedFont, label)
         val dir = try {
             File(context.filesDir, ThemeFonts.FONT_DIR).canonicalFile
@@ -314,15 +330,12 @@ internal object ThemeBundleAssets {
         }
     }
 
-    private fun uniqueFontId(dir: File, base: String): String {
+    internal fun uniqueFontId(dir: File, base: String): String {
         var n = 1
         while (n < 10_000) {
             val suffix = if (n == 1) "" else "_$n"
             val id = base.take((64 - suffix.length).coerceAtLeast(1)) + suffix
-            if (ThemeFonts.isSafeId(id) &&
-                !File(dir, "$id.ttf").exists() &&
-                !File(dir, "$id.otf").exists()
-            ) return id
+            if (ThemeFonts.isSafeId(id) && !ThemeFontFiles.isIdTaken(dir, id)) return id
             n++
         }
         throw ThemeBundleException("Couldn't allocate a unique font id")
