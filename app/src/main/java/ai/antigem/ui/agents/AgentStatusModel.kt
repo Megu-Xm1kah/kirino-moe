@@ -153,6 +153,12 @@ fun rememberAgentStatusSnapshot(
     val showTabs = vm != null && (boxes.isNotEmpty() || cloudConfigured || AgentKind.DSH in enabledAgents)
     val onCloudTab = showTabs && cloudTab
     LaunchedEffect(expanded, onCloudTab, startRemoteBackends) {
+        if (expanded && !onCloudTab) {
+            LocalServerManager.refreshStatus()
+            if (vm != null && AgentKind.AGY in enabledAgents) {
+                vm.agyBackend.checkBridgeHealth()
+            }
+        }
         // live Cloud statuses need the remote backends running. Only a caller that asks for it starts
         // them (the agents menu); the Core panel reads whatever status already exists, passively.
         if (startRemoteBackends && expanded && onCloudTab && vm != null) {
@@ -179,6 +185,12 @@ fun rememberAgentStatusSnapshot(
     // display name is resolved through the same list the model picker uses.
     val localAgyModels = vm?.let { it.agyBackend.availableModels.collectAsState().value } ?: emptyList()
     val localAgyPreferredName = vm?.let { it.agyBackend.preferredModelName.collectAsState().value }.orEmpty()
+    val localAgyOnline = vm?.let { it.agyBackend.isServerOnline.collectAsState().value == true } ?: false
+    val localAgySystemState = vm?.let { it.agyBackend.systemConnectionState.collectAsState().value }
+    val localAgyHubOnline = localAgyOnline || localAgySystemState?.isHubOnline == true
+    val localAgyRunningChats = vm?.let {
+        it.agyBackend.conversations.collectAsState().value.count { c -> c.isRunning }
+    } ?: 0
     val remoteAgyModels = vm?.let { it.remoteAgyBackend.availableModels.collectAsState().value } ?: emptyList()
     // fx: each tab reads its own backend directly, never the chat on screen (entries follow the routed one)
     val localFxState = vm?.let { it.fxBackend.state.collectAsState().value } ?: FxState.CHECKING
@@ -217,8 +229,14 @@ fun rememberAgentStatusSnapshot(
         val origOc = entries.find { it.agent == AgentKind.OPENCODE }
         val origCx = entries.find { it.agent == AgentKind.CODEX }
         listOfNotNull(
-            entries.find { it.agent == AgentKind.AGY }?.let {
-                rewirePhone(it) {
+            entries.find { it.agent == AgentKind.AGY }?.let { raw ->
+                val reconciled = reconcileLocalAgyEntry(
+                    entry = raw,
+                    serverStatus = serverStatus,
+                    hubOnline = localAgyHubOnline,
+                    runningChats = localAgyRunningChats
+                )
+                rewirePhone(reconciled) {
                     if (AgyBridgeService.instance.systemConnectionState.value is SystemConnectionState.Connected) {
                         BridgeInfo.controlHub("restart")
                     } else {
@@ -355,7 +373,8 @@ fun rememberAgentStatusSnapshot(
         vm?.openCodeBackend?.status?.value?.running == true ||
         vm?.codexBackend?.status?.value?.running == true ||
         localFxState == FxState.READY
-    val localHarnessRunning = !serverStoppedOrOffline && (serverRunning || anyHarnessRunning)
+    val localHarnessRunning = (!serverStoppedOrOffline && (serverRunning || anyHarnessRunning)) ||
+        localAgyHubOnline || localAgyRunningChats > 0
     // fx has no stopped-by-user latch: anything but ready or starting means Start All should offer to start it
     val fxNeedsStart = AgentKind.FX in enabledAgents &&
         localFxState != FxState.READY && localFxState != FxState.CHECKING
@@ -528,3 +547,34 @@ private fun chatsOf(flow: StateFlow<List<Conversation>>?): List<Conversation> =
 @Composable
 private fun <T> stateOf(flow: StateFlow<T>?, initial: T): T =
     if (flow == null) initial else flow.collectAsState().value
+
+/**
+ * Reconciles a local Antigravity [AgentStatusEntry] against live runtime signals so a stale
+ * Offline state ("The local server is not running") never masks an active AGY hub, running
+ * local server, or active AGY chats.
+ */
+internal fun reconcileLocalAgyEntry(
+    entry: AgentStatusEntry,
+    serverStatus: LocalServerStatus,
+    hubOnline: Boolean,
+    runningChats: Int,
+    readyLabel: String = L.common.ready
+): AgentStatusEntry {
+    if (entry.isReady || entry.running || entry.pending || entry.stoppedByUser || entry.isSignedOut) {
+        return entry
+    }
+    if (entry.color != ai.antigem.data.remote.SystemStatus.OFFLINE.dotColor) {
+        return entry
+    }
+    val live = hubOnline || runningChats > 0 || serverStatus is LocalServerStatus.Running
+    if (!live) return entry
+    return entry.copy(
+        label = readyLabel,
+        color = ai.antigem.data.remote.SystemStatus.READY.dotColor,
+        detail = null,
+        action = null,
+        pending = false,
+        isReady = true,
+        running = true
+    )
+}

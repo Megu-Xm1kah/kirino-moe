@@ -646,6 +646,24 @@ object LocalServerManager {
     }
 
     /**
+     * Lightweight non-blocking health probe that reconciles stale Idle/Stopped/Error status
+     * when the local bridge is actually responding on its health endpoint.
+     */
+    fun refreshStatus() {
+        if (AuthPreferences.currentRemoteMode) return
+        val current = _status.value
+        if (current is LocalServerStatus.Starting || current is LocalServerStatus.Stopping) return
+        managerScope.launch {
+            val healthUrl = AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/health"
+            val up = bridgeHealthy(healthUrl)
+            val latest = _status.value
+            if (up && (latest is LocalServerStatus.Idle || latest is LocalServerStatus.Stopped || latest is LocalServerStatus.Error)) {
+                _status.value = LocalServerStatus.Running()
+            }
+        }
+    }
+
+    /**
      * A restart starts the bridge in a new terminal session instead of typing the command into the old one. The old
      * session can still be running the bridge while it stops (it drops the app's connection first, then stops the
      * agents and the hub), and the Ctrl+C sent to stop it also ends zsh's `-c` line, so its `exec login` never ran:
