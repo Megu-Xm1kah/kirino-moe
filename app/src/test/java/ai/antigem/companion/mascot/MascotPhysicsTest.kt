@@ -1,0 +1,158 @@
+package ai.antigem.companion.mascot
+
+import androidx.compose.ui.geometry.Offset
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MascotPhysicsTest {
+    private val eps = 0.001f
+    private val bounds = MascotBounds(left = 0f, top = 100f, right = 1000f, bottom = 1800f)
+    private val w = 200f
+    private val h = 200f
+
+    private fun resolve(
+        x: Float,
+        y: Float,
+        composerInset: Float = 0f,
+        safe: MascotBounds = bounds,
+        spriteW: Float = w,
+        spriteH: Float = h,
+    ) = resolveMascotDock(
+        positionPx = Offset(x, y),
+        spriteWidthPx = spriteW,
+        spriteHeightPx = spriteH,
+        safeBounds = safe,
+        composerInsetPx = composerInset,
+        edgeThresholdPx = 40f,
+        bottomThresholdPx = 60f,
+    )
+
+    @Test
+    fun nearLeftEdgePeeksLeftWithInwardTilt() {
+        val result = resolve(x = 20f, y = 600f)
+        assertEquals(MascotDockState.PEEK_LEFT, result.state)
+        assertEquals(-0.38f * w, result.positionPx.x, eps)
+        assertEquals(600f, result.positionPx.y, eps)
+        assertEquals(10f, result.tiltDegrees, eps)
+        val visible = (result.positionPx.x + w - bounds.left) / w
+        assertTrue("more than 60% must stay visible, was $visible", visible > 0.6f)
+    }
+
+    @Test
+    fun nearRightEdgePeeksRightMirrored() {
+        val result = resolve(x = bounds.right - w - 10f, y = 600f)
+        assertEquals(MascotDockState.PEEK_RIGHT, result.state)
+        assertEquals(bounds.right - w + 0.38f * w, result.positionPx.x, eps)
+        assertEquals(-10f, result.tiltDegrees, eps)
+        val visible = (bounds.right - result.positionPx.x) / w
+        assertTrue("more than 60% must stay visible, was $visible", visible > 0.6f)
+    }
+
+    @Test
+    fun nearBottomPerchesOnComposerOnlyWithComposerInset() {
+        val nearBottomY = bounds.bottom - h - 30f
+        val perched = resolve(x = 400f, y = nearBottomY, composerInset = 120f)
+        assertEquals(MascotDockState.COMPOSER_PERCH, perched.state)
+        assertEquals(bounds.bottom - h, perched.positionPx.y, eps)
+        assertEquals(400f, perched.positionPx.x, eps)
+        assertEquals(0f, perched.tiltDegrees, eps)
+
+        val noComposer = resolve(x = 400f, y = nearBottomY, composerInset = 0f)
+        assertEquals(MascotDockState.FREE, noComposer.state)
+        assertEquals(nearBottomY, noComposer.positionPx.y, eps)
+    }
+
+    @Test
+    fun awayFromEdgesStaysFree() {
+        val result = resolve(x = 400f, y = 600f, composerInset = 120f)
+        assertEquals(MascotDockState.FREE, result.state)
+        assertEquals(Offset(400f, 600f), result.positionPx)
+        assertEquals(0f, result.tiltDegrees, eps)
+    }
+
+    @Test
+    fun edgePeekTakesPriorityOverComposerPerch() {
+        val result = resolve(x = 0f, y = bounds.bottom - h, composerInset = 120f)
+        assertEquals(MascotDockState.PEEK_LEFT, result.state)
+        assertEquals(bounds.bottom - h, result.positionPx.y, eps)
+    }
+
+    @Test
+    fun narrowBoundsPickTheCloserEdge() {
+        val narrow = MascotBounds(0f, 0f, 260f, 1000f)
+        // Both edges are within the 40px threshold; the closer one wins and ties go left.
+        assertEquals(MascotDockState.PEEK_LEFT, resolve(x = 25f, y = 300f, safe = narrow).state)
+        assertEquals(MascotDockState.PEEK_LEFT, resolve(x = 30f, y = 300f, safe = narrow).state)
+        assertEquals(MascotDockState.PEEK_RIGHT, resolve(x = 35f, y = 300f, safe = narrow).state)
+    }
+
+    @Test
+    fun zeroBoundsAndZeroSpriteAreSafeAndFree() {
+        val empty = resolve(x = 5f, y = 5f, composerInset = 50f, safe = MascotBounds.Empty)
+        assertEquals(MascotDockState.FREE, empty.state)
+        assertEquals(0f, empty.positionPx.x, eps)
+        assertEquals(0f, empty.positionPx.y, eps)
+
+        val zeroSprite = resolve(x = 0f, y = 600f, spriteW = 0f, spriteH = 0f)
+        assertEquals(MascotDockState.FREE, zeroSprite.state)
+
+        val nan = resolve(x = Float.NaN, y = 600f)
+        assertEquals(MascotDockState.FREE, nan.state)
+    }
+
+    @Test
+    fun squashScaleRestsAtOneAndSquashesAtPeak() {
+        assertEquals(MascotScale(1f, 1f), MascotPhysics.squashScale(0f))
+        val peak = MascotPhysics.squashScale(1f)
+        assertEquals(1.12f, peak.x, eps)
+        assertEquals(0.88f, peak.y, eps)
+    }
+
+    @Test
+    fun dragTiltIsProportionalAndClamped() {
+        assertEquals(0f, MascotPhysics.dragTilt(0f), eps)
+        assertTrue(MascotPhysics.dragTilt(500f) > 0f)
+        assertTrue(MascotPhysics.dragTilt(-500f) < 0f)
+        assertEquals(12f, MascotPhysics.dragTilt(100_000f), eps)
+        assertEquals(-12f, MascotPhysics.dragTilt(-100_000f), eps)
+        assertEquals(0f, MascotPhysics.dragTilt(Float.NaN), eps)
+    }
+
+    @Test
+    fun breathScaleStaysInRange() {
+        assertEquals(0.985f, MascotPhysics.breathScaleY(-1f), eps)
+        assertEquals(1.015f, MascotPhysics.breathScaleY(1f), eps)
+        assertEquals(1.015f, MascotPhysics.breathScaleY(5f), eps)
+    }
+
+    @Test
+    fun burstParticlesAreDeterministicAndUpward() {
+        val a = MascotPhysics.burstParticles(sparkles = 8, hearts = 2)
+        val b = MascotPhysics.burstParticles(sparkles = 8, hearts = 2)
+        assertEquals(a, b)
+        assertEquals(8, a.count { it.kind == MascotParticle.Kind.SPARKLE })
+        assertEquals(2, a.count { it.kind == MascotParticle.Kind.HEART })
+        a.filter { it.kind == MascotParticle.Kind.HEART }.forEach {
+            assertTrue("hearts rise", it.directionY < 0f)
+        }
+        a.forEach { p ->
+            val len = kotlin.math.sqrt(p.directionX * p.directionX + p.directionY * p.directionY)
+            assertEquals(1f, len, eps)
+        }
+        assertTrue(MascotPhysics.burstParticles(sparkles = -1, hearts = -1).isEmpty())
+    }
+
+    @Test
+    fun particleProgressHonoursDelay() {
+        assertEquals(0f, MascotPhysics.particleProgress(0.1f, 0.2f), eps)
+        assertEquals(1f, MascotPhysics.particleProgress(1f, 0.2f), eps)
+        assertEquals(0.5f, MascotPhysics.particleProgress(0.5f, 0f), eps)
+    }
+
+    @Test
+    fun flingThreshold() {
+        assertTrue(MascotPhysics.isFling(1500f, 0f))
+        assertTrue(!MascotPhysics.isFling(300f, 300f))
+    }
+}

@@ -1,9 +1,17 @@
 package ai.antigem.companion.mascot
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -18,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -52,13 +62,30 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val MascotSettleSpring = spring<Offset>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = Spring.StiffnessMediumLow,
 )
+
+private val MascotSquashSpring = spring<Float>(
+    dampingRatio = 0.4f,
+    stiffness = Spring.StiffnessMedium,
+)
+
+private val MascotSparkleBurst: List<MascotParticle> = MascotPhysics.burstParticles(sparkles = 8, hearts = 0)
+private val MascotSparkleGold = Color(0xFFFFD54F)
+private val MascotSparkleLavender = Color(0xFFC7B3FF)
+
+/** Pixel distance from a safe edge within which a settled mascot peeks off that edge. */
+private val MascotEdgeDockThreshold = 20.dp
+
+/** Pixel distance from the safe bottom within which a settled mascot perches on the composer. */
+private val MascotPerchThreshold = 32.dp
 
 /**
  * Reusable full-screen, non-interactive mascot overlay.
@@ -76,6 +103,8 @@ private val MascotSettleSpring = spring<Offset>(
  * - double tap -> [onPet] plus a brief floating heart burst above the sprite (skipped when
  *   [reducedMotion] is true)
  * - long press -> [onMenu]
+ * - double tap also plays a golden/lavender sparkle burst, a squash-and-stretch and a small hop
+ *   (all skipped under [reducedMotion] / quiet mode)
  * - when [petActionLabel] is non-null, accessibility services also get a custom pet action
  * - drag past touch slop -> `drag` pose while dragging and while the bounded fling settles;
  *   release projects a bounded fling target (from pointer velocity), springs to it, reports the
@@ -103,6 +132,16 @@ private val MascotSettleSpring = spring<Offset>(
  *   stuck. With reduced motion, drag release snaps to the clamped position with no fling/spring
  *   and `landing` is skipped.
  *
+ * Docking and living motion:
+ * - When a drag/fling settles, [resolveMascotDock] decides whether she peeks off the left/right
+ *   edge (~38% hidden, inward tilt), perches flush on the composer bar (only when
+ *   [composerInset] > 0) or rests free. The dock is display-only: [onSettled] still reports the
+ *   clamped in-bounds position. Tapping while peeking calls [onOpen]; dragging breaks free.
+ * - While dragging she dangles with a tilt proportional to horizontal velocity; landing and pet
+ *   play a spring squash-and-stretch. At rest (free or perched) she breathes with a subtle bob.
+ *   None of this runs while [reducedMotion] is true or the lifecycle is not RESUMED.
+ * - [onMetaInteraction] (optional) reports pet, edge dock, composer perch and fling milestones.
+ *
  * This composable performs no persistence and no root wiring; the caller holds the position and
  * decides what the callbacks do.
  */
@@ -127,6 +166,7 @@ fun MascotOverlay(
     onBubbleTap: (() -> Unit)? = null,
     onBubbleDismiss: (() -> Unit)? = null,
     hidden: Boolean = false,
+    onMetaInteraction: ((MascotMetaEvent) -> Unit)? = null,
 ) {
     val loaded = sprite ?: return
 
@@ -196,6 +236,39 @@ fun MascotOverlay(
     var petPulse by remember { mutableIntStateOf(0) }
     var petProgress by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
+    val currentOnMeta by rememberUpdatedState(onMetaInteraction)
+
+    // Display-only dock; never folded into the stored normalized position.
+    var dockState by remember { mutableStateOf(MascotDockState.FREE) }
+    var lastSettledNormalized by remember { mutableStateOf<MascotPoint?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragVelocityX by remember { mutableFloatStateOf(0f) }
+    var lastDragTotalX by remember { mutableFloatStateOf(0f) }
+    var lastDragUptime by remember { mutableLongStateOf(0L) }
+    val squash = remember { Animatable(0f) }
+    val hop = remember { Animatable(0f) }
+    val hopPx = with(density) { 14.dp.toPx() }
+    val breathLiftPx = with(density) { 2.5.dp.toPx() }
+    val edgeThresholdPx = with(density) { MascotEdgeDockThreshold.toPx() }
+    val perchThresholdPx = with(density) { MascotPerchThreshold.toPx() }
+
+    // An external position change (e.g. reset position) that we did not report ourselves drops
+    // the dock so she reappears exactly where the caller placed her.
+    LaunchedEffect(initialPositionNormalized) {
+        val requested = MascotPosition.clampNormalized(initialPositionNormalized)
+        val last = lastSettledNormalized
+        if (last == null || abs(last.x - requested.x) > 0.001f || abs(last.y - requested.y) > 0.001f) {
+            dockState = MascotDockState.FREE
+        }
+    }
+
+    // Dangle relaxes when the finger pauses (no move events arrive while it is still).
+    LaunchedEffect(dragVelocityX, dragging) {
+        if (dragging && dragVelocityX != 0f) {
+            delay(90)
+            dragVelocityX = 0f
+        }
+    }
 
     // Brief floating heart burst on pet; skipped entirely under reduced motion / quiet mode.
     LaunchedEffect(petPulse, reducedMotion) {
@@ -224,6 +297,91 @@ fun MascotOverlay(
     val currentSpriteWidth by rememberUpdatedState(spriteWidthPx)
     val currentSpriteHeight by rememberUpdatedState(spriteHeightPx)
     val currentMotionAllowed by rememberUpdatedState(motionAllowed)
+    val currentComposerInset by rememberUpdatedState(composerInsetPx)
+
+    val effectiveDock = when {
+        livePosition != null -> MascotDockState.FREE
+        dockState == MascotDockState.COMPOSER_PERCH && composerInsetPx <= 0f -> MascotDockState.FREE
+        else -> dockState
+    }
+    val dockedPx = MascotPhysics.dockedPosition(
+        state = effectiveDock,
+        positionPx = displayPx.toOffset(),
+        spriteWidthPx = spriteWidthPx,
+        spriteHeightPx = spriteHeightPx,
+        bounds = safeBounds,
+    )
+    val dockSpec: AnimationSpec<Float> = if (motionAllowed) {
+        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+    } else {
+        snap()
+    }
+    val dockShiftX = animateFloatAsState(
+        targetValue = dockedPx.x - displayPx.x,
+        animationSpec = dockSpec,
+        label = "mascotDockShiftX",
+    )
+    val dockShiftY = animateFloatAsState(
+        targetValue = dockedPx.y - displayPx.y,
+        animationSpec = dockSpec,
+        label = "mascotDockShiftY",
+    )
+    val tilt = animateFloatAsState(
+        targetValue = if (dragging && motionAllowed) {
+            MascotPhysics.dragTilt(dragVelocityX)
+        } else {
+            MascotPhysics.dockTilt(effectiveDock)
+        },
+        animationSpec = dockSpec,
+        label = "mascotTilt",
+    )
+    val breathPhase = rememberMascotBreathPhase(
+        active = motionAllowed && !hidden && livePosition == null &&
+            (effectiveDock == MascotDockState.FREE || effectiveDock == MascotDockState.COMPOSER_PERCH),
+    )
+
+    fun playSquash() {
+        if (!currentMotionAllowed) return
+        scope.launch {
+            squash.snapTo(1f)
+            squash.animateTo(0f, animationSpec = MascotSquashSpring)
+        }
+    }
+
+    fun playPetHop() {
+        if (!currentMotionAllowed) return
+        playSquash()
+        scope.launch {
+            hop.snapTo(0f)
+            hop.animateTo(
+                targetValue = -hopPx,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh),
+            )
+            hop.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+            )
+        }
+    }
+
+    fun settleDock(at: MascotPoint) {
+        val dock = resolveMascotDock(
+            positionPx = at.toOffset(),
+            spriteWidthPx = currentSpriteWidth,
+            spriteHeightPx = currentSpriteHeight,
+            safeBounds = currentSafeBounds,
+            composerInsetPx = currentComposerInset,
+            edgeThresholdPx = edgeThresholdPx,
+            bottomThresholdPx = perchThresholdPx,
+        )
+        dockState = dock.state
+        when (dock.state) {
+            MascotDockState.PEEK_LEFT, MascotDockState.PEEK_RIGHT ->
+                currentOnMeta?.invoke(MascotMetaEvent.DOCKED_EDGE)
+            MascotDockState.COMPOSER_PERCH -> currentOnMeta?.invoke(MascotMetaEvent.PERCHED_COMPOSER)
+            MascotDockState.FREE -> Unit
+        }
+    }
 
     val reaction = MascotReaction.reduce(
         manifest = loaded.manifest,
@@ -256,6 +414,9 @@ fun MascotOverlay(
         if (!motionAllowed) {
             landing = false
             playingEvent = null
+            dragVelocityX = 0f
+            squash.snapTo(0f)
+            hop.snapTo(0f)
             val pending = settleJob
             if (pending != null) {
                 pending.cancel()
@@ -273,6 +434,7 @@ fun MascotOverlay(
                 )
                 restingNormalized = normalized
                 livePosition = null
+                lastSettledNormalized = normalized
                 onSettled?.invoke(normalized)
             }
         }
@@ -298,6 +460,7 @@ fun MascotOverlay(
                 customActions = listOf(
                     CustomAccessibilityAction(label = petActionLabel) {
                         onPet()
+                        currentOnMeta?.invoke(MascotMetaEvent.PETTED)
                         true
                     },
                 )
@@ -312,7 +475,11 @@ fun MascotOverlay(
             onTap = onOpen,
             onDoubleTap = {
                 onPet()
-                if (!reducedMotion) petPulse += 1
+                if (!reducedMotion) {
+                    petPulse += 1
+                    playPetHop()
+                }
+                currentOnMeta?.invoke(MascotMetaEvent.PETTED)
             },
             onLongPress = onMenu,
             onDragStart = {
@@ -321,10 +488,24 @@ fun MascotOverlay(
                 // Drag takes precedence over landing and any one-shot event already playing.
                 landing = false
                 playingEvent = null
+                // Dragging breaks free of any dock immediately; the dock offset springs back to 0.
+                dockState = MascotDockState.FREE
+                dragging = true
+                dragVelocityX = 0f
+                lastDragTotalX = 0f
+                lastDragUptime = SystemClock.uptimeMillis()
                 livePosition = displayPx
                 dragStartPx = displayPx
             },
             onDrag = { total ->
+                val now = SystemClock.uptimeMillis()
+                val dt = now - lastDragUptime
+                if (dt > 0L) {
+                    val sample = (total.x - lastDragTotalX) / dt.toFloat() * 1000f
+                    dragVelocityX = MascotPhysics.smoothVelocity(dragVelocityX, sample)
+                    lastDragTotalX = total.x
+                    lastDragUptime = now
+                }
                 val candidate = MascotPoint(
                     x = dragStartPx.x + total.x,
                     y = dragStartPx.y + total.y,
@@ -332,6 +513,8 @@ fun MascotOverlay(
                 livePosition = safeBounds.clamp(candidate, spriteWidthPx, spriteHeightPx)
             },
             onDragEnd = { velocity ->
+                dragging = false
+                dragVelocityX = 0f
                 val released = safeBounds.clamp(
                     position = livePosition ?: displayPx,
                     itemWidth = spriteWidthPx,
@@ -348,8 +531,13 @@ fun MascotOverlay(
                     restingNormalized = normalized
                     livePosition = null
                     landing = false
+                    settleDock(released)
+                    lastSettledNormalized = normalized
                     onSettled?.invoke(normalized)
                 } else {
+                    if (MascotPhysics.isFling(velocity.x, velocity.y)) {
+                        currentOnMeta?.invoke(MascotMetaEvent.FLUNG)
+                    }
                     val target = MascotPosition.flingTarget(
                         start = released,
                         velocityX = velocity.x,
@@ -385,6 +573,9 @@ fun MascotOverlay(
                         restingNormalized = normalized
                         livePosition = null
                         landing = currentMotionAllowed
+                        settleDock(finalPx)
+                        playSquash()
+                        lastSettledNormalized = normalized
                         onSettled?.invoke(normalized)
                         settleJob = null
                     }
@@ -393,6 +584,8 @@ fun MascotOverlay(
             onDragCancel = {
                 settleJob?.cancel()
                 settleJob = null
+                dragging = false
+                dragVelocityX = 0f
                 livePosition = null
                 landing = false
             },
@@ -411,26 +604,47 @@ fun MascotOverlay(
     ) {
         Box(
             modifier = Modifier
-                .offset { IntOffset(displayPx.x.roundToInt(), displayPx.y.roundToInt()) }
+                .offset {
+                    IntOffset(
+                        (displayPx.x + dockShiftX.value).roundToInt(),
+                        (displayPx.y + dockShiftY.value).roundToInt(),
+                    )
+                }
                 .then(spriteModifier),
         ) {
-            if (containerSize.width > 0 && containerSize.height > 0) {
-                MascotSprite(
-                    sprite = loaded,
-                    modifier = Modifier.fillMaxSize(),
-                    requestedState = requestedState,
-                    reducedMotion = reducedMotion,
-                    onStateFinished = { finishedState ->
-                        when {
-                            finishedState == MascotStates.LANDING -> landing = false
-                            playingEvent?.state == finishedState -> playingEvent = null
-                        }
+            // Living transforms sit on an inner layer so the hitbox's drag deltas stay untransformed.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val breath = breathPhase?.value ?: 0f
+                        val squashScale = MascotPhysics.squashScale(squash.value)
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                        scaleX = squashScale.x
+                        scaleY = squashScale.y * MascotPhysics.breathScaleY(breath)
+                        translationY = hop.value - breathLiftPx * breath
+                        rotationZ = tilt.value
                     },
-                )
-            }
-            if (petProgress > 0f && !reducedMotion) {
-                Canvas(Modifier.fillMaxSize()) {
-                    drawMascotPetHearts(petProgress)
+            ) {
+                if (containerSize.width > 0 && containerSize.height > 0) {
+                    MascotSprite(
+                        sprite = loaded,
+                        modifier = Modifier.fillMaxSize(),
+                        requestedState = requestedState,
+                        reducedMotion = reducedMotion,
+                        onStateFinished = { finishedState ->
+                            when {
+                                finishedState == MascotStates.LANDING -> landing = false
+                                playingEvent?.state == finishedState -> playingEvent = null
+                            }
+                        },
+                    )
+                }
+                if (petProgress > 0f && !reducedMotion) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawMascotPetHearts(petProgress)
+                        drawMascotSparkles(petProgress)
+                    }
                 }
             }
         }
@@ -438,8 +652,8 @@ fun MascotOverlay(
             val placement = computeSpeechBubblePlacement(
                 containerSize = containerSize,
                 safeInsets = safeInsets,
-                spriteX = displayPx.x,
-                spriteY = displayPx.y,
+                spriteX = displayPx.x + dockShiftX.value,
+                spriteY = displayPx.y + dockShiftY.value,
                 spriteWidth = spriteWidthPx,
                 spriteHeight = spriteHeightPx,
                 bubbleWidth = bubbleSize.width.toFloat(),
@@ -464,6 +678,60 @@ fun MascotOverlay(
 }
 
 private fun MascotPoint.toOffset(): Offset = Offset(x, y)
+
+/**
+ * Breathing phase in `-1..1` as a [State] (read it inside a draw/layer lambda so only the layer
+ * invalidates). Returns null, and runs no infinite transition at all, when [active] is false.
+ */
+@Composable
+private fun rememberMascotBreathPhase(active: Boolean): State<Float>? {
+    if (!active) return null
+    val transition = rememberInfiniteTransition(label = "mascotBreath")
+    return transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "mascotBreathPhase",
+    )
+}
+
+private fun DrawScope.drawMascotSparkles(progress: Float) {
+    val centerX = size.width / 2f
+    val centerY = size.height * 0.45f
+    val unit = size.minDimension
+    MascotSparkleBurst.forEachIndexed { index, particle ->
+        val local = MascotPhysics.particleProgress(progress, particle.delay)
+        if (local <= 0f) return@forEachIndexed
+        val alpha = (1f - local).coerceIn(0f, 1f)
+        val travel = unit * particle.distance * local
+        val x = centerX + particle.directionX * travel
+        val y = centerY + particle.directionY * travel
+        val base = if (index % 2 == 0) MascotSparkleGold else MascotSparkleLavender
+        // Pops in quickly, then shrinks as it fades.
+        val grow = (local * 4f).coerceAtMost(1f) * (1f - 0.4f * local)
+        drawMascotSparkle(x, y, unit * particle.size * grow, base.copy(alpha = alpha))
+    }
+}
+
+private fun DrawScope.drawMascotSparkle(x: Float, y: Float, r: Float, color: Color) {
+    if (r <= 0f) return
+    val waist = r * 0.28f
+    val path = Path().apply {
+        moveTo(x, y - r)
+        lineTo(x + waist, y - waist)
+        lineTo(x + r, y)
+        lineTo(x + waist, y + waist)
+        lineTo(x, y + r)
+        lineTo(x - waist, y + waist)
+        lineTo(x - r, y)
+        lineTo(x - waist, y - waist)
+        close()
+    }
+    drawPath(path, color)
+}
 
 private fun DrawScope.drawMascotPetHearts(progress: Float) {
     val alpha = (1f - progress).coerceIn(0f, 1f)

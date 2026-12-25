@@ -57,6 +57,8 @@ import ai.antigem.i18n.L
  *   skipped (consumed) when motion is not allowed.
  * - [bubbleText] shows a speech bubble at the mascot's settled position (tap -> [onBubbleTap]
  *   or [onOpen]); [hidden] hides the overlay and local controls without changing stored position.
+ * - [onMetaInteraction] (optional, default null) forwards [MascotMetaEvent] milestones (pet, edge
+ *   peek, composer perch, fling) from [MascotOverlay].
  */
 @Composable
 fun MascotHost(
@@ -67,6 +69,7 @@ fun MascotHost(
     onBubbleTap: (() -> Unit)? = null,
     onBubbleDismiss: (() -> Unit)? = null,
     hidden: Boolean = false,
+    onMetaInteraction: ((MascotMetaEvent) -> Unit)? = null,
 ) {
     val context = LocalContext.current.applicationContext
     val settings = MascotPreferences.current()
@@ -144,6 +147,7 @@ fun MascotHost(
             onBubbleTap = onBubbleTap ?: onOpen,
             onBubbleDismiss = onBubbleDismiss,
             hidden = hidden,
+            onMetaInteraction = onMetaInteraction,
         )
 
         if (controlsVisible && !hidden) {

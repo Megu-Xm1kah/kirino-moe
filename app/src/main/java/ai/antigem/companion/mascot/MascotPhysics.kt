@@ -1,0 +1,236 @@
+package ai.antigem.companion.mascot
+
+import androidx.compose.ui.geometry.Offset
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** Where the mascot rests after a drag/fling settles. */
+enum class MascotDockState { FREE, PEEK_LEFT, PEEK_RIGHT, COMPOSER_PERCH }
+
+/** Playful interaction milestones reported to hosts through `onMetaInteraction`. */
+enum class MascotMetaEvent { PETTED, DOCKED_EDGE, PERCHED_COMPOSER, FLUNG }
+
+/**
+ * Result of [resolveMascotDock]: the dock [state], the sprite top-left [positionPx] to rest at
+ * (may lie partly outside the safe bounds while peeking) and the resting [tiltDegrees].
+ */
+data class MascotDockResult(
+    val state: MascotDockState,
+    val positionPx: Offset,
+    val tiltDegrees: Float,
+)
+
+/** Horizontal/vertical scale pair used for squash-and-stretch. */
+data class MascotScale(val x: Float, val y: Float)
+
+/** One reaction burst particle, in sprite-relative units (multiply by the sprite size). */
+data class MascotParticle(
+    val kind: Kind,
+    /** Unit direction vector the particle travels along. */
+    val directionX: Float,
+    val directionY: Float,
+    /** Travel distance at full progress, as a fraction of the sprite's smaller dimension. */
+    val distance: Float,
+    /** Particle size as a fraction of the sprite's smaller dimension. */
+    val size: Float,
+    /** Progress fraction (0..1) at which this particle starts appearing. */
+    val delay: Float,
+) {
+    enum class Kind { SPARKLE, HEART }
+}
+
+/**
+ * Pure physics, docking and reaction math for the mascot overlay. No Android framework calls, so
+ * everything here is unit-testable on the JVM.
+ */
+object MascotPhysics {
+    /** Fraction of the sprite width that hides past the screen edge while peeking. */
+    const val PEEK_HIDDEN_FRACTION: Float = 0.38f
+
+    /** Resting tilt (degrees) while peeking from the left edge; the right edge mirrors it. */
+    const val PEEK_TILT_DEGREES: Float = 10f
+
+    /** Maximum dangle rotation (degrees) while dragging. */
+    const val MAX_DRAG_TILT_DEGREES: Float = 12f
+
+    /** Degrees of dangle per 1000 px/s of horizontal drag velocity. */
+    const val DRAG_TILT_PER_1000_PX_S: Float = 6f
+
+    /** Peak squash on landing / pet: `scaleX = 1 + amount`, `scaleY = 1 - amount`. */
+    const val SQUASH_AMOUNT: Float = 0.12f
+
+    /** Release speed (px/s) above which a drag release counts as a fling. */
+    const val FLING_SPEED_PX_S: Float = 1200f
+
+    /** Breathing scaleY amplitude (`0.985..1.015`). */
+    const val BREATH_SCALE_AMPLITUDE: Float = 0.015f
+
+    /**
+     * Squash-and-stretch scale for an animated squash [amount] (1 = full squash, 0 = rest,
+     * negative = stretch overshoot from a bouncy spring). Volume-preserving-ish and never
+     * collapses below a small positive scale.
+     */
+    fun squashScale(amount: Float): MascotScale {
+        val a = amount.coerceIn(-1.5f, 1.5f) * SQUASH_AMOUNT
+        return MascotScale(x = (1f + a).coerceAtLeast(0.5f), y = (1f - a).coerceAtLeast(0.5f))
+    }
+
+    /** Breathing scaleY for a breathing [phase] in `-1..1`. */
+    fun breathScaleY(phase: Float): Float = 1f + BREATH_SCALE_AMPLITUDE * phase.coerceIn(-1f, 1f)
+
+    /** Dangle rotation proportional to horizontal drag velocity, clamped to ±[MAX_DRAG_TILT_DEGREES]. */
+    fun dragTilt(velocityX: Float): Float {
+        if (velocityX.isNaN()) return 0f
+        return (velocityX / 1000f * DRAG_TILT_PER_1000_PX_S)
+            .coerceIn(-MAX_DRAG_TILT_DEGREES, MAX_DRAG_TILT_DEGREES)
+    }
+
+    /** Exponential low-pass smoothing of a velocity sample (alpha in 0..1, higher = snappier). */
+    fun smoothVelocity(previous: Float, sample: Float, alpha: Float = 0.35f): Float {
+        if (sample.isNaN() || sample.isInfinite()) return previous
+        val a = alpha.coerceIn(0f, 1f)
+        return previous + (sample - previous) * a
+    }
+
+    /** True when a release velocity is fast enough to count as a fling. */
+    fun isFling(velocityX: Float, velocityY: Float, thresholdPxPerSecond: Float = FLING_SPEED_PX_S): Boolean {
+        val speed = sqrt(velocityX * velocityX + velocityY * velocityY)
+        return !speed.isNaN() && speed >= thresholdPxPerSecond
+    }
+
+    /**
+     * Deterministic pet/poke burst: [sparkles] sparkles fanned around the upper half (golden-angle
+     * spacing so the burst looks organic yet is identical every time) plus [hearts] hearts rising
+     * almost straight up.
+     */
+    fun burstParticles(sparkles: Int = 8, hearts: Int = 2): List<MascotParticle> {
+        val out = ArrayList<MascotParticle>(sparkles.coerceAtLeast(0) + hearts.coerceAtLeast(0))
+        val golden = (PI * (3.0 - sqrt(5.0))).toFloat()
+        for (i in 0 until sparkles.coerceAtLeast(0)) {
+            // Spread over a 220 degree arc centred on "up" (-90 deg in screen space).
+            val t = ((i * golden) / (2f * PI.toFloat())) % 1f
+            val angle = (-90f + (t - 0.5f) * 220f) * (PI.toFloat() / 180f)
+            out += MascotParticle(
+                kind = MascotParticle.Kind.SPARKLE,
+                directionX = cos(angle),
+                directionY = sin(angle),
+                distance = 0.38f + 0.14f * ((i * 7) % 5) / 4f,
+                size = 0.045f + 0.02f * ((i * 3) % 4) / 3f,
+                delay = 0.08f * (i % 3),
+            )
+        }
+        val heartCount = hearts.coerceAtLeast(0)
+        for (i in 0 until heartCount) {
+            val spread = if (heartCount == 1) 0f else (i.toFloat() / (heartCount - 1) - 0.5f) * 40f
+            val angle = (-90f + spread) * (PI.toFloat() / 180f)
+            out += MascotParticle(
+                kind = MascotParticle.Kind.HEART,
+                directionX = cos(angle),
+                directionY = sin(angle),
+                distance = 0.55f,
+                size = 0.1f,
+                delay = 0.1f * i,
+            )
+        }
+        return out
+    }
+
+    /**
+     * Local progress (0..1) of a particle with [delay] at overall burst [progress]; 0 before it
+     * starts.
+     */
+    fun particleProgress(progress: Float, delay: Float): Float {
+        val d = delay.coerceIn(0f, 0.95f)
+        if (progress <= d) return 0f
+        return ((progress - d) / (1f - d)).coerceIn(0f, 1f)
+    }
+
+    /**
+     * Docked sprite top-left for [state], keeping the current [positionPx] on the free axis.
+     * `FREE` (and any state when the bounds or sprite are degenerate) just clamps into [bounds].
+     */
+    fun dockedPosition(
+        state: MascotDockState,
+        positionPx: Offset,
+        spriteWidthPx: Float,
+        spriteHeightPx: Float,
+        bounds: MascotBounds,
+    ): Offset {
+        val clamped = bounds.clamp(MascotPoint(positionPx.x, positionPx.y), spriteWidthPx, spriteHeightPx)
+        if (!isUsable(spriteWidthPx, spriteHeightPx, bounds)) return Offset(clamped.x, clamped.y)
+        val peek = spriteWidthPx * PEEK_HIDDEN_FRACTION
+        return when (state) {
+            MascotDockState.FREE -> Offset(clamped.x, clamped.y)
+            MascotDockState.PEEK_LEFT -> Offset(bounds.left - peek, clamped.y)
+            MascotDockState.PEEK_RIGHT -> Offset(bounds.right - spriteWidthPx + peek, clamped.y)
+            MascotDockState.COMPOSER_PERCH -> Offset(
+                clamped.x,
+                (bounds.bottom - spriteHeightPx).coerceAtLeast(bounds.top),
+            )
+        }
+    }
+
+    /** Resting tilt in degrees for a dock [state]. */
+    fun dockTilt(state: MascotDockState): Float = when (state) {
+        MascotDockState.PEEK_LEFT -> PEEK_TILT_DEGREES
+        MascotDockState.PEEK_RIGHT -> -PEEK_TILT_DEGREES
+        MascotDockState.FREE, MascotDockState.COMPOSER_PERCH -> 0f
+    }
+
+    internal fun isUsable(spriteWidthPx: Float, spriteHeightPx: Float, bounds: MascotBounds): Boolean =
+        spriteWidthPx > 0f && spriteHeightPx > 0f &&
+            bounds.width > 0f && bounds.height > 0f &&
+            !spriteWidthPx.isNaN() && !spriteHeightPx.isNaN()
+}
+
+/**
+ * Resolves where the mascot docks after a drag/fling settles at [positionPx] (sprite top-left).
+ *
+ * - Within [edgeThresholdPx] of the left safe edge -> [MascotDockState.PEEK_LEFT]: ~38% of the
+ *   sprite hides past the edge (so >60% stays visible and tappable) with a `+10` degree inward tilt.
+ * - Within [edgeThresholdPx] of the right safe edge -> [MascotDockState.PEEK_RIGHT] (mirrored,
+ *   `-10` degrees). If both edges qualify (narrow bounds) the closer edge wins; ties go left.
+ * - Else, when [composerInsetPx] > 0 and within [bottomThresholdPx] of the bottom safe bound ->
+ *   [MascotDockState.COMPOSER_PERCH]: flush on top of the composer bar, no tilt.
+ * - Else -> [MascotDockState.FREE] at the clamped position.
+ *
+ * Degenerate input (empty bounds, zero/NaN sprite size) always resolves to `FREE`.
+ */
+fun resolveMascotDock(
+    positionPx: Offset,
+    spriteWidthPx: Float,
+    spriteHeightPx: Float,
+    safeBounds: MascotBounds,
+    composerInsetPx: Float,
+    edgeThresholdPx: Float,
+    bottomThresholdPx: Float,
+): MascotDockResult {
+    val clamped = safeBounds.clamp(MascotPoint(positionPx.x, positionPx.y), spriteWidthPx, spriteHeightPx)
+    val free = MascotDockResult(MascotDockState.FREE, Offset(clamped.x, clamped.y), 0f)
+    if (!MascotPhysics.isUsable(spriteWidthPx, spriteHeightPx, safeBounds)) return free
+    if (positionPx.x.isNaN() || positionPx.y.isNaN()) return free
+
+    val edge = edgeThresholdPx.coerceAtLeast(0f)
+    val leftGap = clamped.x - safeBounds.left
+    val rightGap = safeBounds.right - (clamped.x + spriteWidthPx)
+    val nearLeft = leftGap <= edge
+    val nearRight = rightGap <= edge
+    val state = when {
+        nearLeft && nearRight -> if (abs(leftGap) <= abs(rightGap)) MascotDockState.PEEK_LEFT else MascotDockState.PEEK_RIGHT
+        nearLeft -> MascotDockState.PEEK_LEFT
+        nearRight -> MascotDockState.PEEK_RIGHT
+        composerInsetPx > 0f &&
+            safeBounds.bottom - (clamped.y + spriteHeightPx) <= bottomThresholdPx.coerceAtLeast(0f) ->
+            MascotDockState.COMPOSER_PERCH
+        else -> MascotDockState.FREE
+    }
+    if (state == MascotDockState.FREE) return free
+    return MascotDockResult(
+        state = state,
+        positionPx = MascotPhysics.dockedPosition(state, positionPx, spriteWidthPx, spriteHeightPx, safeBounds),
+        tiltDegrees = MascotPhysics.dockTilt(state),
+    )
+}
