@@ -76,6 +76,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -102,6 +103,7 @@ import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolType
 import ai.antigem.theme.*
+import ai.antigem.theme.drawerContentBackdrop
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import ai.antigem.ui.components.ActiveContextSummaryCard
@@ -5400,19 +5402,22 @@ private fun ChatTopBar(
         label = "top_bar_line"
     )
     val topBarLineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-    val chatMaterial = rememberSurfaceMaterial(SurfaceKind.CHAT)
-    val materialShape = chatMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: RectangleShape
+    val headerStyle = LocalWindowTheme.current.appearance?.componentStyle("topBar")
+    val chatMaterial = remember(headerStyle) { DrawerBackdrop.materialOf(headerStyle) }
+    val headerTint = DrawerBackdrop.tintColorOf(headerStyle)
+    val materialShape: Shape = chatMaterial.cornerDp?.let { DrawerBackdrop.headerShape(it) } ?: RectangleShape
     val hasBlur = (chatMaterial.blurDp ?: 0.dp) > 0.dp
     val materialBaseFill = if (!hasBlur && chatMaterial.opacity == null && hasThemeWallpaper()) Color.Transparent
         else MaterialTheme.colorScheme.background
     val materialBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+    val explicitHeaderBorder = DrawerBackdrop.hasExplicitBorder(headerStyle)
     val materialModifier = if (chatMaterial.customized) {
         Modifier.wallpaperBackdropMaterial(
             surface = SurfaceKind.CHAT,
             shape = materialShape,
             fill = materialBaseFill,
             opacity = chatMaterial.opacity,
-            borderWidth = chatMaterial.borderDp ?: 0.dp,
+            borderWidth = 0.dp,
             borderColor = materialBorderColor,
             blurDp = chatMaterial.blurDp
         )
@@ -5422,9 +5427,17 @@ private fun ChatTopBar(
         expandedHeight = 52.dp,
         modifier = Modifier
             .then(materialModifier)
+            .appearanceTintBehind(headerTint, materialShape)
+            .appearanceBorder(
+                style = headerStyle,
+                edge = AppearanceEdge.HEADER,
+                shape = materialShape,
+                fallbackColor = materialBorderColor,
+                fallbackWidth = 0.dp
+            )
             .drawWithContent {
                 drawContent()
-                if (topBarLineAlpha > 0f) {
+                if (!explicitHeaderBorder && topBarLineAlpha > 0f) {
                     drawLine(
                         color = topBarLineColor.copy(alpha = topBarLineColor.alpha * topBarLineAlpha),
                         start = androidx.compose.ui.geometry.Offset(0f, size.height - 0.5f),
@@ -5922,8 +5935,8 @@ private fun ChatTopBar(
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            // see-through over the theme's wallpaper (TEST, see ThemeExtras); a custom material paints its own layer
-            containerColor = if (chatMaterial.customized) Color.Transparent else ai.antigem.theme.chatPartBackground()
+            // see-through over the theme's wallpaper (TEST, see ThemeExtras); a custom material or tint paints its own layer
+            containerColor = if (chatMaterial.customized || headerTint != null) Color.Transparent else ai.antigem.theme.chatPartBackground()
         )
     )
 }
@@ -6499,6 +6512,10 @@ private fun ChatDrawerHost(
     onOpenAccounts: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
+    val hasSidebarWallpaper = hasSurfaceWallpaper(SurfaceKind.SIDEBAR)
+    val materialBlurDisabled = rememberMaterialBlurDisabled()
+    val drawerVisible = drawerState.currentValue == DrawerValue.Open || drawerState.targetValue == DrawerValue.Open
     ModalNavigationDrawer(
         drawerState = drawerState,
         // Keep TalkBack and D-pad focus on the visible page.
@@ -6571,7 +6588,18 @@ private fun ChatDrawerHost(
             )
         }
     ) {
-        content()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawerContentBackdrop(
+                    material = sidebarMaterial,
+                    hasSidebarWallpaper = hasSidebarWallpaper,
+                    drawerVisible = drawerVisible,
+                    materialBlurDisabled = materialBlurDisabled
+                )
+        ) {
+            content()
+        }
     }
 }
 

@@ -1,8 +1,16 @@
 package ai.antigem.ui.drawer
 
+import ai.antigem.theme.AppearanceEdge
+import ai.antigem.theme.ComponentStyles
+import ai.antigem.theme.DrawerBackdrop
 import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.LocalWindowTheme
+import ai.antigem.theme.appearanceBorder
+import ai.antigem.theme.appearanceTintBehind
+import ai.antigem.theme.componentMaterial
 import ai.antigem.theme.SurfaceKind
 import ai.antigem.theme.hasSurfaceWallpaper
+import ai.antigem.theme.rememberMaterialBlurDisabled
 import ai.antigem.theme.rememberSurfaceMaterial
 import ai.antigem.theme.sidebarWallpaper
 import ai.antigem.theme.surfaceAmbient
@@ -1061,36 +1069,50 @@ fun ChatHistoryDrawer(
     // the sidebar's wallpaper (its own appearance, else the theme's shared wallpaper): drawn behind a see-through
     // sheet, cut to its shape. Material opacity, border and corner radius come from appearance.sidebar.
     val showSidebarWallpaper = hasSurfaceWallpaper(SurfaceKind.SIDEBAR)
+    val sidebarStyle = LocalWindowTheme.current.appearance?.sidebar
     val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
-    val sidebarShape = sidebarMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: DrawerDefaults.shape
-    val sidebarBorderWidth = sidebarMaterial.borderDp ?: 0.dp
+    val sidebarTint = DrawerBackdrop.tintColorOf(sidebarStyle)
+    val materialBlurDisabled = rememberMaterialBlurDisabled()
+    val sidebarCorner = DrawerBackdrop.cornerRadius(sidebarMaterial)
+    val sidebarShape = DrawerBackdrop.sheetShape(sidebarCorner)
     val sidebarBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
     val sidebarBlur = (sidebarMaterial.blurDp ?: 0.dp) > 0.dp
+    val contentBlur = DrawerBackdrop.usesContentBlur(showSidebarWallpaper, sidebarMaterial)
+    val sheetFillAlpha = DrawerBackdrop.sheetFillAlpha(
+        hasSidebarWallpaper = showSidebarWallpaper,
+        material = sidebarMaterial,
+        supportsBlur = DrawerBackdrop.contentBlurAllowed(materialBlurDisabled)
+    )
     val sidebarBaseFill = if (!showSidebarWallpaper || sidebarBlur || sidebarMaterial.opacity != null) {
         MaterialTheme.colorScheme.surface
     } else Color.Transparent
-    val sidebarMaterialModifier = if (sidebarMaterial.customized) {
+    val sidebarMaterialModifier = if (sidebarMaterial.customized || sidebarTint != null) {
         Modifier.wallpaperBackdropMaterial(
             surface = SurfaceKind.SIDEBAR,
             shape = sidebarShape,
             fill = sidebarBaseFill,
-            opacity = sidebarMaterial.opacity,
-            borderWidth = sidebarBorderWidth,
+            opacity = if (showSidebarWallpaper) sidebarMaterial.opacity else if (contentBlur) sheetFillAlpha else sidebarMaterial.opacity,
+            borderWidth = 0.dp,
             borderColor = sidebarBorderColor,
-            blurDp = sidebarMaterial.blurDp
+            blurDp = if (showSidebarWallpaper) sidebarMaterial.blurDp else null
         )
     } else Modifier
     ModalDrawerSheet(
         modifier = modifier
             .fillMaxWidth(0.82f)
-            .then(
-                if (showSidebarWallpaper || sidebarMaterial.cornerDp != null) Modifier.clip(sidebarShape)
-                else Modifier
-            )
+            .clip(sidebarShape)
             .then(if (showSidebarWallpaper) Modifier.sidebarWallpaper() else Modifier)
-            .then(sidebarMaterialModifier),
+            .then(sidebarMaterialModifier)
+            .appearanceTintBehind(sidebarTint, sidebarShape)
+            .appearanceBorder(
+                style = sidebarStyle,
+                edge = AppearanceEdge.DRAWER,
+                shape = sidebarShape,
+                fallbackColor = sidebarBorderColor,
+                fallbackWidth = 0.dp
+            ),
         drawerShape = sidebarShape,
-        drawerContainerColor = if (showSidebarWallpaper || sidebarMaterial.customized) Color.Transparent
+        drawerContainerColor = if (showSidebarWallpaper || sidebarMaterial.customized || sidebarTint != null) Color.Transparent
             else MaterialTheme.colorScheme.surface,
         drawerTonalElevation = 0.dp
     ) {
@@ -1103,24 +1125,31 @@ fun ChatHistoryDrawer(
                 .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 6.dp)
         ) {
             if (selectionActive) {
-                SelectionHeader(
-                    count = selectedChatIds.size,
-                    selectAllCount = selectableIds.size,
-                    allSelected = selectableIds.isNotEmpty() && selectedChatIds.containsAll(selectableIds),
-                    onClose = { selectedChatIds = emptySet() },
-                    onSelectAll = {
-                        if (selectableIds.isNotEmpty()) {
-                            selectedChatIds = if (selectedChatIds.containsAll(selectableIds)) emptySet()
-                            else selectedChatIds + selectableIds
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .componentMaterial(ComponentStyles.SIDEBAR_HEADER, RoundedCornerShape(12.dp), Color.Transparent)
+                ) {
+                    SelectionHeader(
+                        count = selectedChatIds.size,
+                        selectAllCount = selectableIds.size,
+                        allSelected = selectableIds.isNotEmpty() && selectedChatIds.containsAll(selectableIds),
+                        onClose = { selectedChatIds = emptySet() },
+                        onSelectAll = {
+                            if (selectableIds.isNotEmpty()) {
+                                selectedChatIds = if (selectedChatIds.containsAll(selectableIds)) emptySet()
+                                else selectedChatIds + selectableIds
+                            }
                         }
-                    }
-                )
+                    )
+                }
             } else {
             // ---------------- header: brand on the left; search, new chat and the ⋮ menu on the right ----------------
             // (workspace grouping, the archive, filters, Trash and exit are in the ⋮ menu)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .componentMaterial(ComponentStyles.SIDEBAR_HEADER, RoundedCornerShape(12.dp), Color.Transparent)
                     .padding(start = 2.dp, top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1140,7 +1169,7 @@ fun ChatHistoryDrawer(
                             .a11yMinTouchTarget(LocalTalkBackOn.current)
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(if (active) windowColors.primary.copy(alpha = 0.14f) else Color.Transparent)
+                            .background(if (active) windowColors.primary.copy(alpha = DrawerBackdrop.ACTIVE_TINT_ALPHA) else Color.Transparent)
                             .clickable(onClick = onClick),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1388,11 +1417,11 @@ fun ChatHistoryDrawer(
                         val agent = if (key.startsWith("agent:")) visibleAgents.firstOrNull { "agent:${it.name}" == key } else null
                         when {
                             key == "jarvis" -> {
-                                val jarvisAccent = MaterialTheme.colorScheme.tertiary
+                                val jarvisAccent = windowColors.tertiary
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (filterState.jarvis) jarvisAccent.copy(alpha = 0.14f) else Color.Transparent)
+                                        .background(if (filterState.jarvis) jarvisAccent.copy(alpha = DrawerBackdrop.ACTIVE_TINT_ALPHA) else Color.Transparent)
                                         .selectable(selected = filterState.jarvis, role = Role.RadioButton) { filterState.agent = null; filterState.teams = false; filterState.jarvis = true }
                                         .padding(start = 8.dp, end = 11.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -1410,11 +1439,11 @@ fun ChatHistoryDrawer(
                                 }
                             }
                             key == "teams" -> {
-                                val teamsAccent = MaterialTheme.colorScheme.primary
+                                val teamsAccent = windowColors.primary
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (filterState.teams) teamsAccent.copy(alpha = 0.14f) else Color.Transparent)
+                                        .background(if (filterState.teams) teamsAccent.copy(alpha = DrawerBackdrop.ACTIVE_TINT_ALPHA) else Color.Transparent)
                                         .selectable(selected = filterState.teams, role = Role.RadioButton) { filterState.agent = null; filterState.jarvis = false; filterState.teams = true; showCloudOnly = false }
                                         .padding(start = 8.dp, end = 11.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -1437,7 +1466,7 @@ fun ChatHistoryDrawer(
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
+                                        .background(if (selected) accent.copy(alpha = DrawerBackdrop.ACTIVE_TINT_ALPHA) else Color.Transparent)
                                         // tapping the active harness pill clears it (the All view), so hiding the All pill leaves no dead end
                                         .selectable(selected = selected, role = Role.RadioButton) {
                                             filterState.jarvis = false; filterState.teams = false
@@ -1482,7 +1511,7 @@ fun ChatHistoryDrawer(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (active) dot.copy(alpha = 0.14f) else Color.Transparent)
+                            .background(if (active) dot.copy(alpha = DrawerBackdrop.ACTIVE_TINT_ALPHA) else Color.Transparent)
                             .selectable(selected = active, role = Role.Button, onClick = onClick)
                             .padding(horizontal = 9.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1868,6 +1897,7 @@ fun ChatHistoryDrawer(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .componentMaterial(ComponentStyles.SIDEBAR_HEADER, RoundedCornerShape(8.dp), Color.Transparent)
                                                 .then(
                                                     if (chats.size > 5) {
                                                         Modifier
@@ -1878,7 +1908,8 @@ fun ChatHistoryDrawer(
                                                             }
                                                     } else Modifier
                                                 )
-                                                .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 4.dp),
+                                                .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 4.dp)
+                                                .semantics { heading() },
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(
@@ -2054,22 +2085,29 @@ fun ChatHistoryDrawer(
 
             HorizontalDivider(
                 thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+                color = windowColors.onBackground.copy(alpha = 0.1f)
             )
 
             // Bottom Bar: batch actions while selecting, else Settings (Left) & Profile/Login (Right)
             if (selectionActive) {
-                SelectionActionRow(
-                    archivedView = showArchived,
-                    allPinned = allPinnedSelected,
-                    onDelete = { batchTrash = selectedChats },
-                    onArchive = { archiveSelected() },
-                    onPin = { pinSelected() }
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .componentMaterial(ComponentStyles.SIDEBAR_FOOTER, RoundedCornerShape(12.dp), Color.Transparent)
+                ) {
+                    SelectionActionRow(
+                        archivedView = showArchived,
+                        allPinned = allPinnedSelected,
+                        onDelete = { batchTrash = selectedChats },
+                        onArchive = { archiveSelected() },
+                        onPin = { pinSelected() }
+                    )
+                }
             } else {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .componentMaterial(ComponentStyles.SIDEBAR_FOOTER, RoundedCornerShape(12.dp), Color.Transparent)
                     .padding(vertical = 8.dp, horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -2084,7 +2122,7 @@ fun ChatHistoryDrawer(
                     Icon(
                         imageVector = Icons.Outlined.Settings,
                         contentDescription = L.common.settings,
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                        tint = windowColors.onBackground.copy(alpha = DrawerBackdrop.FOOTER_TINT_ALPHA),
                         modifier = Modifier.padding(8.dp).size(20.dp)
                     )
                 }
@@ -2101,7 +2139,7 @@ fun ChatHistoryDrawer(
                         Icon(
                             imageVector = Icons.Default.MoreVert,
                             contentDescription = L.common.options,
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                            tint = windowColors.onBackground.copy(alpha = DrawerBackdrop.FOOTER_TINT_ALPHA),
                             modifier = Modifier.padding(8.dp).size(20.dp)
                         )
                     }
@@ -2466,14 +2504,14 @@ private fun searchChats(chats: List<Conversation>, query: String): List<Conversa
     return chats.filter { matches(it) }
 }
 
-/** A date section's title in the chat list. */
+/** A date section's title in the chat list (not sticky, so it never paints an opaque strip over the drawer material). */
 @Composable
 private fun DateSectionHeader(section: DateSection, first: Boolean) {
+    val windowColors = LocalWindowColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            // opaque: the header sticks while chats scroll under it
-            .background(MaterialTheme.colorScheme.surface)
+            .componentMaterial(ComponentStyles.SIDEBAR_HEADER, RoundedCornerShape(8.dp), Color.Transparent)
             .padding(start = 10.dp, end = 10.dp, top = if (first) 2.dp else 14.dp, bottom = 4.dp)
             .semantics { heading() },
         verticalAlignment = Alignment.CenterVertically
@@ -2482,7 +2520,7 @@ private fun DateSectionHeader(section: DateSection, first: Boolean) {
             Icon(
                 imageVector = Icons.Outlined.PushPin,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                tint = windowColors.textSecondary.copy(alpha = 0.65f),
                 modifier = Modifier.size(13.dp)
             )
             Spacer(modifier = Modifier.width(5.dp))
@@ -2492,7 +2530,7 @@ private fun DateSectionHeader(section: DateSection, first: Boolean) {
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.3.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+            color = windowColors.textSecondary.copy(alpha = 0.65f)
         )
     }
 }
@@ -2918,14 +2956,15 @@ private fun ChatHistoryItemRow(
                 bottom = if (isSubagent) 1.dp else 2.dp
             )
             .clip(RoundedCornerShape(8.dp))
+            .componentMaterial(ComponentStyles.SIDEBAR_ROW, RoundedCornerShape(8.dp), Color.Transparent)
             .then(
                 if (isActivelyRunning) Modifier.border(1.dp, harnessAccent.copy(alpha = 0.38f), RoundedCornerShape(8.dp))
                 else Modifier
             )
             .then(
                 when {
-                    isActionSelected -> Modifier.background(windowColors.primary.copy(alpha = 0.12f))
-                    isSelected -> Modifier.background(harnessAccent.copy(alpha = 0.14f))
+                    isActionSelected -> Modifier.background(windowColors.primary.copy(alpha = DrawerBackdrop.ACTIVE_TINT_ALPHA))
+                    isSelected -> Modifier.background(harnessAccent.copy(alpha = DrawerBackdrop.ACTIVE_TINT_ALPHA))
                     // while swiping, cover the hint behind the row so only the revealed edge shows it
                     dismissState.dismissDirection != SwipeToDismissBoxValue.Settled -> Modifier.background(MaterialTheme.colorScheme.surface)
                     // a running chat glows softly in its harness color

@@ -193,8 +193,10 @@ fun Modifier.terminalWallpaper(base: Color): Modifier {
     val ambient = surfaceAmbient(SurfaceKind.TERMINAL, base)
     if (!ChatWallpaper.inTerminal) return this.background(base).then(ambient)
     val theme = LocalWindowTheme.current
-    val framing = SurfaceWallpaper.framingOf(SurfaceWallpaper.styleOf(theme, SurfaceKind.TERMINAL))
-    if (!framing.customized) {
+    val style = SurfaceWallpaper.styleOf(theme, SurfaceKind.TERMINAL)
+    val framing = SurfaceWallpaper.framingOf(style)
+    val effects = WallpaperEffects.from(style, ChatWallpaper.soften)
+    if (!framing.customized && !effects.customized) {
         // the pages' shared picture, faded 45 % toward the terminal's color (no picture of its own: ~10 MB less)
         val wallpaper = if (hasThemeWallpaper()) sharedWallpaper(base, 0.55f, SurfaceKind.CHAT) else this.background(base)
         return wallpaper.then(ambient)
@@ -211,6 +213,7 @@ fun Modifier.terminalWallpaper(base: Color): Modifier {
  */
 private class SurfaceSource(
     val framing: SurfaceFraming,
+    val effects: WallpaperEffects,
     val picture: WallpaperImage?,
     val image: ImageBitmap?,
     val art: (DrawScope.() -> Unit)?,
@@ -218,7 +221,9 @@ private class SurfaceSource(
 )
 
 private fun resolveSurface(theme: AppTheme, surface: SurfaceKind, user: WallpaperImage?): SurfaceSource {
-    val framing = SurfaceWallpaper.framingOf(SurfaceWallpaper.styleOf(theme, surface))
+    val style = SurfaceWallpaper.styleOf(theme, surface)
+    val framing = SurfaceWallpaper.framingOf(style)
+    val effects = WallpaperEffects.from(style, ChatWallpaper.soften)
     val override = framing.wallpaper?.trim()?.takeIf { it.isNotEmpty() }
     val isNone = override != null && override.equals("none", ignoreCase = true)
     val isImage = override == AppTheme.WALLPAPER_IMAGE
@@ -238,8 +243,8 @@ private fun resolveSurface(theme: AppTheme, surface: SurfaceKind, user: Wallpape
         artId != null -> artOf(artId)
         else -> if (picture == null) artFor(theme) else null
     }
-    val image = picture?.let { if (ChatWallpaper.soften || it.sharp == null) it.soft else it.sharp }
-    return SurfaceSource(framing, picture, image, art, picture != null && picture === user)
+    val image = picture?.let { effects.imageOf(it) }
+    return SurfaceSource(framing, effects, picture, image, art, picture != null && picture === user)
 }
 
 /**
@@ -261,6 +266,7 @@ private fun wallpaper(base: Color, text: Color, artFade: Float, pictureBoost: Fl
     val picture = source.picture
     val image = source.image
     val framing = source.framing
+    val effects = source.effects
     val chosenFade = if (picture != null && source.fromUser) ChatWallpaper.fade else (theme.wallpaperFade ?: 0.5f)
     val fade = if (picture != null) {
         SurfaceWallpaper.effectiveFade(framing.fade, chosenFade + pictureBoost, ChatWallpaper.minFade(picture, base, text, contrast))
@@ -273,7 +279,7 @@ private fun wallpaper(base: Color, text: Color, artFade: Float, pictureBoost: Fl
     val screen = if (!screenSized) null else with(density) {
         IntSize(config.screenWidthDp.dp.roundToPx(), config.screenHeightDp.dp.roundToPx())
     }
-    return remember(theme.id, theme.wallpaper, mode, image, fade, base, screen, framing) {
+    return remember(theme.id, theme.wallpaper, mode, image, fade, base, screen, framing, effects) {
         Modifier.drawWithCache {
             val layer = obtainGraphicsLayer()
             // rendered once into its own buffer and reused while nothing here changes
@@ -281,10 +287,11 @@ private fun wallpaper(base: Color, text: Color, artFade: Float, pictureBoost: Fl
             // screen sized: at least as big as the element (never a gap), else the element's own size
             val recordSize = screen?.let { IntSize(maxOf(it.width, size.width.toInt()), maxOf(it.height, size.height.toInt())) }
                 ?: IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
+            val blurLayer = if (image != null && effects.usesGpuBlur) obtainGraphicsLayer() else null
             layer.record(size = recordSize) {
                 drawRect(base)
                 if (image != null) {
-                    drawSurfacePicture(image, base, fade, framing)
+                    drawWallpaperPicture(image, base, fade, framing, effects, blurLayer)
                 } else if (art != null) {
                     drawSurfaceArt(art, base, fade, framing)
                 }
@@ -590,6 +597,7 @@ internal fun sharedWallpaperKey(surface: SurfaceKind): String? {
     val picture = source.picture
     val image = source.image
     val framing = source.framing
+    val effects = source.effects
     val chosenFade = if (picture != null && source.fromUser) ChatWallpaper.fade else (theme.wallpaperFade ?: 0.5f)
     val fade = if (picture != null) {
         runCatching {
@@ -600,12 +608,15 @@ internal fun sharedWallpaperKey(surface: SurfaceKind): String? {
     val density = androidx.compose.ui.platform.LocalDensity.current
     // this window's size: a different window size gets its own key instead of reusing another window's picture
     val area = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val effectsKey = if (image != null) effects.keyPart() else ""
     val key = if ((image == null && art == null) || area.width <= 0 || area.height <= 0) null
-    else "${theme.id}|${theme.wallpaper}|$mode|${System.identityHashCode(image)}|$fade|${base.value}|${area.width}x${area.height}|${density.density}${framing.keyPart()}"
+    else "${theme.id}|${theme.wallpaper}|$mode|${System.identityHashCode(image)}|$fade|${base.value}|${area.width}x${area.height}|${density.density}${framing.keyPart()}$effectsKey"
     androidx.compose.runtime.LaunchedEffect(key) {
         if (key == null || PageWallpaperCache.imageFor(key) != null) return@LaunchedEffect
         try {
-            PageWallpaperCache.request(key, area) { renderPageWallpaper(area, density, base, art, image, fade, framing) }.await()
+            PageWallpaperCache.request(key, area) {
+                renderPageWallpaper(area, density, base, art, image, fade, framing, effects)
+            }.await()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -647,8 +658,11 @@ private fun renderPageWallpaper(
     art: (DrawScope.() -> Unit)?,
     picture: ImageBitmap?,
     fade: Float,
-    framing: SurfaceFraming
-): ImageBitmap = renderSurfaceWallpaper(size, density, base, picture, art, fade, framing)
+    framing: SurfaceFraming,
+    effects: WallpaperEffects
+): ImageBitmap =
+    if (picture != null) renderWallpaperPicture(size, density, base, picture, fade, framing, effects)
+    else renderSurfaceWallpaper(size, density, base, picture, art, fade, framing)
 
 /** One card's wallpaper as a finished picture, drawn on the calling (background) thread. */
 private fun renderCardWallpaper(
