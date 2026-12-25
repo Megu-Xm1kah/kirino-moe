@@ -28,6 +28,23 @@ data class CompanionActivitySnapshot(
     val activeWorkers: Int = 0,
     val hubOnline: Boolean = false,
 ) {
+    /** True when at least one chat is waiting for user approval or a question response. */
+    val hasPendingAction: Boolean get() = approvals > 0 || questions > 0
+
+    /** True when any chat is actively streaming or waiting on user input. */
+    val isBusy: Boolean get() = running > 0 || hasPendingAction
+
+    /** Concise human-readable status line when active, or null when idle. */
+    val summaryLine: String?
+        get() {
+            val parts = ArrayList<String>(4)
+            if (approvals > 0) parts += "$approvals approval${if (approvals == 1) "" else "s"}"
+            if (questions > 0) parts += "$questions question${if (questions == 1) "" else "s"}"
+            if (running > 0) parts += "$running running"
+            if (activeWorkers > 0) parts += "$activeWorkers worker${if (activeWorkers == 1) "" else "s"}"
+            return if (parts.isEmpty()) null else parts.joinToString(", ")
+        }
+
     /** Compact bounded counts-only text summary for future UI, marked as partial visibility. */
     val summary: String get() = CompanionActivityMapper.summary(this)
 }
