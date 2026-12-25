@@ -9,6 +9,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
@@ -462,7 +463,7 @@ private class CompanionRuntimeStateRef(
     @Volatile var snapshot: CompanionActivitySnapshot
 )
 
-private fun companionScreenName(mode: AppViewMode): String = when (mode) {
+internal fun companionScreenName(mode: AppViewMode): String = when (mode) {
     AppViewMode.CHAT -> "Chat"
     AppViewMode.SETTINGS -> "Settings"
     AppViewMode.IDE -> "IDE"
@@ -475,7 +476,7 @@ private fun companionScreenName(mode: AppViewMode): String = when (mode) {
     AppViewMode.TEAMS -> "Teams"
 }
 
-private fun companionAgentName(kind: AgentKind): String = when (kind) {
+internal fun companionAgentName(kind: AgentKind): String = when (kind) {
     AgentKind.AGY -> "Antigravity"
     AgentKind.CLAUDE -> "Claude"
     AgentKind.OPENCODE -> "OpenCode"
@@ -485,7 +486,7 @@ private fun companionAgentName(kind: AgentKind): String = when (kind) {
     AgentKind.LOCAL -> "Local"
 }
 
-private fun companionProjectName(workspaceUri: String?): String? {
+internal fun companionProjectName(workspaceUri: String?): String? {
     val cleaned = workspaceUri?.trim()?.trimEnd('/', '\\') ?: return null
     if (cleaned.isEmpty()) return null
     return cleaned.substringAfterLast('/').substringAfterLast('\\').takeIf { it.isNotBlank() }
@@ -663,15 +664,23 @@ internal fun CompanionWindowHost(
     )
 
     if (hostReady && activeConnection != null && sheetVisible) {
-        CompanionSheet(
-            session = activeConnection.session,
-            draftHolder = controller.draftHolder,
+        // Live info-sidebar state is provided outside CompanionSheet: the sheet itself only reads it.
+        val sidebarState = rememberCompanionSidebarState(
+            viewModel = chatViewModel,
             snapshot = activitySnapshot,
-            requests = activeConnection.requests,
-            onDismiss = { controller.dismissSheet() },
-            mascotActivity = mascotActivity,
-            onResetSession = { controller.resetSession() }
+            viewMode = currentViewMode
         )
+        CompositionLocalProvider(LocalCompanionSidebarState provides sidebarState) {
+            CompanionSheet(
+                session = activeConnection.session,
+                draftHolder = controller.draftHolder,
+                snapshot = activitySnapshot,
+                requests = activeConnection.requests,
+                onDismiss = { controller.dismissSheet() },
+                mascotActivity = mascotActivity,
+                onResetSession = { controller.resetSession() }
+            )
+        }
     }
 
     if (phase != CompanionHostPhase.CLOSED && phase != CompanionHostPhase.READY) {
