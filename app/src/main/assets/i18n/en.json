@@ -8009,7 +8009,7 @@
     "settings.companionSheet.approvalFailed": "Could not send that decision. Try again.",
     "settings.companionSheet.answerFailed": "Could not send that answer. Try again.",
     "settings.companionHost.opening": "Opening Gemini Chan…",
-    "settings.companionHost.setupNeeded": "Set up Gemini Chan in Settings and choose a Codex model.",
+    "settings.companionHost.setupNeeded": "Set up Gemini Chan in Settings and choose a Codex, OpenCode, or AGY model.",
     "settings.companionHost.openFailed": "Could not open Gemini Chan. Check your companion settings and try again.",
     "settings.companionHost.profileChanged": "Your companion profile changed. Reopen to use the updated profile.",
     "settings.companionHost.reopen": "Reopen",
