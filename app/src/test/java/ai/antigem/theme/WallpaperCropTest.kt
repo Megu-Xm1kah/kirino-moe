@@ -342,9 +342,10 @@ class WallpaperCropTest {
             applyWallpaperCropZoom(base, 2f, 100f, 100f, 2f, Offset(Float.NaN, 0f))
         )
         // Already at the upper bound: zooming in further is a no-op.
+        val maxZoom = base.copy(zoom = 4f)
         assertSame(
-            base,
-            applyWallpaperCropZoom(base.copy(zoom = 4f), 2f, 100f, 100f, 2f, Offset(50f, 50f))
+            maxZoom,
+            applyWallpaperCropZoom(maxZoom, 2f, 100f, 100f, 2f, Offset(50f, 50f))
         )
     }
 }

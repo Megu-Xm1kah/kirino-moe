@@ -42,7 +42,7 @@ class ThemeGalleryStateTest {
         val ordered = favoritesFirst(themes, setOf("three", "one", "missing"))
         assertEquals(listOf("one", "three", "two", "four"), ordered.map { it.id })
         assertEquals(themes, favoritesFirst(themes, emptySet()))
-        assertEquals(listOf("four", "three", "two", "one"), favoritesFirst(themes, setOf("four", "three", "two", "one")).map { it.id })
+        assertEquals(listOf("one", "two", "three", "four"), favoritesFirst(themes, setOf("four", "three", "two", "one")).map { it.id })
     }
 
     @Test
