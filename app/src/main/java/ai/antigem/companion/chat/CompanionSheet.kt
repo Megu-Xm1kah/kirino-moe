@@ -140,20 +140,29 @@ private const val COMPANION_CONTEXT_CLOSING_TAG = "</companion_context>"
 private const val RUNTIME_STATE_OPEN_TAG = "<runtime_state>"
 private const val RUNTIME_STATE_CLOSE_TAG = "</runtime_state>"
 
+private val COMPANION_LEADING_THOUGHT_PREFIX = Regex(
+    pattern = """^(?:\s*(?:<!--\s*thought\b[^>]*-->.*?<!--\s*/thought\s*-->|<(think|thought|thinking)\b[^>]*>.*?</\1\s*>)\s*)+""",
+    options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+)
+
 private val COMPANION_ASSISTANT_SECTION_TAG_PREFIX = Regex(
-    pattern = """^\s*(?:\[(?:ANSWER|DONE|UPDATE|NOTE|NEXT|PLAN|VERIFY)\]\s*)+""",
+    pattern = """^\s*(?:\[(?:ANSWER|DONE|UPDATE|NOTE|NEXT|PLAN|VERIFY|EXECUTE|ASSUME|RISK|DEFER|FAIL|BLOCKED|QUESTION)\]\s*)+""",
     option = RegexOption.IGNORE_CASE
 )
 
 /**
  * Strips stray leading engineering section tags (such as `[ANSWER]` or `[DONE]`) from assistant
- * replies so companion messages read as natural prose. Tags appearing mid-sentence are preserved,
- * and tag-only content is returned unchanged rather than blanking the bubble.
+ * replies so companion messages read as natural prose. Any leading thought blocks are preserved
+ * verbatim so Kirino's collapsible thought UI keeps working; tags appearing mid-sentence are
+ * preserved, and tag-only prose is returned unchanged rather than blanking the bubble.
  */
 internal fun stripCompanionAssistantPrefix(content: String): String {
-    val match = COMPANION_ASSISTANT_SECTION_TAG_PREFIX.find(content) ?: return content
-    val stripped = content.substring(match.range.last + 1)
-    return if (stripped.isBlank()) content else stripped
+    val thoughtEnd = COMPANION_LEADING_THOUGHT_PREFIX.find(content)?.let { it.range.last + 1 } ?: 0
+    val prefix = content.substring(0, thoughtEnd)
+    val rest = content.substring(thoughtEnd)
+    val match = COMPANION_ASSISTANT_SECTION_TAG_PREFIX.find(rest) ?: return content
+    val strippedRest = rest.substring(match.range.last + 1)
+    return if (strippedRest.isBlank()) content else prefix + strippedRest
 }
 
 /**

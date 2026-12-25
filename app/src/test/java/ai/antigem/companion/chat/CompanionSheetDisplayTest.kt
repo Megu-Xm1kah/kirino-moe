@@ -127,4 +127,20 @@ class CompanionSheetDisplayTest {
         assertEquals("[ANSWER]", stripCompanionAssistantPrefix("[ANSWER]"))
         assertEquals("[DONE]   ", stripCompanionAssistantPrefix("[DONE]   "))
     }
+
+    @Test
+    fun stripsSectionTagsAfterLeadingThoughtBlocks() {
+        val agy = "<!-- thought:9642 -->Checking tone<!-- /thought -->\n[ANSWER] Hey there!"
+        assertEquals(
+            "<!-- thought:9642 -->Checking tone<!-- /thought -->\nHey there!",
+            stripCompanionAssistantPrefix(agy)
+        )
+        val think = "<think>planning</think>\n[EXECUTE] [NOTE] Ready now."
+        assertEquals(
+            "<think>planning</think>\nReady now.",
+            stripCompanionAssistantPrefix(think)
+        )
+        val tagOnlyAfterThought = "<!-- thought:12 -->hm<!-- /thought -->\n[ANSWER]   "
+        assertEquals(tagOnlyAfterThought, stripCompanionAssistantPrefix(tagOnlyAfterThought))
+    }
 }
