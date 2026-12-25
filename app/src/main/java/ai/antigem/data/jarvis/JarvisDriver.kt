@@ -285,9 +285,19 @@ object JarvisDriver {
                 val chosen = level?.let { l -> vm.agyBackend.modelAtLevel(base, l).getOrElse { throw IllegalArgumentException(it.message) } } ?: base
                 val enum = AgyHubClient.resolveModelEnum(chosen)
                 val home = ai.antigem.data.local.LocalEnvironmentManager.getHomeDir(JarvisController.app).absolutePath
-                val ws = project?.takeIf { it.isNotBlank() }
+                val rawWs = project?.trim()?.takeIf { it.isNotBlank() }
                     ?: ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path ?: home
-                hub.startCascade(chatId, enum, if (ws.startsWith("file://")) ws else "file://$ws").getOrThrow()
+                val ws = when {
+                    rawWs.startsWith("file://") -> rawWs
+                    rawWs.startsWith("/") -> "file://$rawWs"
+                    rawWs.startsWith("~/") -> "file://${home.trimEnd('/')}/${rawWs.removePrefix("~/")}"
+                    else -> {
+                        val underProjects = java.io.File(home, "projects/$rawWs")
+                        val resolved = if (underProjects.exists()) underProjects else java.io.File(home, rawWs)
+                        "file://${resolved.absolutePath}"
+                    }
+                }
+                hub.startCascade(chatId, enum, ws).getOrThrow()
                 vm.agyBackend.rememberChatModel(chatId, chosen)
                 name?.let { vm.agyBackend.renameConversation(chatId, it) }
                 if (!prompt.isNullOrBlank()) hub.sendUserPrompt(chatId, identified(chatId, prompt), enum).getOrThrow()
