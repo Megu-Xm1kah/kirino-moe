@@ -29,6 +29,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,12 +42,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import ai.antigem.companion.chat.LocalOpenCompanion
 import ai.antigem.companion.mascot.CompanionAwarenessLevel
 import ai.antigem.companion.mascot.CompanionCardStyle
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotSettings
+import ai.antigem.companion.overlay.CompanionSystemOverlay
 import ai.antigem.i18n.L
+import ai.antigem.ui.overlay.canOverlay
 import ai.antigem.ui.settings.search.SearchableSetting
 import kotlin.math.roundToInt
 
@@ -54,9 +64,24 @@ import kotlin.math.roundToInt
 @Composable
 fun MascotSettingsCard(cardBg: Color) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val settings = MascotPreferences.current()
     val update: (MascotSettings) -> Unit = { MascotPreferences.update(context, it) }
     val openCompanion = LocalOpenCompanion.current
+    var hasOverlayPermission by remember { mutableStateOf(context.canOverlay()) }
+    var showOverlayPermissionHint by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = context.canOverlay()
+                hasOverlayPermission = granted
+                if (granted) showOverlayPermissionHint = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -117,6 +142,62 @@ fun MascotSettingsCard(cardBg: Color) {
                             checkedTrackColor = MaterialTheme.colorScheme.primary
                         )
                     )
+                }
+            }
+
+            SearchableSetting(
+                SettingsSection.THEMES,
+                L.settings.mascot.systemOverlayLabel,
+                hint = L.settings.mascot.systemOverlaySubtitle,
+                keywords = "float overlay other apps system window permission"
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                L.settings.mascot.systemOverlayLabel,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                L.settings.mascot.systemOverlaySubtitle,
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            )
+                        }
+                        Switch(
+                            checked = settings.systemOverlayEnabled && hasOverlayPermission,
+                            onCheckedChange = { enabled ->
+                                if (enabled) {
+                                    if (context.canOverlay()) {
+                                        hasOverlayPermission = true
+                                        showOverlayPermissionHint = false
+                                        update(settings.copy(systemOverlayEnabled = true))
+                                    } else {
+                                        hasOverlayPermission = false
+                                        showOverlayPermissionHint = true
+                                        CompanionSystemOverlay.openOverlayPermissionSettings(context)
+                                    }
+                                } else {
+                                    showOverlayPermissionHint = false
+                                    update(settings.copy(systemOverlayEnabled = false))
+                                    CompanionSystemOverlay.hide(savePlace = true)
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary
+                            )
+                        )
+                    }
+                    if (showOverlayPermissionHint && !hasOverlayPermission) {
+                        Text(
+                            L.settings.mascot.systemOverlayPermissionNeeded,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 

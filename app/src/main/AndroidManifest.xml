@@ -280,6 +280,17 @@
             android:taskAffinity=""
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize" />
 
+        <activity
+            android:name=".companion.overlay.CompanionOverlayActivity"
+            android:exported="false"
+            android:theme="@style/Theme.AntiGem.FloatingTranslucent"
+            android:windowSoftInputMode="stateHidden|adjustResize"
+            android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize" />
+
         <!-- Termux Open Activity (termux-open / termux-open-url / xdg-open activity intent targets) -->
         <activity
             android:name="kirino.moe.app.TermuxOpenActivity"

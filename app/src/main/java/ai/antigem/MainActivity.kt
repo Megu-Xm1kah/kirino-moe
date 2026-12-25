@@ -1383,6 +1383,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        ai.antigem.companion.overlay.CompanionSystemOverlay.onAppForegrounded()
+    }
+
     override fun onResume() {
         super.onResume()
         // app_mcp: a page switch is visible only while this window is in front
@@ -1405,6 +1410,13 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         ai.antigem.data.app.AppUiState.foreground.value = false
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            ai.antigem.companion.overlay.CompanionSystemOverlay.onAppBackgrounded(applicationContext)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
