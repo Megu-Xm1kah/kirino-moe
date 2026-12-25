@@ -429,17 +429,47 @@ class OpenCodeChatBackend(
 
     // ------------------------------------------------------------------ lifecycle
 
+    @Volatile private var lastAutoModelRefreshAt = 0L
+
+    /**
+     * Right after start the bridge answers /status before OpenCode has its model list ready; load
+     * models/agents/commands once it is READY and the model list is still empty. A successful
+     * refresh records the time so the status loop and SSE reconnect do not fire the same reads
+     * repeatedly while OpenCode is still starting.
+     */
+    private fun refreshModelsIfMissing() {
+        if (_state.value != OpenCodeState.READY) return
+        if (_allModels.value.isNotEmpty() || _isRefreshingModels.value) return
+        val now = System.currentTimeMillis()
+        if (lastAutoModelRefreshAt != 0L && now - lastAutoModelRefreshAt < AUTO_MODEL_REFRESH_COOLDOWN_MS) return
+        synchronized(this) {
+            if (_state.value != OpenCodeState.READY) return
+            if (_allModels.value.isNotEmpty() || _isRefreshingModels.value) return
+            val again = System.currentTimeMillis()
+            if (lastAutoModelRefreshAt != 0L && again - lastAutoModelRefreshAt < AUTO_MODEL_REFRESH_COOLDOWN_MS) return
+            lastAutoModelRefreshAt = again
+        }
+        refreshModels()
+        refreshAgents()
+        refreshSlashCommands()
+    }
+
     /** OpenCode is enabled: check the server, load models and chats, follow the event stream. */
     override fun start() {
         if (loopJob?.isActive == true) return
         loopJob = backendScope.launch {
             refreshStatus()
-            refreshModels()
-            refreshAgents()
-            refreshSlashCommands()
             while (isActive) {
                 refreshSessions()
-                delay(if (_state.value == OpenCodeState.READY) 60_000 else 15_000)
+                refreshModelsIfMissing()
+                val ready = _state.value == OpenCodeState.READY
+                delay(
+                    when {
+                        ready && _allModels.value.isEmpty() -> AUTO_MODEL_REFRESH_COOLDOWN_MS
+                        ready -> 60_000L
+                        else -> 15_000L
+                    }
+                )
                 if (_state.value != OpenCodeState.READY) refreshStatus()
             }
         }
@@ -449,6 +479,7 @@ class OpenCodeChatBackend(
                     backendScope.launch(worker) {
                         connected = true
                         if (_state.value != OpenCodeState.READY) refreshStatus()
+                        refreshModelsIfMissing()
                         resync()
                     }
                 },
@@ -644,6 +675,7 @@ class OpenCodeChatBackend(
 
     fun refreshModels() {
         _modelsError.value = null
+        lastAutoModelRefreshAt = System.currentTimeMillis()
         refreshProviderQuotas(force = false)
         backendScope.launch {
             _isRefreshingModels.value = true
@@ -860,6 +892,49 @@ class OpenCodeChatBackend(
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.OPENCODE || conv.id in createdSnapshot() || path.isBlank()) return
         store.currentConversation.value = conv.copy(workspaceUri = if (path.startsWith("file://")) path else "file://$path")
+    }
+
+    /**
+     * Creates a fresh OpenCode chat and its server session now, returning its id (Jarvis tasks, Teams
+     * members and isolated companion sessions need the real session id before the first turn).
+     * [projectPath] null = the active project; [modelId] null = the currently selected model.
+     */
+    override suspend fun createChatNow(projectPath: String?, modelId: String?): String {
+        startNewChat()
+        projectPath?.takeIf { it.isNotBlank() }?.let { setWorkspaceOfNewChat(it) }
+        modelId?.takeIf { it.isNotBlank() }?.let { selectModel(it) }
+        val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE }
+            ?: error("Could not create the OpenCode chat")
+        val body = buildJsonObject {
+            put("id", conv.id)
+            workspacePath(conv)?.let { dir -> put("location", buildJsonObject { put("directory", dir) }) }
+            modelRefJson(_selectedModelId.value, _variant.value)?.let { put("model", it) }
+            val team = teamAgent
+            if (team != null) {
+                put("agent", team)
+            } else {
+                if (_agent.value.isNotBlank() && _agent.value != "build") put("agent", _agent.value)
+                sessionRules(prefs.permissionMode.value, _agent.value)?.let { put("permissions", it) }
+            }
+        }
+        val r = client.post("/session", body)
+        if (r.isFailure) {
+            error("Could not create the OpenCode chat: ${r.exceptionOrNull()?.message ?: "unknown error"}")
+        }
+        synchronized(created) { created.add(conv.id) }
+        onRemoteChatCreated?.invoke(conv.id)
+        backendScope.launch(worker) {
+            localConversations[conv.id] = conv.copy(modelId = _selectedModelId.value)
+            publishConversations()
+        }
+        pendingTitles.remove(conv.id)?.let { saved ->
+            backendScope.launch(worker) {
+                client.api("PATCH", "/session/${conv.id}", buildJsonObject { put("title", saved) })
+                    .onSuccess { applyTitle(conv.id, saved) }
+                    .onFailure { Log.w(TAG, "could not save the pending title of ${conv.id}: ${it.message}") }
+            }
+        }
+        return conv.id
     }
 
     override fun selectConversation(id: String) {
@@ -1433,6 +1508,19 @@ class OpenCodeChatBackend(
         }
     }
 
+    /** Picks the reasoning effort/variant of the selected model; blank selects the model default. */
+    override fun selectEffort(effort: String) {
+        setVariant(effort.trim().takeIf { it.isNotBlank() })
+    }
+
+    /** Picks the thinking level ([level] null: the model's default). */
+    override fun setEffort(level: String?) {
+        setVariant(level?.trim()?.takeIf { it.isNotBlank() })
+    }
+
+    /** OpenCode calls its reasoning efforts "variants" (empty until the models are loaded). */
+    override fun effortsOf(modelId: String): List<String> = variantsOf(modelId)
+
     /** The level last picked for [modelId], while the model still has it. */
     private fun rememberedVariant(modelId: String): String? =
         prefs.variantFor(modelId)?.takeIf { v -> _modelVariants.value[modelId]?.contains(v) != false }
@@ -1942,6 +2030,8 @@ class OpenCodeChatBackend(
         /** Messages of the open chat (as shown) above which [trimToNewest] goes back to its newest ones. */
         private const val TRIM_MESSAGES = 80
         private const val TAG = "OpenCodeBackend"
+        /** Cooldown before another empty-model auto refresh while OpenCode is still starting. */
+        private const val AUTO_MODEL_REFRESH_COOLDOWN_MS = 10_000L
         /** Silence while waiting for the model before the notice shows (the stop limit is a setting). */
         private const val STALL_NOTICE_MS = 20_000L
         private val random = SecureRandom()

@@ -138,6 +138,34 @@ class CompanionStoreTest {
         assertTrue(malformed is CompanionStorageException)
     }
 
+
+    @Test fun configEffortIsTrimmedBoundedAndBackwardCompatible() = runBlocking {
+        val profile = CompanionProfile(
+            id = "gemini-chan",
+            persona = "Persona",
+            config = CompanionConfig(harness = "codex", model = "gpt-test", effort = "  high  ")
+        )
+        assertTrue(store.createIfAbsent(profile))
+        assertEquals("high", store.readConfig("gemini-chan")!!.effort)
+        assertEquals("high", store.readProfile("gemini-chan")!!.config.effort)
+
+        val configFile = path(".antigem/companions/gemini-chan/config.json")
+        configFile.writeText(
+            "{\"schemaVersion\":1,\"harness\":\"codex\",\"model\":\"gpt-test\",\"pack\":\"\",\"disabledMemoryCategories\":[]}\n"
+        )
+        assertEquals("", store.readConfig("gemini-chan")!!.effort)
+
+        for (bad in listOf("x".repeat(MAX_COMPANION_EFFORT_LENGTH + 1), "high\n", "hi\u0000")) {
+            val failure = expectFailure {
+                store.writeConfig("gemini-chan", CompanionConfig(harness = "codex", model = "gpt-test", effort = bad))
+            }
+            assertTrue("expected IllegalArgumentException for effort length ${bad.length}, got $failure", failure is IllegalArgumentException)
+        }
+        val saved = store.readConfig("gemini-chan")!!.copy(effort = "  medium  ")
+        store.writeConfig("gemini-chan", saved)
+        assertEquals("medium", store.readConfig("gemini-chan")!!.effort)
+    }
+
     @Test fun malformedAndUnsupportedConfigAreRejected() = runBlocking {
         val config = path(".antigem/companions/gemini-chan/config.json").apply { parentFile.mkdirs() }
         config.writeText("{not json")

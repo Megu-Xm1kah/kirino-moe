@@ -225,6 +225,40 @@ class CompanionWindowHostTest {
     }
 
     @Test
+    fun resetSessionClosesConnectionClearsBindingAndOpensFresh() = runTest {
+        val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        var opens = 0
+        var clears = 0
+        val first = FakeConnection()
+        val second = FakeConnection()
+        val controller = CompanionWindowController(
+            scope = scope,
+            openConnection = {
+                opens++
+                CompanionOpenOutcome.Ready(if (opens == 1) first else second)
+            },
+            clearSessionBinding = { clears++ }
+        )
+
+        controller.open()
+        advanceUntilIdle()
+        assertEquals(1, opens)
+        assertEquals(first, controller.connection.value)
+
+        controller.resetSession()
+        advanceUntilIdle()
+        assertEquals(1, first.closeCalls)
+        assertEquals(1, clears)
+        assertEquals(2, opens)
+        assertEquals(second, controller.connection.value)
+        assertEquals(CompanionHostPhase.READY, controller.phase.value)
+        assertTrue(controller.sheetVisible.value)
+
+        controller.release()
+        assertEquals(1, second.closeCalls)
+    }
+
+    @Test
     fun releaseClosesActiveConnectionAndBlocksFurtherOpens() = runTest {
         val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
         var opens = 0

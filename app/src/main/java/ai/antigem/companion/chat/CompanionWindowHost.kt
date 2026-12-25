@@ -106,6 +106,7 @@ internal fun companionHostPhaseFor(reason: CompanionUnavailableReason): Companio
  */
 internal class CompanionWindowController(
     private val scope: CoroutineScope,
+    private val clearSessionBinding: suspend () -> Unit = {},
     private val openConnection: suspend () -> CompanionOpenOutcome
 ) {
     val phase = MutableStateFlow(CompanionHostPhase.CLOSED)
@@ -136,6 +137,36 @@ internal class CompanionWindowController(
     }
 
     fun retry() = open()
+
+    /**
+     * Ends the companion's current session: closes the live connection, clears the persisted
+     * session binding so the next open does not resume it, and opens a fresh session explicitly.
+     */
+    fun resetSession() {
+        if (released) return
+        generation++
+        openJob?.cancel()
+        openJob = null
+        connectionJob?.cancel()
+        connectionJob = null
+        val existing = connection.value
+        connection.value = null
+        sheetVisible.value = false
+        clearPrivateState()
+        if (existing != null) safelyClose(existing)
+        phase.value = CompanionHostPhase.CLOSED
+        val gen = generation
+        scope.launch {
+            try {
+                clearSessionBinding()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // clearing metadata is best effort; an explicit open still starts a new host attempt
+            }
+            if (!released && gen == generation) open()
+        }
+    }
 
     /** Hides the sheet without closing the session or clearing its in-memory draft. */
     fun dismissSheet() {
@@ -286,6 +317,9 @@ internal fun rememberCompanionWindowController(lifecycleOwner: LifecycleOwner): 
                     is CompanionBackendResult.Unavailable ->
                         CompanionOpenOutcome.Unavailable(result.reason)
                 }
+            },
+            clearSessionBinding = {
+                factory.resetSessionBinding(CompanionProfiles.DEFAULT_ID)
             }
         )
     }

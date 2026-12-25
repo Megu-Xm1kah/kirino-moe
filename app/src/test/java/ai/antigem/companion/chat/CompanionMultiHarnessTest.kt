@@ -65,8 +65,10 @@ class CompanionMultiHarnessTest {
         override suspend fun observeRevision(id: String): StateFlow<Long> = MutableStateFlow(1L)
     }
 
-    private class FakeAgentBackend : AgentChatBackend {
-        override val kind = AgentKind.OPENCODE
+    private class FakeAgentBackend(
+        private val backendKind: AgentKind = AgentKind.OPENCODE
+    ) : AgentChatBackend {
+        override val kind = backendKind
         override val conversations = MutableStateFlow<List<Conversation>>(emptyList())
         override val currentConversation = MutableStateFlow<Conversation?>(null)
         override val messages = MutableStateFlow<List<ChatMessage>>(emptyList())
@@ -74,7 +76,12 @@ class CompanionMultiHarnessTest {
         override val isLoadingConversation = MutableStateFlow(false)
         override val conversationError = MutableStateFlow<String?>(null)
         val sent = mutableListOf<String>()
+        val selectedEfforts = mutableListOf<String>()
         var accept = true
+
+        override fun selectEffort(effort: String) {
+            selectedEfforts += effort
+        }
 
         override fun startNewChat() {}
         override fun selectConversation(id: String) {}
@@ -230,4 +237,44 @@ class CompanionMultiHarnessTest {
         )
         assertFalse(agyPendingRequest(question).approvalSpec!!.allowAllowed)
     }
+    @Test
+    fun effortAppliesBestEffortToOpenCodeAndCodexAndNeverFails() {
+        val openCode = FakeAgentBackend(AgentKind.OPENCODE)
+        applyCompanionEffort(openCode, "openai/gpt-5.2", "high")
+        assertEquals(listOf("high"), openCode.selectedEfforts)
+        applyCompanionEffort(openCode, "openai/gpt-5.2", "   ")
+        assertEquals(listOf("high"), openCode.selectedEfforts)
+
+        val codex = FakeAgentBackend(AgentKind.CODEX)
+        applyCompanionEffort(codex, "gpt-5.2", "medium")
+        assertEquals(listOf("medium"), codex.selectedEfforts)
+
+        val agy = FakeAgentBackend(AgentKind.AGY)
+        applyCompanionEffort(agy, "gemini-3-pro-high", "high")
+        assertTrue(agy.selectedEfforts.isEmpty())
+
+        val throwing = object : AgentChatBackend {
+            override val kind = AgentKind.CODEX
+            override val conversations = MutableStateFlow<List<Conversation>>(emptyList())
+            override val currentConversation = MutableStateFlow<Conversation?>(null)
+            override val messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+            override val isStreaming = MutableStateFlow(false)
+            override val isLoadingConversation = MutableStateFlow(false)
+            override val conversationError = MutableStateFlow<String?>(null)
+            override fun startNewChat() {}
+            override fun selectConversation(id: String) {}
+            override fun sendMessage(content: String) {}
+            override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean = false
+            override fun stopStreaming() {}
+            override fun deleteConversation(id: String) {}
+            override fun forkConversation(id: String) {}
+            override fun retryConnections() {}
+            override fun onAppForegrounded() {}
+            override fun selectEffort(effort: String) {
+                throw IllegalStateException("unsupported")
+            }
+        }
+        applyCompanionEffort(throwing, "gpt-5.2", "high")
+    }
+
 }

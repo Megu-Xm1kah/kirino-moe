@@ -881,7 +881,11 @@ class CompanionStore internal constructor(
                 "Unsupported companion config schema version ${config.schemaVersion}: ${file.path}"
             )
         }
-        return config
+        return try {
+            validateCompanionConfig(config)
+        } catch (e: IllegalArgumentException) {
+            throw CompanionStorageException("Invalid companion config: ${file.path}", e)
+        }
     }
 
     private fun encodeConfig(file: File, config: CompanionConfig): String {
@@ -890,7 +894,20 @@ class CompanionStore internal constructor(
                 "Unsupported companion config schema version ${config.schemaVersion}: ${file.path}"
             )
         }
-        return json.encodeToString(CompanionConfig.serializer(), config) + "\n"
+        val normalized = validateCompanionConfig(config)
+        return json.encodeToString(CompanionConfig.serializer(), normalized) + "\n"
+    }
+
+    private fun validateCompanionConfig(config: CompanionConfig): CompanionConfig {
+        val effort = config.effort
+        require(effort.none { it.isISOControl() }) {
+            "effort must not contain control characters"
+        }
+        val trimmed = effort.trim()
+        require(trimmed.length <= MAX_COMPANION_EFFORT_LENGTH) {
+            "effort must be at most $MAX_COMPANION_EFFORT_LENGTH characters"
+        }
+        return if (trimmed == effort) config else config.copy(effort = trimmed)
     }
 
     // ---- Compare-and-save transactions ----
@@ -984,8 +1001,9 @@ class CompanionStore internal constructor(
         newConfig: CompanionConfig
     ) {
         val file = configFile(id)
-        val text = encodeConfig(file, newConfig)
-        val changed = oldConfig == null || oldConfig != newConfig
+        val normalized = validateCompanionConfig(newConfig)
+        val text = encodeConfig(file, normalized)
+        val changed = oldConfig == null || validateCompanionConfig(oldConfig) != normalized
         if (!changed) {
             writeTextLocked(ctx, file, text, MAX_CONFIG_BYTES)
             return

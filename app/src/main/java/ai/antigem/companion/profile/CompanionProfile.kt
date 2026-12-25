@@ -15,10 +15,14 @@ const val COMPANION_EPISODES_DIR = "episodes"
 
 const val COMPANION_CONFIG_SCHEMA_VERSION = 1
 const val MAX_COMPANION_ID_LENGTH = 64
+const val MAX_COMPANION_EFFORT_LENGTH = 32
 
 /**
  * Swappable model/harness selection for a companion. Kept in `config.json` so changing the
  * harness, model or pack never touches the persona or any memory file.
+ *
+ * [effort] is the optional reasoning effort/variant for the selected model; blank uses the
+ * harness/model default.
  *
  * [disabledMemoryCategories] is the per-category privacy switch: a category listed here stays on
  * disk (so it can still be inspected, edited and re-enabled) but is left out of rendered context.
@@ -29,6 +33,7 @@ data class CompanionConfig(
     val harness: String = "",
     val model: String = "",
     val pack: String = "",
+    val effort: String = "",
     val disabledMemoryCategories: Set<CompanionMemoryCategory> = emptySet()
 )
 

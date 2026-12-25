@@ -795,7 +795,7 @@ class AgyChatBackend(
                                 if (_conversations.value.any { it.isRunning }) {
                                     _conversations.value = _conversations.value.map { if (it.isRunning) it.copy(isRunning = false) else it }
                                 }
-                                if (_currentConversation.value?.isRunning == true) {
+                                if (rememberChoices && _currentConversation.value?.isRunning == true) {
                                     _currentConversation.value = _currentConversation.value?.copy(isRunning = false)
                                 }
                             }
@@ -852,9 +852,9 @@ class AgyChatBackend(
             }
             if (initial.isNotBlank() && pickedModelId.isBlank()) pickedModelId = initial
             // the start-up chat: only when nothing is open yet or it is still an empty Antigravity chat (a Claude
-            // chat opened meanwhile must not be replaced)
+            // chat opened meanwhile must not be replaced); an already-bound isolated companion chat is never replaced
             val cur = _currentConversation.value
-            if (cur == null || (cur.agent == AgentKind.AGY && cur.title == "New Chat" && _messages.value.isEmpty())) {
+            if (cur == null || (rememberChoices && cur.agent == AgentKind.AGY && cur.title == "New Chat" && _messages.value.isEmpty())) {
                 startNewChat()
             }
         }
@@ -867,8 +867,10 @@ class AgyChatBackend(
         }
 
         // Keep active conversation title and summary live-synced when conversation list updates
+        // (never an isolated companion conversation bound by the factory).
         backendScope.launch {
             _conversations.collect { convList ->
+                if (!rememberChoices) return@collect
                 val activeId = _currentConversation.value?.id ?: return@collect
                 val activeInList = convList.find { it.id == activeId } ?: return@collect
                 val curr = _currentConversation.value ?: return@collect
@@ -1038,10 +1040,10 @@ class AgyChatBackend(
                             _conversations.value = map.values.sortedByDescending { it.updatedAt }
                             map
                         }
-                        // the open cloud chat follows its title and running state
+                        // the open cloud chat follows its title and running state (never an isolated companion binding)
                         val curr = _currentConversation.value
                         val fresh = activeId?.let { byId[it] }
-                        if (curr != null && fresh != null && fresh.isCloud && curr.id == fresh.id) {
+                        if (rememberChoices && curr != null && fresh != null && fresh.isCloud && curr.id == fresh.id) {
                             val title = fresh.title.takeIf { it.isNotBlank() && it != "Conversation" && it != "New Chat" } ?: curr.title
                             if (title != curr.title || curr.isRunning != fresh.isRunning || curr.notFullyIdle != fresh.notFullyIdle) {
                                 _currentConversation.value = curr.copy(
@@ -1157,8 +1159,9 @@ class AgyChatBackend(
                         // cloud chats run in Google's VM: their folders are not projects on this machine
                         ai.antigem.data.daemon.IdeDaemonManager.loadProjects(sortedConvs.filterNot { it.isCloud })
 
-                        // Automatically synchronize active conversation title and metadata from daemon
-                        if (activeId != null) {
+                        // Automatically synchronize active conversation title and metadata from daemon.
+                        // An isolated companion chat (rememberChoices == false) is bound by its factory and is never rewritten here.
+                        if (rememberChoices && activeId != null) {
                             val activeInMap = currentMap[activeId]
                             val curr = _currentConversation.value
                             if (activeInMap != null && curr != null && curr.id == activeId) {
@@ -1208,7 +1211,7 @@ class AgyChatBackend(
                     if (_conversations.value.any { it.isRunning }) {
                         _conversations.value = _conversations.value.map { if (it.isRunning) it.copy(isRunning = false) else it }
                     }
-                    if (_currentConversation.value?.isRunning == true) {
+                    if (rememberChoices && _currentConversation.value?.isRunning == true) {
                         _currentConversation.value = _currentConversation.value?.copy(isRunning = false)
                     }
                     val rawErr = e.message ?: "Connection failed"
@@ -1355,6 +1358,51 @@ class AgyChatBackend(
         _messages.value = emptyList()
         _isLoadingConversation.value = false
         _conversationError.value = null
+    }
+
+    /**
+     * Starts a fresh Antigravity chat on the hub now and returns its cascade id (tasks and isolated companion
+     * sessions need the real id before their first turn). A non-blank [modelId] is selected for the chat before
+     * the cascade starts; [projectPath] null uses the active project. A cascade that already exists with this id
+     * counts as created.
+     */
+    override suspend fun createChatNow(projectPath: String?, modelId: String?): String {
+        startNewChat()
+        val newConv = _currentConversation.value ?: error("Could not create the Antigravity chat")
+        val requestedModel = modelId?.trim()?.takeIf { it.isNotBlank() }
+        val chosenModel = requestedModel
+            ?: _selectedModelId.value.takeIf { it.isNotBlank() }
+            ?: _enabledModels.value.firstOrNull()?.id?.takeIf { it.isNotBlank() }
+            ?: _availableModels.value.firstOrNull()?.id?.takeIf { it.isNotBlank() }
+            ?: newConv.modelId.takeIf { it.isNotBlank() }
+        if (chosenModel != null) {
+            selectModel(chosenModel)
+            rememberChatModel(newConv.id, chosenModel)
+        }
+        val workspaceUri = if (projectPath != null && projectPath.isNotBlank()) {
+            ai.antigem.data.remote.HostFileUri.of(projectPath)
+        } else {
+            ai.antigem.data.remote.HostFileUri.of(newConv.workspaceUri)
+        }
+        val conv = newConv.copy(
+            modelId = chosenModel ?: newConv.modelId,
+            workspaceUri = workspaceUri
+        )
+        _currentConversation.value = conv
+        val modelEnum = AgyHubClient.resolveModelEnum(chosenModel ?: _selectedModelId.value)
+        val res = agyHubClient.startCascade(
+            cascadeId = conv.id,
+            modelEnum = modelEnum,
+            workspaceUri = workspaceUri,
+            hubUrl = AuthPreferences.currentHubUrl,
+            cloudProjectId = conv.cloudProjectId
+        )
+        if (res.isFailure && !isAlreadyOnHub(res.exceptionOrNull()?.message)) {
+            error(res.exceptionOrNull()?.message ?: "Could not start the Antigravity chat")
+        }
+        knownDaemonCascadeIds.add(conv.id)
+        _conversations.value = listOf(conv) + _conversations.value.filter { it.id != conv.id }
+        return conv.id
     }
 
     override fun selectConversation(id: String) {
@@ -1984,7 +2032,7 @@ class AgyChatBackend(
     override fun selectModel(modelId: String) {
         _currentConversation.value?.takeIf { it.agent == AgentKind.AGY }?.let { chatModels[it.id] = modelId }
         _selectedModelId.value = modelId
-        pickedModelId = modelId
+        if (rememberChoices) pickedModelId = modelId
         _bridgeStatusMessage.value = null
         val conv = _currentConversation.value
         if (conv != null && conv.agent == AgentKind.AGY) {

@@ -323,6 +323,7 @@ class CompanionBackendFactory(context: Context) {
         }
         val harness = snapshot.profile.config.harness
         val model = snapshot.profile.config.model
+        val effort = snapshot.profile.config.effort.trim()
         val exactBinding = snapshot.existingBinding?.takeIf {
             it.harness == harness &&
                 it.model == model &&
@@ -338,6 +339,7 @@ class CompanionBackendFactory(context: Context) {
                 id = id,
                 host = host,
                 model = model,
+                effort = effort,
                 snapshot = snapshot,
                 exactBinding = exactBinding,
                 backendScope = backendScope,
@@ -349,6 +351,7 @@ class CompanionBackendFactory(context: Context) {
                 id = id,
                 host = host,
                 model = model,
+                effort = effort,
                 snapshot = snapshot,
                 exactBinding = exactBinding,
                 backendScope = backendScope,
@@ -360,6 +363,7 @@ class CompanionBackendFactory(context: Context) {
                 id = id,
                 host = host,
                 model = model,
+                effort = effort,
                 snapshot = snapshot,
                 exactBinding = exactBinding,
                 backendScope = backendScope,
@@ -372,12 +376,35 @@ class CompanionBackendFactory(context: Context) {
         }
     }
 
+    /**
+     * Clears the persisted session binding for [companionId] with compare-and-set, letting the next
+     * explicit open create a fresh conversation. Never deletes backend conversations or any file
+     * other than the metadata binding. Returns true when no binding remains (including when none was
+     * stored); false on stale/malformed storage or storage failure.
+     */
+    suspend fun resetSessionBinding(companionId: String): Boolean {
+        val app = appContext as? Application ?: return false
+        val id = companionId.trim()
+        if (id.isEmpty()) return false
+        val source = StoreCompanionSessionSource(CompanionProfiles.store(app))
+        return try {
+            val revision = source.readRevision(id)
+            val current = source.readSessionBinding(id)
+            source.compareAndSetSessionBinding(id, revision, current, null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private suspend fun connectCodex(
         app: Application,
         source: CompanionSessionSource,
         id: String,
         host: String,
         model: String,
+        effort: String,
         snapshot: CompanionOpenSnapshot,
         exactBinding: CompanionSessionBinding?,
         backendScope: CoroutineScope,
@@ -413,12 +440,14 @@ class CompanionBackendFactory(context: Context) {
             release = { releaseBackend(backend, backendScope) },
             onResume = { conversationId ->
                 safely { backend.selectConversation(conversationId) }
+                applyCompanionEffort(backend, model, effort)
             },
             createFresh = {
                 val createdId = backend.createChatNow(projectPath = null, modelId = model)
                 if (createdId.isBlank() || backend.selectedModelId.value != model) {
                     null
                 } else {
+                    applyCompanionEffort(backend, model, effort)
                     createdId
                 }
             }
@@ -459,6 +488,7 @@ class CompanionBackendFactory(context: Context) {
         id: String,
         host: String,
         model: String,
+        effort: String,
         snapshot: CompanionOpenSnapshot,
         exactBinding: CompanionSessionBinding?,
         backendScope: CoroutineScope,
@@ -491,14 +521,14 @@ class CompanionBackendFactory(context: Context) {
             onResume = { conversationId ->
                 safely { backend.selectConversation(conversationId) }
                 safely { backend.selectModel(model) }
+                applyCompanionEffort(backend, model, effort)
             },
             createFresh = {
-                backend.startNewChat()
-                backend.selectModel(model)
-                val createdId = backend.currentConversation.value?.id.orEmpty()
+                val createdId = backend.createChatNow(projectPath = null, modelId = model)
                 if (createdId.isBlank() || backend.selectedModelId.value != model) {
                     null
                 } else {
+                    applyCompanionEffort(backend, model, effort)
                     createdId
                 }
             }
@@ -543,6 +573,7 @@ class CompanionBackendFactory(context: Context) {
         id: String,
         host: String,
         model: String,
+        effort: String,
         snapshot: CompanionOpenSnapshot,
         exactBinding: CompanionSessionBinding?,
         backendScope: CoroutineScope,
@@ -570,14 +601,14 @@ class CompanionBackendFactory(context: Context) {
             onResume = { conversationId ->
                 safely { backend.selectConversation(conversationId) }
                 safely { backend.selectModel(model) }
+                applyCompanionEffort(backend, model, effort)
             },
             createFresh = {
-                backend.startNewChat()
-                backend.selectModel(model)
-                val createdId = backend.currentConversation.value?.id.orEmpty()
+                val createdId = backend.createChatNow(projectPath = null, modelId = model)
                 if (createdId.isBlank() || backend.selectedModelId.value != model) {
                     null
                 } else {
+                    applyCompanionEffort(backend, model, effort)
                     createdId
                 }
             }
@@ -770,6 +801,20 @@ class CompanionBackendFactory(context: Context) {
         } catch (_: Exception) {
             // best effort; the factory returns a typed unavailable result instead of raw errors
         }
+    }
+}
+
+internal fun applyCompanionEffort(backend: AgentChatBackend, model: String, effort: String) {
+    val level = effort.trim()
+    if (level.isBlank()) return
+    try {
+        when (backend.kind) {
+            ai.antigem.domain.model.AgentKind.CODEX,
+            ai.antigem.domain.model.AgentKind.OPENCODE -> backend.selectEffort(level)
+            else -> Unit
+        }
+    } catch (_: Exception) {
+        // effort is best effort; a harness without support keeps its model default
     }
 }
 
