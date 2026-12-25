@@ -1,5 +1,6 @@
 package ai.antigem.companion.overlay
 
+import ai.antigem.companion.mascot.CompanionAwarenessLevel
 import ai.antigem.companion.mascot.MascotPoint
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotSettings
@@ -220,6 +221,86 @@ class CompanionSystemOverlayLogicTest {
             clampOverlayPosition(
                 x = -50, y = 10, width = 200, height = 200,
                 areaLeft = 40, areaTop = 80, areaRight = 1040, areaBottom = 1880,
+            ),
+        )
+    }
+
+    @Test
+    fun roamGateRespectsAllSafetyFlags() {
+        assertTrue(
+            shouldRunOverlayRoam(
+                roamEnabled = true,
+                quietMode = false,
+                inQuietHours = false,
+                awarenessLevel = CompanionAwarenessLevel.AWARE,
+                screenOn = true,
+                dragging = false,
+                flinging = false,
+                cardOpen = false,
+            ),
+        )
+        assertTrue(
+            shouldRunOverlayRoam(
+                roamEnabled = true,
+                quietMode = false,
+                inQuietHours = false,
+                awarenessLevel = CompanionAwarenessLevel.EXPRESSIVE,
+                screenOn = true,
+                dragging = false,
+                flinging = false,
+                cardOpen = false,
+            ),
+        )
+        assertFalse(shouldRunOverlayRoam(false, false, false, CompanionAwarenessLevel.AWARE, true, false, false, false))
+        assertFalse(shouldRunOverlayRoam(true, true, false, CompanionAwarenessLevel.AWARE, true, false, false, false))
+        assertFalse(shouldRunOverlayRoam(true, false, true, CompanionAwarenessLevel.AWARE, true, false, false, false))
+        assertFalse(shouldRunOverlayRoam(true, false, false, CompanionAwarenessLevel.SILENT, true, false, false, false))
+        assertFalse(shouldRunOverlayRoam(true, false, false, CompanionAwarenessLevel.AWARE, false, false, false, false))
+        assertFalse(shouldRunOverlayRoam(true, false, false, CompanionAwarenessLevel.AWARE, true, true, false, false))
+        assertFalse(shouldRunOverlayRoam(true, false, false, CompanionAwarenessLevel.AWARE, true, false, true, false))
+        assertFalse(shouldRunOverlayRoam(true, false, false, CompanionAwarenessLevel.AWARE, true, false, false, true))
+    }
+
+    @Test
+    fun roamDelayBoundsMatchAwarenessLevels() {
+        for (seed in -5..25) {
+            val expr = nextOverlayRoamDelayMs(CompanionAwarenessLevel.EXPRESSIVE, seed)
+            assertTrue("EXPRESSIVE delay out of range: $expr", expr in 18_000L..34_000L)
+
+            val aware = nextOverlayRoamDelayMs(CompanionAwarenessLevel.AWARE, seed)
+            assertTrue("AWARE delay out of range: $aware", aware in 35_000L..65_000L)
+
+            assertEquals(Long.MAX_VALUE, nextOverlayRoamDelayMs(CompanionAwarenessLevel.SILENT, seed))
+        }
+    }
+
+    @Test
+    fun roamActionNeverRepeatsAndImpulseTargetsFartherEdge() {
+        var last: OverlayRoamAction? = null
+        for (seed in -10..30) {
+            val action = pickOverlayRoamAction(last, seed)
+            assertNotEquals(last, action)
+            last = action
+        }
+
+        // On left half (x = 50 in [0..1080]) -> ZOOM_ACROSS and CROSS_TO_OPPOSITE_EDGE push right (+vx).
+        val zoomRight = computeRoamImpulse(
+            OverlayRoamAction.ZOOM_ACROSS, posX = 50f, posY = 600f,
+            areaLeft = 0f, areaTop = 0f, areaRight = 1080f, areaBottom = 1920f, sizePx = 200f, seed = 42,
+        )
+        assertTrue(zoomRight.first in 1_400f..2_200f)
+
+        val crossLeft = computeRoamImpulse(
+            OverlayRoamAction.CROSS_TO_OPPOSITE_EDGE, posX = 820f, posY = 600f,
+            areaLeft = 0f, areaTop = 0f, areaRight = 1080f, areaBottom = 1920f, sizePx = 200f, seed = 7,
+        )
+        assertTrue(crossLeft.first in -1_500f..-1_100f)
+
+        assertEquals(
+            0f to 0f,
+            computeRoamImpulse(
+                OverlayRoamAction.NAP_SLEEP, posX = 400f, posY = 600f,
+                areaLeft = 0f, areaTop = 0f, areaRight = 1080f, areaBottom = 1920f, sizePx = 200f, seed = 1,
             ),
         )
     }

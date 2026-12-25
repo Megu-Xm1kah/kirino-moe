@@ -92,6 +92,8 @@ data class MascotSettings(
     val cardCornerDp: Float = 24f,
     /** Plays cozy procedural sound effects on mascot interactions. */
     val soundEffectsEnabled: Boolean = true,
+    /** Enables autonomous Shimeji-style roaming, hops, and spontaneous tricks when idle. */
+    val playfulRoamEnabled: Boolean = true,
 )
 
 /** Parses `#RRGGBB` into an opaque [Color]; null for blank or invalid input. */
@@ -143,6 +145,7 @@ object MascotPreferences {
     private const val KEY_CARD_HEIGHT_FRACTION = "card_height_fraction"
     private const val KEY_CARD_CORNER_DP = "card_corner_dp"
     private const val KEY_SOUND_EFFECTS_ENABLED = "sound_effects_enabled"
+    private const val KEY_PLAYFUL_ROAM_ENABLED = "playful_roam_enabled"
     private const val KEY_POSITION_X = "x"
     private const val KEY_POSITION_Y = "y"
 
@@ -190,6 +193,7 @@ object MascotPreferences {
             .putFloat(KEY_CARD_HEIGHT_FRACTION, clean.cardHeightFraction)
             .putFloat(KEY_CARD_CORNER_DP, clean.cardCornerDp)
             .putBoolean(KEY_SOUND_EFFECTS_ENABLED, clean.soundEffectsEnabled)
+            .putBoolean(KEY_PLAYFUL_ROAM_ENABLED, clean.playfulRoamEnabled)
             .apply()
     }
 
@@ -284,6 +288,7 @@ object MascotPreferences {
             cardHeightFraction = prefs.getFloat(KEY_CARD_HEIGHT_FRACTION, 0.62f),
             cardCornerDp = prefs.getFloat(KEY_CARD_CORNER_DP, 24f),
             soundEffectsEnabled = prefs.getBoolean(KEY_SOUND_EFFECTS_ENABLED, true),
+            playfulRoamEnabled = prefs.getBoolean(KEY_PLAYFUL_ROAM_ENABLED, true),
         ),
     )
 

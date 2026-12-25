@@ -18,12 +18,14 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.animation.OvershootInterpolator
+import ai.antigem.companion.mascot.CompanionAwarenessLevel
 import ai.antigem.companion.mascot.MascotFlingStep
 import ai.antigem.companion.mascot.MascotPhysics
 import ai.antigem.companion.mascot.MascotPoint
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotSfx
 import ai.antigem.companion.mascot.MascotSoundEffects
+import ai.antigem.companion.mascot.isWithinQuietHours
 import ai.antigem.ui.overlay.OverlayWindow
 import ai.antigem.ui.overlay.canOverlay
 import ai.antigem.ui.overlay.openOverlaySettings
@@ -35,6 +37,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -54,6 +57,7 @@ object CompanionSystemOverlay {
     private const val INTERACTION_DURATION_MS = 1_100L
     private const val SURPRISED_DURATION_MS = 900L
     private const val WAVE_DURATION_MS = 1_400L
+    private const val NAP_DURATION_MS = 4_500L
     private const val FRAME_TICK_MS = 140L
 
     private var appInForeground = false
@@ -69,14 +73,17 @@ object CompanionSystemOverlay {
     private var pendingTapRunnable: Runnable? = null
     private var tapCount = 0
     private var poseResetRunnable: Runnable? = null
+    private var roamRunnable: Runnable? = null
     private var tickRunnable: Runnable? = null
     private var screenOff = false
     private var quietMode = false
+    private var dragging = false
     private var temporaryPoseActive = false
     private var edgeStripPx = 48
     private var lastAreaWidth = 0
     private var lastAreaHeight = 0
     private var lastInteraction: OverlayInteraction? = null
+    private var lastRoamAction: OverlayRoamAction? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -171,6 +178,9 @@ object CompanionSystemOverlay {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     reclampIfAreaChanged(app)
+                    dragging = true
+                    cancelRoamTimer()
+                    cancelTemporaryPose()
                     downX = e.rawX
                     downY = e.rawY
                     startX = p.x
@@ -213,12 +223,14 @@ object CompanionSystemOverlay {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
                     v.animate().scaleX(1f).scaleY(1f).setInterpolator(OvershootInterpolator(2f)).setDuration(200).start()
                     tracker.computeCurrentVelocity(1000)
                     val vx = tracker.xVelocity.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
                     val vy = tracker.yVelocity.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
                     if (e.actionMasked == MotionEvent.ACTION_UP && !moved) {
                         handleTapUp(v, view)
+                        scheduleNextRoam(app)
                     } else if (moved) {
                         if (!quietMode && isFastOverlayFling(vx, vy)) {
                             triggerTemporaryPose(view, CompanionOverlayPose.SURPRISED, SURPRISED_DURATION_MS)
@@ -230,6 +242,8 @@ object CompanionSystemOverlay {
                         } else {
                             startFlingGlide(vx, vy)
                         }
+                    } else {
+                        scheduleNextRoam(app)
                     }
                     true
                 }
@@ -254,9 +268,12 @@ object CompanionSystemOverlay {
         }
         registerSystemReceiver(app)
         startFrameLoop()
+        scheduleNextRoam(app)
     }
 
     fun hide(savePlace: Boolean = true) {
+        dragging = false
+        cancelRoamTimer()
         cancelFling()
         cancelPendingTap()
         cancelTemporaryPose()
@@ -536,6 +553,7 @@ object CompanionSystemOverlay {
                     view.animate().rotation(0f).setDuration(140).start()
                     if (!temporaryPoseActive) applyRestingPose(view)
                     savePlace()
+                    scheduleNextRoam(ctx)
                 }
             }
         }
@@ -564,6 +582,98 @@ object CompanionSystemOverlay {
     private fun cancelFling() {
         flingFrame?.let { Choreographer.getInstance().removeFrameCallback(it) }
         flingFrame = null
+    }
+
+    private fun cancelRoamTimer() {
+        roamRunnable?.let { mainHandler.removeCallbacks(it) }
+        roamRunnable = null
+    }
+
+    private fun scheduleNextRoam(context: Context) {
+        cancelRoamTimer()
+        val app = context.applicationContext
+        if (win == null || screenOff) return
+        val settings = MascotPreferences.read(app)
+        if (!settings.playfulRoamEnabled || settings.quiet || settings.awarenessLevel == CompanionAwarenessLevel.SILENT) {
+            return
+        }
+        val delayMs = nextOverlayRoamDelayMs(settings.awarenessLevel, Random.nextInt())
+        if (delayMs == Long.MAX_VALUE) return
+
+        val runnable = Runnable {
+            roamRunnable = null
+            executeRoamStep(app)
+        }
+        roamRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun executeRoamStep(app: Context) {
+        val w = win ?: return
+        val view = spriteView ?: return
+        val settings = MascotPreferences.read(app)
+        val inQuietHours = isWithinQuietHours(
+            hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+            enabled = settings.quietHoursEnabled,
+            startHour = settings.quietStartHour,
+            endHour = settings.quietEndHour,
+        )
+        if (!shouldRunOverlayRoam(
+                roamEnabled = settings.playfulRoamEnabled,
+                quietMode = settings.quiet,
+                inQuietHours = inQuietHours,
+                awarenessLevel = settings.awarenessLevel,
+                screenOn = !screenOff,
+                dragging = dragging,
+                flinging = flingFrame != null,
+                cardOpen = overlayCardOpen,
+            )
+        ) {
+            scheduleNextRoam(app)
+            return
+        }
+
+        val action = pickOverlayRoamAction(lastRoamAction, Random.nextInt())
+        lastRoamAction = action
+        val area = app.overlayArea()
+        val (vx, vy) = if (area != null) {
+            computeRoamImpulse(
+                action = action,
+                posX = w.params.x.toFloat(),
+                posY = w.params.y.toFloat(),
+                areaLeft = area.left.toFloat(),
+                areaTop = area.top.toFloat(),
+                areaRight = area.right.toFloat(),
+                areaBottom = area.bottom.toFloat(),
+                sizePx = w.params.width.toFloat(),
+                seed = Random.nextInt(),
+            )
+        } else {
+            0f to 0f
+        }
+
+        when (action) {
+            OverlayRoamAction.ZOOM_ACROSS -> {
+                triggerTemporaryPose(view, CompanionOverlayPose.HAPPY_JUMP, SURPRISED_DURATION_MS)
+                startFlingGlide(vx, vy)
+            }
+            OverlayRoamAction.HOP_NEARBY -> {
+                triggerTemporaryPose(view, CompanionOverlayPose.HAPPY_JUMP, 750L)
+                startFlingGlide(vx, vy)
+            }
+            OverlayRoamAction.CROSS_TO_OPPOSITE_EDGE -> {
+                triggerTemporaryPose(view, CompanionOverlayPose.WAVE, 900L)
+                startFlingGlide(vx, vy)
+            }
+            OverlayRoamAction.PLAY_TRICK -> {
+                triggerRandomInteraction(view, view)
+                scheduleNextRoam(app)
+            }
+            OverlayRoamAction.NAP_SLEEP -> {
+                triggerTemporaryPose(view, CompanionOverlayPose.SLEEP, NAP_DURATION_MS)
+                scheduleNextRoam(app)
+            }
+        }
     }
 
     private fun safeUpdateWindow(w: OverlayWindow?): Boolean {
@@ -642,10 +752,12 @@ object CompanionSystemOverlay {
                     Intent.ACTION_SCREEN_OFF -> {
                         screenOff = true
                         stopFrameLoop()
+                        cancelRoamTimer()
                     }
                     Intent.ACTION_SCREEN_ON -> {
                         screenOff = false
                         startFrameLoop()
+                        scheduleNextRoam(app)
                     }
                     Intent.ACTION_CONFIGURATION_CHANGED -> {
                         reclampToCurrentArea(app)
@@ -707,7 +819,8 @@ object CompanionSystemOverlay {
         val happyJump = decodeAssetBitmap(context, "$ASSET_DIR/happy_jump.png") ?: pet ?: wave ?: idle
         val twirl = decodeAssetBitmap(context, "$ASSET_DIR/twirl.png") ?: wave ?: pet ?: idle
         val giggle = decodeAssetBitmap(context, "$ASSET_DIR/giggle.png") ?: pet ?: idle
-        val map = HashMap<CompanionOverlayPose, Bitmap>(8)
+        val sleep = decodeAssetBitmap(context, "$ASSET_DIR/sleep.png") ?: idle
+        val map = HashMap<CompanionOverlayPose, Bitmap>(9)
         if (idle != null) map[CompanionOverlayPose.IDLE] = idle
         if (peek != null) map[CompanionOverlayPose.PEEK] = peek
         if (pet != null) map[CompanionOverlayPose.PET] = pet
@@ -716,6 +829,7 @@ object CompanionSystemOverlay {
         if (happyJump != null) map[CompanionOverlayPose.HAPPY_JUMP] = happyJump
         if (twirl != null) map[CompanionOverlayPose.TWIRL] = twirl
         if (giggle != null) map[CompanionOverlayPose.GIGGLE] = giggle
+        if (sleep != null) map[CompanionOverlayPose.SLEEP] = sleep
         return map
     }
 
@@ -741,6 +855,98 @@ internal enum class CompanionOverlayPose {
     HAPPY_JUMP,
     TWIRL,
     GIGGLE,
+    SLEEP,
+}
+
+internal enum class OverlayRoamAction {
+    ZOOM_ACROSS,
+    HOP_NEARBY,
+    CROSS_TO_OPPOSITE_EDGE,
+    PLAY_TRICK,
+    NAP_SLEEP,
+}
+
+/**
+ * Pure gate deciding whether autonomous Shimeji-style roaming may execute right now.
+ */
+internal fun shouldRunOverlayRoam(
+    roamEnabled: Boolean,
+    quietMode: Boolean,
+    inQuietHours: Boolean,
+    awarenessLevel: CompanionAwarenessLevel,
+    screenOn: Boolean,
+    dragging: Boolean,
+    flinging: Boolean,
+    cardOpen: Boolean,
+): Boolean = roamEnabled &&
+    !quietMode &&
+    !inQuietHours &&
+    awarenessLevel != CompanionAwarenessLevel.SILENT &&
+    screenOn &&
+    !dragging &&
+    !flinging &&
+    !cardOpen
+
+/**
+ * Computes the next autonomous roam delay based on [awarenessLevel] and a deterministic [seed].
+ */
+internal fun nextOverlayRoamDelayMs(awarenessLevel: CompanionAwarenessLevel, seed: Int): Long = when (awarenessLevel) {
+    CompanionAwarenessLevel.EXPRESSIVE -> 18_000L + Math.floorMod(seed, 16_001).toLong()
+    CompanionAwarenessLevel.AWARE -> 35_000L + Math.floorMod(seed, 30_001).toLong()
+    CompanionAwarenessLevel.SILENT -> Long.MAX_VALUE
+}
+
+/**
+ * Picks an autonomous [OverlayRoamAction] without repeating [last] twice in a row.
+ */
+internal fun pickOverlayRoamAction(last: OverlayRoamAction?, seed: Int): OverlayRoamAction {
+    val all = OverlayRoamAction.entries
+    val candidates = if (last != null && all.size > 1) all.filter { it != last } else all
+    val idx = Math.floorMod(seed, candidates.size)
+    return candidates[idx]
+}
+
+/**
+ * Computes a `(velX, velY)` impulse in px/s for an autonomous [action] that feeds straight into
+ * the 2D fling/bounce physics engine.
+ */
+internal fun computeRoamImpulse(
+    action: OverlayRoamAction,
+    posX: Float,
+    posY: Float,
+    areaLeft: Float,
+    areaTop: Float,
+    areaRight: Float,
+    areaBottom: Float,
+    sizePx: Float,
+    seed: Int,
+): Pair<Float, Float> {
+    val centerX = posX + sizePx / 2f
+    val areaCenterX = areaLeft + (areaRight - areaLeft) / 2f
+    val towardFartherX = if (centerX < areaCenterX) 1f else -1f
+
+    return when (action) {
+        OverlayRoamAction.ZOOM_ACROSS -> {
+            val speedX = 1_400f + Math.floorMod(seed, 801).toFloat()
+            val vy = -650f + Math.floorMod(seed * 31 + 7, 1_301).toFloat()
+            (towardFartherX * speedX) to vy
+        }
+        OverlayRoamAction.HOP_NEARBY -> {
+            val dirX = when {
+                posX - areaLeft < sizePx -> 1f
+                (areaRight - (posX + sizePx)) < sizePx -> -1f
+                else -> if (Math.floorMod(seed, 2) == 0) 1f else -1f
+            }
+            (dirX * 450f) to -550f
+        }
+        OverlayRoamAction.CROSS_TO_OPPOSITE_EDGE -> {
+            val speedX = 1_100f + Math.floorMod(seed, 401).toFloat()
+            val vy = -120f + Math.floorMod(seed * 17 + 3, 241).toFloat()
+            (towardFartherX * speedX) to vy
+        }
+        OverlayRoamAction.PLAY_TRICK,
+        OverlayRoamAction.NAP_SLEEP -> 0f to 0f
+    }
 }
 
 internal enum class OverlayRestEdge {
