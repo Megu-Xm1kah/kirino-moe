@@ -28,12 +28,12 @@ import kotlinx.coroutines.launch
  * [setApprovalHandlerAvailable] before the controller allows a send and requests can be answered.
  */
 class CodexCompanionBackend internal constructor(
-    val companionId: String,
-    val binding: CompanionSessionBinding,
+    override val companionId: String,
+    override val binding: CompanionSessionBinding,
     val backend: CodexChatBackend,
     private val backendScope: CoroutineScope,
-    val session: CompanionSessionController,
-    val personaConfigured: StateFlow<Boolean>,
+    override val session: CompanionSessionController,
+    override val personaConfigured: StateFlow<Boolean>,
     private val approvalHandler: MutableStateFlow<Boolean>,
     private val profileGuard: CompanionProfileGuard? = null
 ) : CompanionBackend {
@@ -51,7 +51,7 @@ class CodexCompanionBackend internal constructor(
      * True after the profile revision changed or the backend was closed. A host observes this to
      * offer an explicit reopen; nothing reconnects or sends automatically.
      */
-    val requiresReopen: StateFlow<Boolean> =
+    override val requiresReopen: StateFlow<Boolean> =
         profileGuard?.requiresReopen ?: MutableStateFlow(false).asStateFlow()
 
     private val pendingJob = backendScope.launch {
@@ -122,7 +122,7 @@ class CodexCompanionBackend internal constructor(
     }
 
     /** Releases the dedicated backend and its scope; safe to call more than once. */
-    fun close() {
+    override fun close() {
         if (closed) return
         teardown()
     }

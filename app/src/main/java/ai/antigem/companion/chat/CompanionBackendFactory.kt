@@ -631,7 +631,7 @@ class CompanionBackendFactory(context: Context) {
         exactBinding: CompanionSessionBinding?,
         release: () -> Unit,
         onResume: (String) -> Unit,
-        createFresh: () -> String?
+        createFresh: suspend () -> String?
     ): BindingSettle {
         fun refuse(reason: CompanionUnavailableReason): BindingSettle {
             release()

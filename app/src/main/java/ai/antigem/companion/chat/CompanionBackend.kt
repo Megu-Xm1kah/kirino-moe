@@ -31,7 +31,7 @@ interface CompanionBackend : CompanionRequests {
  * Shared lifecycle, profile-guard teardown and request-flow plumbing for the OpenCode and AGY companion
  * adapters. Pending request filtering and exact dispatch stay in each adapter.
  */
-internal abstract class CompanionBackendBase(
+abstract class CompanionBackendBase internal constructor(
     override val companionId: String,
     override val binding: CompanionSessionBinding,
     protected val backendScope: CoroutineScope,
