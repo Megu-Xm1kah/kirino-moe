@@ -179,6 +179,50 @@ class CompanionMultiHarnessTest {
     }
 
     @Test
+    fun runtimeDigestIsInjectedFreshOnEveryTurnWhileCompanionContextIsInjectedOnce() {
+        val delegate = FakeAgentBackend()
+        var turn = 0
+        val backend = CompanionContextBackend(
+            delegate = delegate,
+            instructions = "<companion_context>\npersona\n</companion_context>",
+            injectOnFirstTurn = true,
+            runtimeDigestProvider = {
+                turn++
+                "<runtime_state>\nScreen: Screen$turn\n</runtime_state>"
+            }
+        )
+
+        delegate.accept = false
+        assertFalse(backend.sendMessage("rejected", emptyList()))
+        assertTrue(delegate.sent.isEmpty())
+
+        delegate.accept = true
+        assertTrue(backend.sendMessage("first", emptyList()))
+        assertTrue(backend.sendMessage("second", emptyList()))
+
+        assertEquals(
+            listOf(
+                "<companion_context>\npersona\n</companion_context>\n\n<runtime_state>\nScreen: Screen2\n</runtime_state>\n\nfirst",
+                "<runtime_state>\nScreen: Screen3\n</runtime_state>\n\nsecond"
+            ),
+            delegate.sent
+        )
+
+        val digestOnlyDelegate = FakeAgentBackend(AgentKind.CODEX)
+        val digestOnly = CompanionContextBackend(
+            delegate = digestOnlyDelegate,
+            instructions = "",
+            injectOnFirstTurn = false,
+            runtimeDigestProvider = { "<runtime_state>\nScreen: Terminal\n</runtime_state>" }
+        )
+        assertTrue(digestOnly.sendMessage("ping", emptyList()))
+        assertEquals(
+            listOf("<runtime_state>\nScreen: Terminal\n</runtime_state>\n\nping"),
+            digestOnlyDelegate.sent
+        )
+    }
+
+    @Test
     fun openCodePermissionMapsToNormalizedApprovalWithExactToken() {
         val permission = OpenCodeTranscript.Permission(
             id = "perm-1",

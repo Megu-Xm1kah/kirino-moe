@@ -36,10 +36,13 @@ import ai.antigem.companion.mascot.MascotRuntime
 import ai.antigem.companion.mascot.MascotStates
 import ai.antigem.companion.mascot.rememberMascotActivity
 import ai.antigem.companion.profile.CompanionProfiles
+import ai.antigem.companion.runtime.CompanionActivitySnapshot
 import ai.antigem.companion.runtime.CompanionMetaQuipEngine
 import ai.antigem.companion.runtime.CompanionMetaTrigger
 import ai.antigem.companion.runtime.CompanionQuip
+import ai.antigem.companion.runtime.buildCompanionRuntimeDigest
 import ai.antigem.companion.runtime.rememberCompanionActivitySnapshot
+import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
@@ -119,6 +122,7 @@ internal class CompanionWindowController(
     val connection = MutableStateFlow<CompanionWindowConnection?>(null)
     val sheetVisible = MutableStateFlow(false)
     val draftHolder = CompanionDraftHolder()
+    @Volatile var runtimeDigestProvider: (() -> String?)? = null
 
     private var openJob: Job? = null
     private var connectionJob: Job? = null
@@ -311,12 +315,14 @@ internal fun rememberCompanionWindowController(lifecycleOwner: LifecycleOwner): 
     val factory = remember(context) { CompanionBackendFactory(context) }
     val scope = rememberCoroutineScope()
     return remember(factory, scope, lifecycleOwner) {
+        var controllerRef: CompanionWindowController? = null
         CompanionWindowController(
             scope = scope,
             openConnection = {
                 when (val result = factory.connect(
                     companionId = CompanionProfiles.DEFAULT_ID,
-                    lifecycleOwner = lifecycleOwner
+                    lifecycleOwner = lifecycleOwner,
+                    runtimeDigestProvider = { controllerRef?.runtimeDigestProvider?.invoke() }
                 )) {
                     is CompanionBackendResult.Ready ->
                         CompanionOpenOutcome.Ready(BackendWindowConnection(result.backend))
@@ -327,7 +333,7 @@ internal fun rememberCompanionWindowController(lifecycleOwner: LifecycleOwner): 
             clearSessionBinding = {
                 factory.resetSessionBinding(CompanionProfiles.DEFAULT_ID)
             }
-        )
+        ).also { controllerRef = it }
     }
 }
 
@@ -425,6 +431,40 @@ internal fun companionBubbleSnippet(content: String): String {
     return normalized.take(COMPANION_BUBBLE_MAX_CHARS - 1).trimEnd() + "…"
 }
 
+private class CompanionRuntimeStateRef(
+    @Volatile var viewMode: AppViewMode,
+    @Volatile var snapshot: CompanionActivitySnapshot
+)
+
+private fun companionScreenName(mode: AppViewMode): String = when (mode) {
+    AppViewMode.CHAT -> "Chat"
+    AppViewMode.SETTINGS -> "Settings"
+    AppViewMode.IDE -> "IDE"
+    AppViewMode.TERMINAL -> "Terminal"
+    AppViewMode.BROWSER -> "Browser"
+    AppViewMode.NOTES -> "Notes"
+    AppViewMode.FILES -> "Files"
+    AppViewMode.RUN -> "Run"
+    AppViewMode.PRIVATE_SPACE -> "Private Space"
+    AppViewMode.TEAMS -> "Teams"
+}
+
+private fun companionAgentName(kind: AgentKind): String = when (kind) {
+    AgentKind.AGY -> "Antigravity"
+    AgentKind.CLAUDE -> "Claude"
+    AgentKind.OPENCODE -> "OpenCode"
+    AgentKind.CODEX -> "Codex"
+    AgentKind.DSH -> "DeepSeek Harness"
+    AgentKind.FX -> "fx"
+    AgentKind.LOCAL -> "Local"
+}
+
+private fun companionProjectName(workspaceUri: String?): String? {
+    val cleaned = workspaceUri?.trim()?.trimEnd('/', '\\') ?: return null
+    if (cleaned.isEmpty()) return null
+    return cleaned.substringAfterLast('/').substringAfterLast('\\').takeIf { it.isNotBlank() }
+}
+
 /**
  * The single main-window Gemini Chan mount: preserves the chat composer inset, MascotHost
  * visibility/controls/disabled default, and hosts the isolated companion sheet plus its explicit
@@ -439,6 +479,31 @@ internal fun CompanionWindowHost(
     chatBottomAreaTop: State<Float?>,
     currentViewMode: AppViewMode
 ) {
+    val activitySnapshot = rememberCompanionActivitySnapshot(chatViewModel)
+    val runtimeStateRef = remember { CompanionRuntimeStateRef(currentViewMode, activitySnapshot) }
+    runtimeStateRef.viewMode = currentViewMode
+    runtimeStateRef.snapshot = activitySnapshot
+
+    DisposableEffect(controller, chatViewModel, runtimeStateRef) {
+        controller.runtimeDigestProvider = {
+            val conv = chatViewModel.currentConversation.value
+            val activeAgent = conv?.agent ?: chatViewModel.activeAgent.value
+            val activeModel = chatViewModel.selectedModelId.value
+                .ifBlank { conv?.modelId.orEmpty() }
+                .takeIf { it.isNotBlank() }
+            buildCompanionRuntimeDigest(
+                screenName = companionScreenName(runtimeStateRef.viewMode),
+                snapshot = runtimeStateRef.snapshot,
+                projectName = companionProjectName(conv?.workspaceUri),
+                activeAgentName = companionAgentName(activeAgent),
+                activeModelName = activeModel
+            )
+        }
+        onDispose {
+            controller.runtimeDigestProvider = null
+        }
+    }
+
     DisposableEffect(controller) {
         onDispose { controller.release() }
     }
@@ -553,11 +618,10 @@ internal fun CompanionWindowHost(
     )
 
     if (hostReady && activeConnection != null && sheetVisible) {
-        val snapshot = rememberCompanionActivitySnapshot(chatViewModel)
         CompanionSheet(
             session = activeConnection.session,
             draftHolder = controller.draftHolder,
-            snapshot = snapshot,
+            snapshot = activitySnapshot,
             requests = activeConnection.requests,
             onDismiss = { controller.dismissSheet() },
             mascotActivity = mascotActivity,

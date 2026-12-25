@@ -10,6 +10,7 @@ import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
 import ai.antigem.domain.model.QueuedMessage
 import ai.antigem.domain.model.ToolCall
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -130,13 +131,15 @@ internal fun prependCompanionContext(instructions: String, userText: String): St
 
 /**
  * Delegates a dedicated [AgentChatBackend] to [CompanionSessionController] while prepending the bounded
- * companion instructions once to the first accepted user turn of a fresh conversation. Resumed conversations
- * and ordinary chats never see the injected block.
+ * companion instructions once to the first accepted user turn of a fresh conversation, and optionally
+ * prepending a fresh `<runtime_state>` digest to every outgoing turn. Resumed conversations and ordinary
+ * chats never see the injected companion instructions block.
  */
 internal class CompanionContextBackend(
     private val delegate: AgentChatBackend,
     private val instructions: String,
-    private val injectOnFirstTurn: Boolean
+    private val injectOnFirstTurn: Boolean,
+    private val runtimeDigestProvider: (() -> String?)? = null
 ) : AgentChatBackend {
     private val lock = Any()
     private var injected = !injectOnFirstTurn
@@ -162,11 +165,26 @@ internal class CompanionContextBackend(
     }
 
     override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean {
-        val text = synchronized(lock) {
-            if (injected) content else prependCompanionContext(instructions, content)
+        val runtimeDigest = try {
+            runtimeDigestProvider?.invoke()?.trim()?.takeIf { it.isNotBlank() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        val needsContext = synchronized(lock) { !injected }
+        val withDigest = if (runtimeDigest != null) {
+            prependCompanionContext(runtimeDigest, content)
+        } else {
+            content
+        }
+        val text = if (needsContext) {
+            prependCompanionContext(instructions, withDigest)
+        } else {
+            withDigest
         }
         val accepted = delegate.sendMessage(text, attachments)
-        if (accepted) {
+        if (accepted && needsContext) {
             synchronized(lock) { injected = true }
         }
         return accepted

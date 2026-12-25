@@ -297,7 +297,8 @@ class CompanionBackendFactory(context: Context) {
         companionId: String,
         lifecycleOwner: LifecycleOwner,
         requestedModel: String? = null,
-        hostKey: String = localCodexHostKey()
+        hostKey: String = localCodexHostKey(),
+        runtimeDigestProvider: (() -> String?)? = null
     ): CompanionBackendResult {
         val app = appContext as? Application
             ?: return CompanionBackendResult.Unavailable(CompanionUnavailableReason.ISOLATION_UNAVAILABLE)
@@ -343,7 +344,8 @@ class CompanionBackendFactory(context: Context) {
                 snapshot = snapshot,
                 exactBinding = exactBinding,
                 backendScope = backendScope,
-                lifecycleOwner = lifecycleOwner
+                lifecycleOwner = lifecycleOwner,
+                runtimeDigestProvider = runtimeDigestProvider
             )
             OPENCODE_COMPANION_HARNESS -> connectOpenCode(
                 app = app,
@@ -355,7 +357,8 @@ class CompanionBackendFactory(context: Context) {
                 snapshot = snapshot,
                 exactBinding = exactBinding,
                 backendScope = backendScope,
-                lifecycleOwner = lifecycleOwner
+                lifecycleOwner = lifecycleOwner,
+                runtimeDigestProvider = runtimeDigestProvider
             )
             AGY_COMPANION_HARNESS -> connectAgy(
                 app = app,
@@ -367,7 +370,8 @@ class CompanionBackendFactory(context: Context) {
                 snapshot = snapshot,
                 exactBinding = exactBinding,
                 backendScope = backendScope,
-                lifecycleOwner = lifecycleOwner
+                lifecycleOwner = lifecycleOwner,
+                runtimeDigestProvider = runtimeDigestProvider
             )
             else -> {
                 backendScope.cancel()
@@ -408,7 +412,8 @@ class CompanionBackendFactory(context: Context) {
         snapshot: CompanionOpenSnapshot,
         exactBinding: CompanionSessionBinding?,
         backendScope: CoroutineScope,
-        lifecycleOwner: LifecycleOwner
+        lifecycleOwner: LifecycleOwner,
+        runtimeDigestProvider: (() -> String?)? = null
     ): CompanionBackendResult {
         val backend = CodexChatBackend(
             application = app,
@@ -455,7 +460,16 @@ class CompanionBackendFactory(context: Context) {
         if (settled is BindingSettle.Refused) return settled.result
 
         val ready = settled as BindingSettle.Ready
-        val driver = backend
+        val driver: AgentChatBackend = if (runtimeDigestProvider != null) {
+            CompanionContextBackend(
+                delegate = backend,
+                instructions = "",
+                injectOnFirstTurn = false,
+                runtimeDigestProvider = runtimeDigestProvider
+            )
+        } else {
+            backend
+        }
         return finishCompanionConnection(
             source = source,
             id = id,
@@ -492,7 +506,8 @@ class CompanionBackendFactory(context: Context) {
         snapshot: CompanionOpenSnapshot,
         exactBinding: CompanionSessionBinding?,
         backendScope: CoroutineScope,
-        lifecycleOwner: LifecycleOwner
+        lifecycleOwner: LifecycleOwner,
+        runtimeDigestProvider: (() -> String?)? = null
     ): CompanionBackendResult {
         val backend = OpenCodeChatBackend(
             application = app,
@@ -539,7 +554,8 @@ class CompanionBackendFactory(context: Context) {
         val driver = CompanionContextBackend(
             delegate = backend,
             instructions = snapshot.instructions,
-            injectOnFirstTurn = exactBinding == null
+            injectOnFirstTurn = exactBinding == null,
+            runtimeDigestProvider = runtimeDigestProvider
         )
         return finishCompanionConnection(
             source = source,
@@ -577,7 +593,8 @@ class CompanionBackendFactory(context: Context) {
         snapshot: CompanionOpenSnapshot,
         exactBinding: CompanionSessionBinding?,
         backendScope: CoroutineScope,
-        lifecycleOwner: LifecycleOwner
+        lifecycleOwner: LifecycleOwner,
+        runtimeDigestProvider: (() -> String?)? = null
     ): CompanionBackendResult {
         val backend = AgyChatBackend(
             application = app,
@@ -619,7 +636,8 @@ class CompanionBackendFactory(context: Context) {
         val driver = CompanionContextBackend(
             delegate = backend,
             instructions = snapshot.instructions,
-            injectOnFirstTurn = exactBinding == null
+            injectOnFirstTurn = exactBinding == null,
+            runtimeDigestProvider = runtimeDigestProvider
         )
         return finishCompanionConnection(
             source = source,

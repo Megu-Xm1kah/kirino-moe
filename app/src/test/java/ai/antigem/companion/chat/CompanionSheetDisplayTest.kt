@@ -49,4 +49,25 @@ class CompanionSheetDisplayTest {
         val message = "<companion_context>\npersona\n</companion_context>\n\nfirst line\nsecond line\n\nlast line"
         assertEquals("first line\nsecond line\n\nlast line", stripCompanionContextPrefix(message))
     }
+
+    @Test
+    fun stripsLeadingRuntimeStateBlock() {
+        val message = "<runtime_state>\nScreen: Chat\nHub: online\n</runtime_state>\n\nhi"
+        assertEquals("hi", stripCompanionContextPrefix(message))
+    }
+
+    @Test
+    fun stripsCompanionContextFollowedByRuntimeStateBlock() {
+        val message = "<companion_context>\npersona\n</companion_context>\n\n<runtime_state>\nScreen: IDE\n</runtime_state>\n\nhi"
+        assertEquals("hi", stripCompanionContextPrefix(message))
+    }
+
+    @Test
+    fun literalRuntimeStateClosingTagMidMessageIsPreserved() {
+        val plain = "why does </runtime_state> show up in my logs?"
+        assertEquals(plain, stripCompanionContextPrefix(plain))
+
+        val afterContext = "<companion_context>\npersona\n</companion_context>\n\nwhy does </runtime_state> show up?"
+        assertEquals("why does </runtime_state> show up?", stripCompanionContextPrefix(afterContext))
+    }
 }

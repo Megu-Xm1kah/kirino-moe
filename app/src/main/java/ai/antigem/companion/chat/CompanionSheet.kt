@@ -135,25 +135,44 @@ class CompanionDraftHolder(initialText: String = "") {
 }
 
 private const val COMPANION_CONTEXT_CLOSING_TAG = "</companion_context>"
+private const val RUNTIME_STATE_OPEN_TAG = "<runtime_state>"
+private const val RUNTIME_STATE_CLOSE_TAG = "</runtime_state>"
 
 /**
- * Hides the injected companion context wrapper from a user bubble.
+ * Hides the injected companion context wrapper and live runtime state block from a user bubble.
  *
- * Messages sent with the first fresh turn are prefixed with the persona/context block ending in
- * `</companion_context>`. Everything through that closing tag (case-insensitive) and any following
- * whitespace is removed so only the user's real message is displayed. Only messages that start with the
- * injected preamble (`<companion_context>` or `You are Gemini Chan`) are touched; any other message, even one
- * that mentions the closing tag literally, is returned unchanged; a context-only message becomes blank instead of throwing.
+ * Messages sent with the first fresh turn may be prefixed with the persona/context block ending in
+ * `</companion_context>`, and any turn may start with (or follow `</companion_context>` with) a
+ * `<runtime_state>...</runtime_state>` digest. Both leading injected blocks (case-insensitive) and
+ * surrounding whitespace are removed so only the user's real message is displayed. Literal mentions of
+ * `</companion_context>` or `</runtime_state>` mid-sentence in a normal user message are preserved; a
+ * prefix-only message becomes blank instead of throwing.
  */
 internal fun stripCompanionContextPrefix(content: String): String {
-    val trimmed = content.trimStart()
-    val injected = trimmed.startsWith("<companion_context>", ignoreCase = true) ||
+    var remaining = content
+    var stripped = false
+
+    val trimmed = remaining.trimStart()
+    val hasContextPrefix = trimmed.startsWith("<companion_context>", ignoreCase = true) ||
         trimmed.startsWith("You are Gemini Chan", ignoreCase = true)
-    if (!injected) return content
-    val closeIndex = content.indexOf(COMPANION_CONTEXT_CLOSING_TAG, ignoreCase = true)
-    if (closeIndex < 0) return content
-    val after = content.substring(closeIndex + COMPANION_CONTEXT_CLOSING_TAG.length)
-    return after.trim()
+    if (hasContextPrefix) {
+        val closeIndex = remaining.indexOf(COMPANION_CONTEXT_CLOSING_TAG, ignoreCase = true)
+        if (closeIndex >= 0) {
+            remaining = remaining.substring(closeIndex + COMPANION_CONTEXT_CLOSING_TAG.length)
+            stripped = true
+        }
+    }
+
+    val afterContextTrimmed = remaining.trimStart()
+    if (afterContextTrimmed.startsWith(RUNTIME_STATE_OPEN_TAG, ignoreCase = true)) {
+        val closeIndex = afterContextTrimmed.indexOf(RUNTIME_STATE_CLOSE_TAG, ignoreCase = true)
+        if (closeIndex >= 0) {
+            remaining = afterContextTrimmed.substring(closeIndex + RUNTIME_STATE_CLOSE_TAG.length)
+            stripped = true
+        }
+    }
+
+    return if (stripped) remaining.trim() else content
 }
 
 /**
