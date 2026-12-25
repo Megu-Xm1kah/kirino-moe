@@ -1,6 +1,9 @@
 package ai.antigem.companion.chat
 
+import ai.antigem.AppViewMode
 import ai.antigem.companion.mascot.MascotActivity
+import ai.antigem.companion.mascot.MascotMetaEvent
+import ai.antigem.companion.runtime.CompanionMetaTrigger
 import ai.antigem.companion.mascot.MascotEvent
 import ai.antigem.companion.mascot.MascotStates
 import ai.antigem.domain.model.ChatMessage
@@ -23,6 +26,24 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CompanionWindowHostTest {
+
+    @Test
+    fun metaTriggerForEventMapsEveryEvent() {
+        assertEquals(CompanionMetaTrigger.PETTED, metaTriggerForEvent(MascotMetaEvent.PETTED))
+        assertEquals(CompanionMetaTrigger.DOCKED_EDGE, metaTriggerForEvent(MascotMetaEvent.DOCKED_EDGE))
+        assertEquals(CompanionMetaTrigger.PERCHED_COMPOSER, metaTriggerForEvent(MascotMetaEvent.PERCHED_COMPOSER))
+        assertEquals(CompanionMetaTrigger.FLUNG, metaTriggerForEvent(MascotMetaEvent.FLUNG))
+    }
+
+    @Test
+    fun metaTriggerForViewModeMapsScreensAndIgnoresOthers() {
+        assertEquals(CompanionMetaTrigger.SCREEN_TERMINAL, metaTriggerForViewMode(AppViewMode.TERMINAL))
+        assertEquals(CompanionMetaTrigger.SCREEN_IDE, metaTriggerForViewMode(AppViewMode.IDE))
+        assertEquals(CompanionMetaTrigger.SCREEN_BROWSER, metaTriggerForViewMode(AppViewMode.BROWSER))
+        assertEquals(CompanionMetaTrigger.SCREEN_SETTINGS, metaTriggerForViewMode(AppViewMode.SETTINGS))
+        assertNull(metaTriggerForViewMode(AppViewMode.CHAT))
+        assertNull(metaTriggerForViewMode(AppViewMode.NOTES))
+    }
 
     private class FakeSession : CompanionSession {
         override val messages = MutableStateFlow<List<ChatMessage>>(emptyList())

@@ -29,11 +29,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.antigem.AppViewMode
 import ai.antigem.companion.mascot.MascotActivity
 import ai.antigem.companion.mascot.MascotHost
+import ai.antigem.companion.mascot.MascotMetaEvent
+import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotReaction
 import ai.antigem.companion.mascot.MascotRuntime
 import ai.antigem.companion.mascot.MascotStates
 import ai.antigem.companion.mascot.rememberMascotActivity
 import ai.antigem.companion.profile.CompanionProfiles
+import ai.antigem.companion.runtime.CompanionMetaQuipEngine
+import ai.antigem.companion.runtime.CompanionMetaTrigger
+import ai.antigem.companion.runtime.CompanionQuip
 import ai.antigem.companion.runtime.rememberCompanionActivitySnapshot
 import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatMessage
@@ -43,6 +48,7 @@ import ai.antigem.ui.chat.ChatViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -398,6 +404,21 @@ internal fun deriveCompanionBubbleText(
     return key to text
 }
 
+internal fun metaTriggerForEvent(event: MascotMetaEvent): CompanionMetaTrigger = when (event) {
+    MascotMetaEvent.PETTED -> CompanionMetaTrigger.PETTED
+    MascotMetaEvent.DOCKED_EDGE -> CompanionMetaTrigger.DOCKED_EDGE
+    MascotMetaEvent.PERCHED_COMPOSER -> CompanionMetaTrigger.PERCHED_COMPOSER
+    MascotMetaEvent.FLUNG -> CompanionMetaTrigger.FLUNG
+}
+
+internal fun metaTriggerForViewMode(mode: AppViewMode): CompanionMetaTrigger? = when (mode) {
+    AppViewMode.TERMINAL -> CompanionMetaTrigger.SCREEN_TERMINAL
+    AppViewMode.IDE -> CompanionMetaTrigger.SCREEN_IDE
+    AppViewMode.BROWSER -> CompanionMetaTrigger.SCREEN_BROWSER
+    AppViewMode.SETTINGS -> CompanionMetaTrigger.SCREEN_SETTINGS
+    else -> null
+}
+
 internal fun companionBubbleSnippet(content: String): String {
     val normalized = content.replace(Regex("\\s+"), " ").trim()
     if (normalized.length <= COMPANION_BUBBLE_MAX_CHARS) return normalized
@@ -462,6 +483,44 @@ internal fun CompanionWindowHost(
         streaming = companionStreaming
     )
 
+    val quipEngine = remember { CompanionMetaQuipEngine() }
+    var activeQuip by remember { mutableStateOf<CompanionQuip?>(null) }
+    val quietMode = MascotPreferences.current().quiet
+    val fireQuip: (CompanionMetaTrigger) -> Unit = { trigger ->
+        if (!sheetVisible) {
+            quipEngine.maybeQuip(trigger, System.currentTimeMillis(), quietMode)?.let { activeQuip = it }
+        }
+    }
+
+    // Cold start stays quiet: the initial mode / event id are captured, only later changes trigger.
+    var lastViewMode by remember { mutableStateOf(currentViewMode) }
+    LaunchedEffect(currentViewMode) {
+        if (currentViewMode != lastViewMode) {
+            lastViewMode = currentViewMode
+            metaTriggerForViewMode(currentViewMode)?.let(fireQuip)
+        }
+    }
+    val activityEventId = mascotActivity.event?.id
+    var lastActivityEventId by remember { mutableStateOf(activityEventId) }
+    LaunchedEffect(activityEventId) {
+        if (activityEventId != lastActivityEventId) {
+            lastActivityEventId = activityEventId
+            when (mascotActivity.event?.state) {
+                MascotStates.SUCCESS -> fireQuip(CompanionMetaTrigger.TASK_COMPLETED)
+                MascotStates.ERROR -> fireQuip(CompanionMetaTrigger.TASK_ERROR)
+                else -> Unit
+            }
+        }
+    }
+    LaunchedEffect(activeQuip?.key) {
+        val quip = activeQuip ?: return@LaunchedEffect
+        delay(quip.ttlMs)
+        if (activeQuip?.key == quip.key) activeQuip = null
+    }
+    LaunchedEffect(sheetVisible) {
+        if (sheetVisible) activeQuip = null
+    }
+
     val density = LocalDensity.current
     val containerHeight = LocalWindowInfo.current.containerSize.height
     val composerTopPx = if (currentViewMode == AppViewMode.CHAT) chatBottomAreaTop.value else null
@@ -483,10 +542,14 @@ internal fun CompanionWindowHost(
         composerInset = composerInset,
         onOpen = { controller.open() },
         activity = mascotActivity,
-        bubbleText = if (!sheetVisible) bubble?.second else null,
+        bubbleText = if (!sheetVisible) (bubble?.second ?: activeQuip?.text) else null,
         onBubbleTap = { controller.open() },
-        onBubbleDismiss = { bubble?.first?.let { dismissedBubbleKey = it } },
-        hidden = hostReady && sheetVisible
+        onBubbleDismiss = {
+            val key = bubble?.first
+            if (key != null) dismissedBubbleKey = key else activeQuip = null
+        },
+        hidden = hostReady && sheetVisible,
+        onMetaInteraction = { event -> fireQuip(metaTriggerForEvent(event)) }
     )
 
     if (hostReady && activeConnection != null && sheetVisible) {
