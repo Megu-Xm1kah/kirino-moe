@@ -39,7 +39,7 @@ class FontEditorTest {
             "L.settings.themeFonts.lineHeight",
             "fontPicker.launch(arrayOf(\"*/*\"))",
             "ThemeFonts.deleteUnused(context, id, protectedValues)",
-            "val protectedValues = draftFontValues(draft)",
+            "val protectedValues = draft.draftFontValues()",
             "localFontsVersion++",
             "if (id in usedLocalFontIds)",
             "TextButton(onClick = { deleteCandidate = id })",

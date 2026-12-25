@@ -100,13 +100,17 @@ class AppearanceComponentEditorTest {
     @Test
     fun componentEditorReusesMaterialControlsAndShowsInheritedEffectiveValues() {
         val editor = sourceFile("app/src/main/java/ai/antigem/ui/settings/AppearanceEditor.kt").readText()
+        val settings = sourceFile("app/src/main/java/ai/antigem/ui/settings/ThemeAppearanceSettings.kt").readText()
         val component = sourceFile("app/src/main/java/ai/antigem/ui/settings/AppearanceComponentEditor.kt").readText()
+        assertTrue(
+            "missing from ThemeAppearanceSettings.kt: inheritedDisplay: String? = null",
+            settings.contains("inheritedDisplay: String? = null")
+        )
         listOf(
             "AppearanceMaterialSliders(",
             "AppearanceBorderControls(",
             "AppearanceTintControls(",
             "AppearanceComponentSection(",
-            "inheritedDisplay: String? = null",
             "inheritedDisplay = effectiveStyle?.let",
             "L.settings.themeAppearance.inheritedEffective(it)",
             "AppearanceChoice(L.settings.themeAppearance.inherited, style.borderMode == null)",

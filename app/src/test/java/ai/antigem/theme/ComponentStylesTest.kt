@@ -230,7 +230,7 @@ class ComponentStylesTest {
             "tintColor?.let { put(KEY_TINT_COLOR, it) }",
             "tintOpacity?.let { put(KEY_TINT_OPACITY, it.toDouble()) }"
         ).forEach { text -> assertTrue("missing from ThemeAppearance.kt: $text", appearanceSource.contains(text)) }
-        assertTrue(manager.contains("appearance.toJson()"))
+        assertTrue(manager.contains("put(\"appearance\", it.toJson())"))
         assertTrue(manager.contains("ThemeAppearance.fromJson(o.optJSONObject(\"appearance\"))"))
 
         listOf(
