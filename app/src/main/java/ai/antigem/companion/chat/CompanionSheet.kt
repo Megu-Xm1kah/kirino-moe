@@ -45,6 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +53,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -78,6 +80,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -239,6 +242,9 @@ fun CompanionSheet(
 /**
  * Same as [CompanionSheet] with an optional [requests] source for pending approval and question cards.
  * Handler readiness is reported only while the sheet is visible and resumed, and reset on disposal.
+ *
+ * The header Info sidebar reads [LocalCompanionSidebarState], provided by the caller around this sheet;
+ * its defaults render an empty, inactive panel.
  */
 @Composable
 fun CompanionSheet(
@@ -309,6 +315,8 @@ private fun CompanionSheetContent(
     val mascotSizeDp = mascotSettings.sizeDp
     val reducedMotion = rememberCompanionSystemReducedMotion() || mascotSettings.quiet
     var expanded by remember { mutableStateOf(false) }
+    var infoOpen by remember { mutableStateOf(false) }
+    val sidebarState = LocalCompanionSidebarState.current
     var mascotSprite by remember { mutableStateOf<MascotSpriteSet?>(null) }
     val scrimInteraction = remember { MutableInteractionSource() }
     val cardInteraction = remember { MutableInteractionSource() }
@@ -326,7 +334,11 @@ private fun CompanionSheetContent(
     }
 
     BackHandler {
-        if (expanded) expanded = false else onDismiss()
+        when {
+            infoOpen -> infoOpen = false
+            expanded -> expanded = false
+            else -> onDismiss()
+        }
     }
 
     val cardStyle = appearance?.chat
@@ -396,6 +408,8 @@ private fun CompanionSheetContent(
                         mascotSprite = mascotSprite,
                         mascotActivity = mascotActivity,
                         expanded = true,
+                        infoOpen = infoOpen,
+                        onToggleInfo = { infoOpen = !infoOpen },
                         onToggleExpanded = { expanded = false },
                         onDismiss = onDismiss,
                         talkBackOn = talkBackOn,
@@ -405,6 +419,16 @@ private fun CompanionSheetContent(
                     if (snapshot != null) {
                         CompanionActivityHeader(snapshot)
                     }
+                    CompanionInfoPanel(
+                        state = sidebarState,
+                        visible = infoOpen,
+                        expanded = true,
+                        maxHeight = 340.dp,
+                        accent = cardAccent,
+                        reducedMotion = reducedMotion,
+                        talkBackOn = talkBackOn,
+                        onResetSession = onResetSession
+                    )
                     CompanionSheetBody(
                         session = session,
                         draftHolder = draftHolder,
@@ -492,6 +516,8 @@ private fun CompanionSheetContent(
                                 mascotSprite = null,
                                 mascotActivity = mascotActivity,
                                 expanded = false,
+                                infoOpen = infoOpen,
+                                onToggleInfo = { infoOpen = !infoOpen },
                                 onToggleExpanded = { expanded = true },
                                 onDismiss = onDismiss,
                                 talkBackOn = talkBackOn,
@@ -501,6 +527,16 @@ private fun CompanionSheetContent(
                             if (snapshot != null) {
                                 CompanionActivityHeader(snapshot)
                             }
+                            CompanionInfoPanel(
+                                state = sidebarState,
+                                visible = infoOpen,
+                                expanded = false,
+                                maxHeight = (maxCardHeight - perchTopPadding - 180.dp).coerceIn(96.dp, 200.dp),
+                                accent = cardAccent,
+                                reducedMotion = reducedMotion,
+                                talkBackOn = talkBackOn,
+                                onResetSession = onResetSession
+                            )
                             CompanionSheetBody(
                                 session = session,
                                 draftHolder = draftHolder,
@@ -544,6 +580,8 @@ private fun CompanionSheetHeader(
     mascotSprite: MascotSpriteSet?,
     mascotActivity: MascotActivity,
     expanded: Boolean,
+    infoOpen: Boolean,
+    onToggleInfo: () -> Unit,
     onToggleExpanded: () -> Unit,
     onDismiss: () -> Unit,
     talkBackOn: Boolean,
@@ -573,10 +611,23 @@ private fun CompanionSheetHeader(
             fontSize = if (compact) 16.sp else 17.sp,
             fontWeight = FontWeight.Bold,
             color = windowColors.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
                 .semantics { heading() }
         )
+        IconToggleButton(
+            checked = infoOpen,
+            onCheckedChange = { onToggleInfo() },
+            modifier = Modifier.a11yMinTouchTarget(talkBackOn)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = L.settings.companionSheet.infoToggle,
+                tint = if (infoOpen) windowColors.primary else windowColors.onBackground.copy(alpha = 0.75f)
+            )
+        }
         IconButton(
             onClick = onToggleExpanded,
             modifier = Modifier.a11yMinTouchTarget(talkBackOn)

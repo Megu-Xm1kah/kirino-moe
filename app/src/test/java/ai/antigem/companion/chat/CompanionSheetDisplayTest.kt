@@ -7,10 +7,36 @@ import ai.antigem.companion.mascot.parseCompanionTintColor
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Pure display tests for the companion sheet message formatting. */
 class CompanionSheetDisplayTest {
+
+    @Test
+    fun sessionIsActiveWithHarnessOrModelIdentity() {
+        assertTrue(companionSessionActive("claude", ""))
+        assertTrue(companionSessionActive("", "sonnet"))
+        assertFalse(companionSessionActive("", ""))
+        assertFalse(companionSessionActive("   ", "\n"))
+    }
+
+    @Test
+    fun blankInfoValuesFallBackToUnknownLabel() {
+        assertEquals("unknown", companionInfoValue("", "unknown"))
+        assertEquals("unknown", companionInfoValue("  \n ", "unknown"))
+        assertEquals("kirino", companionInfoValue(" kirino ", "unknown"))
+    }
+
+    @Test
+    fun memoryPresenceFollowsAnyCategory() {
+        assertFalse(companionHasMemory(0, 0, 0, 0))
+        assertTrue(companionHasMemory(1, 0, 0, 0))
+        assertTrue(companionHasMemory(0, 2, 0, 0))
+        assertTrue(companionHasMemory(0, 0, 3, 0))
+        assertTrue(companionHasMemory(0, 0, 0, 4))
+    }
 
     @Test
     fun stripsFullCompanionContextPrefix() {
