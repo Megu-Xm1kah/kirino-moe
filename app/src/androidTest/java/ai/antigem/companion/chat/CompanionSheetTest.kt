@@ -89,31 +89,31 @@ class CompanionSheetTest {
     }
 
     private class FakeCompanionRequests(
-        initialApprovals: List<CodexPending> = emptyList(),
-        initialQuestions: List<CodexPending> = emptyList(),
-        private val decideResult: (CodexPending, Boolean) -> Boolean = { _, _ -> true },
-        private val answerResult: (CodexPending, Map<String, List<String>>?) -> Boolean = { _, _ -> true }
+        initialApprovals: List<CompanionPendingRequest> = emptyList(),
+        initialQuestions: List<CompanionPendingRequest> = emptyList(),
+        private val decideResult: (CompanionPendingRequest, Boolean) -> Boolean = { _, _ -> true },
+        private val answerResult: (CompanionPendingRequest, Map<String, List<String>>?) -> Boolean = { _, _ -> true }
     ) : CompanionRequests {
         private val _pendingApprovals = MutableStateFlow(initialApprovals)
-        override val pendingApprovals: StateFlow<List<CodexPending>> = _pendingApprovals
+        override val pendingApprovals: StateFlow<List<CompanionPendingRequest>> = _pendingApprovals
 
         private val _pendingQuestions = MutableStateFlow(initialQuestions)
-        override val pendingQuestions: StateFlow<List<CodexPending>> = _pendingQuestions
+        override val pendingQuestions: StateFlow<List<CompanionPendingRequest>> = _pendingQuestions
 
         val decisionCalls = mutableListOf<Pair<String, Boolean>>()
-        val decisionRequests = mutableListOf<CodexPending>()
+        val decisionRequests = mutableListOf<CompanionPendingRequest>()
         val answerCalls = mutableListOf<Pair<String, Map<String, List<String>>?>>()
-        val answerRequests = mutableListOf<CodexPending>()
+        val answerRequests = mutableListOf<CompanionPendingRequest>()
         val handlerReadiness = mutableListOf<Boolean>()
 
-        override fun decide(request: CodexPending, allow: Boolean): Boolean {
-            decisionCalls += request.key to allow
+        override fun decide(request: CompanionPendingRequest, allow: Boolean): Boolean {
+            decisionCalls += request.id to allow
             decisionRequests += request
             return decideResult(request, allow)
         }
 
-        override fun answer(request: CodexPending, answers: Map<String, List<String>>?): Boolean {
-            answerCalls += request.key to answers
+        override fun answer(request: CompanionPendingRequest, answers: Map<String, List<String>>?): Boolean {
+            answerCalls += request.id to answers
             answerRequests += request
             return answerResult(request, answers)
         }
@@ -122,11 +122,11 @@ class CompanionSheetTest {
             handlerReadiness += available
         }
 
-        fun setApprovals(value: List<CodexPending>) {
+        fun setApprovals(value: List<CompanionPendingRequest>) {
             _pendingApprovals.value = value
         }
 
-        fun setQuestions(value: List<CodexPending>) {
+        fun setQuestions(value: List<CompanionPendingRequest>) {
             _pendingQuestions.value = value
         }
     }
@@ -141,13 +141,15 @@ class CompanionSheetTest {
         threadId: String = "companion-thread",
         turnId: String = "turn-1",
         itemId: String = "item-1"
-    ): CodexPending = CodexPending(
-        key = key,
-        method = method,
-        params = params,
-        threadId = threadId,
-        turnId = turnId,
-        itemId = itemId
+    ): CompanionPendingRequest = codexPendingRequest(
+        CodexPending(
+            key = key,
+            method = method,
+            params = params,
+            threadId = threadId,
+            turnId = turnId,
+            itemId = itemId
+        )
     )
 
     private fun commandApproval(
@@ -157,7 +159,7 @@ class CompanionSheetTest {
         reason: String = "clean build output",
         threadId: String = "companion-thread",
         turnId: String = "turn-1"
-    ): CodexPending = pending(
+    ): CompanionPendingRequest = pending(
         key,
         "item/commandExecution/requestApproval",
         buildJsonObject {
@@ -176,7 +178,7 @@ class CompanionSheetTest {
         isSecret: Boolean = false,
         threadId: String = "companion-thread",
         turnId: String = "turn-1"
-    ): CodexPending = pending(
+    ): CompanionPendingRequest = pending(
         key,
         "item/tool/requestUserInput",
         buildJsonObject {
@@ -200,7 +202,7 @@ class CompanionSheetTest {
         turnId = turnId
     )
 
-    private fun twoQuestionRequest(key: String = "question-multi"): CodexPending = pending(
+    private fun twoQuestionRequest(key: String = "question-multi"): CompanionPendingRequest = pending(
         key,
         "item/tool/requestUserInput",
         buildJsonObject {
@@ -811,7 +813,7 @@ class CompanionSheetTest {
         compose.waitForIdle()
 
         assertEquals(2, requests.decisionCalls.size)
-        assertEquals("turn-2", requests.decisionRequests.last().turnId)
+        assertEquals("turn-2", (requests.decisionRequests.last().token as CodexPending).turnId)
     }
 
     @Test

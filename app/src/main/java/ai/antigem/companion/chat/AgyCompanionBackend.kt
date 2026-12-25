@@ -25,7 +25,7 @@ internal fun agyPendingRequest(approval: PendingToolApproval): CompanionPendingR
         approvalSpec = CompanionApprovalSpec(
             title = L.settings.companionSheet.allowAction,
             target = tool.name.takeIf { it.isNotBlank() },
-            preview = tool.command.takeIf { it.isNotBlank() },
+            preview = tool.command.takeIf { it.isNotBlank() }?.let { "$ $it" },
             fields = tool.stepIndex?.let {
                 listOf(CompanionRequestField(L.settings.companionSheet.request, it.toString()))
             }.orEmpty(),

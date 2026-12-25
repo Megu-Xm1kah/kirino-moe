@@ -55,7 +55,9 @@ class AgyChatBackend(
     private val isNetworkConnectedProvider: () -> Boolean,
     private val onHubOnline: () -> Unit,
     /** Long outputs of finished tool steps show as previews, read whole when their card is opened (the chat screen's chats only). */
-    toolPreviews: Boolean = false
+    toolPreviews: Boolean = false,
+    /** Remember model choices and update shared expansion caches (false for isolated companion chats). */
+    private val rememberChoices: Boolean = true
 ) : AgentChatBackend {
 
     override val kind = AgentKind.AGY
@@ -1346,8 +1348,10 @@ class AgyChatBackend(
         )
         _currentConversation.value = newConv
         resetEngineNow(newConv.id)
-        ai.antigem.ui.components.ToolCallExpansionCache.setChat(newConv.id)
-        ai.antigem.ui.components.CodeBlockExpansionCache.setChat(newConv.id)
+        if (rememberChoices) {
+            ai.antigem.ui.components.ToolCallExpansionCache.setChat(newConv.id)
+            ai.antigem.ui.components.CodeBlockExpansionCache.setChat(newConv.id)
+        }
         _messages.value = emptyList()
         _isLoadingConversation.value = false
         _conversationError.value = null
@@ -1373,8 +1377,10 @@ class AgyChatBackend(
         hasStartedRunning = false
         hasSeenTurnActivity = false
         resetEngineNow(id)
-        ai.antigem.ui.components.ToolCallExpansionCache.setChat(id)
-        ai.antigem.ui.components.CodeBlockExpansionCache.setChat(id)
+        if (rememberChoices) {
+            ai.antigem.ui.components.ToolCallExpansionCache.setChat(id)
+            ai.antigem.ui.components.CodeBlockExpansionCache.setChat(id)
+        }
         currentTrajectoryId = ""
         _isStreaming.value = false
         _bridgeStatusMessage.value = null
@@ -1989,8 +1995,10 @@ class AgyChatBackend(
         val modelObj = _availableModels.value.find { it.id == modelId || it.key == modelId }
         val modelKey = modelObj?.key ?: ""
         val modelName = modelObj?.displayName ?: ""
-        backendScope.launch {
-            authPrefs.savePreferredModel(modelId = modelId, modelKey = modelKey, displayName = modelName)
+        if (rememberChoices) {
+            backendScope.launch {
+                authPrefs.savePreferredModel(modelId = modelId, modelKey = modelKey, displayName = modelName)
+            }
         }
     }
 

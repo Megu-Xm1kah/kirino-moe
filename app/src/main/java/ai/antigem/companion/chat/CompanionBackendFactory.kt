@@ -555,7 +555,8 @@ class CompanionBackendFactory(context: Context) {
             store = ChatSessionStore(),
             isNetworkConnectedProvider = { true },
             onHubOnline = {},
-            toolPreviews = true
+            toolPreviews = true,
+            rememberChoices = false
         )
         val settled = settleCompanionBinding(
             source = source,

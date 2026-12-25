@@ -1,6 +1,11 @@
 package ai.antigem.companion.chat
 
 import android.content.Context
+import android.database.ContentObserver
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -22,7 +27,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -51,6 +55,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -71,6 +76,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.antigem.companion.mascot.BundledMascot
 import ai.antigem.companion.mascot.BundledMascotResult
 import ai.antigem.companion.mascot.MascotActivity
+import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotSprite
 import ai.antigem.companion.mascot.MascotSpriteSet
 import ai.antigem.companion.runtime.CompanionActivitySnapshot
@@ -198,6 +204,7 @@ private fun CompanionSheetContent(
     }
     val listState = rememberLazyListState()
     val talkBackOn = rememberTalkBackOn()
+    val reducedMotion = rememberCompanionSystemReducedMotion() || MascotPreferences.current().quiet
     var expanded by remember { mutableStateOf(false) }
     var mascotSprite by remember { mutableStateOf<MascotSpriteSet?>(null) }
     val scrimInteraction = remember { MutableInteractionSource() }
@@ -244,6 +251,7 @@ private fun CompanionSheetContent(
                         onToggleExpanded = { expanded = false },
                         onDismiss = onDismiss,
                         talkBackOn = talkBackOn,
+                        reducedMotion = reducedMotion,
                         compact = true
                     )
                     if (snapshot != null) {
@@ -321,6 +329,7 @@ private fun CompanionSheetContent(
                                 onToggleExpanded = { expanded = true },
                                 onDismiss = onDismiss,
                                 talkBackOn = talkBackOn,
+                                reducedMotion = reducedMotion,
                                 compact = false
                             )
                             if (snapshot != null) {
@@ -352,6 +361,7 @@ private fun CompanionSheetContent(
                             .align(Alignment.TopCenter)
                             .size(56.dp),
                         requestedState = mascotActivity.ongoing,
+                        reducedMotion = reducedMotion,
                         contentDescription = L.settings.mascot.title
                     )
                 }
@@ -368,6 +378,7 @@ private fun CompanionSheetHeader(
     onToggleExpanded: () -> Unit,
     onDismiss: () -> Unit,
     talkBackOn: Boolean,
+    reducedMotion: Boolean,
     compact: Boolean
 ) {
     val windowColors = LocalWindowColors.current
@@ -383,6 +394,7 @@ private fun CompanionSheetHeader(
                         .padding(end = 8.dp)
                         .size(30.dp),
                     requestedState = mascotActivity.ongoing,
+                    reducedMotion = reducedMotion,
                     contentDescription = L.settings.mascot.title
                 )
             }
@@ -674,4 +686,51 @@ private fun CompanionMessageRow(message: ChatMessage) {
         }
         else -> Unit
     }
+}
+
+/** System "remove animations" / reduced motion, observed while the sheet is composed. */
+@Composable
+private fun rememberCompanionSystemReducedMotion(): Boolean {
+    val context = LocalContext.current.applicationContext
+    fun read(): Boolean {
+        val resolver = context.contentResolver
+        return try {
+            val animatorScale = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+            val transitionScale = Settings.Global.getFloat(resolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
+            animatorScale == 0f || transitionScale == 0f
+        } catch (_: Throwable) {
+            false
+        }
+    }
+    var reduced by remember { mutableStateOf(read()) }
+    DisposableEffect(context) {
+        val resolver = context.contentResolver
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                reduced = read()
+            }
+        }
+        try {
+            resolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+                false,
+                observer
+            )
+            resolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.TRANSITION_ANIMATION_SCALE),
+                false,
+                observer
+            )
+        } catch (_: Throwable) {
+            // Settings provider unavailable: keep the value read at composition time.
+        }
+        onDispose {
+            try {
+                resolver.unregisterContentObserver(observer)
+            } catch (_: Throwable) {
+                // Ignore.
+            }
+        }
+    }
+    return reduced
 }
