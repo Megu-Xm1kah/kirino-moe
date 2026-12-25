@@ -86,6 +86,10 @@ data class MascotSettings(
     val showSheetThinking: Boolean = false,
     /** Shows compact collapsible tool-call pills inside the companion chat sheet. */
     val showSheetToolCalls: Boolean = true,
+    /** Companion card max height as a fraction of screen height, clamped to 0.42..0.85. */
+    val cardHeightFraction: Float = 0.62f,
+    /** Companion card corner radius in dp, clamped to 12..36. */
+    val cardCornerDp: Float = 24f,
 )
 
 /** Parses `#RRGGBB` into an opaque [Color]; null for blank or invalid input. */
@@ -134,6 +138,8 @@ object MascotPreferences {
     private const val KEY_SYSTEM_OVERLAY = "mascot_system_overlay"
     private const val KEY_SHOW_SHEET_THINKING = "show_sheet_thinking"
     private const val KEY_SHOW_SHEET_TOOL_CALLS = "show_sheet_tool_calls"
+    private const val KEY_CARD_HEIGHT_FRACTION = "card_height_fraction"
+    private const val KEY_CARD_CORNER_DP = "card_corner_dp"
     private const val KEY_POSITION_X = "x"
     private const val KEY_POSITION_Y = "y"
 
@@ -178,6 +184,8 @@ object MascotPreferences {
             .putBoolean(KEY_SYSTEM_OVERLAY, clean.systemOverlayEnabled)
             .putBoolean(KEY_SHOW_SHEET_THINKING, clean.showSheetThinking)
             .putBoolean(KEY_SHOW_SHEET_TOOL_CALLS, clean.showSheetToolCalls)
+            .putFloat(KEY_CARD_HEIGHT_FRACTION, clean.cardHeightFraction)
+            .putFloat(KEY_CARD_CORNER_DP, clean.cardCornerDp)
             .apply()
     }
 
@@ -245,6 +253,8 @@ object MascotPreferences {
         bubbleOpacity = value.bubbleOpacity.finiteOr(0.92f).coerceIn(0.5f, 1f),
         quietStartHour = value.quietStartHour.coerceIn(0, 23),
         quietEndHour = value.quietEndHour.coerceIn(0, 23),
+        cardHeightFraction = value.cardHeightFraction.finiteOr(0.62f).coerceIn(0.42f, 0.85f),
+        cardCornerDp = value.cardCornerDp.finiteOr(24f).coerceIn(12f, 36f),
     )
 
     private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
@@ -267,6 +277,8 @@ object MascotPreferences {
             systemOverlayEnabled = prefs.getBoolean(KEY_SYSTEM_OVERLAY, false),
             showSheetThinking = prefs.getBoolean(KEY_SHOW_SHEET_THINKING, false),
             showSheetToolCalls = prefs.getBoolean(KEY_SHOW_SHEET_TOOL_CALLS, true),
+            cardHeightFraction = prefs.getFloat(KEY_CARD_HEIGHT_FRACTION, 0.62f),
+            cardCornerDp = prefs.getFloat(KEY_CARD_CORNER_DP, 24f),
         ),
     )
 

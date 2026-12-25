@@ -70,6 +70,7 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -78,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +99,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -146,6 +149,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** True when [CompanionSheet] is hosted inside the translucent system-wide overlay activity. */
+val LocalCompanionOverlayMode = compositionLocalOf { false }
 
 /**
  * Optional caller-owned draft holder for [CompanionSheet].
@@ -408,8 +416,9 @@ private fun CompanionSheetContent(
         }
     }
 
+    val isOverlayMode = LocalCompanionOverlayMode.current
     val cardStyle = appearance?.chat
-    val cardShape = resolveComponentShape(cardStyle?.cornerDp, RoundedCornerShape(24.dp))
+    val cardShape = RoundedCornerShape(mascotSettings.cardCornerDp.dp)
     val themeCardOpacity = cardStyle?.opacity?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
     val cardOpacity = mascotSettings.cardOpacity * themeCardOpacity
     val cardLook = mascotSettings.cardStyle
@@ -454,7 +463,7 @@ private fun CompanionSheetContent(
     val cardHeaderTopPadding = (mascotSizeDp * 0.5f).dp
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val maxCardHeight = maxHeight * 0.62f
+        val maxCardHeight = maxHeight * mascotSettings.cardHeightFraction
         if (expanded) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
@@ -524,10 +533,11 @@ private fun CompanionSheetContent(
                 }
             }
         } else {
+            val backdropAlpha = if (isOverlayMode) 0.10f else 0.48f
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.48f))
+                    .background(Color.Black.copy(alpha = backdropAlpha))
                     .clickable(
                         interactionSource = scrimInteraction,
                         indication = null,
@@ -729,7 +739,9 @@ private fun CompanionSheetHeader(
                 containerColor = windowColors.surface,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, windowColors.border.copy(alpha = 0.4f)),
-                modifier = Modifier.widthIn(min = 230.dp)
+                modifier = Modifier
+                    .width(276.dp)
+                    .heightIn(max = 480.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -737,7 +749,7 @@ private fun CompanionSheetHeader(
                         .clickable {
                             onUpdateMascotSettings(mascotSettings.copy(showSheetThinking = !mascotSettings.showSheetThinking))
                         }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -759,7 +771,7 @@ private fun CompanionSheetHeader(
                         .clickable {
                             onUpdateMascotSettings(mascotSettings.copy(showSheetToolCalls = !mascotSettings.showSheetToolCalls))
                         }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -783,7 +795,7 @@ private fun CompanionSheetHeader(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = L.settings.mascot.cardStyle,
@@ -820,8 +832,204 @@ private fun CompanionSheetHeader(
                                     fontSize = 11.5.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (selected) windowColors.primary else windowColors.onBackground,
+                                    textAlign = TextAlign.Center,
                                     maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Live Opacity slider (45% - 100%)
+                    Column {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Opacity",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = windowColors.textSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${(mascotSettings.cardOpacity * 100).roundToInt()}%",
+                                fontSize = 11.sp,
+                                color = windowColors.textSecondary
+                            )
+                        }
+                        Slider(
+                            value = mascotSettings.cardOpacity.coerceIn(0.45f, 1f),
+                            onValueChange = { raw ->
+                                val bounded = ((raw * 100).roundToInt() / 100f).coerceIn(0.45f, 1f)
+                                if (bounded != mascotSettings.cardOpacity) {
+                                    onUpdateMascotSettings(mascotSettings.copy(cardOpacity = bounded))
+                                }
+                            },
+                            valueRange = 0.45f..1f,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    // Live Blur slider (0 - 28 dp)
+                    Column {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Blur",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = windowColors.textSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${mascotSettings.cardBlurDp.roundToInt()} dp",
+                                fontSize = 11.sp,
+                                color = windowColors.textSecondary
+                            )
+                        }
+                        Slider(
+                            value = mascotSettings.cardBlurDp.coerceIn(0f, 28f),
+                            onValueChange = { raw ->
+                                val bounded = raw.roundToInt().toFloat().coerceIn(0f, 28f)
+                                if (bounded != mascotSettings.cardBlurDp) {
+                                    onUpdateMascotSettings(mascotSettings.copy(cardBlurDp = bounded))
+                                }
+                            },
+                            valueRange = 0f..28f,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    // Live Tint color swatches
+                    Text(
+                        text = "Tint",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = windowColors.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val tints = listOf(
+                            "" to "None",
+                            "#7C5CFF" to "Lavender",
+                            "#EC4899" to "Rose",
+                            "#38BDF8" to "Sky",
+                            "#34D399" to "Mint",
+                            "#F59E0B" to "Amber"
+                        )
+                        tints.forEach { (hex, _) ->
+                            val selected = mascotSettings.cardTintHex.equals(hex, ignoreCase = true)
+                            val swatch = parseCompanionTintColor(hex)
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch ?: windowColors.background)
+                                    .border(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) windowColors.primary else windowColors.border.copy(alpha = 0.5f),
+                                        shape = CircleShape
+                                    )
+                                    .clickable {
+                                        if (!selected) onUpdateMascotSettings(mascotSettings.copy(cardTintHex = hex))
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (swatch == null) {
+                                    Text("×", fontSize = 11.sp, color = windowColors.textSecondary)
+                                }
+                            }
+                        }
+                    }
+
+                    // Live Height presets (Compact / Medium / Tall)
+                    Text(
+                        text = "Height",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = windowColors.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val heights = listOf(
+                            "Compact" to 0.48f,
+                            "Medium" to 0.62f,
+                            "Tall" to 0.78f
+                        )
+                        heights.forEach { (label, frac) ->
+                            val selected = abs(mascotSettings.cardHeightFraction - frac) < 0.03f
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) windowColors.primary.copy(alpha = 0.16f) else Color.Transparent,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) windowColors.primary.copy(alpha = 0.7f)
+                                    else windowColors.border.copy(alpha = 0.4f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        onUpdateMascotSettings(mascotSettings.copy(cardHeightFraction = frac))
+                                    }
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) windowColors.primary else windowColors.onBackground,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Live Corner roundness presets (16 / 24 / 32 dp)
+                    Text(
+                        text = "Corners",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = windowColors.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val corners = listOf(16f, 24f, 32f)
+                        corners.forEach { dp ->
+                            val selected = abs(mascotSettings.cardCornerDp - dp) < 1f
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) windowColors.primary.copy(alpha = 0.16f) else Color.Transparent,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) windowColors.primary.copy(alpha = 0.7f)
+                                    else windowColors.border.copy(alpha = 0.4f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        onUpdateMascotSettings(mascotSettings.copy(cardCornerDp = dp))
+                                    }
+                            ) {
+                                Text(
+                                    text = "${dp.toInt()}dp",
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) windowColors.primary else windowColors.onBackground,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 6.dp)
                                 )
                             }
                         }

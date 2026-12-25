@@ -2,6 +2,7 @@ package ai.antigem.companion.overlay
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
@@ -27,6 +28,7 @@ import ai.antigem.AppViewMode
 import ai.antigem.companion.chat.CompanionHostPhase
 import ai.antigem.companion.chat.CompanionPendingRequest
 import ai.antigem.companion.chat.CompanionSheet
+import ai.antigem.companion.chat.LocalCompanionOverlayMode
 import ai.antigem.companion.chat.LocalCompanionSidebarState
 import ai.antigem.companion.chat.companionAgentName
 import ai.antigem.companion.chat.companionMascotActivity
@@ -34,6 +36,7 @@ import ai.antigem.companion.chat.companionProjectName
 import ai.antigem.companion.chat.companionScreenName
 import ai.antigem.companion.chat.rememberCompanionSidebarState
 import ai.antigem.companion.chat.rememberCompanionWindowController
+import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.rememberMascotActivity
 import ai.antigem.companion.runtime.buildCompanionRuntimeDigest
 import ai.antigem.companion.runtime.rememberCompanionActivitySnapshot
@@ -50,6 +53,7 @@ import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.SafeActionModeLayout
 import ai.antigem.ui.components.rememberTalkBackOn
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.math.roundToInt
 
 /**
  * Translucent overlay activity hosting Gemini Chan's floating card and Info Sidebar
@@ -85,9 +89,11 @@ class CompanionOverlayActivity : ComponentActivity() {
         enableEdgeToEdge()
         overridePendingTransition(0, 0)
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setFormat(PixelFormat.TRANSLUCENT)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
         window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+        window.decorView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             findViewById<View>(android.R.id.content).isFocusableInTouchMode = true
@@ -103,10 +109,32 @@ class CompanionOverlayActivity : ComponentActivity() {
                 else -> isSystemDark
             }
 
+            val cardBlurDp = MascotPreferences.current().cardBlurDp
+            val density = resources.displayMetrics.density
+            LaunchedEffect(cardBlurDp) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching {
+                        val blurPx = (cardBlurDp.coerceIn(0f, 28f) * density).roundToInt()
+                        if (blurPx > 0) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                            window.attributes = window.attributes.apply {
+                                blurBehindRadius = blurPx
+                            }
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                            window.attributes = window.attributes.apply {
+                                blurBehindRadius = 0
+                            }
+                        }
+                    }
+                }
+            }
+
             val talkBackOnRoot = rememberTalkBackOn()
             CompositionLocalProvider(
                 LocalAppFontScale provides appFontScale,
-                LocalTalkBackOn provides talkBackOnRoot
+                LocalTalkBackOn provides talkBackOnRoot,
+                LocalCompanionOverlayMode provides true
             ) {
                 GeminiTheme(
                     darkTheme = useDarkTheme,

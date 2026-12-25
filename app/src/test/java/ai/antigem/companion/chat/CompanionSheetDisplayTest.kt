@@ -135,6 +135,27 @@ class CompanionSheetDisplayTest {
     }
 
     @Test
+    fun sanitizeClampsCardHeightAndCornerAndRecoversNaN() {
+        val low = MascotPreferences.sanitize(
+            MascotSettings(cardHeightFraction = 0.1f, cardCornerDp = 4f)
+        )
+        assertEquals(0.42f, low.cardHeightFraction, 0f)
+        assertEquals(12f, low.cardCornerDp, 0f)
+
+        val high = MascotPreferences.sanitize(
+            MascotSettings(cardHeightFraction = 1.5f, cardCornerDp = 80f)
+        )
+        assertEquals(0.85f, high.cardHeightFraction, 0f)
+        assertEquals(36f, high.cardCornerDp, 0f)
+
+        val nan = MascotPreferences.sanitize(
+            MascotSettings(cardHeightFraction = Float.NaN, cardCornerDp = Float.NaN)
+        )
+        assertEquals(0.62f, nan.cardHeightFraction, 0f)
+        assertEquals(24f, nan.cardCornerDp, 0f)
+    }
+
+    @Test
     fun stripsLeadingAssistantSectionTags() {
         assertEquals("Hey there!", stripCompanionAssistantPrefix("[ANSWER] Hey there!"))
         assertEquals("All set.", stripCompanionAssistantPrefix("[DONE] All set."))
