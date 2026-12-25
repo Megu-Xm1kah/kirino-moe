@@ -55,12 +55,18 @@ import ai.antigem.i18n.L
  *   pass [composerInset] / [onOpen]. Drag/landing take precedence and the latest ongoing state
  *   resumes afterwards; one-shot events are keyed by a monotonically increasing id and are
  *   skipped (consumed) when motion is not allowed.
+ * - [bubbleText] shows a speech bubble at the mascot's settled position (tap -> [onBubbleTap]
+ *   or [onOpen]); [hidden] hides the overlay and local controls without changing stored position.
  */
 @Composable
 fun MascotHost(
     composerInset: Dp = 0.dp,
     onOpen: (() -> Unit)? = null,
     activity: MascotActivity = MascotActivity(),
+    bubbleText: String? = null,
+    onBubbleTap: (() -> Unit)? = null,
+    onBubbleDismiss: (() -> Unit)? = null,
+    hidden: Boolean = false,
 ) {
     val context = LocalContext.current.applicationContext
     val settings = MascotPreferences.current()
@@ -134,9 +140,13 @@ fun MascotHost(
             onMenu = { controlsVisible = true },
             petActionLabel = L.settings.mascot.pet,
             activity = activity,
+            bubbleText = bubbleText,
+            onBubbleTap = onBubbleTap ?: onOpen,
+            onBubbleDismiss = onBubbleDismiss,
+            hidden = hidden,
         )
 
-        if (controlsVisible) {
+        if (controlsVisible && !hidden) {
             MascotLocalControls(
                 settings = settings,
                 onHide = {

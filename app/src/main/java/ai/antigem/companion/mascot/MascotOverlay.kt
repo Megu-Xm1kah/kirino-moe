@@ -122,8 +122,13 @@ fun MascotOverlay(
     onMenu: () -> Unit = {},
     petActionLabel: String? = null,
     activity: MascotActivity = MascotActivity(),
+    bubbleText: String? = null,
+    onBubbleTap: (() -> Unit)? = null,
+    onBubbleDismiss: (() -> Unit)? = null,
+    hidden: Boolean = false,
 ) {
     val loaded = sprite ?: return
+    if (hidden) return
 
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -159,6 +164,8 @@ fun MascotOverlay(
     val bottomInset = MascotPosition.bottomInset(barsBottom, imeBottom, composerInsetPx)
 
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    val speechBubble = bubbleText?.takeIf { it.isNotBlank() }
+    var bubbleSize by remember(speechBubble) { mutableStateOf(IntSize.Zero) }
     val layoutInsets = MascotInsets(left = leftInset, top = topInset, right = rightInset, bottom = barsBottom)
     val safeInsets = MascotInsets(left = leftInset, top = topInset, right = rightInset, bottom = bottomInset)
     val layoutBounds = MascotPosition.safeBounds(
@@ -409,6 +416,32 @@ fun MascotOverlay(
                     drawMascotPetHearts(petProgress)
                 }
             }
+        }
+        if (speechBubble != null && livePosition == null) {
+            val placement = computeSpeechBubblePlacement(
+                containerSize = containerSize,
+                safeInsets = safeInsets,
+                spriteX = displayPx.x,
+                spriteY = displayPx.y,
+                spriteWidth = spriteWidthPx,
+                spriteHeight = spriteHeightPx,
+                bubbleWidth = bubbleSize.width.toFloat(),
+                bubbleHeight = bubbleSize.height.toFloat(),
+                gapPx = with(density) { 7.dp.toPx() },
+                tailMarginPx = with(density) { 25.dp.toPx() },
+            )
+            MascotSpeechBubble(
+                text = speechBubble,
+                placedAbove = placement.placedAbove,
+                tailOffsetPx = placement.tailOffsetPx,
+                reducedMotion = reducedMotion,
+                onTap = { if (onBubbleTap != null) onBubbleTap() else onOpen() },
+                onDismiss = { onBubbleDismiss?.invoke() },
+                modifier = Modifier
+                    .offset { placement.offset }
+                    .onSizeChanged { bubbleSize = it }
+                    .graphicsLayer { alpha = if (bubbleSize.width > 0) 1f else 0f },
+            )
         }
     }
 }
