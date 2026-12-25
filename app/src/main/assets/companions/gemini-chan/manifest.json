@@ -8,7 +8,7 @@
   "states": {
     "idle": {
       "sheet": "idle.png",
-      "frames": 4,
+      "frames": 8,
       "fps": 8,
       "loop": true
     },
@@ -62,14 +62,14 @@
     },
     "peek": {
       "sheet": "peek.png",
-      "frames": 4,
-      "fps": 6,
+      "frames": 8,
+      "fps": 7,
       "loop": true
     },
     "sit": {
       "sheet": "sit.png",
-      "frames": 4,
-      "fps": 6,
+      "frames": 8,
+      "fps": 7,
       "loop": true
     },
     "pet": {
