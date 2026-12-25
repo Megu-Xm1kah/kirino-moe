@@ -5,7 +5,8 @@ package ai.antigem.companion.mascot
  *
  * Ongoing/looping states: `idle`, `thinking`, `working`, `waiting`, `approval`.
  * One-shot/non-looping reactions: `success`, `error`.
- * Overlay gesture states: `drag` (looping), `landing` (non-looping), and `pet` (non-looping).
+ * Overlay gesture states: `drag` (looping), `landing` (non-looping), `pet` (non-looping),
+ * `wave` (non-looping mount greeting), and `surprised` (non-looping fling reaction).
  * Optional resting posture states: `peek` (looping), `sit` (looping), `sleep` (looping).
  */
 object MascotStates {
@@ -22,6 +23,8 @@ object MascotStates {
     const val SIT = "sit"
     const val PET = "pet"
     const val SLEEP = "sleep"
+    const val WAVE = "wave"
+    const val SURPRISED = "surprised"
 
     /** States an external activity can stay in until it changes. */
     val ONGOING: Set<String> = setOf(IDLE, THINKING, WORKING, WAITING, APPROVAL)
@@ -136,8 +139,8 @@ object MascotReaction {
     /**
      * Resolves the visible state and the next reaction bookkeeping.
      *
-     * Precedence: drag/settle > landing > pet > playing/pending one-shot > active ongoing activity
-     * > resting posture (`peek` / `sit` / `sleep` / `idle`).
+     * Precedence: drag/settle > surprised > landing > pet > playing/pending one-shot > active ongoing
+     * activity > wave > resting posture (`peek` / `sit` / `sleep` / `idle`).
      *
      * @param dragging true while the sprite is being dragged or is spring-settling after release
      * @param landing true while the non-looping `landing` pose is playing
@@ -147,6 +150,8 @@ object MascotReaction {
      * @param petting true while the non-looping `pet` reaction is playing
      * @param dockState current resting dock posture (`FREE`, `PEEK_LEFT`, `PEEK_RIGHT`, `COMPOSER_PERCH`)
      * @param sleeping true when idle long enough to enter the `sleep` posture
+     * @param surprised true while the non-looping `surprised` fling reaction is playing
+     * @param waving true while the non-looping `wave` app-open greeting is playing
      */
     fun reduce(
         manifest: MascotManifest,
@@ -159,10 +164,14 @@ object MascotReaction {
         petting: Boolean = false,
         dockState: MascotDockState = MascotDockState.FREE,
         sleeping: Boolean = false,
+        surprised: Boolean = false,
+        waving: Boolean = false,
     ): MascotReactionSnapshot {
+        val activeSurprised = surprised && motionAllowed && manifest.hasState(MascotStates.SURPRISED)
         val activePet = petting && motionAllowed && manifest.hasState(MascotStates.PET)
+        val activeWave = waving && motionAllowed && manifest.hasState(MascotStates.WAVE)
         val pending = pendingEvent(activity, lastConsumedEventId, manifest)
-        val busy = dragging || landing || activePet || playingEvent != null
+        val busy = dragging || activeSurprised || landing || activePet || playingEvent != null
         val visibleEvent = when {
             !motionAllowed -> null
             playingEvent != null -> playingEvent
@@ -180,10 +189,12 @@ object MascotReaction {
         val ongoing = ongoingState(activity.ongoing, manifest)
         val state = when {
             dragging -> MascotStates.DRAG
+            activeSurprised -> MascotStates.SURPRISED
             landing -> MascotStates.LANDING
             activePet -> MascotStates.PET
             visibleEvent != null -> visibleEvent.state
             ongoing != MascotStates.IDLE -> ongoing
+            activeWave -> MascotStates.WAVE
             else -> restingState(dockState = dockState, sleeping = sleeping, manifest = manifest)
         }
         return MascotReactionSnapshot(

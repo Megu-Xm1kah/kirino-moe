@@ -11,7 +11,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -71,10 +74,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -93,6 +99,7 @@ import ai.antigem.companion.mascot.MascotActivity
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotSprite
 import ai.antigem.companion.mascot.MascotSpriteSet
+import ai.antigem.companion.mascot.rememberCompanionPortrait
 import ai.antigem.companion.runtime.CompanionActivitySnapshot
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
@@ -318,6 +325,7 @@ private fun CompanionSheetContent(
     var infoOpen by remember { mutableStateOf(false) }
     val sidebarState = LocalCompanionSidebarState.current
     var mascotSprite by remember { mutableStateOf<MascotSpriteSet?>(null) }
+    val portrait = rememberCompanionPortrait()
     val scrimInteraction = remember { MutableInteractionSource() }
     val cardInteraction = remember { MutableInteractionSource() }
 
@@ -406,6 +414,7 @@ private fun CompanionSheetContent(
                 ) {
                     CompanionSheetHeader(
                         mascotSprite = mascotSprite,
+                        portrait = portrait,
                         mascotActivity = mascotActivity,
                         expanded = true,
                         infoOpen = infoOpen,
@@ -514,6 +523,7 @@ private fun CompanionSheetContent(
                         ) {
                             CompanionSheetHeader(
                                 mascotSprite = null,
+                                portrait = null,
                                 mascotActivity = mascotActivity,
                                 expanded = false,
                                 infoOpen = infoOpen,
@@ -578,6 +588,7 @@ private fun CompanionSheetContent(
 @Composable
 private fun CompanionSheetHeader(
     mascotSprite: MascotSpriteSet?,
+    portrait: ImageBitmap?,
     mascotActivity: MascotActivity,
     expanded: Boolean,
     infoOpen: Boolean,
@@ -594,7 +605,18 @@ private fun CompanionSheetHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (compact) {
-            if (mascotSprite != null) {
+            if (portrait != null) {
+                Image(
+                    bitmap = portrait,
+                    contentDescription = L.settings.mascot.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, windowColors.primary.copy(alpha = 0.35f), CircleShape)
+                )
+            } else if (mascotSprite != null) {
                 MascotSprite(
                     sprite = mascotSprite,
                     modifier = Modifier

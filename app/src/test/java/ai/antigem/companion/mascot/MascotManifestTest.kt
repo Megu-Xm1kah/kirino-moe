@@ -183,12 +183,56 @@ class MascotManifestTest {
     }
 
     @Test
+    fun parsesOptionalWaveAndSurprisedStates() {
+        val result = MascotManifest.parse(
+            """
+            {
+              "version": 1,
+              "id": "gemini-chan",
+              "frameWidth": 128,
+              "frameHeight": 128,
+              "anchorX": 64,
+              "anchorY": 120,
+              "states": {
+                "idle": {"sheet": "idle.png", "frames": 4, "fps": 8, "loop": true},
+                "wave": {"sheet": "wave.png", "frames": 4, "fps": 7, "loop": false, "holdMs": 1400},
+                "surprised": {"sheet": "surprised.png", "frames": 4, "fps": 9, "loop": false, "holdMs": 900}
+              }
+            }
+            """.trimIndent(),
+        )
+        assertTrue(result is MascotManifestResult.Valid)
+        val manifest = (result as MascotManifestResult.Valid).manifest
+
+        val wave = manifest.states.getValue(MascotStates.WAVE)
+        assertEquals("wave.png", wave.sheet)
+        assertEquals(4, wave.frames)
+        assertEquals(7, wave.fps)
+        assertFalse(wave.loop)
+        assertEquals(1400, wave.holdMs)
+
+        val surprised = manifest.states.getValue(MascotStates.SURPRISED)
+        assertEquals("surprised.png", surprised.sheet)
+        assertEquals(4, surprised.frames)
+        assertEquals(9, surprised.fps)
+        assertFalse(surprised.loop)
+        assertEquals(900, surprised.holdMs)
+    }
+
+    @Test
     fun v1ManifestWithoutOptionalPostureStatesRemainsValidAndFallsBackToIdle() {
         val result = MascotManifest.parse(MascotPlaybackTest.GEMINI_CHAN_MANIFEST)
         assertTrue(result is MascotManifestResult.Valid)
         val manifest = (result as MascotManifestResult.Valid).manifest
 
-        for (state in listOf(MascotStates.PEEK, MascotStates.SIT, MascotStates.PET, MascotStates.SLEEP)) {
+        for (state in listOf(
+            MascotStates.PEEK,
+            MascotStates.SIT,
+            MascotStates.PET,
+            MascotStates.SLEEP,
+            MascotStates.WAVE,
+            MascotStates.SURPRISED,
+        )) {
             assertFalse("$state should be absent in legacy v1 pack", manifest.hasState(state))
             assertEquals(MascotStates.IDLE, manifest.effectiveStateName(state))
             assertEquals(MascotStates.IDLE, manifest.resolve(state).name)

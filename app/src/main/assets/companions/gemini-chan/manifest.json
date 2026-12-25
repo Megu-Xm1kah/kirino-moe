@@ -83,6 +83,20 @@
       "frames": 4,
       "fps": 5,
       "loop": true
+    },
+    "wave": {
+      "sheet": "wave.png",
+      "frames": 4,
+      "fps": 7,
+      "loop": false,
+      "holdMs": 1400
+    },
+    "surprised": {
+      "sheet": "surprised.png",
+      "frames": 4,
+      "fps": 9,
+      "loop": false,
+      "holdMs": 900
     }
   }
 }

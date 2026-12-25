@@ -1,5 +1,7 @@
 package ai.antigem.companion.mascot
 
+import android.content.Context
+import android.graphics.BitmapFactory
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
@@ -40,11 +42,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -61,9 +66,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -89,6 +99,50 @@ private val MascotPerchThreshold = 32.dp
 
 /** Idle duration without interaction while free and idle before entering `sleep`. */
 private const val MascotSleepIdleTimeoutMs = 45_000L
+
+/** Fallback hold durations for non-looping `wave` and `surprised` reactions when not set in manifest. */
+private const val MascotWaveHoldMs = 1_400L
+private const val MascotSurprisedHoldMs = 900L
+
+private const val COMPANION_PORTRAIT_ASSET = "companions/gemini-chan/portrait.png"
+
+private object CompanionPortraitCache {
+    private val lock = Mutex()
+    @Volatile private var loaded = false
+    @Volatile private var cached: ImageBitmap? = null
+
+    suspend fun load(context: Context): ImageBitmap? {
+        if (loaded) return cached
+        return lock.withLock {
+            if (loaded) return@withLock cached
+            val decoded = withContext(Dispatchers.IO) {
+                try {
+                    context.applicationContext.assets.open(COMPANION_PORTRAIT_ASSET).use { stream ->
+                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            cached = decoded
+            loaded = true
+            decoded
+        }
+    }
+}
+
+/** Loads and caches Gemini Chan's bundled portrait avatar on [Dispatchers.IO], or null if unavailable. */
+@Composable
+fun rememberCompanionPortrait(): ImageBitmap? {
+    val context = LocalContext.current
+    var portrait by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(context) {
+        portrait = CompanionPortraitCache.load(context)
+    }
+    return portrait
+}
 
 /**
  * Reusable full-screen, non-interactive mascot overlay.
@@ -235,6 +289,11 @@ fun MascotOverlay(
     // `livePosition != null` (drag/settle).
     var landing by remember { mutableStateOf(false) }
     var petting by remember { mutableStateOf(false) }
+    var hasWavedOnMount by rememberSaveable { mutableStateOf(false) }
+    var waveUntilMs by remember { mutableLongStateOf(0L) }
+    var waving by remember { mutableStateOf(false) }
+    var surprisedUntilMs by remember { mutableLongStateOf(0L) }
+    var surprised by remember { mutableStateOf(false) }
     var playingEvent by remember { mutableStateOf<MascotEvent?>(null) }
     var lastConsumedEventId by rememberSaveable { mutableLongStateOf(MascotReaction.NO_EVENT_ID) }
     var isSleeping by remember { mutableStateOf(false) }
@@ -390,11 +449,56 @@ fun MascotOverlay(
         }
     }
 
+    // Play `wave` once briefly on initial app-open mount when motion is allowed and the pack has it.
+    LaunchedEffect(motionAllowed, hidden) {
+        if (!hasWavedOnMount && motionAllowed && !hidden && loaded.manifest.hasState(MascotStates.WAVE)) {
+            hasWavedOnMount = true
+            val holdMs = loaded.manifest.states[MascotStates.WAVE]?.holdMs?.toLong() ?: MascotWaveHoldMs
+            waveUntilMs = SystemClock.uptimeMillis() + holdMs
+        }
+    }
+
+    LaunchedEffect(waveUntilMs, motionAllowed) {
+        if (!motionAllowed || waveUntilMs <= 0L) {
+            waving = false
+            return@LaunchedEffect
+        }
+        val remaining = waveUntilMs - SystemClock.uptimeMillis()
+        if (remaining <= 0L) {
+            waving = false
+            waveUntilMs = 0L
+            return@LaunchedEffect
+        }
+        waving = true
+        delay(remaining)
+        waving = false
+        waveUntilMs = 0L
+    }
+
+    LaunchedEffect(surprisedUntilMs, motionAllowed) {
+        if (!motionAllowed || surprisedUntilMs <= 0L) {
+            surprised = false
+            return@LaunchedEffect
+        }
+        val remaining = surprisedUntilMs - SystemClock.uptimeMillis()
+        if (remaining <= 0L) {
+            surprised = false
+            surprisedUntilMs = 0L
+            return@LaunchedEffect
+        }
+        surprised = true
+        delay(remaining)
+        surprised = false
+        surprisedUntilMs = 0L
+    }
+
     val canSleep = motionAllowed &&
         !hidden &&
         livePosition == null &&
         !landing &&
         !petting &&
+        !surprised &&
+        !waving &&
         playingEvent == null &&
         effectiveDock == MascotDockState.FREE &&
         MascotReaction.ongoingState(activity.ongoing, loaded.manifest) == MascotStates.IDLE &&
@@ -410,7 +514,7 @@ fun MascotOverlay(
     val reaction = MascotReaction.reduce(
         manifest = loaded.manifest,
         activity = activity,
-        dragging = livePosition != null,
+        dragging = dragging || (livePosition != null && !surprised),
         landing = landing,
         playingEvent = playingEvent,
         lastConsumedEventId = lastConsumedEventId,
@@ -418,6 +522,8 @@ fun MascotOverlay(
         petting = petting,
         dockState = effectiveDock,
         sleeping = isSleeping,
+        surprised = surprised,
+        waving = waving,
     )
     val requestedState = reaction.state
 
@@ -435,12 +541,16 @@ fun MascotOverlay(
         }
     }
 
-    // Stop any in-flight settle and never leave a non-looping state (landing/pet/one-shot) frozen
-    // on a paused clock (backgrounded lifecycle, reduced motion or quiet mode).
+    // Stop any in-flight settle and never leave a non-looping state (landing/pet/one-shot/wave/surprised)
+    // frozen on a paused clock (backgrounded lifecycle, reduced motion or quiet mode).
     LaunchedEffect(motionAllowed) {
         if (!motionAllowed) {
             landing = false
             petting = false
+            waving = false
+            waveUntilMs = 0L
+            surprised = false
+            surprisedUntilMs = 0L
             playingEvent = null
             isSleeping = false
             dragVelocityX = 0f
@@ -511,11 +621,15 @@ fun MascotOverlay(
             enabled = resumed,
             onTap = {
                 isSleeping = false
+                waving = false
+                waveUntilMs = 0L
                 interactionNonce += 1
                 onOpen()
             },
             onDoubleTap = {
                 isSleeping = false
+                waving = false
+                waveUntilMs = 0L
                 interactionNonce += 1
                 onPet()
                 if (!reducedMotion) {
@@ -530,11 +644,17 @@ fun MascotOverlay(
             },
             onLongPress = {
                 isSleeping = false
+                waving = false
+                waveUntilMs = 0L
                 interactionNonce += 1
                 onMenu()
             },
             onDragStart = {
                 isSleeping = false
+                waving = false
+                waveUntilMs = 0L
+                surprised = false
+                surprisedUntilMs = 0L
                 interactionNonce += 1
                 settleJob?.cancel()
                 settleJob = null
@@ -591,6 +711,12 @@ fun MascotOverlay(
                 } else {
                     if (MascotPhysics.isFling(velocity.x, velocity.y)) {
                         currentOnMeta?.invoke(MascotMetaEvent.FLUNG)
+                        if (loaded.manifest.hasState(MascotStates.SURPRISED)) {
+                            val holdMs = loaded.manifest.states[MascotStates.SURPRISED]?.holdMs?.toLong()
+                                ?: MascotSurprisedHoldMs
+                            surprisedUntilMs = SystemClock.uptimeMillis() + holdMs
+                            surprised = true
+                        }
                     }
                     val target = MascotPosition.flingTarget(
                         start = released,

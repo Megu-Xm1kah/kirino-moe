@@ -525,6 +525,126 @@ class MascotReactionTest {
         assertEquals(MascotStates.IDLE, missingPet.state)
     }
 
+    @Test
+    fun wavePlaysOnIdleGreetingAndYieldsToActiveStatesOrReducedMotion() {
+        val fullManifest = parse(FULL_MANIFEST)
+
+        // Initial mount wave plays when idle and motion is allowed.
+        val waving = MascotReaction.reduce(
+            manifest = fullManifest,
+            activity = MascotActivity.Idle,
+            dragging = false,
+            landing = false,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = true,
+            waving = true,
+        )
+        assertEquals(MascotStates.WAVE, waving.state)
+
+        // Reduced motion skips wave and falls back to resting state.
+        val reducedMotionWave = MascotReaction.reduce(
+            manifest = fullManifest,
+            activity = MascotActivity.Idle,
+            dragging = false,
+            landing = false,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = false,
+            waving = true,
+        )
+        assertEquals(MascotStates.IDLE, reducedMotionWave.state)
+
+        // Ongoing external activity takes precedence over wave.
+        val ongoingBeatsWave = MascotReaction.reduce(
+            manifest = fullManifest,
+            activity = MascotActivity(ongoing = MascotStates.THINKING),
+            dragging = false,
+            landing = false,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = true,
+            waving = true,
+        )
+        assertEquals(MascotStates.THINKING, ongoingBeatsWave.state)
+
+        // Pack without wave falls back cleanly to idle.
+        val missingWave = MascotReaction.reduce(
+            manifest = manifest,
+            activity = MascotActivity.Idle,
+            dragging = false,
+            landing = false,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = true,
+            waving = true,
+        )
+        assertEquals(MascotStates.IDLE, missingWave.state)
+    }
+
+    @Test
+    fun surprisedBeatsLandingAndExternalEventsButYieldsToDragAndFallbacks() {
+        val fullManifest = parse(FULL_MANIFEST)
+        val success = MascotEvent(7L, MascotStates.SUCCESS)
+        val activity = MascotActivity(ongoing = MascotStates.WORKING, event = success)
+
+        // Surprised wins over landing, pet, external one-shots, ongoing activity, and wave.
+        val duringSurprised = MascotReaction.reduce(
+            manifest = fullManifest,
+            activity = activity,
+            dragging = false,
+            landing = true,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = true,
+            petting = true,
+            surprised = true,
+            waving = true,
+        )
+        assertEquals(MascotStates.SURPRISED, duringSurprised.state)
+        assertNull(duringSurprised.playingEvent)
+        assertEquals(MascotReaction.NO_EVENT_ID, duringSurprised.lastConsumedEventId)
+
+        // Active drag still beats surprised.
+        val dragBeatsSurprised = MascotReaction.reduce(
+            manifest = fullManifest,
+            activity = activity,
+            dragging = true,
+            landing = false,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = true,
+            surprised = true,
+        )
+        assertEquals(MascotStates.DRAG, dragBeatsSurprised.state)
+
+        // Reduced motion skips surprised.
+        val reducedMotionSurprised = MascotReaction.reduce(
+            manifest = fullManifest,
+            activity = MascotActivity.Idle,
+            dragging = false,
+            landing = false,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = false,
+            surprised = true,
+        )
+        assertEquals(MascotStates.IDLE, reducedMotionSurprised.state)
+
+        // Pack without surprised falls back cleanly to idle/ongoing.
+        val missingSurprised = MascotReaction.reduce(
+            manifest = manifest,
+            activity = MascotActivity.Idle,
+            dragging = false,
+            landing = false,
+            playingEvent = null,
+            lastConsumedEventId = MascotReaction.NO_EVENT_ID,
+            motionAllowed = true,
+            surprised = true,
+        )
+        assertEquals(MascotStates.IDLE, missingSurprised.state)
+    }
+
     private fun parse(raw: String): MascotManifest {
         val result = MascotManifest.parse(raw)
         assertTrue("manifest should parse: $result", result is MascotManifestResult.Valid)
@@ -577,7 +697,9 @@ class MascotReactionTest {
                 "peek": {"sheet": "peek.png", "frames": 4, "fps": 6, "loop": true},
                 "sit": {"sheet": "sit.png", "frames": 4, "fps": 6, "loop": true},
                 "pet": {"sheet": "pet.png", "frames": 4, "fps": 8, "loop": false},
-                "sleep": {"sheet": "sleep.png", "frames": 4, "fps": 5, "loop": true}
+                "sleep": {"sheet": "sleep.png", "frames": 4, "fps": 5, "loop": true},
+                "wave": {"sheet": "wave.png", "frames": 4, "fps": 7, "loop": false, "holdMs": 1400},
+                "surprised": {"sheet": "surprised.png", "frames": 4, "fps": 9, "loop": false, "holdMs": 900}
               }
             }
         """.trimIndent()

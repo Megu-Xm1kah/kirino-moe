@@ -20,14 +20,15 @@ data class MascotState(
     val frames: Int,
     val fps: Int,
     val loop: Boolean,
+    val holdMs: Int? = null,
 )
 
 /**
  * Parsed and validated `manifest.json` (version 1) of a Gemini Chan mascot pack.
  *
  * The `idle` state is mandatory. All other states (including optional posture and interaction
- * states such as `peek`, `sit`, `pet`, and `sleep`) are optional; any undeclared state falls back
- * to `idle` through [resolve] / [effectiveStateName].
+ * states such as `peek`, `sit`, `pet`, `sleep`, `wave`, and `surprised`) are optional; any
+ * undeclared state falls back to `idle` through [resolve] / [effectiveStateName].
  */
 data class MascotManifest(
     val version: Int,
@@ -242,6 +243,10 @@ data class MascotManifest(
                 MascotManifestErrorCode.INVALID_FPS, errors,
             )
             val loop = requiredBoolean(obj, "loop", path, errors)
+            val holdMs = (obj["holdMs"] as? JsonPrimitive)
+                ?.takeIf { !it.isString }
+                ?.intOrNull
+                ?.takeIf { it > 0 }
 
             if (frames != null && frameWidth != null) {
                 val stripWidth = frameWidth.toLong() * frames.toLong()
@@ -255,7 +260,7 @@ data class MascotManifest(
             }
 
             if (errors.size != before || sheet == null || frames == null || fps == null || loop == null) return null
-            return MascotState(name = name, sheet = sheet, frames = frames, fps = fps, loop = loop)
+            return MascotState(name = name, sheet = sheet, frames = frames, fps = fps, loop = loop, holdMs = holdMs)
         }
 
         /** True when [sheet] is a safe basename (no directory components, no traversal) ending in `.png`. */
