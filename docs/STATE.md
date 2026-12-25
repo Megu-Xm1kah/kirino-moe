@@ -1,8 +1,7 @@
 # Kirino working state
-- Main checkout `~/projects/kirino`, branch `custom`. `origin/custom` is at `2f1b76ff`; local commits after it are not pushed yet.
-- 2026-12-20 defect pass (`docs/AUDIT-2026-12-19.md`): 14 commits from 6 parallel Savants plus a DeepSeek reviewer (3 rounds, final LGTM). CI gate, lint baseline (`app/lint-baseline.xml`) and the signed arm64 build are green (run `50597119999`). The fresh APK is in `/sdcard/Download/kirino-release.apk`.
-- 2026-12-20 architecture and performance audits: `docs/ARCH-AUDIT-2026-12-20.md` and `docs/PERF-AUDIT-2026-12-20.md`, from 10 parallel Savant workers. Same root cause in every slice: no single owner for a concept, god objects, `data` importing `ui`.
-- Now: a mixed perf + arch fix batch (5 workers: UI hot paths, terminal main-thread, page snapshots, nav3/JSON-helper cleanup, lifecycle pollers + callback grace), then a reviewer pass.
-- Open items: targetSdk 28 -> 33/34/37 migration (staged, device-tested); wrap `security_token` (needs `FxPreferences.kt:104` and `AntiGemDocumentsProvider.kt:830` through `SecretAtRest` first); the L-sized first refactors from the architecture audit.
+- Main checkout `~/projects/kirino`, branch `custom`, synced with `origin/custom` at `43e2df11` (docs updates local).
+- 2026-12-25 Gemini Chan Phases 1 to 6 shipped and green on GitHub CI (run `51744847382`, APK `kirino-gemini-chan-sprites-43e2df11-arm64-release.apk`). Archived in `docs/archive/gemini-chan-phases-1-6-2026-12-25.md`.
+- Active roadmap: `docs/PLAN-GEMINI-CHAN-NEXT.md` covering Milestone A (device-test polish: strip thoughts from speech cloud, hide companion chat from main sidebar/toast, match sheet input bar to chatbar blur/tint, strengthen Glass readability), Milestone B (8-frame animations + portrait), Milestone C (Phase 7 coordination + sheet info sidebar), Milestone D (Phase 8 proactivity/profiles/packs), and Milestone E (system-wide Android `SYSTEM_ALERT_WINDOW` overlay).
+- Earlier 2026-12-20 audits remain open for future passes: `docs/ARCH-AUDIT-2026-12-20.md`, `docs/PERF-AUDIT-2026-12-20.md`, targetSdk migration, and wrapping `security_token` via `SecretAtRest`.
 - CI: `gate.yml` (Kotlin unit tests, lint, Go tests, Rust in build) is called by build and release; every Action is SHA-pinned.
-- Build loop: commit locally, push only on the user's approval, watch Build APK, fix until green.
+- Build loop: commit locally, batch review before push, push only via Pusher on user approval, watch Build APK, deliver APK to `/sdcard/Download/`.
