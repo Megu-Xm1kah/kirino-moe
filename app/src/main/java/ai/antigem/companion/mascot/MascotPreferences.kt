@@ -80,6 +80,8 @@ data class MascotSettings(
     val quietStartHour: Int = 23,
     /** End hour (0..23, exclusive) of the quiet-hours window. */
     val quietEndHour: Int = 7,
+    /** Shows Gemini Chan as a system-wide floating overlay when Kirino is backgrounded. */
+    val systemOverlayEnabled: Boolean = false,
 )
 
 /** Parses `#RRGGBB` into an opaque [Color]; null for blank or invalid input. */
@@ -125,6 +127,7 @@ object MascotPreferences {
     private const val KEY_QUIET_HOURS_ENABLED = "quiet_hours_enabled"
     private const val KEY_QUIET_START_HOUR = "quiet_start_hour"
     private const val KEY_QUIET_END_HOUR = "quiet_end_hour"
+    private const val KEY_SYSTEM_OVERLAY = "mascot_system_overlay"
     private const val KEY_POSITION_X = "x"
     private const val KEY_POSITION_Y = "y"
 
@@ -166,6 +169,7 @@ object MascotPreferences {
             .putBoolean(KEY_QUIET_HOURS_ENABLED, clean.quietHoursEnabled)
             .putInt(KEY_QUIET_START_HOUR, clean.quietStartHour)
             .putInt(KEY_QUIET_END_HOUR, clean.quietEndHour)
+            .putBoolean(KEY_SYSTEM_OVERLAY, clean.systemOverlayEnabled)
             .apply()
     }
 
@@ -252,6 +256,7 @@ object MascotPreferences {
             quietHoursEnabled = prefs.getBoolean(KEY_QUIET_HOURS_ENABLED, false),
             quietStartHour = prefs.getInt(KEY_QUIET_START_HOUR, 23),
             quietEndHour = prefs.getInt(KEY_QUIET_END_HOUR, 7),
+            systemOverlayEnabled = prefs.getBoolean(KEY_SYSTEM_OVERLAY, false),
         ),
     )
 
