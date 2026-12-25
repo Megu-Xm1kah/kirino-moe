@@ -1,5 +1,6 @@
 package ai.antigem.companion.chat
 
+import ai.antigem.companion.mascot.CompanionCardStyle
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -22,6 +23,25 @@ class CompanionSheetDisplayTest {
     fun closingTagIsCaseInsensitive() {
         val message = "<companion_context>\npersona notes\n</COMPANION_CONTEXT>\n\nhello"
         assertEquals("hello", stripCompanionContextPrefix(message))
+    }
+
+    @Test
+    fun literalClosingTagInNormalMessageIsPreserved() {
+        val message = "why does </companion_context> show up in my logs?"
+        assertEquals(message, stripCompanionContextPrefix(message))
+    }
+
+    @Test
+    fun stripsInjectedPreambleWithoutOpeningTag() {
+        val message = "You are Gemini Chan.\n</companion_context>\n\nhi"
+        assertEquals("hi", stripCompanionContextPrefix(message))
+    }
+
+    @Test
+    fun cardStyleRoundTripsAndFallsBack() {
+        CompanionCardStyle.entries.forEach { assertEquals(it, CompanionCardStyle.fromId(it.id)) }
+        assertEquals(CompanionCardStyle.GLASS, CompanionCardStyle.fromId(null))
+        assertEquals(CompanionCardStyle.GLASS, CompanionCardStyle.fromId("bogus"))
     }
 
     @Test

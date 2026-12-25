@@ -7,6 +7,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -67,6 +70,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -77,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.antigem.companion.mascot.BundledMascot
+import ai.antigem.companion.mascot.CompanionCardStyle
 import ai.antigem.companion.mascot.BundledMascotResult
 import ai.antigem.companion.mascot.MascotActivity
 import ai.antigem.companion.mascot.MascotPreferences
@@ -135,10 +141,15 @@ private const val COMPANION_CONTEXT_CLOSING_TAG = "</companion_context>"
  *
  * Messages sent with the first fresh turn are prefixed with the persona/context block ending in
  * `</companion_context>`. Everything through that closing tag (case-insensitive) and any following
- * whitespace is removed so only the user's real message is displayed. Messages without the tag are
- * returned unchanged; a context-only message becomes blank instead of throwing.
+ * whitespace is removed so only the user's real message is displayed. Only messages that start with the
+ * injected preamble (`<companion_context>` or `You are Gemini Chan`) are touched; any other message, even one
+ * that mentions the closing tag literally, is returned unchanged; a context-only message becomes blank instead of throwing.
  */
 internal fun stripCompanionContextPrefix(content: String): String {
+    val trimmed = content.trimStart()
+    val injected = trimmed.startsWith("<companion_context>", ignoreCase = true) ||
+        trimmed.startsWith("You are Gemini Chan", ignoreCase = true)
+    if (!injected) return content
     val closeIndex = content.indexOf(COMPANION_CONTEXT_CLOSING_TAG, ignoreCase = true)
     if (closeIndex < 0) return content
     val after = content.substring(closeIndex + COMPANION_CONTEXT_CLOSING_TAG.length)
@@ -275,7 +286,37 @@ private fun CompanionSheetContent(
     val cardStyle = appearance?.chat
     val cardShape = resolveComponentShape(cardStyle?.cornerDp, RoundedCornerShape(24.dp))
     val cardOpacity = cardStyle?.opacity?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
-    val cardFillColor = windowColors.surface.copy(alpha = 0.88f * cardOpacity)
+    val cardLook = mascotSettings.cardStyle
+    val cardFillColor = when (cardLook) {
+        CompanionCardStyle.GLASS ->
+            windowColors.primary.copy(alpha = 0.06f)
+                .compositeOver(windowColors.surface.copy(alpha = 0.78f * cardOpacity))
+        CompanionCardStyle.SOLID -> windowColors.surface.copy(alpha = 0.98f * cardOpacity)
+        CompanionCardStyle.MINIMAL -> windowColors.background.copy(alpha = 0.94f * cardOpacity)
+    }
+    val cardBorderColor = when (cardLook) {
+        CompanionCardStyle.GLASS -> windowColors.primary.copy(alpha = 0.35f)
+        CompanionCardStyle.SOLID -> windowColors.border
+        CompanionCardStyle.MINIMAL -> windowColors.border.copy(alpha = 0.4f)
+    }
+    val cardElevation = when (cardLook) {
+        CompanionCardStyle.GLASS -> 16.dp
+        CompanionCardStyle.SOLID -> 10.dp
+        CompanionCardStyle.MINIMAL -> 4.dp
+    }
+    val cardHorizontalPadding = if (cardLook == CompanionCardStyle.MINIMAL) 14.dp else 18.dp
+    val cardBottomPadding = if (cardLook == CompanionCardStyle.MINIMAL) 10.dp else 14.dp
+    val entrance = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            entrance.snapTo(1f)
+        } else {
+            entrance.animateTo(
+                1f,
+                spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
+            )
+        }
+    }
     val perchTopPadding = (mascotSizeDp * 0.55f).dp
     val cardHeaderTopPadding = (mascotSizeDp * 0.5f).dp
 
@@ -343,6 +384,14 @@ private fun CompanionSheetContent(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .graphicsLayer {
+                        val progress = entrance.value
+                        val scale = 0.94f + 0.06f * progress
+                        scaleX = scale
+                        scaleY = scale
+                        translationY = 24.dp.toPx() * (1f - progress)
+                        alpha = progress.coerceIn(0f, 1f)
+                    }
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .imePadding()
@@ -367,20 +416,20 @@ private fun CompanionSheetContent(
                                 style = cardStyle,
                                 edge = AppearanceEdge.COMPONENT,
                                 shape = cardShape,
-                                fallbackColor = windowColors.border.copy(alpha = 0.7f),
+                                fallbackColor = cardBorderColor,
                                 fallbackWidth = 1.dp
                             ),
                         shape = cardShape,
                         color = cardFillColor,
                         contentColor = windowColors.onBackground,
                         tonalElevation = 0.dp,
-                        shadowElevation = 12.dp
+                        shadowElevation = cardElevation
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 18.dp)
-                                .padding(top = cardHeaderTopPadding, bottom = 14.dp)
+                                .padding(horizontal = cardHorizontalPadding)
+                                .padding(top = cardHeaderTopPadding, bottom = cardBottomPadding)
                         ) {
                             CompanionSheetHeader(
                                 mascotSprite = null,
@@ -576,6 +625,10 @@ private fun ColumnScope.CompanionSheetBody(
                     color = windowColors.textSecondary,
                     modifier = Modifier.padding(vertical = 12.dp)
                 )
+                CompanionQuickActions(
+                    enabled = canSend && !hasPendingRequests,
+                    onPick = { session.send(it) }
+                )
             }
         }
         items(visibleMessages, key = { it.id }) { message ->
@@ -741,6 +794,40 @@ private fun ColumnScope.CompanionSheetBody(
  * online; no label is clickable and no snapshot string is ever rendered.
  */
 private data class CompanionActivityLabel(val text: String, val color: Color)
+
+private val COMPANION_QUICK_ACTIONS = listOf("Hey Gemini Chan!", "What's running?", "Check my session")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompanionQuickActions(enabled: Boolean, onPick: (String) -> Unit) {
+    val windowColors = LocalWindowColors.current
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        COMPANION_QUICK_ACTIONS.forEach { label ->
+            val tint = if (enabled) windowColors.primary else windowColors.textSecondary
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = tint.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, tint.copy(alpha = 0.3f)),
+                modifier = Modifier.clickable(enabled = enabled) { onPick(label) }
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = tint,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

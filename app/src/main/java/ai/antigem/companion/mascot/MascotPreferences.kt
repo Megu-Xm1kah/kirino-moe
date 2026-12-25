@@ -10,6 +10,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 
+/** Visual style of the floating companion card. */
+enum class CompanionCardStyle(val id: String) {
+    GLASS("glass"),
+    SOLID("solid"),
+    MINIMAL("minimal");
+
+    companion object {
+        /** Resolves a persisted [id]; unknown or missing ids fall back to [GLASS]. */
+        fun fromId(id: String?): CompanionCardStyle = entries.firstOrNull { it.id == id } ?: GLASS
+    }
+}
+
 /**
  * User-facing mascot settings. Position is deliberately not part of this class: the normalized
  * settled position is stored separately (see [MascotPreferences.currentPosition] /
@@ -20,6 +32,7 @@ data class MascotSettings(
     val sizeDp: Int = 80,
     val opacity: Float = 1f,
     val quiet: Boolean = false,
+    val cardStyle: CompanionCardStyle = CompanionCardStyle.GLASS,
 )
 
 /**
@@ -47,6 +60,7 @@ object MascotPreferences {
     private const val KEY_SIZE_DP = "size_dp"
     private const val KEY_OPACITY = "opacity"
     private const val KEY_QUIET = "quiet"
+    private const val KEY_CARD_STYLE = "card_style"
     private const val KEY_POSITION_X = "x"
     private const val KEY_POSITION_Y = "y"
 
@@ -79,6 +93,7 @@ object MascotPreferences {
             .putInt(KEY_SIZE_DP, clean.sizeDp)
             .putFloat(KEY_OPACITY, clean.opacity)
             .putBoolean(KEY_QUIET, clean.quiet)
+            .putString(KEY_CARD_STYLE, clean.cardStyle.id)
             .apply()
     }
 
@@ -146,6 +161,7 @@ object MascotPreferences {
             sizeDp = prefs.getInt(KEY_SIZE_DP, DEFAULT_SIZE_DP),
             opacity = prefs.getFloat(KEY_OPACITY, DEFAULT_OPACITY),
             quiet = prefs.getBoolean(KEY_QUIET, false),
+            cardStyle = CompanionCardStyle.fromId(prefs.getString(KEY_CARD_STYLE, null)),
         ),
     )
 

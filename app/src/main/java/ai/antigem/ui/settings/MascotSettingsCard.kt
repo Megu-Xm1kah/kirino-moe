@@ -1,6 +1,7 @@
 package ai.antigem.ui.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,9 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.companion.chat.LocalOpenCompanion
+import ai.antigem.companion.mascot.CompanionCardStyle
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotSettings
 import ai.antigem.i18n.L
@@ -178,6 +181,48 @@ fun MascotSettingsCard(cardBg: Color) {
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "Card style",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CompanionCardStyle.entries.forEach { style ->
+                        val selected = settings.cardStyle == style
+                        val primary = MaterialTheme.colorScheme.primary
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) primary.copy(alpha = 0.16f) else Color.Transparent,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) primary.copy(alpha = 0.7f)
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { if (!selected) update(settings.copy(cardStyle = style)) }
+                        ) {
+                            Text(
+                                when (style) {
+                                    CompanionCardStyle.GLASS -> "Glass"
+                                    CompanionCardStyle.SOLID -> "Solid"
+                                    CompanionCardStyle.MINIMAL -> "Minimal"
+                                },
+                                fontSize = 12.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 9.dp)
+                            )
+                        }
+                    }
                 }
             }
 
