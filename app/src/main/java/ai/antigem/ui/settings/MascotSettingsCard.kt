@@ -1,6 +1,18 @@
 package ai.antigem.ui.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import ai.antigem.companion.mascot.parseCompanionTintColor
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -184,6 +196,14 @@ fun MascotSettingsCard(cardBg: Color) {
                 }
             }
 
+            Text(
+                L.settings.mascot.appearanceTitle,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+
             SearchableSetting(
                 SettingsSection.THEMES,
                 L.settings.mascot.cardStyle,
@@ -230,6 +250,176 @@ fun MascotSettingsCard(cardBg: Color) {
                             }
                         }
                     }
+                }
+            }
+
+            SearchableSetting(
+                SettingsSection.THEMES,
+                L.settings.mascot.cardOpacity,
+                hint = L.settings.mascot.cardOpacityHint,
+                keywords = "companion card opacity transparency glass readability"
+            ) {
+                Column {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            L.settings.mascot.cardOpacity,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            L.settings.mascot.opacityValue((settings.cardOpacity * 100).roundToInt()),
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                    Slider(
+                        value = settings.cardOpacity.coerceIn(0.45f, 1f),
+                        onValueChange = { raw ->
+                            val bounded = (raw * 100).roundToInt() / 100f.coerceIn(0.45f, 1f)
+                            if (bounded != settings.cardOpacity) update(settings.copy(cardOpacity = bounded))
+                        },
+                        valueRange = 0.45f..1f,
+                        steps = 10,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            SearchableSetting(
+                SettingsSection.THEMES,
+                L.settings.mascot.cardBlur,
+                hint = L.settings.mascot.cardBlurHint,
+                keywords = "companion card backdrop blur frosted scrim"
+            ) {
+                Column {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            L.settings.mascot.cardBlur,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            L.settings.mascot.sizeValue(settings.cardBlurDp.roundToInt()),
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                    Slider(
+                        value = settings.cardBlurDp.coerceIn(0f, 28f),
+                        onValueChange = { raw ->
+                            val bounded = raw.roundToInt().toFloat().coerceIn(0f, 28f)
+                            if (bounded != settings.cardBlurDp) update(settings.copy(cardBlurDp = bounded))
+                        },
+                        valueRange = 0f..28f,
+                        steps = 27,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            SearchableSetting(
+                SettingsSection.THEMES,
+                L.settings.mascot.cardTint,
+                hint = L.settings.mascot.cardTintHint,
+                keywords = "companion card accent tint color swatch theme"
+            ) {
+                Column {
+                    Text(
+                        L.settings.mascot.cardTint,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val presets = listOf(
+                            "" to L.settings.mascot.cardTintTheme,
+                            "#7C5CFF" to L.settings.mascot.cardTintAmethyst,
+                            "#E06C9F" to L.settings.mascot.cardTintSakura,
+                            "#5B8DEF" to L.settings.mascot.cardTintStarlight,
+                            "#181626" to L.settings.mascot.cardTintMidnight,
+                            "#34B37E" to L.settings.mascot.cardTintEmerald
+                        )
+                        presets.forEach { (hex, label) ->
+                            val selected = settings.cardTintHex.equals(hex, ignoreCase = true)
+                            val swatch = parseCompanionTintColor(hex)
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch ?: MaterialTheme.colorScheme.surfaceVariant)
+                                    .border(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                        shape = CircleShape
+                                    )
+                                    .semantics {
+                                        contentDescription = label
+                                        this.selected = selected
+                                        role = Role.RadioButton
+                                    }
+                                    .clickable { if (!selected) update(settings.copy(cardTintHex = hex)) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (swatch == null) {
+                                    Text("A", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            SearchableSetting(
+                SettingsSection.THEMES,
+                L.settings.mascot.bubbleOpacity,
+                hint = L.settings.mascot.bubbleOpacityHint,
+                keywords = "speech cloud bubble opacity transparency"
+            ) {
+                Column {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            L.settings.mascot.bubbleOpacity,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            L.settings.mascot.opacityValue((settings.bubbleOpacity * 100).roundToInt()),
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                    Slider(
+                        value = settings.bubbleOpacity.coerceIn(0.5f, 1f),
+                        onValueChange = { raw ->
+                            val bounded = (raw * 100).roundToInt() / 100f.coerceIn(0.5f, 1f)
+                            if (bounded != settings.bubbleOpacity) update(settings.copy(bubbleOpacity = bounded))
+                        },
+                        valueRange = 0.5f..1f,
+                        steps = 9,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 

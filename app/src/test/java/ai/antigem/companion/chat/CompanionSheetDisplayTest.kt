@@ -1,6 +1,11 @@
 package ai.antigem.companion.chat
 
 import ai.antigem.companion.mascot.CompanionCardStyle
+import ai.antigem.companion.mascot.MascotPreferences
+import ai.antigem.companion.mascot.MascotSettings
+import ai.antigem.companion.mascot.parseCompanionTintColor
+import androidx.compose.ui.graphics.Color
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -69,5 +74,37 @@ class CompanionSheetDisplayTest {
 
         val afterContext = "<companion_context>\npersona\n</companion_context>\n\nwhy does </runtime_state> show up?"
         assertEquals("why does </runtime_state> show up?", stripCompanionContextPrefix(afterContext))
+    }
+
+    @Test
+    fun parsesCompanionTintColor() {
+        assertEquals(Color(0xFF7C5CFF), parseCompanionTintColor("#7C5CFF"))
+        assertEquals(Color(0xFF34B37E), parseCompanionTintColor(" #34b37e "))
+        assertNull(parseCompanionTintColor(""))
+        assertNull(parseCompanionTintColor("  "))
+        assertNull(parseCompanionTintColor("7C5CFF"))
+        assertNull(parseCompanionTintColor("#7C5C"))
+        assertNull(parseCompanionTintColor("#GGGGGG"))
+    }
+
+    @Test
+    fun sanitizeClampsAppearanceFields() {
+        val low = MascotPreferences.sanitize(
+            MascotSettings(cardOpacity = 0f, cardBlurDp = -5f, bubbleOpacity = 0f, cardTintHex = "bad")
+        )
+        assertEquals(0.45f, low.cardOpacity, 0f)
+        assertEquals(0f, low.cardBlurDp, 0f)
+        assertEquals(0.5f, low.bubbleOpacity, 0f)
+        assertEquals("", low.cardTintHex)
+        val high = MascotPreferences.sanitize(
+            MascotSettings(cardOpacity = 9f, cardBlurDp = 99f, bubbleOpacity = 9f, cardTintHex = "#7c5cff")
+        )
+        assertEquals(1f, high.cardOpacity, 0f)
+        assertEquals(28f, high.cardBlurDp, 0f)
+        assertEquals(1f, high.bubbleOpacity, 0f)
+        assertEquals("#7C5CFF", high.cardTintHex)
+        val nan = MascotPreferences.sanitize(MascotSettings(cardOpacity = Float.NaN, cardBlurDp = Float.NaN))
+        assertEquals(0.86f, nan.cardOpacity, 0f)
+        assertEquals(16f, nan.cardBlurDp, 0f)
     }
 }

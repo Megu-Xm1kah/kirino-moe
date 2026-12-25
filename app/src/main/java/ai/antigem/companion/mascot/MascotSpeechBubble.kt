@@ -112,9 +112,10 @@ fun MascotSpeechBubble(
     onTap: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    bubbleOpacity: Float = MascotPreferences.current().bubbleOpacity,
 ) {
     val windowColors = LocalWindowColors.current
-    val bubbleColor = windowColors.card.copy(alpha = 0.92f)
+    val bubbleColor = windowColors.card.copy(alpha = bubbleOpacity.coerceIn(0.5f, 1f))
     val borderColor = windowColors.border.copy(alpha = 0.6f)
     val textColor = MaterialTheme.colorScheme.onSurface
     val shape = RoundedCornerShape(18.dp)

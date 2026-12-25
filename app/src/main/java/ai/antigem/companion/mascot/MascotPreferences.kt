@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
 /** Visual style of the floating companion card. */
@@ -33,7 +34,24 @@ data class MascotSettings(
     val opacity: Float = 1f,
     val quiet: Boolean = false,
     val cardStyle: CompanionCardStyle = CompanionCardStyle.GLASS,
+    /** Companion card surface opacity, clamped to 0.45..1. */
+    val cardOpacity: Float = 0.86f,
+    /** Soft frosted backdrop radius behind the card in dp, clamped to 0..28. */
+    val cardBlurDp: Float = 16f,
+    /** `#RRGGBB` accent tint for the card; empty follows the active theme. */
+    val cardTintHex: String = "",
+    /** Speech cloud opacity, clamped to 0.5..1. */
+    val bubbleOpacity: Float = 0.92f,
 )
+
+/** Parses `#RRGGBB` into an opaque [Color]; null for blank or invalid input. */
+fun parseCompanionTintColor(hex: String): Color? {
+    val t = hex.trim()
+    if (t.length != 7 || t[0] != '#') return null
+    val rgb = t.substring(1).toIntOrNull(16) ?: return null
+    if (t.substring(1).any { Character.digit(it, 16) < 0 }) return null
+    return Color(0xFF000000.toInt() or rgb)
+}
 
 /**
  * Persistence for the Gemini Chan mascot.
@@ -61,6 +79,10 @@ object MascotPreferences {
     private const val KEY_OPACITY = "opacity"
     private const val KEY_QUIET = "quiet"
     private const val KEY_CARD_STYLE = "card_style"
+    private const val KEY_CARD_OPACITY = "card_opacity"
+    private const val KEY_CARD_BLUR_DP = "card_blur_dp"
+    private const val KEY_CARD_TINT_HEX = "card_tint_hex"
+    private const val KEY_BUBBLE_OPACITY = "bubble_opacity"
     private const val KEY_POSITION_X = "x"
     private const val KEY_POSITION_Y = "y"
 
@@ -94,6 +116,10 @@ object MascotPreferences {
             .putFloat(KEY_OPACITY, clean.opacity)
             .putBoolean(KEY_QUIET, clean.quiet)
             .putString(KEY_CARD_STYLE, clean.cardStyle.id)
+            .putFloat(KEY_CARD_OPACITY, clean.cardOpacity)
+            .putFloat(KEY_CARD_BLUR_DP, clean.cardBlurDp)
+            .putString(KEY_CARD_TINT_HEX, clean.cardTintHex)
+            .putFloat(KEY_BUBBLE_OPACITY, clean.bubbleOpacity)
             .apply()
     }
 
@@ -153,7 +179,15 @@ object MascotPreferences {
         } else {
             DEFAULT_OPACITY
         },
+        cardOpacity = value.cardOpacity.finiteOr(0.86f).coerceIn(0.45f, 1f),
+        cardBlurDp = value.cardBlurDp.finiteOr(16f).coerceIn(0f, 28f),
+        cardTintHex = parseCompanionTintColor(value.cardTintHex)
+            ?.let { value.cardTintHex.trim().uppercase() }
+            ?: "",
+        bubbleOpacity = value.bubbleOpacity.finiteOr(0.92f).coerceIn(0.5f, 1f),
     )
+
+    private fun Float.finiteOr(fallback: Float): Float = if (isFinite()) this else fallback
 
     private fun read(prefs: SharedPreferences): MascotSettings = sanitize(
         MascotSettings(
@@ -162,6 +196,10 @@ object MascotPreferences {
             opacity = prefs.getFloat(KEY_OPACITY, DEFAULT_OPACITY),
             quiet = prefs.getBoolean(KEY_QUIET, false),
             cardStyle = CompanionCardStyle.fromId(prefs.getString(KEY_CARD_STYLE, null)),
+            cardOpacity = prefs.getFloat(KEY_CARD_OPACITY, 0.86f),
+            cardBlurDp = prefs.getFloat(KEY_CARD_BLUR_DP, 16f),
+            cardTintHex = prefs.getString(KEY_CARD_TINT_HEX, "") ?: "",
+            bubbleOpacity = prefs.getFloat(KEY_BUBBLE_OPACITY, 0.92f),
         ),
     )
 

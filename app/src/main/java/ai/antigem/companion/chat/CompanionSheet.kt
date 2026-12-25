@@ -69,6 +69,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,6 +84,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.antigem.companion.mascot.BundledMascot
 import ai.antigem.companion.mascot.CompanionCardStyle
+import ai.antigem.companion.mascot.parseCompanionTintColor
 import ai.antigem.companion.mascot.BundledMascotResult
 import ai.antigem.companion.mascot.MascotActivity
 import ai.antigem.companion.mascot.MascotPreferences
@@ -304,20 +306,27 @@ private fun CompanionSheetContent(
 
     val cardStyle = appearance?.chat
     val cardShape = resolveComponentShape(cardStyle?.cornerDp, RoundedCornerShape(24.dp))
-    val cardOpacity = cardStyle?.opacity?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+    val themeCardOpacity = cardStyle?.opacity?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+    val cardOpacity = mascotSettings.cardOpacity * themeCardOpacity
     val cardLook = mascotSettings.cardStyle
+    val cardTint = parseCompanionTintColor(mascotSettings.cardTintHex)
+    val cardAccent = cardTint ?: windowColors.primary
+    val cardBaseSurface = cardTint?.copy(alpha = 0.14f)?.compositeOver(windowColors.surface) ?: windowColors.surface
     val cardFillColor = when (cardLook) {
         CompanionCardStyle.GLASS ->
-            windowColors.primary.copy(alpha = 0.06f)
-                .compositeOver(windowColors.surface.copy(alpha = 0.78f * cardOpacity))
-        CompanionCardStyle.SOLID -> windowColors.surface.copy(alpha = 0.98f * cardOpacity)
-        CompanionCardStyle.MINIMAL -> windowColors.background.copy(alpha = 0.94f * cardOpacity)
+            cardAccent.copy(alpha = 0.06f).compositeOver(cardBaseSurface.copy(alpha = cardOpacity))
+        CompanionCardStyle.SOLID -> cardBaseSurface.copy(alpha = (cardOpacity + 0.08f).coerceAtMost(1f))
+        CompanionCardStyle.MINIMAL ->
+            (cardTint?.copy(alpha = 0.08f)?.compositeOver(windowColors.background) ?: windowColors.background)
+                .copy(alpha = (cardOpacity * 0.96f).coerceAtLeast(0.45f))
     }
     val cardBorderColor = when (cardLook) {
-        CompanionCardStyle.GLASS -> windowColors.primary.copy(alpha = 0.35f)
-        CompanionCardStyle.SOLID -> windowColors.border
-        CompanionCardStyle.MINIMAL -> windowColors.border.copy(alpha = 0.4f)
+        CompanionCardStyle.GLASS -> cardAccent.copy(alpha = 0.35f)
+        CompanionCardStyle.SOLID -> cardTint?.copy(alpha = 0.55f) ?: windowColors.border
+        CompanionCardStyle.MINIMAL -> (cardTint ?: windowColors.border).copy(alpha = 0.4f)
     }
+    val cardScrimBlurDp = mascotSettings.cardBlurDp
+    val cardScrimColor = windowColors.background
     val cardElevation = when (cardLook) {
         CompanionCardStyle.GLASS -> 16.dp
         CompanionCardStyle.SOLID -> 10.dp
@@ -426,6 +435,7 @@ private fun CompanionSheetContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = (maxCardHeight - perchTopPadding).coerceAtLeast(120.dp))
+                            .companionFrostedScrim(cardScrimBlurDp, cardScrimColor)
                             .clickable(
                                 interactionSource = cardInteraction,
                                 indication = null,
@@ -1029,4 +1039,26 @@ private fun rememberCompanionSystemReducedMotion(): Boolean {
         }
     }
     return reduced
+}
+
+/**
+ * Soft dark frosted scrim feathered around the card, drawn behind it only (never over the card's
+ * own text) so underlying chat content is muted without blurring the card content.
+ */
+private fun Modifier.companionFrostedScrim(blurDp: Float, color: Color): Modifier {
+    if (blurDp <= 0.5f) return this
+    return drawBehind {
+        val steps = 4
+        for (i in steps downTo 1) {
+            val grow = blurDp.dp.toPx() * i / steps
+            val alpha = 0.10f * (blurDp / 28f).coerceIn(0f, 1f) + 0.02f
+            val rect = androidx.compose.ui.geometry.Rect(-grow, -grow, size.width + grow, size.height + grow)
+            drawRoundRect(
+                color = color.copy(alpha = alpha),
+                topLeft = rect.topLeft,
+                size = rect.size,
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(24.dp.toPx() + grow)
+            )
+        }
+    }
 }
