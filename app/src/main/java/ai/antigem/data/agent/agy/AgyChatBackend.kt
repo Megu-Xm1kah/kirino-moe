@@ -1111,6 +1111,13 @@ class AgyChatBackend(
             }
             // a chat deleted in the app stays out across restarts
             val forgotten = cloudOrchForgotten.toSet()
+            for ((parentId, childId) in ai.antigem.data.remote.CloudOrchRegistryClient.collectCloudParentLinks(
+                registry = registry,
+                forgotten = forgotten,
+                existingLinks = ai.antigem.data.preferences.SummonedChatLinks.links.value
+            )) {
+                ai.antigem.data.preferences.SummonedChatLinks.link(parentId, childId)
+            }
             if (forgotten != cloudOrchPrefs.getStringSet(CLOUD_ORCH_FORGOTTEN_KEY, emptySet())) {
                 cloudOrchPrefs.edit().putStringSet(CLOUD_ORCH_FORGOTTEN_KEY, forgotten).apply()
             }

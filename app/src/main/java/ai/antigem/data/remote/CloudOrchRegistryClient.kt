@@ -290,6 +290,34 @@ class CloudOrchRegistryClient(
         private const val MAX_PARENT_HOPS = 64
 
         /**
+         * Collects `(parentId to childId)` sidebar parent links from a cloud-orchestration [registry]
+         * snapshot for chats whose parent edge is not yet recorded in [existingLinks].
+         *
+         * Runs independently of backend ownership so cloud children owned by other backends (e.g.
+         * OpenCode, Codex, DSH) still nest under their summoning parent in the sidebar without
+         * overwriting manual reparents, resurrecting [forgotten] chats, or introducing self-links
+         * or direct 2-node cycles.
+         */
+        internal fun collectCloudParentLinks(
+            registry: List<RegistryChat>,
+            forgotten: Set<String>,
+            existingLinks: Map<String, String>
+        ): List<Pair<String, String>> {
+            val effectiveLinks = HashMap(existingLinks)
+            val result = ArrayList<Pair<String, String>>()
+            for (record in registry) {
+                val childId = record.id.trim()
+                if (childId.isEmpty() || childId in forgotten || childId in effectiveLinks) continue
+                val parentId = record.parent.trim()
+                if (parentId.isEmpty() || parentId == childId) continue
+                if (effectiveLinks[parentId] == childId) continue
+                effectiveLinks[childId] = parentId
+                result += parentId to childId
+            }
+            return result
+        }
+
+        /**
          * The pure merge behind [mergeConversations]: [owned] maps each id this merge owns to the daemon
          * row it last applied, [forgotten] holds ids deleted in the app, [placeholders] the owned ids
          * that only exist as a parent row for a merged child. Only owned rows are refreshed or
