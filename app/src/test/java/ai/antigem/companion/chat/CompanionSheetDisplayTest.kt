@@ -1,0 +1,32 @@
+package ai.antigem.companion.chat
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** Pure display tests for the companion sheet message formatting. */
+class CompanionSheetDisplayTest {
+
+    @Test
+    fun stripsFullCompanionContextPrefix() {
+        val message = "<companion_context>\nYou are Gemini Chan.\n</companion_context>\n\nhi"
+        assertEquals("hi", stripCompanionContextPrefix(message))
+    }
+
+    @Test
+    fun leavesNormalMessagesUntouched() {
+        val message = "  hello\n\nworld  "
+        assertEquals(message, stripCompanionContextPrefix(message))
+    }
+
+    @Test
+    fun closingTagIsCaseInsensitive() {
+        val message = "<companion_context>\npersona notes\n</COMPANION_CONTEXT>\n\nhello"
+        assertEquals("hello", stripCompanionContextPrefix(message))
+    }
+
+    @Test
+    fun preservesMultilineUserText() {
+        val message = "<companion_context>\npersona\n</companion_context>\n\nfirst line\nsecond line\n\nlast line"
+        assertEquals("first line\nsecond line\n\nlast line", stripCompanionContextPrefix(message))
+    }
+}

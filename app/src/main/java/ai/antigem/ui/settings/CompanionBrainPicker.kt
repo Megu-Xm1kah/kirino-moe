@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -20,11 +21,13 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,7 +77,9 @@ internal fun CompanionBrainPicker(
     harness: String,
     model: String,
     onHarnessChange: (String) -> Unit,
-    onModelChange: (String) -> Unit
+    onModelChange: (String) -> Unit,
+    effort: String = "",
+    onEffortChange: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val enabledAgents = remember(context) {
@@ -82,12 +87,22 @@ internal fun CompanionBrainPicker(
     }
     val enabledKinds = remember(enabledAgents) { AgentKind.entries.filter { it in enabledAgents } }
     val currentAgent = remember(harness) { companionAgentForId(harness) }
+    val activeAgent = currentAgent?.takeIf { it in enabledAgents }
     // Peek only: never create a ViewModel or start/refresh any backend.
     val viewModel = ChatViewModelHolder.peek()
-    val catalog = rememberModelCatalog(viewModel, currentAgent?.takeIf { it in enabledAgents })
+    val catalog = rememberModelCatalog(viewModel, activeAgent)
     val models = remember(catalog) { catalog.distinctBy { it.id } }
     val currentModel = remember(model, models) { models.firstOrNull { it.id == model } }
     var modelPickerOpen by remember { mutableStateOf(false) }
+    val openCodeRefreshing = rememberOpenCodeRefreshing(viewModel, activeAgent)
+    val openCodeVariants = rememberOpenCodeModelVariants(viewModel, activeAgent, model)
+
+    // OpenCode's catalog is empty until refreshed; fetch it once when this harness is selected.
+    LaunchedEffect(currentAgent) {
+        if (activeAgent == AgentKind.OPENCODE && viewModel != null && models.isEmpty()) {
+            viewModel.openCodeBackend.refreshModels()
+        }
+    }
 
     fun chooseHarness(id: String) {
         if (id == harness) return
@@ -208,13 +223,63 @@ internal fun CompanionBrainPicker(
                         modifier = Modifier.padding(top = 3.dp)
                     )
                 }
-                if (harness.isNotBlank() && models.isEmpty()) {
+                if (openCodeRefreshing) {
+                    Row(
+                        modifier = Modifier.padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.5.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            L.common.loading,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                } else if (harness.isNotBlank() && models.isEmpty()) {
                     Text(
                         L.settings.companionProfile.brainNoModels,
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                         modifier = Modifier.padding(top = 4.dp)
                     )
+                }
+            }
+        }
+
+        if (onEffortChange != null && (activeAgent == AgentKind.OPENCODE || activeAgent == AgentKind.CODEX)) {
+            val effortOptions = when (activeAgent) {
+                AgentKind.OPENCODE -> openCodeVariants
+                AgentKind.CODEX -> listOf("low", "medium", "high")
+                else -> emptyList()
+            }
+            SearchableSetting(
+                SettingsSection.THEMES,
+                L.models.thinkingSelectorBottom.thinkingReasoningLevel,
+                keywords = "companion effort thinking reasoning level"
+            ) {
+                Column {
+                    Text(
+                        L.models.thinkingSelectorBottom.thinkingReasoningLevel,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        BrainChoice(L.common.default, effort.isBlank()) { onEffortChange("") }
+                        effortOptions.distinct().forEach { level ->
+                            BrainChoice(level, effort == level) { onEffortChange(level) }
+                        }
+                    }
                 }
             }
         }
@@ -276,6 +341,24 @@ internal fun CompanionBrainPicker(
             }
         )
     }
+}
+
+@Composable
+private fun rememberOpenCodeRefreshing(viewModel: ChatViewModel?, agent: AgentKind?): Boolean {
+    if (viewModel == null || agent != AgentKind.OPENCODE) return false
+    val refreshing by viewModel.openCodeBackend.isRefreshingModels.collectAsState()
+    return refreshing
+}
+
+@Composable
+private fun rememberOpenCodeModelVariants(
+    viewModel: ChatViewModel?,
+    agent: AgentKind?,
+    modelId: String
+): List<String> {
+    if (viewModel == null || agent != AgentKind.OPENCODE || modelId.isBlank()) return emptyList()
+    val variants by viewModel.openCodeBackend.modelVariants.collectAsState()
+    return variants[modelId].orEmpty()
 }
 
 @Composable

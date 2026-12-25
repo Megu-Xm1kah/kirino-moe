@@ -54,6 +54,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,7 +70,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,7 +86,28 @@ import ai.antigem.companion.runtime.CompanionActivitySnapshot
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.i18n.L
+import ai.antigem.theme.AppearanceEdge
+import ai.antigem.theme.ChatBubbleMaterial
+import ai.antigem.theme.ComponentStyles
+import ai.antigem.theme.LocalChatFontFamily
+import ai.antigem.theme.LocalChatFontTuning
 import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.LocalWindowTheme
+import ai.antigem.theme.SurfaceKind
+import ai.antigem.theme.SurfaceMaterial
+import ai.antigem.theme.appearanceBorder
+import ai.antigem.theme.chatBubbleBackground
+import ai.antigem.theme.chatBubbleFallbackFill
+import ai.antigem.theme.componentMaterial
+import ai.antigem.theme.componentOverride
+import ai.antigem.theme.componentStyle
+import ai.antigem.theme.parseAppearanceBorderColor
+import ai.antigem.theme.rememberChatBubbleMaterial
+import ai.antigem.theme.rememberSurfaceMaterial
+import ai.antigem.theme.resolveComponentShape
+import ai.antigem.theme.shouldApplyComponentMaterial
+import ai.antigem.theme.wallpaperBackdropMaterial
+import ai.antigem.theme.withFontTuning
 import ai.antigem.ui.components.MarkdownContent
 import ai.antigem.ui.components.a11yMinTouchTarget
 import ai.antigem.ui.components.rememberTalkBackOn
@@ -102,6 +126,23 @@ import kotlinx.coroutines.sync.withLock
 @Stable
 class CompanionDraftHolder(initialText: String = "") {
     var text by mutableStateOf(initialText)
+}
+
+private const val COMPANION_CONTEXT_CLOSING_TAG = "</companion_context>"
+
+/**
+ * Hides the injected companion context wrapper from a user bubble.
+ *
+ * Messages sent with the first fresh turn are prefixed with the persona/context block ending in
+ * `</companion_context>`. Everything through that closing tag (case-insensitive) and any following
+ * whitespace is removed so only the user's real message is displayed. Messages without the tag are
+ * returned unchanged; a context-only message becomes blank instead of throwing.
+ */
+internal fun stripCompanionContextPrefix(content: String): String {
+    val closeIndex = content.indexOf(COMPANION_CONTEXT_CLOSING_TAG, ignoreCase = true)
+    if (closeIndex < 0) return content
+    val after = content.substring(closeIndex + COMPANION_CONTEXT_CLOSING_TAG.length)
+    return after.trim()
 }
 
 /**
@@ -149,12 +190,13 @@ fun CompanionSheet(
     snapshot: CompanionActivitySnapshot?,
     requests: CompanionRequests? = null,
     onDismiss: () -> Unit,
-    mascotActivity: MascotActivity = MascotActivity()
+    mascotActivity: MascotActivity = MascotActivity(),
+    onResetSession: (() -> Unit)? = null
 ) {
     // Everything below is recreated per session, so error/draft/list state from a previous session never flashes.
     key(session) {
         val localDraft = remember { CompanionDraftHolder() }
-        CompanionSheetContent(session, draftHolder ?: localDraft, snapshot, requests, onDismiss, mascotActivity)
+        CompanionSheetContent(session, draftHolder ?: localDraft, snapshot, requests, onDismiss, mascotActivity, onResetSession)
     }
 }
 
@@ -184,9 +226,11 @@ private fun CompanionSheetContent(
     snapshot: CompanionActivitySnapshot?,
     requests: CompanionRequests?,
     onDismiss: () -> Unit,
-    mascotActivity: MascotActivity
+    mascotActivity: MascotActivity,
+    onResetSession: (() -> Unit)?
 ) {
     val windowColors = LocalWindowColors.current
+    val appearance = LocalWindowTheme.current.appearance
     val context = LocalContext.current
     val messages by session.messages.collectAsStateWithLifecycle()
     val streaming by session.streaming.collectAsStateWithLifecycle()
@@ -204,7 +248,9 @@ private fun CompanionSheetContent(
     }
     val listState = rememberLazyListState()
     val talkBackOn = rememberTalkBackOn()
-    val reducedMotion = rememberCompanionSystemReducedMotion() || MascotPreferences.current().quiet
+    val mascotSettings = MascotPreferences.current()
+    val mascotSizeDp = mascotSettings.sizeDp
+    val reducedMotion = rememberCompanionSystemReducedMotion() || mascotSettings.quiet
     var expanded by remember { mutableStateOf(false) }
     var mascotSprite by remember { mutableStateOf<MascotSpriteSet?>(null) }
     val scrimInteraction = remember { MutableInteractionSource() }
@@ -225,6 +271,13 @@ private fun CompanionSheetContent(
     BackHandler {
         if (expanded) expanded = false else onDismiss()
     }
+
+    val cardStyle = appearance?.chat
+    val cardShape = resolveComponentShape(cardStyle?.cornerDp, RoundedCornerShape(24.dp))
+    val cardOpacity = cardStyle?.opacity?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+    val cardFillColor = windowColors.surface.copy(alpha = 0.88f * cardOpacity)
+    val perchTopPadding = (mascotSizeDp * 0.55f).dp
+    val cardHeaderTopPadding = (mascotSizeDp * 0.5f).dp
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val maxCardHeight = maxHeight * 0.62f
@@ -271,7 +324,8 @@ private fun CompanionSheetContent(
                         streaming = streaming,
                         canSend = canSend,
                         talkBackOn = talkBackOn,
-                        fillAvailable = true
+                        fillAvailable = true,
+                        onResetSession = onResetSession
                     )
                 }
             }
@@ -298,21 +352,27 @@ private fun CompanionSheetContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 24.dp)
+                        .padding(top = perchTopPadding)
                 ) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = (maxCardHeight - 24.dp).coerceAtLeast(120.dp))
+                            .heightIn(max = (maxCardHeight - perchTopPadding).coerceAtLeast(120.dp))
                             .clickable(
                                 interactionSource = cardInteraction,
                                 indication = null,
                                 onClick = {}
+                            )
+                            .appearanceBorder(
+                                style = cardStyle,
+                                edge = AppearanceEdge.COMPONENT,
+                                shape = cardShape,
+                                fallbackColor = windowColors.border.copy(alpha = 0.7f),
+                                fallbackWidth = 1.dp
                             ),
-                        shape = RoundedCornerShape(24.dp),
-                        color = windowColors.surface.copy(alpha = 0.88f),
+                        shape = cardShape,
+                        color = cardFillColor,
                         contentColor = windowColors.onBackground,
-                        border = BorderStroke(1.dp, windowColors.border.copy(alpha = 0.7f)),
                         tonalElevation = 0.dp,
                         shadowElevation = 12.dp
                     ) {
@@ -320,7 +380,7 @@ private fun CompanionSheetContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 18.dp)
-                                .padding(top = 34.dp, bottom = 14.dp)
+                                .padding(top = cardHeaderTopPadding, bottom = 14.dp)
                         ) {
                             CompanionSheetHeader(
                                 mascotSprite = null,
@@ -349,7 +409,8 @@ private fun CompanionSheetContent(
                                 streaming = streaming,
                                 canSend = canSend,
                                 talkBackOn = talkBackOn,
-                                fillAvailable = false
+                                fillAvailable = false,
+                                onResetSession = onResetSession
                             )
                         }
                     }
@@ -359,7 +420,7 @@ private fun CompanionSheetContent(
                         sprite = mascotSprite,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .size(56.dp),
+                            .size(mascotSizeDp.dp),
                         requestedState = mascotActivity.ongoing,
                         reducedMotion = reducedMotion,
                         contentDescription = L.settings.mascot.title
@@ -392,7 +453,7 @@ private fun CompanionSheetHeader(
                     sprite = mascotSprite,
                     modifier = Modifier
                         .padding(end = 8.dp)
-                        .size(30.dp),
+                        .size(36.dp),
                     requestedState = mascotActivity.ongoing,
                     reducedMotion = reducedMotion,
                     contentDescription = L.settings.mascot.title
@@ -446,9 +507,11 @@ private fun ColumnScope.CompanionSheetBody(
     streaming: Boolean,
     canSend: Boolean,
     talkBackOn: Boolean,
-    fillAvailable: Boolean
+    fillAvailable: Boolean,
+    onResetSession: (() -> Unit)?
 ) {
     val windowColors = LocalWindowColors.current
+    val appearance = LocalWindowTheme.current.appearance
 
     if (requests != null && hasPendingRequests) {
         Spacer(Modifier.height(6.dp))
@@ -467,13 +530,32 @@ private fun ColumnScope.CompanionSheetBody(
             color = windowColors.danger.copy(alpha = 0.12f),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = message,
-                fontSize = 12.5.sp,
-                lineHeight = 18.sp,
-                color = windowColors.danger,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = if (onResetSession != null) 4.dp else 12.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = message,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    color = windowColors.danger,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 5.dp)
+                )
+                if (onResetSession != null) {
+                    TextButton(onClick = onResetSession) {
+                        Text(
+                            text = L.components.terminalSessionsDrawer.newSession,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = windowColors.danger
+                        )
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -517,28 +599,99 @@ private fun ColumnScope.CompanionSheetBody(
             }
         }
     }
+    val composerOverride = appearance?.componentOverride(ComponentStyles.COMPOSER)
+    val composerStyle = appearance?.componentStyle(ComponentStyles.COMPOSER)
+    val chatMaterial = rememberSurfaceMaterial(SurfaceKind.CHAT)
+    val composerShape = resolveComponentShape(
+        composerStyle?.cornerDp,
+        chatMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: RoundedCornerShape(18.dp)
+    )
+    val themeComposerBorder = parseAppearanceBorderColor(composerStyle?.borderColor)
+        ?: windowColors.border.copy(alpha = 0.65f)
+    val composerBorderWidth = composerStyle?.borderDp?.let { it.dp } ?: chatMaterial.borderDp ?: 1.dp
+    val composerUsesComponentMaterial = shouldApplyComponentMaterial(
+        hasRawOverride = composerOverride != null,
+        tintColor = composerStyle?.tintColor
+    )
+    val composerSurfaceColor =
+        if (composerUsesComponentMaterial || chatMaterial.customized) Color.Transparent else windowColors.card
+    val composerModifier = when {
+        composerUsesComponentMaterial -> Modifier.componentMaterial(
+            key = ComponentStyles.COMPOSER,
+            shape = composerShape,
+            fallbackFill = windowColors.card,
+            fallbackWidth = composerBorderWidth
+        )
+        chatMaterial.customized -> Modifier
+            .wallpaperBackdropMaterial(
+                surface = SurfaceKind.CHAT,
+                shape = composerShape,
+                fill = windowColors.card,
+                opacity = chatMaterial.opacity,
+                borderWidth = 0.dp,
+                borderColor = Color.Transparent,
+                blurDp = chatMaterial.blurDp
+            )
+            .appearanceBorder(
+                style = composerStyle,
+                edge = AppearanceEdge.COMPONENT,
+                shape = composerShape,
+                fallbackColor = themeComposerBorder,
+                fallbackWidth = composerBorderWidth
+            )
+        else -> Modifier.appearanceBorder(
+            style = composerStyle,
+            edge = AppearanceEdge.COMPONENT,
+            shape = composerShape,
+            fallbackColor = themeComposerBorder,
+            fallbackWidth = composerBorderWidth
+        )
+    }
+
     Spacer(Modifier.height(8.dp))
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Bottom
     ) {
-        OutlinedTextField(
-            value = draftHolder.text,
-            onValueChange = { draftHolder.text = it },
-            modifier = Modifier.weight(1f),
-            placeholder = {
-                Text(
-                    text = L.settings.companionSheet.placeholder,
-                    fontSize = 14.sp
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .then(composerModifier),
+            shape = composerShape,
+            color = composerSurfaceColor,
+            border = null
+        ) {
+            OutlinedTextField(
+                value = draftHolder.text,
+                onValueChange = { draftHolder.text = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = {
+                    Text(
+                        text = L.settings.companionSheet.placeholder,
+                        fontSize = 14.sp,
+                        color = windowColors.textSecondary
+                    )
+                },
+                maxLines = 4,
+                shape = composerShape,
+                textStyle = companionChatBodyStyle(
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = windowColors.onBackground
+                ),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = windowColors.onBackground,
+                    unfocusedTextColor = windowColors.onBackground,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    disabledContainerColor = Color.Transparent,
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    disabledBorderColor = Color.Transparent,
+                    cursorColor = windowColors.primary
                 )
-            },
-            maxLines = 4,
-            shape = RoundedCornerShape(18.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = windowColors.primary,
-                cursorColor = windowColors.primary
             )
-        )
+        }
         Spacer(Modifier.width(8.dp))
         if (streaming) {
             FilledIconButton(
@@ -651,26 +804,63 @@ private fun CompanionActivityHeader(snapshot: CompanionActivitySnapshot) {
 }
 
 @Composable
+private fun companionChatBodyStyle(fontSize: TextUnit, lineHeight: TextUnit, color: Color): TextStyle {
+    val tuning = LocalChatFontTuning.current
+    val family = LocalChatFontFamily.current
+    return remember(fontSize, lineHeight, color, tuning, family) {
+        TextStyle(fontSize = fontSize, lineHeight = lineHeight, color = color)
+            .withFontTuning(tuning, family)
+    }
+}
+
+@Composable
+private fun Modifier.companionBubbleAppearance(bubbleMaterial: ChatBubbleMaterial): Modifier {
+    val appearance = LocalWindowTheme.current.appearance
+    val rawOverride = appearance?.componentOverride(ComponentStyles.BUBBLES)
+    val style = appearance?.componentStyle(ComponentStyles.BUBBLES)
+    if (!shouldApplyComponentMaterial(rawOverride != null, style?.tintColor)) {
+        return this.chatBubbleBackground(bubbleMaterial)
+    }
+    val shape = resolveComponentShape(style?.cornerDp, SurfaceMaterial.bubbleShape(bubbleMaterial))
+    val base = MaterialTheme.colorScheme.surfaceVariant
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    return this.componentMaterial(
+        key = ComponentStyles.BUBBLES,
+        shape = shape,
+        fallbackFill = chatBubbleFallbackFill(bubbleMaterial, base, primaryContainer),
+        fallbackWidth = SurfaceMaterial.borderWidth(bubbleMaterial)
+    )
+}
+
+@Composable
 private fun CompanionMessageRow(message: ChatMessage) {
     val windowColors = LocalWindowColors.current
     when (message.role) {
         MessageRole.USER -> {
+            val displayed = stripCompanionContextPrefix(message.content)
+            if (displayed.isBlank()) return
+            val bubbleMaterial = rememberChatBubbleMaterial()
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = windowColors.userBubble,
-                    modifier = Modifier.widthIn(max = 320.dp)
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = 320.dp)
+                        .companionBubbleAppearance(bubbleMaterial)
+                        .padding(
+                            horizontal = bubbleMaterial.density.contentHorizontal,
+                            vertical = bubbleMaterial.density.contentVertical
+                        )
                 ) {
                     SelectionContainer {
                         Text(
-                            text = message.content,
-                            fontSize = 15.sp,
-                            lineHeight = 22.sp,
-                            color = windowColors.onBackground,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            text = displayed,
+                            style = companionChatBodyStyle(
+                                fontSize = 15.sp,
+                                lineHeight = 22.sp,
+                                color = windowColors.onBackground
+                            )
                         )
                     }
                 }
