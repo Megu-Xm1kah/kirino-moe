@@ -47,6 +47,13 @@ data class MascotManifest(
 
     fun hasState(name: String): Boolean = states.containsKey(name)
 
+    /** Missing impact poses leave the underlying reaction or resting state visible. */
+    fun impactState(dizzy: Boolean, angry: Boolean): String? = when {
+        angry && hasState(MascotStates.ANGRY) -> MascotStates.ANGRY
+        dizzy && hasState(MascotStates.DIZZY) -> MascotStates.DIZZY
+        else -> null
+    }
+
     /** Pick once per interaction so recomposition keeps the same animation. */
     fun randomInteraction(): String =
         MascotStates.RANDOM_INTERACTIONS.filter(::hasState).randomOrNull() ?: IDLE_STATE

@@ -249,13 +249,44 @@ class MascotManifestTest {
     }
 
     @Test
+    fun parsesOptionalImpactReactions() {
+        val result = MascotManifest.parse(
+            """
+            {
+              "version": 1, "id": "gemini-chan", "frameWidth": 128, "frameHeight": 128,
+              "anchorX": 64, "anchorY": 120,
+              "states": {
+                "idle": {"sheet": "idle.png", "frames": 4, "fps": 8, "loop": true},
+                "dizzy": {"sheet": "dizzy.png", "frames": 8, "fps": 9, "loop": true, "holdMs": 1800},
+                "angry": {"sheet": "angry.png", "frames": 8, "fps": 9, "loop": true, "holdMs": 2200}
+              }
+            }
+            """.trimIndent(),
+        )
+        val manifest = (result as MascotManifestResult.Valid).manifest
+        for ((name, hold) in mapOf(MascotStates.DIZZY to 1800, MascotStates.ANGRY to 2200)) {
+            val state = manifest.states.getValue(name)
+            assertEquals("$name.png", state.sheet)
+            assertEquals(8, state.frames)
+            assertEquals(9, state.fps)
+            assertTrue(state.loop)
+            assertEquals(hold, state.holdMs)
+        }
+        assertEquals(MascotStates.DIZZY, manifest.impactState(dizzy = true, angry = false))
+        assertEquals(MascotStates.ANGRY, manifest.impactState(dizzy = true, angry = true))
+    }
+
+    @Test
     fun v1ManifestWithoutOptionalPostureStatesRemainsValidAndFallsBackToIdle() {
         val result = MascotManifest.parse(MascotPlaybackTest.GEMINI_CHAN_MANIFEST)
         assertTrue(result is MascotManifestResult.Valid)
         val manifest = (result as MascotManifestResult.Valid).manifest
 
         assertEquals(MascotStates.IDLE, manifest.randomInteraction())
+        assertEquals(null, manifest.impactState(dizzy = true, angry = true))
         for (state in listOf(
+            MascotStates.DIZZY,
+            MascotStates.ANGRY,
             MascotStates.PEEK,
             MascotStates.SIT,
             MascotStates.PET,

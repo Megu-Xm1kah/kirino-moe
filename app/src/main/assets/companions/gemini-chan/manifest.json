@@ -14,15 +14,29 @@
     },
     "drag": {
       "sheet": "drag.png",
-      "frames": 4,
-      "fps": 8,
+      "frames": 8,
+      "fps": 10,
       "loop": true
     },
     "landing": {
       "sheet": "landing.png",
-      "frames": 4,
-      "fps": 10,
+      "frames": 8,
+      "fps": 12,
       "loop": false
+    },
+    "dizzy": {
+      "sheet": "dizzy.png",
+      "frames": 8,
+      "fps": 9,
+      "loop": true,
+      "holdMs": 1800
+    },
+    "angry": {
+      "sheet": "angry.png",
+      "frames": 8,
+      "fps": 9,
+      "loop": true,
+      "holdMs": 2200
     },
     "thinking": {
       "sheet": "thinking.png",

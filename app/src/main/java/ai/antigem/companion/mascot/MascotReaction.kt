@@ -25,6 +25,8 @@ object MascotStates {
     const val SLEEP = "sleep"
     const val WAVE = "wave"
     const val SURPRISED = "surprised"
+    const val DIZZY = "dizzy"
+    const val ANGRY = "angry"
     const val HAPPY_JUMP = "happy_jump"
     const val TWIRL = "twirl"
     const val GIGGLE = "giggle"
@@ -143,7 +145,7 @@ object MascotReaction {
     /**
      * Resolves the visible state and the next reaction bookkeeping.
      *
-     * Precedence: drag/settle > surprised > landing > pet > playing/pending one-shot > active ongoing
+     * Precedence: drag/settle > angry > dizzy > surprised > landing > pet > playing/pending one-shot > active ongoing
      * activity > wave > resting posture (`peek` / `sit` / `sleep` / `idle`).
      *
      * @param dragging true while the sprite is being dragged or is spring-settling after release
@@ -170,12 +172,15 @@ object MascotReaction {
         sleeping: Boolean = false,
         surprised: Boolean = false,
         waving: Boolean = false,
+        dizzy: Boolean = false,
+        angry: Boolean = false,
     ): MascotReactionSnapshot {
+        val impact = if (motionAllowed) manifest.impactState(dizzy, angry) else null
         val activeSurprised = surprised && motionAllowed && manifest.hasState(MascotStates.SURPRISED)
         val activePet = petting && motionAllowed && manifest.hasState(MascotStates.PET)
         val activeWave = waving && motionAllowed && manifest.hasState(MascotStates.WAVE)
         val pending = pendingEvent(activity, lastConsumedEventId, manifest)
-        val busy = dragging || activeSurprised || landing || activePet || playingEvent != null
+        val busy = dragging || impact != null || activeSurprised || landing || activePet || playingEvent != null
         val visibleEvent = when {
             !motionAllowed -> null
             playingEvent != null -> playingEvent
@@ -193,6 +198,7 @@ object MascotReaction {
         val ongoing = ongoingState(activity.ongoing, manifest)
         val state = when {
             dragging -> MascotStates.DRAG
+            impact != null -> impact
             activeSurprised -> MascotStates.SURPRISED
             landing -> MascotStates.LANDING
             activePet -> MascotStates.PET
