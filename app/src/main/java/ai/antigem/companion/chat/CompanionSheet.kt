@@ -787,6 +787,28 @@ private fun CompanionSheetHeader(
                         }
                     )
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onUpdateMascotSettings(mascotSettings.copy(soundEffectsEnabled = !mascotSettings.soundEffectsEnabled))
+                        }
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Sound effects",
+                        fontSize = 13.sp,
+                        color = windowColors.onBackground,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = mascotSettings.soundEffectsEnabled,
+                        onCheckedChange = {
+                            onUpdateMascotSettings(mascotSettings.copy(soundEffectsEnabled = it))
+                        }
+                    )
+                }
                 HorizontalDivider(
                     color = windowColors.border.copy(alpha = 0.3f),
                     modifier = Modifier.padding(vertical = 4.dp)

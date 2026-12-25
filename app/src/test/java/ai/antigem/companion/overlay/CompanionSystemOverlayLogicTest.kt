@@ -3,8 +3,10 @@ package ai.antigem.companion.overlay
 import ai.antigem.companion.mascot.MascotPoint
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotSettings
+import ai.antigem.companion.mascot.shouldPlayMascotSfx
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -171,6 +173,55 @@ class CompanionSystemOverlayLogicTest {
             areaLeft = 40, areaTop = 100, areaRight = 240, areaBottom = 200,
         )
         assertEquals(40 to 100, zeroSpanPx)
+    }
+
+    @Test
+    fun tapActionMapsSingleDoubleAndTripleTaps() {
+        assertEquals(OverlayTapAction.NONE, resolveOverlayTapAction(0))
+        assertEquals(OverlayTapAction.NONE, resolveOverlayTapAction(-1))
+        assertEquals(OverlayTapAction.OPEN_MINI_SHEET, resolveOverlayTapAction(1))
+        assertEquals(OverlayTapAction.OPEN_APP, resolveOverlayTapAction(2))
+        assertEquals(OverlayTapAction.RANDOM_INTERACTION, resolveOverlayTapAction(3))
+        assertEquals(OverlayTapAction.RANDOM_INTERACTION, resolveOverlayTapAction(5))
+    }
+
+    @Test
+    fun randomOverlayInteractionNeverRepeatsLastConsecutively() {
+        var last: OverlayInteraction? = null
+        for (seed in -10..30) {
+            val picked = pickRandomOverlayInteraction(last, seed)
+            assertNotEquals(last, picked)
+            last = picked
+        }
+    }
+
+    @Test
+    fun soundEffectsGateRespectsToggleQuietHoursAndRinger() {
+        assertTrue(shouldPlayMascotSfx(soundEnabled = true, quietMode = false, inQuietHours = false, ringerNormal = true))
+        assertFalse(shouldPlayMascotSfx(soundEnabled = false, quietMode = false, inQuietHours = false, ringerNormal = true))
+        assertFalse(shouldPlayMascotSfx(soundEnabled = true, quietMode = true, inQuietHours = false, ringerNormal = true))
+        assertFalse(shouldPlayMascotSfx(soundEnabled = true, quietMode = false, inQuietHours = true, ringerNormal = true))
+        assertFalse(shouldPlayMascotSfx(soundEnabled = true, quietMode = false, inQuietHours = false, ringerNormal = false))
+    }
+
+    @Test
+    fun clampOverlayPositionReclampsAfterScreenRotation() {
+        // Portrait bottom-right (880, 1800) rotated into landscape [0, 0]..[2000, 1080] with 200x200 sprite -> y clamped to 880.
+        assertEquals(
+            880 to 880,
+            clampOverlayPosition(
+                x = 880, y = 1800, width = 200, height = 200,
+                areaLeft = 0, areaTop = 0, areaRight = 2000, areaBottom = 1080,
+            ),
+        )
+        // Out-of-bounds negative coordinates clamp to area insets.
+        assertEquals(
+            40 to 80,
+            clampOverlayPosition(
+                x = -50, y = 10, width = 200, height = 200,
+                areaLeft = 40, areaTop = 80, areaRight = 1040, areaBottom = 1880,
+            ),
+        )
     }
 
     @Test

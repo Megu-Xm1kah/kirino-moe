@@ -90,6 +90,8 @@ data class MascotSettings(
     val cardHeightFraction: Float = 0.62f,
     /** Companion card corner radius in dp, clamped to 12..36. */
     val cardCornerDp: Float = 24f,
+    /** Plays cozy procedural sound effects on mascot interactions. */
+    val soundEffectsEnabled: Boolean = true,
 )
 
 /** Parses `#RRGGBB` into an opaque [Color]; null for blank or invalid input. */
@@ -140,6 +142,7 @@ object MascotPreferences {
     private const val KEY_SHOW_SHEET_TOOL_CALLS = "show_sheet_tool_calls"
     private const val KEY_CARD_HEIGHT_FRACTION = "card_height_fraction"
     private const val KEY_CARD_CORNER_DP = "card_corner_dp"
+    private const val KEY_SOUND_EFFECTS_ENABLED = "sound_effects_enabled"
     private const val KEY_POSITION_X = "x"
     private const val KEY_POSITION_Y = "y"
 
@@ -186,6 +189,7 @@ object MascotPreferences {
             .putBoolean(KEY_SHOW_SHEET_TOOL_CALLS, clean.showSheetToolCalls)
             .putFloat(KEY_CARD_HEIGHT_FRACTION, clean.cardHeightFraction)
             .putFloat(KEY_CARD_CORNER_DP, clean.cardCornerDp)
+            .putBoolean(KEY_SOUND_EFFECTS_ENABLED, clean.soundEffectsEnabled)
             .apply()
     }
 
@@ -279,6 +283,7 @@ object MascotPreferences {
             showSheetToolCalls = prefs.getBoolean(KEY_SHOW_SHEET_TOOL_CALLS, true),
             cardHeightFraction = prefs.getFloat(KEY_CARD_HEIGHT_FRACTION, 0.62f),
             cardCornerDp = prefs.getFloat(KEY_CARD_CORNER_DP, 24f),
+            soundEffectsEnabled = prefs.getBoolean(KEY_SOUND_EFFECTS_ENABLED, true),
         ),
     )
 

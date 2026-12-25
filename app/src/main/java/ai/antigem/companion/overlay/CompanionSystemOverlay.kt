@@ -22,6 +22,8 @@ import ai.antigem.companion.mascot.MascotFlingStep
 import ai.antigem.companion.mascot.MascotPhysics
 import ai.antigem.companion.mascot.MascotPoint
 import ai.antigem.companion.mascot.MascotPreferences
+import ai.antigem.companion.mascot.MascotSfx
+import ai.antigem.companion.mascot.MascotSoundEffects
 import ai.antigem.ui.overlay.OverlayWindow
 import ai.antigem.ui.overlay.canOverlay
 import ai.antigem.ui.overlay.openOverlaySettings
@@ -36,19 +38,20 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 /**
  * System-wide Android `WindowManager` overlay for Gemini Chan when Kirino is in the background.
  *
  * Reuses [OverlayWindow], [canOverlay], [overlayArea], and [overlayParams] so the mascot floats
  * freely over other apps with silky 2D fling/glide physics, elastic 4-wall bounces, velocity-reactive
- * tilt and squash-and-stretch, smart edge-strip peeking, double-tap petting, and single-tap launch
- * into [CompanionOverlayActivity].
+ * tilt and squash-and-stretch, smart edge-strip peeking, cozy procedural SFX, and 1-tap / 2-tap /
+ * 3-tap gestures (mini sheet, open Kirino, or random playful interaction).
  */
 object CompanionSystemOverlay {
     private const val ASSET_DIR = "companions/gemini-chan"
-    private const val DOUBLE_TAP_WINDOW_MS = 260L
-    private const val PET_DURATION_MS = 900L
+    private const val TAP_DISAMBIGUATION_WINDOW_MS = 260L
+    private const val INTERACTION_DURATION_MS = 1_100L
     private const val SURPRISED_DURATION_MS = 900L
     private const val WAVE_DURATION_MS = 1_400L
     private const val FRAME_TICK_MS = 140L
@@ -61,15 +64,19 @@ object CompanionSystemOverlay {
     private var flingFrame: Choreographer.FrameCallback? = null
     private var tracker: VelocityTracker? = null
     private var overlayScope: CoroutineScope? = null
-    private var screenReceiver: BroadcastReceiver? = null
+    private var systemReceiver: BroadcastReceiver? = null
     private var receiverContext: Context? = null
-    private var pendingSingleTap: Runnable? = null
+    private var pendingTapRunnable: Runnable? = null
+    private var tapCount = 0
     private var poseResetRunnable: Runnable? = null
     private var tickRunnable: Runnable? = null
     private var screenOff = false
     private var quietMode = false
     private var temporaryPoseActive = false
     private var edgeStripPx = 48
+    private var lastAreaWidth = 0
+    private var lastAreaHeight = 0
+    private var lastInteraction: OverlayInteraction? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -107,12 +114,15 @@ object CompanionSystemOverlay {
         quietMode = settings.quiet
         screenOff = false
         temporaryPoseActive = false
+        tapCount = 0
 
         val metrics = app.resources.displayMetrics
         val density = metrics.density
         edgeStripPx = (OVERLAY_EDGE_STRIP_DP * density).roundToInt().coerceAtLeast(1)
         val size = (settings.sizeDp * density).roundToInt().coerceAtLeast((48 * density).roundToInt())
         val area = app.overlayArea() ?: Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        lastAreaWidth = area.width()
+        lastAreaHeight = area.height()
 
         val (initX, initY) = normalizedToOverlayPx(
             normalized = MascotPreferences.readPosition(app),
@@ -147,16 +157,20 @@ object CompanionSystemOverlay {
         var startX = 0
         var startY = 0
         var moved = false
-        var lastTapUpAtMs = 0L
         val slop = 8 * density
         val tracker = VelocityTracker.obtain()
         this.tracker = tracker
 
         view.setOnTouchListener { v, e ->
+            if (!app.canOverlay()) {
+                hide(savePlace = false)
+                return@setOnTouchListener false
+            }
             if (e.actionMasked == MotionEvent.ACTION_DOWN) tracker.clear()
             tracker.addMovement(e)
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    reclampIfAreaChanged(app)
                     downX = e.rawX
                     downY = e.rawY
                     startX = p.x
@@ -171,17 +185,25 @@ object CompanionSystemOverlay {
                     val dy = e.rawY - downY
                     if (!moved && (abs(dx) > slop || abs(dy) > slop)) {
                         moved = true
-                        cancelPendingSingleTap()
+                        cancelPendingTap()
                         cancelTemporaryPose()
                         view.setPose(CompanionOverlayPose.IDLE, mirror = false)
                     }
                     if (moved) {
                         val liveArea = app.overlayArea() ?: area
-                        val curMaxX = (liveArea.right - size).coerceAtLeast(liveArea.left)
-                        val curMaxY = (liveArea.bottom - size).coerceAtLeast(liveArea.top)
-                        p.x = (startX + dx).roundToInt().coerceIn(liveArea.left, curMaxX)
-                        p.y = (startY + dy).roundToInt().coerceAtLeast(liveArea.top).coerceAtMost(curMaxY)
-                        win?.update()
+                        val (clampedX, clampedY) = clampOverlayPosition(
+                            x = (startX + dx).roundToInt(),
+                            y = (startY + dy).roundToInt(),
+                            width = size,
+                            height = size,
+                            areaLeft = liveArea.left,
+                            areaTop = liveArea.top,
+                            areaRight = liveArea.right,
+                            areaBottom = liveArea.bottom,
+                        )
+                        p.x = clampedX
+                        p.y = clampedY
+                        safeUpdateWindow(win)
                         if (!quietMode) {
                             tracker.computeCurrentVelocity(1000)
                             val targetTilt = computeOverlayVelocityTilt(tracker.xVelocity)
@@ -196,16 +218,8 @@ object CompanionSystemOverlay {
                     val vx = tracker.xVelocity.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
                     val vy = tracker.yVelocity.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
                     if (e.actionMasked == MotionEvent.ACTION_UP && !moved) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastTapUpAtMs <= DOUBLE_TAP_WINDOW_MS) {
-                            lastTapUpAtMs = 0L
-                            cancelPendingSingleTap()
-                            triggerPet(v, view)
-                        } else {
-                            lastTapUpAtMs = now
-                            scheduleSingleTap(v)
-                        }
-                    } else {
+                        handleTapUp(v, view)
+                    } else if (moved) {
                         if (!quietMode && isFastOverlayFling(vx, vy)) {
                             triggerTemporaryPose(view, CompanionOverlayPose.SURPRISED, SURPRISED_DURATION_MS)
                         }
@@ -238,16 +252,16 @@ object CompanionSystemOverlay {
         } else {
             applyRestingPose(view)
         }
-        registerScreenReceiver(app)
+        registerSystemReceiver(app)
         startFrameLoop()
     }
 
     fun hide(savePlace: Boolean = true) {
         cancelFling()
-        cancelPendingSingleTap()
+        cancelPendingTap()
         cancelTemporaryPose()
         stopFrameLoop()
-        unregisterScreenReceiver()
+        unregisterSystemReceiver()
         overlayScope?.cancel()
         overlayScope = null
         tracker?.recycle()
@@ -258,44 +272,148 @@ object CompanionSystemOverlay {
         spriteView = null
     }
 
-    private fun scheduleSingleTap(v: View) {
-        cancelPendingSingleTap()
-        val runnable = Runnable {
-            pendingSingleTap = null
-            val ctx = v.context.applicationContext
-            v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-            overlayCardOpen = true
-            hide(savePlace = true)
-            runCatching { ctx.startActivity(CompanionOverlayActivity.intent(ctx)) }
-                .onFailure { overlayCardOpen = false }
+    private fun handleTapUp(v: View, view: CompanionOverlaySpriteView) {
+        tapCount += 1
+        pendingTapRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingTapRunnable = null
+
+        if (tapCount >= 3) {
+            tapCount = 0
+            triggerRandomInteraction(v, view)
+            return
         }
-        pendingSingleTap = runnable
-        mainHandler.postDelayed(runnable, DOUBLE_TAP_WINDOW_MS)
+
+        val runnable = Runnable {
+            pendingTapRunnable = null
+            val action = resolveOverlayTapAction(tapCount)
+            tapCount = 0
+            when (action) {
+                OverlayTapAction.OPEN_MINI_SHEET -> openMiniSheet(v)
+                OverlayTapAction.OPEN_APP -> openKirinoApp(v)
+                OverlayTapAction.RANDOM_INTERACTION -> triggerRandomInteraction(v, view)
+                OverlayTapAction.NONE -> Unit
+            }
+        }
+        pendingTapRunnable = runnable
+        mainHandler.postDelayed(runnable, TAP_DISAMBIGUATION_WINDOW_MS)
     }
 
-    private fun cancelPendingSingleTap() {
-        pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
-        pendingSingleTap = null
+    private fun cancelPendingTap() {
+        pendingTapRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingTapRunnable = null
+        tapCount = 0
     }
 
-    private fun triggerPet(v: View, view: CompanionOverlaySpriteView) {
+    private fun openMiniSheet(v: View) {
+        val ctx = v.context.applicationContext
         v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        MascotSoundEffects.play(ctx, MascotSfx.TAP)
+        overlayCardOpen = true
+        hide(savePlace = true)
+        runCatching { ctx.startActivity(CompanionOverlayActivity.intent(ctx)) }
+            .onFailure { overlayCardOpen = false }
+    }
+
+    private fun openKirinoApp(v: View) {
+        val ctx = v.context.applicationContext
+        v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        MascotSoundEffects.play(ctx, MascotSfx.OPEN_APP)
+        hide(savePlace = true)
+        runCatching {
+            val intent = Intent(ctx, ai.antigem.MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+            )
+            ctx.startActivity(intent)
+        }
+    }
+
+    private fun triggerRandomInteraction(v: View, view: CompanionOverlaySpriteView) {
+        val interaction = pickRandomOverlayInteraction(lastInteraction, Random.nextInt())
+        lastInteraction = interaction
+        v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+
+        val ctx = v.context.applicationContext
+        val (pose, sfx, durationMs) = when (interaction) {
+            OverlayInteraction.HAPPY_JUMP -> Triple(CompanionOverlayPose.HAPPY_JUMP, MascotSfx.HAPPY_CHIME, 1_100L)
+            OverlayInteraction.TWIRL -> Triple(CompanionOverlayPose.TWIRL, MascotSfx.HAPPY_CHIME, 1_100L)
+            OverlayInteraction.GIGGLE -> Triple(CompanionOverlayPose.GIGGLE, MascotSfx.GIGGLE, 1_050L)
+            OverlayInteraction.PET_HEART -> Triple(CompanionOverlayPose.PET, MascotSfx.PET_SPARKLE, 1_100L)
+            OverlayInteraction.WAVE_HELLO -> Triple(CompanionOverlayPose.WAVE, MascotSfx.HAPPY_CHIME, 1_200L)
+            OverlayInteraction.STARTLE_HOP -> Triple(CompanionOverlayPose.SURPRISED, MascotSfx.GIGGLE, 1_000L)
+        }
+        MascotSoundEffects.play(ctx, sfx)
+
         if (!quietMode) {
-            v.animate()
-                .scaleX(1.12f)
-                .scaleY(0.88f)
-                .setDuration(90)
-                .withEndAction {
+            when (interaction) {
+                OverlayInteraction.TWIRL -> {
                     v.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setInterpolator(OvershootInterpolator(2.4f))
-                        .setDuration(240)
+                        .rotationBy(360f)
+                        .scaleX(1.08f)
+                        .scaleY(1.08f)
+                        .setDuration(420)
+                        .withEndAction {
+                            v.rotation = 0f
+                            v.animate()
+                                .scaleX(1f)
+                                .scaleY(1f)
+                                .setInterpolator(OvershootInterpolator(2f))
+                                .setDuration(200)
+                                .start()
+                        }
                         .start()
                 }
-                .start()
+                OverlayInteraction.HAPPY_JUMP, OverlayInteraction.STARTLE_HOP -> {
+                    playHopSquash(v, liftPx = 16f * v.resources.displayMetrics.density)
+                }
+                else -> {
+                    playSquashPulse(v)
+                }
+            }
         }
-        triggerTemporaryPose(view, CompanionOverlayPose.PET, PET_DURATION_MS)
+        triggerTemporaryPose(view, pose, durationMs)
+    }
+
+    private fun playSquashPulse(v: View) {
+        v.animate()
+            .scaleX(1.12f)
+            .scaleY(0.88f)
+            .setDuration(90)
+            .withEndAction {
+                v.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setInterpolator(OvershootInterpolator(2.4f))
+                    .setDuration(240)
+                    .start()
+            }
+            .start()
+    }
+
+    private fun playHopSquash(v: View, liftPx: Float) {
+        v.animate()
+            .translationY(-liftPx)
+            .scaleX(0.92f)
+            .scaleY(1.10f)
+            .setDuration(140)
+            .withEndAction {
+                v.animate()
+                    .translationY(0f)
+                    .scaleX(1.10f)
+                    .scaleY(0.90f)
+                    .setDuration(130)
+                    .withEndAction {
+                        v.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .setInterpolator(OvershootInterpolator(2.2f))
+                            .setDuration(200)
+                            .start()
+                    }
+                    .start()
+            }
+            .start()
     }
 
     private fun triggerTemporaryPose(
@@ -360,7 +478,12 @@ object CompanionSystemOverlay {
                 val dt = if (lastNanos == 0L) 1f / 60f else ((nanos - lastNanos) / 1e9f).coerceIn(0f, 0.05f)
                 lastNanos = nanos
 
-                val area = w.view.context.overlayArea()
+                val ctx = w.view.context
+                if (!ctx.canOverlay()) {
+                    hide(savePlace = false)
+                    return
+                }
+                val area = ctx.overlayArea()
                 if (area == null) {
                     flingFrame = null
                     view.rotation = 0f
@@ -389,7 +512,10 @@ object CompanionSystemOverlay {
 
                 p.x = posX.roundToInt().coerceIn(area.left, maxX)
                 p.y = posY.roundToInt().coerceIn(area.top, maxY)
-                w.update()
+                if (!safeUpdateWindow(w)) {
+                    flingFrame = null
+                    return
+                }
 
                 val targetTilt = computeOverlayVelocityTilt(vx)
                 view.rotation = view.rotation + (targetTilt - view.rotation) * 0.25f
@@ -398,6 +524,7 @@ object CompanionSystemOverlay {
                     triggerBounceSquash(view, horizontal = step.bouncedHorizontal)
                     if (step.impactSpeed >= OVERLAY_STRONG_BOUNCE_SPEED_PX_S) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        MascotSoundEffects.play(ctx, MascotSfx.BOUNCE)
                         triggerTemporaryPose(view, CompanionOverlayPose.SURPRISED, SURPRISED_DURATION_MS)
                     }
                 }
@@ -439,12 +566,61 @@ object CompanionSystemOverlay {
         flingFrame = null
     }
 
+    private fun safeUpdateWindow(w: OverlayWindow?): Boolean {
+        val target = w ?: return false
+        if (!target.view.isAttachedToWindow) return false
+        if (!target.view.context.canOverlay()) {
+            hide(savePlace = false)
+            return false
+        }
+        return runCatching { target.update() }.getOrDefault(false)
+    }
+
+    private fun reclampIfAreaChanged(context: Context) {
+        val w = win ?: return
+        val area = context.overlayArea() ?: return
+        if (area.width() == lastAreaWidth && area.height() == lastAreaHeight) return
+        lastAreaWidth = area.width()
+        lastAreaHeight = area.height()
+        reclampToCurrentArea(context)
+    }
+
+    private fun reclampToCurrentArea(context: Context) {
+        val w = win ?: return
+        if (!context.canOverlay()) {
+            hide(savePlace = false)
+            return
+        }
+        val area = context.overlayArea() ?: return
+        lastAreaWidth = area.width()
+        lastAreaHeight = area.height()
+        val (clampedX, clampedY) = clampOverlayPosition(
+            x = w.params.x,
+            y = w.params.y,
+            width = w.params.width,
+            height = w.params.height,
+            areaLeft = area.left,
+            areaTop = area.top,
+            areaRight = area.right,
+            areaBottom = area.bottom,
+        )
+        if (clampedX != w.params.x || clampedY != w.params.y) {
+            w.params.x = clampedX
+            w.params.y = clampedY
+            safeUpdateWindow(w)
+            spriteView?.let { if (!temporaryPoseActive) applyRestingPose(it) }
+            savePlace()
+        }
+    }
+
     private fun startFrameLoop() {
         stopFrameLoop()
         if (quietMode || screenOff || win == null) return
         val runnable = object : Runnable {
             override fun run() {
-                if (win == null || screenOff || quietMode) return
+                val w = win ?: return
+                if (screenOff || quietMode) return
+                reclampIfAreaChanged(w.view.context)
                 spriteView?.advanceFrame(quiet = quietMode)
                 mainHandler.postDelayed(this, FRAME_TICK_MS)
             }
@@ -458,8 +634,8 @@ object CompanionSystemOverlay {
         tickRunnable = null
     }
 
-    private fun registerScreenReceiver(app: Context) {
-        unregisterScreenReceiver()
+    private fun registerSystemReceiver(app: Context) {
+        unregisterSystemReceiver()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
@@ -471,12 +647,16 @@ object CompanionSystemOverlay {
                         screenOff = false
                         startFrameLoop()
                     }
+                    Intent.ACTION_CONFIGURATION_CHANGED -> {
+                        reclampToCurrentArea(app)
+                    }
                 }
             }
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_CONFIGURATION_CHANGED)
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -485,15 +665,15 @@ object CompanionSystemOverlay {
                 @Suppress("UnspecifiedRegisterReceiverFlag")
                 app.registerReceiver(receiver, filter)
             }
-            screenReceiver = receiver
+            systemReceiver = receiver
             receiverContext = app
         }
     }
 
-    private fun unregisterScreenReceiver() {
-        val receiver = screenReceiver ?: return
+    private fun unregisterSystemReceiver() {
+        val receiver = systemReceiver ?: return
         val ctx = receiverContext
-        screenReceiver = null
+        systemReceiver = null
         receiverContext = null
         if (ctx != null) {
             runCatching { ctx.unregisterReceiver(receiver) }
@@ -524,12 +704,18 @@ object CompanionSystemOverlay {
         val pet = decodeAssetBitmap(context, "$ASSET_DIR/pet.png") ?: idle
         val surprised = decodeAssetBitmap(context, "$ASSET_DIR/surprised.png") ?: idle
         val wave = decodeAssetBitmap(context, "$ASSET_DIR/wave.png") ?: idle
-        val map = HashMap<CompanionOverlayPose, Bitmap>(5)
+        val happyJump = decodeAssetBitmap(context, "$ASSET_DIR/happy_jump.png") ?: pet ?: wave ?: idle
+        val twirl = decodeAssetBitmap(context, "$ASSET_DIR/twirl.png") ?: wave ?: pet ?: idle
+        val giggle = decodeAssetBitmap(context, "$ASSET_DIR/giggle.png") ?: pet ?: idle
+        val map = HashMap<CompanionOverlayPose, Bitmap>(8)
         if (idle != null) map[CompanionOverlayPose.IDLE] = idle
         if (peek != null) map[CompanionOverlayPose.PEEK] = peek
         if (pet != null) map[CompanionOverlayPose.PET] = pet
         if (surprised != null) map[CompanionOverlayPose.SURPRISED] = surprised
         if (wave != null) map[CompanionOverlayPose.WAVE] = wave
+        if (happyJump != null) map[CompanionOverlayPose.HAPPY_JUMP] = happyJump
+        if (twirl != null) map[CompanionOverlayPose.TWIRL] = twirl
+        if (giggle != null) map[CompanionOverlayPose.GIGGLE] = giggle
         return map
     }
 
@@ -552,12 +738,66 @@ internal enum class CompanionOverlayPose {
     PET,
     SURPRISED,
     WAVE,
+    HAPPY_JUMP,
+    TWIRL,
+    GIGGLE,
 }
 
 internal enum class OverlayRestEdge {
     FREE,
     PEEK_LEFT,
     PEEK_RIGHT,
+}
+
+internal enum class OverlayTapAction {
+    NONE,
+    OPEN_MINI_SHEET,
+    OPEN_APP,
+    RANDOM_INTERACTION,
+}
+
+internal enum class OverlayInteraction {
+    HAPPY_JUMP,
+    TWIRL,
+    GIGGLE,
+    PET_HEART,
+    WAVE_HELLO,
+    STARTLE_HOP,
+}
+
+/** Maps a completed tap count to the corresponding overlay gesture action. */
+internal fun resolveOverlayTapAction(tapCount: Int): OverlayTapAction = when {
+    tapCount <= 0 -> OverlayTapAction.NONE
+    tapCount == 1 -> OverlayTapAction.OPEN_MINI_SHEET
+    tapCount == 2 -> OverlayTapAction.OPEN_APP
+    else -> OverlayTapAction.RANDOM_INTERACTION
+}
+
+/**
+ * Picks a playful [OverlayInteraction] using [seed], avoiding repeating [last] twice in a row
+ * whenever more than one interaction exists.
+ */
+internal fun pickRandomOverlayInteraction(last: OverlayInteraction?, seed: Int): OverlayInteraction {
+    val all = OverlayInteraction.entries
+    val candidates = if (last != null && all.size > 1) all.filter { it != last } else all
+    val idx = Math.floorMod(seed, candidates.size)
+    return candidates[idx]
+}
+
+/** Clamps an overlay window's `(x, y)` inside `[areaLeft..areaRight - width] x [areaTop..areaBottom - height]`. */
+internal fun clampOverlayPosition(
+    x: Int,
+    y: Int,
+    width: Int,
+    height: Int,
+    areaLeft: Int,
+    areaTop: Int,
+    areaRight: Int,
+    areaBottom: Int,
+): Pair<Int, Int> {
+    val maxX = (areaRight - width).coerceAtLeast(areaLeft)
+    val maxY = (areaBottom - height).coerceAtLeast(areaTop)
+    return x.coerceIn(areaLeft, maxX) to y.coerceIn(areaTop, maxY)
 }
 
 /** Converts overlay window top-left pixels inside an overlay area into normalized `0f..1f` coordinates. */
