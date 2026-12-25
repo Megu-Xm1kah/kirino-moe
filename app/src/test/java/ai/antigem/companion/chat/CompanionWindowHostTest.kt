@@ -4,6 +4,8 @@ import ai.antigem.companion.mascot.MascotActivity
 import ai.antigem.companion.mascot.MascotEvent
 import ai.antigem.companion.mascot.MascotStates
 import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.MessageRole
+import ai.antigem.i18n.L
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CoroutineScope
@@ -263,5 +265,62 @@ class CompanionWindowHostTest {
 
         val mainApproval = MascotActivity(ongoing = MascotStates.APPROVAL)
         assertEquals(MascotStates.APPROVAL, companionMascotActivity(mainApproval, 0, 1, true).ongoing)
+    }
+
+    private fun assistant(id: String, content: String) = ChatMessage(
+        id = id,
+        conversationId = "conversation",
+        role = MessageRole.ASSISTANT,
+        content = content
+    )
+
+    @Test
+    fun bubbleTextPrioritizesApprovalsThenQuestionsOverReplies() {
+        val messages = listOf(assistant("a1", "A reply"))
+
+        val approval = deriveCompanionBubbleText(messages, 1, 1, null, null)
+        assertEquals("approval", approval?.first)
+        assertEquals(L.settings.companionSheet.approvalNeeded, approval?.second)
+
+        val question = deriveCompanionBubbleText(messages, 0, 1, null, null)
+        assertEquals("question", question?.first)
+        assertEquals(L.settings.companionSheet.questionNeeded, question?.second)
+
+        val reply = deriveCompanionBubbleText(messages, 0, 0, null, null)
+        assertEquals("a1", reply?.first)
+        assertEquals("A reply", reply?.second)
+    }
+
+    @Test
+    fun bubbleTextShowsNewerAssistantSnippetNormalizedAndTruncated() {
+        val longContent = "  First line\n\n\tsecond   " + "word ".repeat(40)
+        val messages = listOf(
+            assistant("a1", "Old reply"),
+            assistant("a2", longContent)
+        )
+
+        val bubble = deriveCompanionBubbleText(messages, 0, 0, lastSeenAssistantId = "a1", dismissedBubbleKey = null)
+        assertEquals("a2", bubble?.first)
+        val text = bubble!!.second
+        assertTrue(text.length <= 110)
+        assertTrue(text.startsWith("First line second word"))
+        assertFalse(text.contains("\n"))
+        assertTrue(text.endsWith("…"))
+    }
+
+    @Test
+    fun bubbleTextNullWhenSeenDismissedOrNoNonBlankReply() {
+        val messages = listOf(
+            assistant("a1", "Visible reply"),
+            assistant("a2", "   ")
+        )
+        assertEquals(null, deriveCompanionBubbleText(messages, 0, 0, "a1", null))
+        val bubble = deriveCompanionBubbleText(messages, 0, 0, null, null)!!
+        assertEquals("a1", bubble.first)
+        assertNull(deriveCompanionBubbleText(messages, 0, 0, null, bubble.first))
+        assertNull(deriveCompanionBubbleText(listOf(assistant("a1", " ")), 0, 0, null, null))
+        assertNull(
+            deriveCompanionBubbleText(messages, 1, 0, null, "approval")
+        )
     }
 }

@@ -10,12 +10,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -33,6 +36,8 @@ import ai.antigem.companion.mascot.rememberMascotActivity
 import ai.antigem.companion.profile.CompanionProfiles
 import ai.antigem.companion.runtime.rememberCompanionActivitySnapshot
 import ai.antigem.domain.model.ChatActivity
+import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.MessageRole
 import ai.antigem.i18n.L
 import ai.antigem.ui.chat.ChatViewModel
 import kotlinx.coroutines.CancellationException
@@ -324,6 +329,47 @@ private fun mascotPriority(state: String): Int {
     }
 }
 
+private const val COMPANION_BUBBLE_MAX_CHARS = 110
+
+/**
+ * What the collapsed mascot's speech cloud should say, as `key to displayText`, or null for nothing.
+ *
+ * Approval and question prompts take priority over an assistant reply; a reply is shown only while it is
+ * newer than [lastSeenAssistantId]. A key matching [dismissedBubbleKey] is suppressed.
+ */
+internal fun deriveCompanionBubbleText(
+    messages: List<ChatMessage>,
+    pendingApprovals: Int,
+    pendingQuestions: Int,
+    lastSeenAssistantId: String?,
+    dismissedBubbleKey: String?
+): Pair<String, String>? {
+    val key: String
+    val text: String
+    if (pendingApprovals > 0) {
+        key = "approval"
+        text = L.settings.companionSheet.approvalNeeded
+    } else if (pendingQuestions > 0) {
+        key = "question"
+        text = L.settings.companionSheet.questionNeeded
+    } else {
+        val message = messages.lastOrNull {
+            it.role == MessageRole.ASSISTANT && it.content.isNotBlank()
+        } ?: return null
+        if (message.id == lastSeenAssistantId) return null
+        key = message.id
+        text = companionBubbleSnippet(message.content)
+    }
+    if (key == dismissedBubbleKey) return null
+    return key to text
+}
+
+internal fun companionBubbleSnippet(content: String): String {
+    val normalized = content.replace(Regex("\\s+"), " ").trim()
+    if (normalized.length <= COMPANION_BUBBLE_MAX_CHARS) return normalized
+    return normalized.take(COMPANION_BUBBLE_MAX_CHARS - 1).trimEnd() + "…"
+}
+
 /**
  * The single main-window Gemini Chan mount: preserves the chat composer inset, MascotHost
  * visibility/controls/disabled default, and hosts the isolated companion sheet plus its explicit
@@ -346,12 +392,33 @@ internal fun CompanionWindowHost(
     val sheetVisible by controller.sheetVisible.collectAsStateWithLifecycle()
     val connection by controller.connection.collectAsStateWithLifecycle()
 
+    val activeConnection = connection
     val emptyApprovals = remember { MutableStateFlow<List<CompanionPendingRequest>>(emptyList()) }
     val emptyQuestions = remember { MutableStateFlow<List<CompanionPendingRequest>>(emptyList()) }
     val emptyStreaming = remember { MutableStateFlow(false) }
-    val pendingApprovals by (connection?.pendingApprovals ?: emptyApprovals).collectAsStateWithLifecycle()
-    val pendingQuestions by (connection?.pendingQuestions ?: emptyQuestions).collectAsStateWithLifecycle()
-    val companionStreaming by (connection?.streaming ?: emptyStreaming).collectAsStateWithLifecycle()
+    val emptyMessages = remember { MutableStateFlow<List<ChatMessage>>(emptyList()) }
+    val pendingApprovals by (activeConnection?.pendingApprovals ?: emptyApprovals).collectAsStateWithLifecycle()
+    val pendingQuestions by (activeConnection?.pendingQuestions ?: emptyQuestions).collectAsStateWithLifecycle()
+    val companionStreaming by (activeConnection?.streaming ?: emptyStreaming).collectAsStateWithLifecycle()
+    val messages by (activeConnection?.session?.messages ?: emptyMessages).collectAsStateWithLifecycle()
+
+    var lastSeenAssistantId by remember(activeConnection) { mutableStateOf<String?>(null) }
+    var dismissedBubbleKey by remember(activeConnection) { mutableStateOf<String?>(null) }
+    val latestAssistantId = messages.lastOrNull {
+        it.role == MessageRole.ASSISTANT && it.content.isNotBlank()
+    }?.id
+    LaunchedEffect(activeConnection, sheetVisible, latestAssistantId) {
+        if (sheetVisible && latestAssistantId != null) {
+            lastSeenAssistantId = latestAssistantId
+        }
+    }
+    val bubble = deriveCompanionBubbleText(
+        messages = messages,
+        pendingApprovals = pendingApprovals.size,
+        pendingQuestions = pendingQuestions.size,
+        lastSeenAssistantId = lastSeenAssistantId,
+        dismissedBubbleKey = dismissedBubbleKey
+    )
 
     val mainActivity = rememberMascotActivity(chatViewModel)
     val mascotActivity = companionMascotActivity(
@@ -377,21 +444,26 @@ internal fun CompanionWindowHost(
         0.dp
     }
 
+    val hostReady = activeConnection != null && phase == CompanionHostPhase.READY
     MascotHost(
         composerInset = composerInset,
         onOpen = { controller.open() },
-        activity = mascotActivity
+        activity = mascotActivity,
+        bubbleText = if (!sheetVisible) bubble?.second else null,
+        onBubbleTap = { controller.open() },
+        onBubbleDismiss = { bubble?.first?.let { dismissedBubbleKey = it } },
+        hidden = hostReady && sheetVisible
     )
 
-    val activeConnection = connection
-    if (activeConnection != null && phase == CompanionHostPhase.READY && sheetVisible) {
+    if (hostReady && activeConnection != null && sheetVisible) {
         val snapshot = rememberCompanionActivitySnapshot(chatViewModel)
         CompanionSheet(
             session = activeConnection.session,
             draftHolder = controller.draftHolder,
             snapshot = snapshot,
             requests = activeConnection.requests,
-            onDismiss = { controller.dismissSheet() }
+            onDismiss = { controller.dismissSheet() },
+            mascotActivity = mascotActivity
         )
     }
 
