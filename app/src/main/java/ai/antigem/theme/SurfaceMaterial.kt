@@ -1,7 +1,6 @@
 package ai.antigem.theme
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -155,8 +154,26 @@ fun DrawScope.drawSurfaceMaterial(
 }
 
 /**
+ * A bubble's fill before material opacity, used as the fallback fill of the component material path.
+ * It mirrors the solid/glass/outlined/gradient family without depending on a particular bubble style.
+ */
+internal fun chatBubbleFallbackFill(
+    material: ChatBubbleMaterial,
+    base: Color,
+    primaryContainer: Color
+): Color = when (material.style) {
+    BubbleStyle.SOLID -> base
+    BubbleStyle.GLASS -> base.copy(alpha = base.alpha * 0.55f)
+    BubbleStyle.OUTLINED -> base.copy(alpha = base.alpha * 0.25f)
+    BubbleStyle.GRADIENT -> primaryContainer
+}
+
+/**
  * Paints a chat bubble's background only (clip, fill, optional border) using [material]. Default values produce the
  * original `clip(RoundedCornerShape(16,16,16,4))` + opaque `surfaceVariant` background with no border.
+ *
+ * Kept as the preview/fallback API. Its border uses the shared inset [appearanceBorder]
+ * instead of a legacy stroke, including the 1 dp fallback for [BubbleStyle.OUTLINED].
  */
 @Composable
 fun Modifier.chatBubbleBackground(material: ChatBubbleMaterial): Modifier {
@@ -185,5 +202,13 @@ fun Modifier.chatBubbleBackground(material: ChatBubbleMaterial): Modifier {
         BubbleStyle.GLASS -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
     }
-    return filled.border(borderWidth, borderColor, shape)
+    return filled.appearanceBorder(
+        style = SurfaceStyle(
+            borderDp = borderWidth.value,
+            borderMode = "outline"
+        ),
+        edge = AppearanceEdge.COMPONENT,
+        shape = shape,
+        fallbackColor = borderColor
+    )
 }

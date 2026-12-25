@@ -1,6 +1,5 @@
 package ai.antigem.theme
 
-import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +43,9 @@ private val MAX_BLUR_PAD = 64.dp
  * The only thing put in the blurred layer is the already-rendered static wallpaper [ImageBitmap], aligned with the
  * wallpaper under this element and clipped to [shape]. No foreground content is captured, no pixels are read and no
  * composition is drawn back into itself. A null/zero [blurDp] keeps the old plain fill and border with no layer or
- * transformation; unsupported devices or a missing wallpaper picture fall back to a translucent fill.
+ * transformation. When the user-local "Disable material blur" switch is on (or the device does not support Android 12+
+ * [BlurEffect]), the expensive backdrop/layer path is skipped entirely and a readable translucent fill is used,
+ * including for glass materials. Image blur elsewhere is not affected.
  */
 @Composable
 fun Modifier.wallpaperBackdropMaterial(
@@ -56,13 +57,18 @@ fun Modifier.wallpaperBackdropMaterial(
     borderColor: Color,
     blurDp: Dp?
 ): Modifier {
+    val materialBlurDisabled = rememberMaterialBlurDisabled()
     val blur = blurDp?.coerceIn(0.dp, 32.dp)
     if (blur == null || blur <= 0.dp) {
         return this.paintMaterialFill(shape, SurfaceMaterial.withOpacity(fill, opacity), borderWidth, borderColor)
     }
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-        val fallback = fill.copy(alpha = fill.alpha * (opacity?.coerceIn(0f, 1f) ?: FALLBACK_BLUR_TINT))
-        return this.paintMaterialFill(shape, fallback, borderWidth, borderColor)
+    if (!shouldUseMaterialBackdropBlur(blurDp, materialBlurDisabled, android.os.Build.VERSION.SDK_INT)) {
+        return this.paintMaterialFill(
+            shape,
+            materialBlurFallbackFill(fill, opacity),
+            borderWidth,
+            borderColor
+        )
     }
     return this.blurredWallpaperMaterial(surface, shape, fill, opacity, borderWidth, borderColor, blur)
 }

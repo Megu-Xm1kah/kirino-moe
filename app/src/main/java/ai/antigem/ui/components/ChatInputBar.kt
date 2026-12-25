@@ -276,20 +276,55 @@ fun ChatInputBar(
     val haptic = LocalHapticFeedback.current
     // one crisp theme-derived hairline around the composer
     val composerBorder = windowColors.border.copy(alpha = if (isDark) 0.55f else 0.8f)
+    val appearance = LocalWindowTheme.current.appearance
+    val composerOverride = appearance?.componentOverride("composer")
+    val composerStyle = appearance?.componentStyle("composer")
     val chatMaterial = rememberSurfaceMaterial(SurfaceKind.CHAT)
-    val composerShape = chatMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: RoundedCornerShape(24.dp)
-    val composerBorderWidth = chatMaterial.borderDp ?: 1.dp
-    val composerMaterial = if (chatMaterial.customized) {
-        Modifier.wallpaperBackdropMaterial(
-            surface = SurfaceKind.CHAT,
+    val composerFallbackShape = chatMaterial.cornerDp?.let { RoundedCornerShape(it) }
+        ?: RoundedCornerShape(24.dp)
+    val composerShape = resolveComponentShape(composerStyle?.cornerDp, composerFallbackShape)
+    val composerBorderWidth = composerStyle?.borderDp?.let { it.dp }
+        ?: chatMaterial.borderDp
+        ?: 1.dp
+    val composerUsesComponentMaterial = shouldApplyComponentMaterial(
+        hasRawOverride = composerOverride != null,
+        tintColor = composerStyle?.tintColor
+    )
+    val composerMaterial = when {
+        composerUsesComponentMaterial -> Modifier.componentMaterial(
+            key = "composer",
             shape = composerShape,
-            fill = windowColors.card,
-            opacity = chatMaterial.opacity,
-            borderWidth = composerBorderWidth,
-            borderColor = composerBorder,
-            blurDp = chatMaterial.blurDp
+            fallbackFill = windowColors.card,
+            fallbackWidth = composerBorderWidth
         )
-    } else Modifier
+        chatMaterial.customized -> Modifier
+            .wallpaperBackdropMaterial(
+                surface = SurfaceKind.CHAT,
+                shape = composerShape,
+                fill = windowColors.card,
+                opacity = chatMaterial.opacity,
+                borderWidth = 0.dp,
+                borderColor = Color.Transparent,
+                blurDp = chatMaterial.blurDp
+            )
+            .appearanceBorder(
+                style = composerStyle,
+                edge = AppearanceEdge.COMPONENT,
+                shape = composerShape,
+                fallbackColor = composerBorder,
+                fallbackWidth = composerBorderWidth
+            )
+        else -> Modifier.appearanceBorder(
+            style = composerStyle,
+            edge = AppearanceEdge.COMPONENT,
+            shape = composerShape,
+            fallbackColor = composerBorder,
+            fallbackWidth = composerBorderWidth
+        )
+    }
+    val composerSurfaceColor =
+        if (composerUsesComponentMaterial || chatMaterial.customized) Color.Transparent
+        else windowColors.card
 
     // Audio recording & Speech-to-Text state
     var recordMode by remember { mutableStateOf(AudioRecordMode.VOICE_NOTE) }
@@ -730,8 +765,8 @@ fun ChatInputBar(
                     .then(if (expanded) Modifier.weight(1f) else Modifier)
                     .then(composerMaterial),
                 shape = composerShape,
-                color = if (chatMaterial.customized) Color.Transparent else windowColors.card,
-                border = if (chatMaterial.customized) null else BorderStroke(1.dp, composerBorder)
+                color = composerSurfaceColor,
+                border = null
             ) {
                 if (isRecordingAudio) {
                     val infiniteTransition = rememberInfiniteTransition(label = "recPulse")
