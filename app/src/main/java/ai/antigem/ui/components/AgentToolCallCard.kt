@@ -93,6 +93,7 @@ fun AgentToolCallCard(
 
     val context = LocalContext.current
     val windowColors = LocalWindowColors.current
+    val hasComponentStyle = LocalWindowTheme.current.appearance?.componentOverride("tools") != null
     val isExpanded = ToolCallExpansionCache.isExpanded(toolCall, default = false)
 
     val isSearch = toolCall.toolType == ToolType.SEARCH_WEB
@@ -233,6 +234,10 @@ fun AgentToolCallCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
+            .then(
+                if (hasComponentStyle) Modifier.componentMaterial("tools", RoundedCornerShape(8.dp), windowColors.terminalBg)
+                else Modifier
+            )
     ) {
         // Flat, borderless single-line Header Row
         Row(
@@ -241,7 +246,10 @@ fun AgentToolCallCard(
                 .heightIn(min = 40.dp)
                 .clip(RoundedCornerShape(8.dp))
                 // a quiet hairline, so a stack of tool rows reads as one calm column
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                .then(
+                    if (hasComponentStyle) Modifier
+                    else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                )
                 // TalkBack: "Expanded" / "Collapsed", and "double-tap to expand / collapse"
                 .semantics { stateDescription = if (isExpanded) L.components.a11y.expanded else L.components.a11y.collapsed }
                 .clickable(onClickLabel = if (isExpanded) L.common.collapse else L.common.expand) { ToolCallExpansionCache.setExpanded(toolCall, !isExpanded) }
@@ -463,7 +471,7 @@ fun AgentToolCallCard(
                 }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = windowColors.terminalBg,
+                    color = if (hasComponentStyle) Color.Transparent else windowColors.terminalBg,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
@@ -601,8 +609,8 @@ fun AgentToolCallCard(
         ) {
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = windowColors.terminalBg,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+                color = if (hasComponentStyle) Color.Transparent else windowColors.terminalBg,
+                border = if (hasComponentStyle) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)

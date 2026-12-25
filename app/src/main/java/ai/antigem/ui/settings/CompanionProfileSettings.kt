@@ -55,10 +55,20 @@ import kotlinx.coroutines.launch
  * Settings → Themes: entry to the isolated companion profile dialog.
  *
  * The profile store is only touched after the dialog is opened; merely drawing this card reads and creates nothing.
+ * [openOnSearchToken] lets a Settings search targeting a nested profile row open the dialog once for that token.
  */
 @Composable
-fun CompanionProfileSettingsCard(cardBg: Color) {
+fun CompanionProfileSettingsCard(cardBg: Color, openOnSearchToken: Long? = null) {
     var open by remember { mutableStateOf(false) }
+    var lastHandledSearchToken by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(openOnSearchToken) {
+        val token = openOnSearchToken ?: return@LaunchedEffect
+        if (token != lastHandledSearchToken) {
+            lastHandledSearchToken = token
+            open = true
+        }
+    }
 
     Surface(
         shape = RoundedCornerShape(12.dp),

@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
 import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.LocalWindowTheme
+import ai.antigem.theme.componentMaterial
+import ai.antigem.theme.componentOverride
 import ai.antigem.i18n.L
 
 @Composable
@@ -38,6 +41,7 @@ fun ThinkingAccordion(
     modifier: Modifier = Modifier
 ) {
     val windowColors = LocalWindowColors.current
+    val hasComponentStyle = LocalWindowTheme.current.appearance?.componentOverride("thinking") != null
     var isExpanded by remember { mutableStateOf(isStreaming) }
     var hasUserManuallyToggled by remember { mutableStateOf(false) }
 
@@ -65,6 +69,10 @@ fun ThinkingAccordion(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
+            .then(
+                if (hasComponentStyle) Modifier.componentMaterial("thinking", RoundedCornerShape(6.dp))
+                else Modifier
+            )
     ) {
         // Clean borderless inline header row
         Row(
