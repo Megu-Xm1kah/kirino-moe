@@ -143,6 +143,43 @@
                 <data android:mimeType="text/x-markdown" />
             </intent-filter>
 
+            <!-- Generic providers must expose a config filename in the URI path. -->
+            <intent-filter tools:ignore="AppLinkUrlError">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/jsonc" />
+                <data android:pathPattern=".*\\.jsonc" />
+                <data android:pathPattern=".*\\..*\\.jsonc" />
+                <data android:pathPattern=".*\\..*\\..*\\.jsonc" />
+                <data android:pathPattern=".*\\.json5" />
+                <data android:pathPattern=".*\\..*\\.json5" />
+                <data android:pathPattern=".*\\..*\\..*\\.json5" />
+                <data android:pathPattern=".*\\.json" />
+                <data android:pathPattern=".*\\..*\\.json" />
+                <data android:pathPattern=".*\\..*\\..*\\.json" />
+                <data android:pathPattern=".*\\.toml" />
+                <data android:pathPattern=".*\\..*\\.toml" />
+                <data android:pathPattern=".*\\..*\\..*\\.toml" />
+                <data android:pathPattern=".*\\.yaml" />
+                <data android:pathPattern=".*\\..*\\.yaml" />
+                <data android:pathPattern=".*\\..*\\..*\\.yaml" />
+                <data android:pathPattern=".*\\.yml" />
+                <data android:pathPattern=".*\\..*\\.yml" />
+                <data android:pathPattern=".*\\..*\\..*\\.yml" />
+                <data android:pathPattern=".*\\.ini" />
+                <data android:pathPattern=".*\\..*\\.ini" />
+                <data android:pathPattern=".*\\..*\\..*\\.ini" />
+                <data android:pathPattern=".*\\.conf" />
+                <data android:pathPattern=".*\\..*\\.conf" />
+                <data android:pathPattern=".*\\..*\\..*\\.conf" />
+                <data android:pathPattern=".*\\.cfg" />
+                <data android:pathPattern=".*\\..*\\.cfg" />
+                <data android:pathPattern=".*\\..*\\..*\\.cfg" />
+            </intent-filter>
+
             <!-- Open / View Text and Code Files in IDE Editor -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

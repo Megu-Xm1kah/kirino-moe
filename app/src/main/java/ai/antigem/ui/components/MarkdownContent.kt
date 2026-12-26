@@ -2804,9 +2804,9 @@ private val BR_REGEX = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
 internal val INLINE_MARKDOWN_PATTERN: Pattern = Pattern.compile(
     // a link to a file relative to the chat's project folder ([Foo.kt](src/Foo.kt#L42), as VS Code chats write them):
     // no scheme, and a "/" or "." in it so plain words in parentheses stay text
-    "(\\[([^\\[\\]]*?)\\]\\(((?:https?|file|conversation)://[^\\s)]+|/[^\\s)]+|(?![A-Za-z][A-Za-z0-9+.\\-]*:)(?=[^\\s)]*[./])[A-Za-z0-9_.~\\-][^\\s)]*)\\))|" +       // 1: Markdown Link [text](url); the label never spans another bracket
+    """(\[([^\[\]\r\n]*?)\]\(((?:https?|conversation)://[^\s)]+|(?:file://|/|(?![A-Za-z][A-Za-z0-9+.\-]*:)(?=[^\r\n)\]]*[./])[A-Za-z0-9_.~\-])(?:[^()\\\r\n]++|\\[^\r\n]|\((?:[^()\\\r\n]++|\\[^\r\n])*\))+)\))|""" +
     "(<a\\s+href=[\"']((?:https?|file|conversation)://[^\"']+|/[^\"']+)[\"']\\s*>(.*?)</a>)|" + // 4: HTML Link
-    "(file:///[a-zA-Z0-9_./\\-#]+)|" +                                                // 7: Bare file link
+    """(file:///(?:[^\s()\\<>"'\]]++|\\[^\r\n]|\([^\r\n()]*\))+)|""" +
     "(conversation://[a-zA-Z0-9_./\\-#]+)|" +                                         // 8: Bare conversation link
     "(`([^`\\n]+)`)|" +                                                               // 9: Inline code `code`
     "(<code>(.*?)</code>)|" +                                                         // 11: HTML code <code>code</code>
@@ -2905,7 +2905,7 @@ object MarkdownTextCache {
     ): FormattedInlineResult {
         // Fast path for plain text without markdown tokens
         if (!text.contains('*') && !text.contains('_') && !text.contains('`') &&
-            !text.contains('[') && !text.contains('<') && !text.contains('$') &&
+            !text.contains("://") && !text.contains('[') && !text.contains('<') && !text.contains('$') &&
             !text.contains('\\') && !text.contains('~')
         ) {
             val clean = if (text.contains("<br", ignoreCase = true)) text.replace(BR_REGEX, "\n") else text
@@ -3303,7 +3303,8 @@ private fun buildRichAnnotatedString(
 
     // The Rust core's inline spans when it loaded and every span is a valid ordered UTF-16 range; otherwise
     // (32-bit phones, host tests, a bad payload) the regex below stays in charge, exactly as before.
-    val nativeSpans = nativeInlineSpans(cleanText)
+    val nativeSpans = if (cleanText.contains("](") || cleanText.contains("file://", ignoreCase = true)) null
+        else nativeInlineSpans(cleanText)
     val matcher = if (nativeSpans == null) INLINE_MARKDOWN_PATTERN.matcher(cleanText) else null
     var spanIndex = 0
     var lastEnd = 0
@@ -3356,7 +3357,7 @@ private fun buildRichAnnotatedString(
                     LinkAnnotation.Clickable(
                         tag = linkUrl,
                         linkInteractionListener = {
-                            val handler = fileLinkHandler ?: ActiveFileLinkHandlerHolder.current
+                            val handler = ActiveFileLinkHandlerHolder.current
                             handler?.onOpenConversation?.invoke(convId)
                         }
                     )
@@ -3389,7 +3390,7 @@ private fun buildRichAnnotatedString(
                     LinkAnnotation.Clickable(
                         tag = linkUrl,
                         linkInteractionListener = {
-                            val handler = fileLinkHandler ?: ActiveFileLinkHandlerHolder.current
+                            val handler = ActiveFileLinkHandlerHolder.current
                             handler?.onOpenFile?.invoke(linkUrl)
                         }
                     )
@@ -3437,7 +3438,7 @@ private fun buildRichAnnotatedString(
                     LinkAnnotation.Clickable(
                         tag = linkUrl,
                         linkInteractionListener = {
-                            val handler = fileLinkHandler ?: ActiveFileLinkHandlerHolder.current
+                            val handler = ActiveFileLinkHandlerHolder.current
                             handler?.onOpenConversation?.invoke(convId)
                         }
                     )
@@ -3460,7 +3461,7 @@ private fun buildRichAnnotatedString(
                     LinkAnnotation.Clickable(
                         tag = linkUrl,
                         linkInteractionListener = {
-                            val handler = fileLinkHandler ?: ActiveFileLinkHandlerHolder.current
+                            val handler = ActiveFileLinkHandlerHolder.current
                             handler?.onOpenFile?.invoke(linkUrl)
                         }
                     )
@@ -3497,7 +3498,7 @@ private fun buildRichAnnotatedString(
                 LinkAnnotation.Clickable(
                     tag = fullMatch,
                     linkInteractionListener = {
-                        val handler = fileLinkHandler ?: ActiveFileLinkHandlerHolder.current
+                        val handler = ActiveFileLinkHandlerHolder.current
                         handler?.onOpenConversation?.invoke(convId)
                     }
                 )
@@ -3520,7 +3521,7 @@ private fun buildRichAnnotatedString(
                 LinkAnnotation.Clickable(
                     tag = fullMatch,
                     linkInteractionListener = {
-                        val handler = fileLinkHandler ?: ActiveFileLinkHandlerHolder.current
+                        val handler = ActiveFileLinkHandlerHolder.current
                         handler?.onOpenFile?.invoke(fullMatch)
                     }
                 )

@@ -37,6 +37,17 @@ import kotlinx.coroutines.launch
 import java.io.File
 import ai.antigem.i18n.L
 
+/** A hidden folder anywhere in the path (~/.ssh, ~/.claude, .git…), or AntiGem's own data outside the home folder. */
+internal fun isPrivateFilePath(context: Context, path: String): Boolean {
+    val clean = path.removePrefix("file://").trimEnd('/')
+    if (clean.split('/').dropLast(1).any { it.startsWith(".") && it != "." && it != ".." }) return true
+    if (clean.substringAfterLast('/').startsWith(".")) return true
+    val data = runCatching { File(context.applicationInfo.dataDir).canonicalPath }.getOrNull() ?: return false
+    val home = runCatching { ai.antigem.data.local.LocalEnvironmentManager.getHomeDir(context).canonicalPath }.getOrNull() ?: return false
+    val canon = runCatching { File(clean).canonicalPath }.getOrDefault(clean)
+    return (canon == data || canon.startsWith("$data/")) && !(canon == home || canon.startsWith("$home/"))
+}
+
 /**
  * Opens file paths tapped outside the Files screen (chat messages, tool output, artifacts). Text opens straight in the
  * code editor; anything else (video, audio, PDF, archive, binary) shows the same "Open with" sheet as Files, so a video
@@ -117,9 +128,9 @@ class FileLinkOpener internal constructor(private val context: Context, private 
     fun openWith(path: String) = start(path, alwaysAsk = true)
 
     private fun start(path: String, alwaysAsk: Boolean) {
-        if (job?.isActive == true) return
+        if (job?.isActive == true || sheet != null) return
         val name = path.trimEnd('/').substringAfterLast('/').ifBlank { path }
-        job = scope.launch {
+        launchJob {
             busy = "Opening $name…"
             progress = null
             val r = try {
@@ -132,11 +143,13 @@ class FileLinkOpener internal constructor(private val context: Context, private 
                     // a file in a hidden or private folder (keys, logins, app data) never goes to another app on a
                     // remembered choice: the user picks each time
                     val remembered = ExplorerPrefs.rememberedChoice(FileKinds.extOf(r.name))
-                        ?.takeUnless { (it == OpenChoice.EXTERNAL || it == OpenChoice.SHARE) && isPrivatePath(r.path) }
+                        ?.takeUnless { (it == OpenChoice.EXTERNAL || it == OpenChoice.SHARE) && isPrivateFilePath(context, r.path) }
                     when {
                         alwaysAsk -> sheet = SheetRequest(r)
                         r.textual -> openInIde(r, force = false)
-                        remembered != null && (remembered != OpenChoice.PREVIEW || canPreview(r)) -> performNow(r, remembered)
+                        remembered != null && (remembered == OpenChoice.EXTERNAL || (remembered == OpenChoice.PREVIEW &&
+                            canPreview(r) && (FileKinds.of(r.name) in setOf(FileKind.IMAGE, FileKind.VIDEO) ||
+                                FileKinds.isBrowsableArchive(r.name)))) -> performNow(r, remembered)
                         else -> sheet = SheetRequest(r)
                     }
                 }
@@ -144,16 +157,6 @@ class FileLinkOpener internal constructor(private val context: Context, private 
         }
     }
 
-    /** A hidden folder anywhere in the path (~/.ssh, ~/.claude, .git…), or AntiGem's own data outside the home folder. */
-    private fun isPrivatePath(path: String): Boolean {
-        val clean = path.removePrefix("file://").trimEnd('/')
-        if (clean.split('/').dropLast(1).any { it.startsWith(".") && it != "." && it != ".." }) return true
-        if (clean.substringAfterLast('/').startsWith(".")) return true
-        val data = runCatching { File(context.applicationInfo.dataDir).canonicalPath }.getOrNull() ?: return false
-        val home = runCatching { ai.antigem.data.local.LocalEnvironmentManager.getHomeDir(context).canonicalPath }.getOrNull() ?: return false
-        val canon = runCatching { File(clean).canonicalPath }.getOrDefault(clean)
-        return (canon == data || canon.startsWith("$data/")) && !(canon == home || canon.startsWith("$home/"))
-    }
 
     /** Archive contents and extraction run on the bridge, which cannot see a file only this phone has. */
     internal fun canPreview(f: FileProbe.Result.Found): Boolean =
@@ -165,7 +168,7 @@ class FileLinkOpener internal constructor(private val context: Context, private 
     private suspend fun performNow(f: FileProbe.Result.Found, choice: OpenChoice) {
         when (choice) {
             // the sheet already warned when it is not text, so no second question
-            OpenChoice.IDE -> openInIde(f, force = true)
+            OpenChoice.IDE -> openInIde(f, force = !f.textual)
             OpenChoice.EXTERNAL -> openExternal(f)
             OpenChoice.SHARE -> share(f)
             OpenChoice.PREVIEW -> when (FileKinds.of(f.name)) {
@@ -196,7 +199,17 @@ class FileLinkOpener internal constructor(private val context: Context, private 
 
     private fun launchJob(block: suspend () -> Unit) {
         if (job?.isActive == true) return
-        job = scope.launch { block() }
+        job = scope.launch {
+            try {
+                block()
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                toast(error.message?.takeIf { it.isNotBlank() } ?: L.files.fileLinkOpener.couldNotOpenName(""))
+            } finally {
+                busy = null
+            }
+        }
     }
 
     private suspend fun openInIde(f: FileProbe.Result.Found, force: Boolean) {
@@ -315,7 +328,7 @@ fun FileLinkOpenerHost(opener: FileLinkOpener) {
         val entry = remember(f) { ExplorerEntry(f.name, f.path, isDir = false, size = f.size) }
         OpenWithSheet(
             entry = entry,
-            ideAvailable = req.ide,
+            ideAvailable = req.ide && (f.textual || !opener.useCloudApi(f.path)),
             contentIsText = f.textual,
             allowPreview = opener.canPreview(f),
             onChoose = { choice, rememberIt ->

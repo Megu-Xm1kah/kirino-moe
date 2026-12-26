@@ -39,7 +39,7 @@ object FileKinds {
         "nim", "v", "asm", "s", "makefile", "cmake", "dockerfile", "proto", "graphql", "gql"
     )
     private val text = setOf("txt", "log", "ini", "cfg", "conf", "env", "properties", "gitignore", "gitattributes", "editorconfig", "csv", "tsv", "rst", "tex", "srt", "vtt", "lock", "pro", "diff", "patch")
-    private val data = setOf("json", "jsonl", "yaml", "yml", "toml", "xml", "plist", "svg")
+    private val data = setOf("json", "jsonc", "json5", "jsonl", "ndjson", "hjson", "yaml", "yml", "toml", "xml", "plist", "svg")
     private val markdown = setOf("md", "markdown", "mdx")
     private val image = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "heic", "heif", "avif", "tif", "tiff")
     private val video = setOf("mp4", "mkv", "webm", "mov", "avi", "m4v", "3gp", "flv", "wmv", "ts.video", "mpg", "mpeg")

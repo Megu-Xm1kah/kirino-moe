@@ -3,6 +3,7 @@ package ai.antigem.ui.files
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -295,7 +296,7 @@ internal fun openOptionsFor(entry: ExplorerEntry, ideAvailable: Boolean, content
             recommended = true
         )
     } else null
-    val ide = if (!ideAvailable) null else when {
+    val ide = if (!ideAvailable || !ai.antigem.data.files.IdeFileLauncher.fitsEditor(entry.name, entry.size, textual)) null else when {
         textual -> OpenOption(OpenChoice.IDE, Icons.Outlined.Code, L.files.explorerDialogs.codeEditor, L.files.explorerDialogs.editInTheIde, recommended = true)
         // pictures and videos have AntiGem's own viewer and player
         k == FileKind.IMAGE || k == FileKind.VIDEO -> null
@@ -355,21 +356,33 @@ internal fun OpenWithSheet(
 ) {
     val options = remember(entry, ideAvailable, contentIsText, allowPreview, cloudText) { openOptionsFor(entry, ideAvailable, contentIsText, allowPreview, cloudText) }
     val ext = FileKinds.extOf(entry.name)
-    var remember by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+    var rememberChoice by remember(entry, options) { mutableStateOf(false) }
+    var submitted by remember(entry, options) { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = { if (!submitted) { submitted = true; onDismiss() } },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(key(entry) { rememberScrollState() }).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                EntryIcon(entry, 44.dp, thumbnails = true)
+                EntryIcon(entry, 44.dp, thumbnails = false)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(L.files.explorerDialogs.openWith2, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(entry.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    Text(entry.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(listOfNotNull(entry.path.substringBeforeLast('/', "").takeIf { it.isNotBlank() },
+                        entry.size.takeIf { it >= 0 }?.let { FileKinds.formatSize(it) }).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 }
             }
             Spacer(Modifier.height(14.dp))
             options.forEach { o ->
                 Surface(
-                    onClick = { onChoose(o.choice, remember && ext.isNotBlank() && o.choice != OpenChoice.SHARE) },
+                    enabled = !submitted,
+                    onClick = {
+                        if (!submitted) {
+                            submitted = true
+                            onChoose(o.choice, rememberChoice && ext.isNotBlank() && o.choice != OpenChoice.SHARE && !o.warn)
+                        }
+                    },
                     shape = RoundedCornerShape(16.dp),
                     color = if (o.recommended) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceContainerLow,
                     border = if (o.recommended) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
@@ -382,10 +395,10 @@ internal fun OpenWithSheet(
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(o.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Column {
+                                Text(o.title, style = MaterialTheme.typography.titleSmall)
                                 if (o.recommended) {
-                                    Spacer(Modifier.width(8.dp))
+                                    Spacer(Modifier.height(4.dp))
                                     Text(
                                         L.common.recommended,
                                         fontSize = 10.5.sp,
@@ -398,17 +411,18 @@ internal fun OpenWithSheet(
                                     )
                                 }
                             }
-                            Text(o.subtitle, fontSize = 12.5.sp, color = if (o.warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(o.subtitle, style = MaterialTheme.typography.bodyMedium, color = if (o.warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
             }
             if (ext.isNotBlank()) {
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { remember = !remember }.semantics { role = Role.Checkbox; toggleableState = ToggleableState(remember) }.padding(vertical = 4.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+                        .toggleable(rememberChoice, enabled = !submitted, role = Role.Checkbox) { rememberChoice = it },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = remember, onCheckedChange = { remember = it }, modifier = Modifier.mergedIntoRow())
+                    Checkbox(checked = rememberChoice, onCheckedChange = null, modifier = Modifier.padding(12.dp))
                     Text(L.files.explorerDialogs.alwaysOpenExtFilesThisWay(ext), fontSize = 13.5.sp)
                 }
             }

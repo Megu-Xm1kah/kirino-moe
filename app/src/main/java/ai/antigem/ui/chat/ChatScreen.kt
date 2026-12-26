@@ -2339,8 +2339,15 @@ fun ChatScreen(
     // tapped paths that are not Markdown: text opens in the IDE, anything else (video, PDF, archive…) asks which app
     val previewMarkdownFile: (String) -> Unit = { mdPath ->
         scope.launch {
-            val content = readMarkdownPreview(mdPath) { IdeApiClient.readFile(mdPath) ?: "" }
-            activeMarkdownDoc = mdPath to content
+            val chatId = currentConv?.id
+            try {
+                val content = readMarkdownPreview(mdPath) { requireNotNull(IdeApiClient.readFile(mdPath)) }
+                if (currentConv?.id == chatId) activeMarkdownDoc = mdPath to content
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                AppToastHelper.showToast(L.files.fileLinkOpener.couldNotOpenName(mdPath.substringAfterLast('/')), ai.antigem.ui.components.ChatToastType.ERROR)
+            }
         }
     }
     val showFolderInFiles: ((String) -> Unit)? = onNavigateToFiles?.let { showFiles ->
@@ -2370,28 +2377,25 @@ fun ChatScreen(
     // row through a static composition local, so a new one rebuilt the whole screen (it was made again whenever
     // "at bottom" flipped, a row was added or the chat list refreshed, which made scrolling and streaming stutter)
     val linkFileOpener by rememberUpdatedState(fileLinkOpener)
-    val fileLinkHandler = remember(scope) {
+    val fileLinkHandler = remember(scope, currentConv?.id, currentConv?.workspaceUri) {
         FileLinkHandler(
             onOpenFile = { rawUrl ->
                 try {
-                    val decoded = try { java.net.URLDecoder.decode(rawUrl, "UTF-8") } catch (_: Exception) { rawUrl }
-                    val cleanPath = resolveChatFileLink(decoded.removePrefix("file://").substringBefore("#"), currentConv?.workspaceUri)
+                    val decoded = decodeChatFilePath(rawUrl)
+                    val cleanPath = resolveChatFileLink(decoded, currentConv?.workspaceUri)
                     val isMd = cleanPath.endsWith(".md", ignoreCase = true) || cleanPath.endsWith(".markdown", ignoreCase = true)
                     if (isMd) {
-                        scope.launch {
-                            val content = readMarkdownPreview(cleanPath) { IdeApiClient.readFile(cleanPath) ?: "" }
-                            activeMarkdownDoc = cleanPath to content
-                        }
+                        previewMarkdownFile(cleanPath)
                     } else {
                         linkFileOpener.open(cleanPath)
                     }
                 } catch (e: Exception) {
-                    Log.e("ChatScreen", "Error opening file link $rawUrl", e)
+                    AppToastHelper.showToast(L.files.fileLinkOpener.couldNotOpenName(rawUrl.substringAfterLast('/')), ai.antigem.ui.components.ChatToastType.ERROR)
                 }
             },
             onShowDetails = { rawUrl ->
-                val decoded = try { java.net.URLDecoder.decode(rawUrl, "UTF-8") } catch (_: Exception) { rawUrl }
-                val cleanPath = resolveChatFileLink(decoded.removePrefix("file://").substringBefore("#"), currentConv?.workspaceUri)
+                val decoded = decodeChatFilePath(rawUrl)
+                val cleanPath = resolveChatFileLink(decoded, currentConv?.workspaceUri)
                 activeFileDetailsPath = cleanPath
             },
             onOpenConversation = { convId ->
@@ -2439,11 +2443,9 @@ fun ChatScreen(
         )
     }
 
-    LaunchedEffect(fileLinkHandler) {
-        ai.antigem.ui.components.ActiveFileLinkHandlerHolder.current = fileLinkHandler
-    }
     // the page can be disposed now: markdown elsewhere must not fall back to a handler of a gone composition
     DisposableEffect(fileLinkHandler) {
+        ai.antigem.ui.components.ActiveFileLinkHandlerHolder.current = fileLinkHandler
         onDispose {
             if (ai.antigem.ui.components.ActiveFileLinkHandlerHolder.current === fileLinkHandler) {
                 ai.antigem.ui.components.ActiveFileLinkHandlerHolder.current = null
@@ -4774,6 +4776,14 @@ private data class MentionTrigger(val index: Int, val end: Int, val query: Strin
  * in the chat's project folder (on the phone, or on the PC / server the bridge runs on). A Windows one (`/c:/x` once
  * `file://` is cut off, or `c:\x`) becomes `c:/x`, which the bridge on Windows reads (`/c:/x` it takes as relative).
  */
+internal fun decodeChatFilePath(raw: String): String {
+    val path = if (raw.startsWith("file://", true)) raw.drop(7) else raw
+    // Split literal fragments before decoding, so escaped and percent-encoded hashes survive.
+    val escaped = Regex("""\\([ ()#\\])|#.*""").replace(path) { it.groupValues[1] }
+    val safe = escaped.replace("+", "%2B").replace(Regex("%(?![0-9a-fA-F]{2})"), "%25")
+    return java.net.URLDecoder.decode(safe, "UTF-8")
+}
+
 internal fun resolveChatFileLink(path: String, workspaceUri: String?): String {
     if (ai.antigem.data.remote.HostFileUri.isWindowsPath(path)) return ai.antigem.data.remote.HostFileUri.toPath(path)
     if (path.startsWith("/") || path.isBlank()) return path

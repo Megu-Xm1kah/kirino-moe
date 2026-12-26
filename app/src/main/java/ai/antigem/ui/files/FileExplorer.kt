@@ -311,7 +311,7 @@ fun FileExplorer(
     var newProjectOpen by remember { mutableStateOf(false) }
     var actionsFor by remember { mutableStateOf<ExplorerEntry?>(null) }
     val favorites by ExplorerPrefs.favorites.collectAsState()
-    var openWithFor by remember { mutableStateOf<ExplorerEntry?>(null) }
+    var openWithFor by remember(side) { mutableStateOf<ExplorerEntry?>(null) }
     var deleteTargets by remember { mutableStateOf<List<ExplorerEntry>?>(null) }
     var renameTarget by remember { mutableStateOf<ExplorerEntry?>(null) }
     var compressTargets by remember { mutableStateOf<List<ExplorerEntry>?>(null) }
@@ -674,7 +674,11 @@ fun FileExplorer(
             onSave != null -> saveName = e.name
             else -> {
                 val remembered = ExplorerPrefs.rememberedChoice(FileKinds.extOf(e.name))
-                if (remembered != null && (remembered != OpenChoice.IDE || ideAvailable)) perform(e, remembered) else openWithFor = e
+                val allowed = remembered != null && remembered != OpenChoice.SHARE &&
+                    !(remembered == OpenChoice.EXTERNAL && isPrivateFilePath(context, e.path)) &&
+                    openOptionsFor(e, ideAvailable, cloudText = side == ExplorerSide.CLOUD && isCloudTextPreviewable(e))
+                        .any { it.choice == remembered && !it.warn }
+                if (allowed && remembered != null) perform(e, remembered) else openWithFor = e
             }
         }
     }
