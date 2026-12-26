@@ -296,4 +296,47 @@ class MascotPhysicsTest {
             eps,
         )
     }
+
+    @Test
+    fun inAppRoamDelayAndActionNeverRepeat() {
+        var last: InAppRoamAction? = null
+        for (seed in -10..30) {
+            val delayMs = MascotPhysics.nextInAppRoamDelayMs(seed)
+            assertTrue("Roam delay out of range: $delayMs", delayMs in 10_000L..24_000L)
+            val action = MascotPhysics.pickInAppRoamAction(last, seed)
+            assertTrue("Action repeated: $action", action != last)
+            last = action
+        }
+    }
+
+    @Test
+    fun supermanCruisePointStartsEndsAndBobsSmoothly() {
+        val start = MascotPhysics.computeSupermanCruisePoint(100f, 500f, 700f, 200f, progress = 0f)
+        assertEquals(100f, start.first, eps)
+        assertEquals(500f, start.second, eps)
+
+        val end = MascotPhysics.computeSupermanCruisePoint(100f, 500f, 700f, 200f, progress = 1f)
+        assertEquals(700f, end.first, eps)
+        assertEquals(200f, end.second, eps)
+
+        val mid = MascotPhysics.computeSupermanCruisePoint(100f, 500f, 700f, 200f, progress = 0.5f)
+        assertEquals(400f, mid.first, eps)
+
+        assertTrue(MascotPhysics.shouldMirrorSupermanFlight(-150f))
+        assertTrue(!MascotPhysics.shouldMirrorSupermanFlight(150f))
+        assertTrue(!MascotPhysics.shouldMirrorSupermanFlight(0f))
+    }
+
+    @Test
+    fun handFightResistanceAndJitterBehaveCorrectly() {
+        assertTrue(MascotPhysics.shouldResistDrag(recentSlams = 0, seed = 10))
+        assertTrue(!MascotPhysics.shouldResistDrag(recentSlams = 0, seed = 40))
+        // Recent slams boost resistance chance to 55%.
+        assertTrue(MascotPhysics.shouldResistDrag(recentSlams = 2, seed = 40))
+        assertTrue(!MascotPhysics.shouldResistDrag(recentSlams = 2, seed = 70))
+
+        val (jx, jy) = MascotPhysics.computeHandFightJitterPx(elapsedMs = 120L, amplitudePx = 12f)
+        assertTrue(kotlin.math.abs(jx) <= 12f + eps)
+        assertTrue(kotlin.math.abs(jy) <= 12f + eps)
+    }
 }

@@ -75,8 +75,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 private val MascotSettleSpring = spring<Offset>(
     dampingRatio = Spring.DampingRatioNoBouncy,
@@ -108,6 +111,9 @@ private const val MascotDizzyHoldMs = 1_800L
 private const val MascotAngryHoldMs = 2_400L
 private const val MascotStateDizzy = "dizzy"
 private const val MascotStateAngry = "angry"
+private const val MascotStateFly = "fly"
+private const val MascotStateIdleFidget = "idle_fidget"
+private const val MascotHandFightSlipMs = 1_200L
 
 private const val COMPANION_PORTRAIT_ASSET = "companions/gemini-chan/portrait.png"
 
@@ -305,6 +311,16 @@ fun MascotOverlay(
     var angryUntilMs by remember { mutableLongStateOf(0L) }
     var angry by remember { mutableStateOf(false) }
     var spinRotation by remember { mutableFloatStateOf(0f) }
+    var isSupermanFlying by remember { mutableStateOf(false) }
+    var flightFacingLeft by remember { mutableStateOf(false) }
+    var flightBankDeg by remember { mutableFloatStateOf(0f) }
+    var roamTrickState by remember { mutableStateOf<String?>(null) }
+    var idleFidgetActive by remember { mutableStateOf(false) }
+    var lastRoamAction by remember { mutableStateOf<InAppRoamAction?>(null) }
+    var isFightingHand by remember { mutableStateOf(false) }
+    var fightStartMs by remember { mutableLongStateOf(0L) }
+    var recentSlamCount by remember { mutableIntStateOf(0) }
+    val mascotSettings = MascotPreferences.current()
     val particles = remember { MascotParticleSystem() }
     var particleSignal by remember { mutableIntStateOf(0) }
     var particleFrameNonce by remember { mutableIntStateOf(0) }
@@ -330,6 +346,7 @@ fun MascotOverlay(
     val squash = remember { Animatable(0f) }
     val hop = remember { Animatable(0f) }
     val hopPx = with(density) { 14.dp.toPx() }
+    val handFightAmpPx = with(density) { 8.dp.toPx() }
     val breathLiftPx = with(density) { 2.5.dp.toPx() }
     val edgeThresholdPx = with(density) { MascotEdgeDockThreshold.toPx() }
     val perchThresholdPx = with(density) { MascotPerchThreshold.toPx() }
@@ -567,6 +584,268 @@ fun MascotOverlay(
         }
     }
 
+    fun launchInAppFling(startPx: MascotPoint, initialVx: Float, initialVy: Float) {
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            var posX = startPx.x
+            var posY = startPx.y
+            var vx = initialVx.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
+            var vy = initialVy.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
+            var angularVel = MascotPhysics.fastThrowAngularVelocity(vx, vy)
+            if (angularVel != 0f) {
+                MascotSoundEffects.play(context, MascotSfx.WHOOSH)
+            }
+            var trailTick = 0
+            var lastNanos = 0L
+            while (true) {
+                val dt = withFrameNanos { nanos ->
+                    val delta = if (lastNanos == 0L) 1f / 60f else (nanos - lastNanos) / 1e9f
+                    lastNanos = nanos
+                    delta.coerceIn(0f, 0.05f)
+                }
+                val bounds = currentSafeBounds
+                val maxX = (bounds.right - currentSpriteWidth).coerceAtLeast(bounds.left)
+                val maxY = (bounds.bottom - currentSpriteHeight).coerceAtLeast(bounds.top)
+                val step = MascotPhysics.stepFling(
+                    x = posX,
+                    y = posY,
+                    vx = vx,
+                    vy = vy,
+                    minX = bounds.left,
+                    maxX = maxX,
+                    minY = bounds.top,
+                    maxY = maxY,
+                    dtSeconds = dt,
+                )
+                posX = step.x
+                posY = step.y
+                vx = step.vx
+                vy = step.vy
+                dragVelocityX = vx
+                livePosition = MascotPoint(posX, posY)
+
+                val speed = hypot(vx, vy)
+                if (angularVel != 0f) {
+                    if (abs(angularVel) < 120f && speed < 220f) {
+                        angularVel = 0f
+                        spinRotation = MascotPhysics.shortestAngleToUpright(spinRotation)
+                    } else {
+                        val (nextRot, nextAng) = MascotPhysics.stepSpin(spinRotation, angularVel, dt)
+                        spinRotation = nextRot
+                        angularVel = nextAng
+                    }
+                } else if (spinRotation != 0f) {
+                    spinRotation = MascotPhysics.shortestAngleToUpright(spinRotation) * kotlin.math.exp(-12f * dt)
+                    if (abs(spinRotation) < 0.5f) spinRotation = 0f
+                }
+
+                if ((speed > 1_500f || abs(angularVel) > 240f) && (++trailTick % 3 == 0)) {
+                    particles.emitSpeedTrail(currentSpriteWidth / 2f, currentSpriteHeight / 2f)
+                    particleSignal += 1
+                }
+
+                if (step.bouncedHorizontal || step.bouncedVertical) {
+                    val bounceDir = if (vx != 0f) (if (vx < 0f) -1f else 1f) else (if (vy < 0f) -1f else 1f)
+                    angularVel = MascotPhysics.computeBounceSpinBoost(step.impactSpeed, angularVel, bounceDir)
+                    playSquash()
+                    val impactStrength = (step.impactSpeed / 1_400f).coerceIn(0.6f, 1.8f)
+                    particles.emitBounceImpact(currentSpriteWidth / 2f, currentSpriteHeight / 2f, impactStrength)
+                    particleSignal += 1
+                    val nowMs = SystemClock.uptimeMillis()
+                    when {
+                        step.impactSpeed >= MascotPhysics.HARD_SLAM_SPEED_PX_S -> {
+                            recentSlamCount += 1
+                            if (hardSlamTracker.recordSlam(nowMs)) {
+                                angryUntilMs = nowMs + MascotAngryHoldMs
+                                angry = true
+                                dizzy = false
+                                dizzyUntilMs = 0L
+                                MascotSoundEffects.play(context, MascotSfx.ANGRY_HMPH)
+                                particles.emitAngryPuff(currentSpriteWidth / 2f, currentSpriteHeight * 0.25f)
+                                particleSignal += 1
+                            } else {
+                                dizzyUntilMs = nowMs + MascotDizzyHoldMs
+                                dizzy = true
+                                MascotSoundEffects.play(context, MascotSfx.BONK_STUN)
+                                particles.emitDizzyStars(currentSpriteWidth / 2f, currentSpriteHeight * 0.15f)
+                                particleSignal += 1
+                            }
+                        }
+                        step.impactSpeed >= MascotPhysics.STRONG_BOUNCE_SPEED_PX_S -> {
+                            MascotSoundEffects.play(context, MascotSfx.BOUNCE)
+                            if (loaded.manifest.hasState(MascotStates.SURPRISED)) {
+                                val holdMs = loaded.manifest.states[MascotStates.SURPRISED]?.holdMs?.toLong()
+                                    ?: MascotSurprisedHoldMs
+                                surprisedUntilMs = nowMs + holdMs
+                                surprised = true
+                            }
+                        }
+                    }
+                }
+                if (step.settled) break
+            }
+            dragVelocityX = 0f
+            spinRotation = 0f
+            val finalPx = currentSafeBounds.clamp(
+                position = MascotPoint(posX, posY),
+                itemWidth = currentSpriteWidth,
+                itemHeight = currentSpriteHeight,
+            )
+            val normalized = MascotPosition.toNormalized(
+                position = finalPx,
+                bounds = currentLayoutBounds,
+                itemWidth = currentSpriteWidth,
+                itemHeight = currentSpriteHeight,
+            )
+            restingNormalized = normalized
+            livePosition = null
+            landing = currentMotionAllowed && !dizzy && !angry
+            settleDock(finalPx)
+            playSquash()
+            particles.emitLandDust(currentSpriteWidth / 2f, currentSpriteHeight)
+            particleSignal += 1
+            MascotSoundEffects.play(context, MascotSfx.LAND_SOFT)
+            lastSettledNormalized = normalized
+            onSettled?.invoke(normalized)
+            settleJob = null
+        }
+    }
+
+    // Chaotic Playful Roam & slow free Superman flight inside Kirino.
+    LaunchedEffect(mascotSettings.playfulRoamEnabled, motionAllowed, hidden, dragging, settleJob != null) {
+        if (!mascotSettings.playfulRoamEnabled || !motionAllowed || hidden || dragging || settleJob != null) {
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(MascotPhysics.nextInAppRoamDelayMs(Random.nextInt()))
+            val inQuietHours = isWithinQuietHours(
+                hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+                enabled = mascotSettings.quietHoursEnabled,
+                startHour = mascotSettings.quietStartHour,
+                endHour = mascotSettings.quietEndHour,
+            )
+            if (inQuietHours || dragging || settleJob != null || dizzy || angry || isSupermanFlying) continue
+            if (MascotReaction.ongoingState(activity.ongoing, loaded.manifest) != MascotStates.IDLE) continue
+            val bounds = currentSafeBounds
+            val maxX = bounds.right - currentSpriteWidth
+            val maxY = bounds.bottom - currentSpriteHeight
+            if (maxX <= bounds.left || maxY <= bounds.top) continue
+
+            // Occasionally play star-toss idle_fidget between normal idle loops.
+            if (loaded.manifest.hasState(MascotStateIdleFidget) && Random.nextInt(4) == 0) {
+                idleFidgetActive = true
+                delay(1_300L)
+                idleFidgetActive = false
+                continue
+            }
+
+            val action = MascotPhysics.pickInAppRoamAction(lastRoamAction, Random.nextInt())
+            lastRoamAction = action
+            val startPx = bounds.clamp(
+                position = livePosition ?: restingPx,
+                itemWidth = currentSpriteWidth,
+                itemHeight = currentSpriteHeight,
+            )
+            when (action) {
+                InAppRoamAction.SUPERMAN_CRUISE -> {
+                    val targetX = bounds.left + Random.nextFloat() * (maxX - bounds.left)
+                    val targetY = bounds.top + Random.nextFloat() * (maxY - bounds.top)
+                    val dist = hypot(targetX - startPx.x, targetY - startPx.y)
+                    val durationSec = (dist / 200f).coerceIn(1.8f, 3.2f)
+                    dockState = MascotDockState.FREE
+                    isSupermanFlying = true
+                    flightFacingLeft = MascotPhysics.shouldMirrorSupermanFlight(targetX - startPx.x)
+                    flightBankDeg = if (flightFacingLeft) -12f else 12f
+                    var elapsedSec = 0f
+                    var lastNanos = 0L
+                    var trailTick = 0
+                    try {
+                        while (elapsedSec < durationSec && currentMotionAllowed && !dragging) {
+                            val dt = withFrameNanos { nanos ->
+                                val delta = if (lastNanos == 0L) 1f / 60f else (nanos - lastNanos) / 1e9f
+                                lastNanos = nanos
+                                delta.coerceIn(0f, 0.05f)
+                            }
+                            elapsedSec += dt
+                            val progress = (elapsedSec / durationSec).coerceIn(0f, 1f)
+                            val (cx, cy) = MascotPhysics.computeSupermanCruisePoint(
+                                startX = startPx.x,
+                                startY = startPx.y,
+                                targetX = targetX,
+                                targetY = targetY,
+                                progress = progress,
+                            )
+                            livePosition = bounds.clamp(MascotPoint(cx, cy), currentSpriteWidth, currentSpriteHeight)
+                            if (++trailTick % 6 == 0) {
+                                particles.emitSpeedTrail(currentSpriteWidth / 2f, currentSpriteHeight / 2f)
+                                particleSignal += 1
+                            }
+                        }
+                    } finally {
+                        isSupermanFlying = false
+                        flightBankDeg = 0f
+                    }
+                    val finalPx = bounds.clamp(
+                        position = livePosition ?: MascotPoint(targetX, targetY),
+                        itemWidth = currentSpriteWidth,
+                        itemHeight = currentSpriteHeight,
+                    )
+                    val normalized = MascotPosition.toNormalized(
+                        position = finalPx,
+                        bounds = currentLayoutBounds,
+                        itemWidth = currentSpriteWidth,
+                        itemHeight = currentSpriteHeight,
+                    )
+                    restingNormalized = normalized
+                    livePosition = null
+                    settleDock(finalPx)
+                    lastSettledNormalized = normalized
+                    onSettled?.invoke(normalized)
+                }
+                InAppRoamAction.PINBALL_ZOOMIES -> {
+                    val dirX = if (startPx.x + currentSpriteWidth / 2f < (bounds.left + bounds.right) / 2f) 1f else -1f
+                    val dirY = if (Random.nextBoolean()) 1f else -1f
+                    val speedX = 1_800f + Random.nextFloat() * 600f
+                    val speedY = (600f + Random.nextFloat() * 500f) * dirY
+                    dockState = MascotDockState.FREE
+                    launchInAppFling(startPx, dirX * speedX, speedY)
+                }
+                InAppRoamAction.EDGE_SNEAK_PEEK -> {
+                    val goRight = startPx.x + currentSpriteWidth / 2f < (bounds.left + bounds.right) / 2f
+                    dockState = MascotDockState.FREE
+                    launchInAppFling(startPx, if (goRight) 1_450f else -1_450f, -150f)
+                }
+                InAppRoamAction.SELF_YEET_FLIP -> {
+                    MascotSoundEffects.play(context, MascotSfx.HAPPY_CHIME)
+                    particles.emitPetBurst(currentSpriteWidth / 2f, currentSpriteHeight * 0.4f)
+                    particleSignal += 1
+                    playPetHop()
+                    val flip = Animatable(0f)
+                    flip.animateTo(360f, animationSpec = tween(durationMillis = 480)) {
+                        spinRotation = value
+                    }
+                    spinRotation = 0f
+                }
+                InAppRoamAction.PLAY_TRICK -> {
+                    val tricks = listOf(MascotStates.HAPPY_JUMP, MascotStates.TWIRL, MascotStates.GIGGLE)
+                        .filter { loaded.manifest.hasState(it) }
+                    if (tricks.isNotEmpty()) {
+                        val chosen = tricks[Random.nextInt(tricks.size)]
+                        roamTrickState = chosen
+                        MascotSoundEffects.play(
+                            context,
+                            if (chosen == MascotStates.GIGGLE) MascotSfx.GIGGLE else MascotSfx.HAPPY_CHIME,
+                        )
+                        particles.emitPetBurst(currentSpriteWidth / 2f, currentSpriteHeight * 0.35f)
+                        particleSignal += 1
+                        delay(1_100L)
+                        roamTrickState = null
+                    }
+                }
+            }
+        }
+    }
+
     val canSleep = motionAllowed &&
         !hidden &&
         livePosition == null &&
@@ -601,8 +880,14 @@ fun MascotOverlay(
         waving = waving,
     )
     val requestedState = when {
-        motionAllowed && angry -> when {
+        motionAllowed && isSupermanFlying -> when {
+            loaded.manifest.hasState(MascotStateFly) -> MascotStateFly
+            loaded.manifest.hasState(MascotStates.DRAG) -> MascotStates.DRAG
+            else -> MascotStates.IDLE
+        }
+        motionAllowed && (angry || isFightingHand) -> when {
             loaded.manifest.hasState(MascotStateAngry) -> MascotStateAngry
+            loaded.manifest.hasState(MascotStates.SURPRISED) -> MascotStates.SURPRISED
             loaded.manifest.hasState(MascotStates.ERROR) -> MascotStates.ERROR
             else -> reaction.state
         }
@@ -611,6 +896,9 @@ fun MascotOverlay(
             loaded.manifest.hasState(MascotStates.SURPRISED) -> MascotStates.SURPRISED
             else -> reaction.state
         }
+        motionAllowed && roamTrickState != null -> roamTrickState!!
+        motionAllowed && idleFidgetActive && reaction.state == MascotStates.IDLE &&
+            loaded.manifest.hasState(MascotStateIdleFidget) -> MascotStateIdleFidget
         else -> reaction.state
     }
 
@@ -762,12 +1050,25 @@ fun MascotOverlay(
                 surprisedUntilMs = 0L
                 dizzy = false
                 dizzyUntilMs = 0L
+                isSupermanFlying = false
+                flightBankDeg = 0f
+                roamTrickState = null
+                idleFidgetActive = false
                 spinRotation = 0f
                 interactionNonce += 1
                 settleJob?.cancel()
                 settleJob = null
                 shakeDetector.reset()
-                MascotSoundEffects.play(context, MascotSfx.PICKUP)
+                val resist = currentMotionAllowed && MascotPhysics.shouldResistDrag(recentSlamCount, Random.nextInt())
+                isFightingHand = resist
+                fightStartMs = SystemClock.uptimeMillis()
+                if (resist) {
+                    MascotSoundEffects.play(context, MascotSfx.ANGRY_HMPH)
+                    particles.emitAngryPuff(currentSpriteWidth / 2f, currentSpriteHeight * 0.25f)
+                    particleSignal += 1
+                } else {
+                    MascotSoundEffects.play(context, MascotSfx.PICKUP)
+                }
                 // Drag takes precedence over landing, pet, and any one-shot event already playing.
                 landing = false
                 petting = false
@@ -797,14 +1098,28 @@ fun MascotOverlay(
                     particles.emitAngryPuff(currentSpriteWidth / 2f, currentSpriteHeight * 0.25f)
                     particleSignal += 1
                 }
+                val (jx, jy) = if (isFightingHand && currentMotionAllowed) {
+                    MascotPhysics.computeHandFightJitterPx(now - fightStartMs, handFightAmpPx)
+                } else {
+                    0f to 0f
+                }
                 val candidate = MascotPoint(
-                    x = dragStartPx.x + total.x,
-                    y = dragStartPx.y + total.y,
+                    x = dragStartPx.x + total.x + jx,
+                    y = dragStartPx.y + total.y + jy,
                 )
                 livePosition = safeBounds.clamp(candidate, spriteWidthPx, spriteHeightPx)
+                if (isFightingHand && currentMotionAllowed && now - fightStartMs > MascotHandFightSlipMs) {
+                    isFightingHand = false
+                    dragging = false
+                    val slipPos = livePosition ?: displayPx
+                    val slipVx = if (Random.nextBoolean()) 950f else -950f
+                    MascotSoundEffects.play(context, MascotSfx.WHOOSH)
+                    launchInAppFling(slipPos, slipVx, -850f)
+                }
             },
             onDragEnd = { velocity ->
                 dragging = false
+                isFightingHand = false
                 dragVelocityX = 0f
                 val released = safeBounds.clamp(
                     position = livePosition ?: displayPx,
@@ -835,134 +1150,14 @@ fun MascotOverlay(
                             surprised = true
                         }
                     }
-                    settleJob = scope.launch {
-                        var posX = released.x
-                        var posY = released.y
-                        var vx = velocity.x.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
-                        var vy = velocity.y.coerceIn(-MascotPhysics.MAX_FLING_SPEED_PX_S, MascotPhysics.MAX_FLING_SPEED_PX_S)
-                        var angularVel = MascotPhysics.fastThrowAngularVelocity(vx, vy)
-                        if (angularVel != 0f) {
-                            MascotSoundEffects.play(context, MascotSfx.WHOOSH)
-                        }
-                        var trailTick = 0
-                        var lastNanos = 0L
-                        while (true) {
-                            val dt = withFrameNanos { nanos ->
-                                val delta = if (lastNanos == 0L) 1f / 60f else (nanos - lastNanos) / 1e9f
-                                lastNanos = nanos
-                                delta.coerceIn(0f, 0.05f)
-                            }
-                            val bounds = currentSafeBounds
-                            val maxX = (bounds.right - currentSpriteWidth).coerceAtLeast(bounds.left)
-                            val maxY = (bounds.bottom - currentSpriteHeight).coerceAtLeast(bounds.top)
-                            val step = MascotPhysics.stepFling(
-                                x = posX,
-                                y = posY,
-                                vx = vx,
-                                vy = vy,
-                                minX = bounds.left,
-                                maxX = maxX,
-                                minY = bounds.top,
-                                maxY = maxY,
-                                dtSeconds = dt,
-                            )
-                            posX = step.x
-                            posY = step.y
-                            vx = step.vx
-                            vy = step.vy
-                            dragVelocityX = vx
-                            livePosition = MascotPoint(posX, posY)
-
-                            val speed = kotlin.math.hypot(vx, vy)
-                            if (angularVel != 0f) {
-                                if (abs(angularVel) < 120f && speed < 220f) {
-                                    angularVel = 0f
-                                    spinRotation = MascotPhysics.shortestAngleToUpright(spinRotation)
-                                } else {
-                                    val (nextRot, nextAng) = MascotPhysics.stepSpin(spinRotation, angularVel, dt)
-                                    spinRotation = nextRot
-                                    angularVel = nextAng
-                                }
-                            } else if (spinRotation != 0f) {
-                                spinRotation = MascotPhysics.shortestAngleToUpright(spinRotation) * kotlin.math.exp(-12f * dt)
-                                if (abs(spinRotation) < 0.5f) spinRotation = 0f
-                            }
-
-                            if ((speed > 1_500f || abs(angularVel) > 240f) && (++trailTick % 3 == 0)) {
-                                particles.emitSpeedTrail(currentSpriteWidth / 2f, currentSpriteHeight / 2f)
-                                particleSignal += 1
-                            }
-
-                            if (step.bouncedHorizontal || step.bouncedVertical) {
-                                val bounceDir = if (vx != 0f) (if (vx < 0f) -1f else 1f) else (if (vy < 0f) -1f else 1f)
-                                angularVel = MascotPhysics.computeBounceSpinBoost(step.impactSpeed, angularVel, bounceDir)
-                                playSquash()
-                                val impactStrength = (step.impactSpeed / 1_400f).coerceIn(0.6f, 1.8f)
-                                particles.emitBounceImpact(currentSpriteWidth / 2f, currentSpriteHeight / 2f, impactStrength)
-                                particleSignal += 1
-                                val nowMs = SystemClock.uptimeMillis()
-                                when {
-                                    step.impactSpeed >= MascotPhysics.HARD_SLAM_SPEED_PX_S -> {
-                                        if (hardSlamTracker.recordSlam(nowMs)) {
-                                            angryUntilMs = nowMs + MascotAngryHoldMs
-                                            angry = true
-                                            dizzy = false
-                                            dizzyUntilMs = 0L
-                                            MascotSoundEffects.play(context, MascotSfx.ANGRY_HMPH)
-                                            particles.emitAngryPuff(currentSpriteWidth / 2f, currentSpriteHeight * 0.25f)
-                                            particleSignal += 1
-                                        } else {
-                                            dizzyUntilMs = nowMs + MascotDizzyHoldMs
-                                            dizzy = true
-                                            MascotSoundEffects.play(context, MascotSfx.BONK_STUN)
-                                            particles.emitDizzyStars(currentSpriteWidth / 2f, currentSpriteHeight * 0.15f)
-                                            particleSignal += 1
-                                        }
-                                    }
-                                    step.impactSpeed >= MascotPhysics.STRONG_BOUNCE_SPEED_PX_S -> {
-                                        MascotSoundEffects.play(context, MascotSfx.BOUNCE)
-                                        if (loaded.manifest.hasState(MascotStates.SURPRISED)) {
-                                            val holdMs = loaded.manifest.states[MascotStates.SURPRISED]?.holdMs?.toLong()
-                                                ?: MascotSurprisedHoldMs
-                                            surprisedUntilMs = nowMs + holdMs
-                                            surprised = true
-                                        }
-                                    }
-                                }
-                            }
-                            if (step.settled) break
-                        }
-                        dragVelocityX = 0f
-                        spinRotation = 0f
-                        val finalPx = currentSafeBounds.clamp(
-                            position = MascotPoint(posX, posY),
-                            itemWidth = currentSpriteWidth,
-                            itemHeight = currentSpriteHeight,
-                        )
-                        val normalized = MascotPosition.toNormalized(
-                            position = finalPx,
-                            bounds = currentLayoutBounds,
-                            itemWidth = currentSpriteWidth,
-                            itemHeight = currentSpriteHeight,
-                        )
-                        restingNormalized = normalized
-                        livePosition = null
-                        landing = currentMotionAllowed && !dizzy && !angry
-                        settleDock(finalPx)
-                        playSquash()
-                        particles.emitLandDust(currentSpriteWidth / 2f, currentSpriteHeight)
-                        particleSignal += 1
-                        MascotSoundEffects.play(context, MascotSfx.LAND_SOFT)
-                        lastSettledNormalized = normalized
-                        onSettled?.invoke(normalized)
-                        settleJob = null
-                    }
+                    launchInAppFling(released, velocity.x, velocity.y)
                 }
             },
             onDragCancel = {
                 settleJob?.cancel()
                 settleJob = null
                 dragging = false
+                isFightingHand = false
                 dragVelocityX = 0f
                 livePosition = null
                 landing = false
@@ -990,49 +1185,61 @@ fun MascotOverlay(
                 }
                 .then(spriteModifier),
         ) {
-            // `peek.png` naturally peeks out from the LEFT edge (cut-off wall at x=14..20, facing right),
-            // so flip horizontally when peeking from the RIGHT edge so she always faces inward.
-            val mirrorPeekRight = effectiveDock == MascotDockState.PEEK_RIGHT &&
-                loaded.manifest.effectiveStateName(requestedState) == MascotStates.PEEK
-            // Living transforms sit on an inner layer so the hitbox's drag deltas stay untransformed.
+            // `peek.png` naturally peeks out from the LEFT edge (facing right), and `fly.png` faces right,
+            // so mirror horizontally when peeking on the RIGHT edge or flying left.
+            val effectiveState = loaded.manifest.effectiveStateName(requestedState)
+            val mirrorHorizontal =
+                (effectiveDock == MascotDockState.PEEK_RIGHT && effectiveState == MascotStates.PEEK) ||
+                    (isSupermanFlying && flightFacingLeft)
+            // Outer layer: body-center pivot (0.5, 0.5) for drag tilt, 360° spin, flight banking, and flip.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val breath = breathPhase?.value ?: 0f
-                        val squashScale = MascotPhysics.squashScale(squash.value)
-                        transformOrigin = TransformOrigin(0.5f, 1f)
-                        scaleX = if (mirrorPeekRight) -squashScale.x else squashScale.x
-                        scaleY = squashScale.y * MascotPhysics.breathScaleY(breath)
-                        translationY = hop.value - breathLiftPx * breath
-                        rotationZ = tilt.value + spinRotation
+                        transformOrigin = TransformOrigin.Center
+                        rotationZ = tilt.value + spinRotation + flightBankDeg
+                        scaleX = if (mirrorHorizontal) -1f else 1f
                     },
             ) {
-                if (containerSize.width > 0 && containerSize.height > 0) {
-                    MascotSprite(
-                        sprite = loaded,
-                        modifier = Modifier.fillMaxSize(),
-                        requestedState = requestedState,
-                        reducedMotion = reducedMotion,
-                        onStateFinished = { finishedState ->
-                            when {
-                                finishedState == MascotStates.LANDING -> landing = false
-                                finishedState == MascotStates.PET -> petting = false
-                                playingEvent?.state == finishedState -> playingEvent = null
-                            }
+                // Inner layer: feet-anchored pivot (0.5, 1.0) for breathing, landing squash, and hop.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val breath = breathPhase?.value ?: 0f
+                            val squashScale = MascotPhysics.squashScale(squash.value)
+                            transformOrigin = TransformOrigin(0.5f, 1f)
+                            scaleX = squashScale.x
+                            scaleY = squashScale.y * MascotPhysics.breathScaleY(breath)
+                            translationY = hop.value - breathLiftPx * breath
                         },
-                    )
-                }
-                if ((petProgress > 0f || particles.activeCount > 0) && !reducedMotion) {
-                    val nonce = particleFrameNonce
-                    Canvas(Modifier.fillMaxSize()) {
-                        @Suppress("UNUSED_EXPRESSION")
-                        nonce
-                        if (petProgress > 0f) {
-                            drawMascotPetHearts(petProgress)
-                            drawMascotSparkles(petProgress)
+                ) {
+                    if (containerSize.width > 0 && containerSize.height > 0) {
+                        MascotSprite(
+                            sprite = loaded,
+                            modifier = Modifier.fillMaxSize(),
+                            requestedState = requestedState,
+                            reducedMotion = reducedMotion,
+                            onStateFinished = { finishedState ->
+                                when {
+                                    finishedState == MascotStates.LANDING -> landing = false
+                                    finishedState == MascotStates.PET -> petting = false
+                                    playingEvent?.state == finishedState -> playingEvent = null
+                                }
+                            },
+                        )
+                    }
+                    if ((petProgress > 0f || particles.activeCount > 0) && !reducedMotion) {
+                        val nonce = particleFrameNonce
+                        Canvas(Modifier.fillMaxSize()) {
+                            @Suppress("UNUSED_EXPRESSION")
+                            nonce
+                            if (petProgress > 0f) {
+                                drawMascotPetHearts(petProgress)
+                                drawMascotSparkles(petProgress)
+                            }
+                            particles.drawOnCompose(this)
                         }
-                        particles.drawOnCompose(this)
                     }
                 }
             }

@@ -15,6 +15,15 @@ enum class MascotDockState { FREE, PEEK_LEFT, PEEK_RIGHT, COMPOSER_PERCH }
 /** Playful interaction milestones reported to hosts through `onMetaInteraction`. */
 enum class MascotMetaEvent { PETTED, DOCKED_EDGE, PERCHED_COMPOSER, FLUNG }
 
+/** Autonomous chaotic roam actions for the in-app [MascotOverlay]. */
+enum class InAppRoamAction {
+    SUPERMAN_CRUISE,
+    PINBALL_ZOOMIES,
+    EDGE_SNEAK_PEEK,
+    SELF_YEET_FLIP,
+    PLAY_TRICK,
+}
+
 /**
  * Result of [resolveMascotDock]: the dock [state], the sprite top-left [positionPx] to rest at
  * (may lie partly outside the safe bounds while peeking) and the resting [tiltDegrees].
@@ -413,6 +422,74 @@ object MascotPhysics {
             MascotDockState.PEEK_RIGHT -> areaRightPx - spriteSizePx - marginPx + tuck
             MascotDockState.FREE, MascotDockState.COMPOSER_PERCH -> areaLeftPx
         }
+    }
+
+    /** Next autonomous in-app roam delay in milliseconds (`10_000L..24_000L`). */
+    fun nextInAppRoamDelayMs(seed: Int): Long =
+        10_000L + Math.floorMod(seed, 14_001).toLong()
+
+    /**
+     * Picks the next [InAppRoamAction] without repeating [last], weighted to favor
+     * [InAppRoamAction.SUPERMAN_CRUISE] and [InAppRoamAction.PINBALL_ZOOMIES].
+     */
+    fun pickInAppRoamAction(last: InAppRoamAction?, seed: Int): InAppRoamAction {
+        val weighted = listOf(
+            InAppRoamAction.SUPERMAN_CRUISE,
+            InAppRoamAction.SUPERMAN_CRUISE,
+            InAppRoamAction.PINBALL_ZOOMIES,
+            InAppRoamAction.PINBALL_ZOOMIES,
+            InAppRoamAction.EDGE_SNEAK_PEEK,
+            InAppRoamAction.SELF_YEET_FLIP,
+            InAppRoamAction.PLAY_TRICK,
+        )
+        val candidates = if (last != null) weighted.filter { it != last } else weighted
+        return candidates[Math.floorMod(seed, candidates.size)]
+    }
+
+    /**
+     * Computes a smooth ease-in-out position with a gentle vertical sine wave for slow, free
+     * Superman-style cruising from `(startX, startY)` to `(targetX, targetY)`.
+     */
+    fun computeSupermanCruisePoint(
+        startX: Float,
+        startY: Float,
+        targetX: Float,
+        targetY: Float,
+        progress: Float,
+        bobAmplitudePx: Float = 22f,
+    ): Pair<Float, Float> {
+        val p = progress.coerceIn(0f, 1f)
+        val eased = p * p * (3f - 2f * p)
+        val x = startX + (targetX - startX) * eased
+        val waveEnvelope = sin(p * PI.toFloat())
+        val bob = sin(p * 2f * PI.toFloat()) * bobAmplitudePx * waveEnvelope
+        val y = startY + (targetY - startY) * eased - bob
+        return x to y
+    }
+
+    /** `fly.png` faces right when unflipped, so mirror horizontally when flying left (`vx < 0f`). */
+    fun shouldMirrorSupermanFlight(vx: Float): Boolean = vx < 0f
+
+    /**
+     * Rolls whether Gemini Chan playfully resists being dragged (~25% base chance, ~55% if she
+     * recently suffered hard wall slams).
+     */
+    fun shouldResistDrag(recentSlams: Int, seed: Int): Boolean {
+        val roll = Math.floorMod(seed, 100)
+        val threshold = if (recentSlams > 0) 55 else 25
+        return roll < threshold
+    }
+
+    /**
+     * Playful rapid sinusoidal struggle wiggle offset `(dx, dy)` in pixels while fighting the
+     * user's hand during a drag.
+     */
+    fun computeHandFightJitterPx(elapsedMs: Long, amplitudePx: Float): Pair<Float, Float> {
+        val amp = amplitudePx.coerceAtLeast(0f)
+        val t = elapsedMs.coerceAtLeast(0L).toFloat()
+        val dx = sin(t * 0.048f) * amp
+        val dy = cos(t * 0.062f) * (amp * 0.65f)
+        return dx to dy
     }
 
     internal fun isUsable(spriteWidthPx: Float, spriteHeightPx: Float, bounds: MascotBounds): Boolean =
