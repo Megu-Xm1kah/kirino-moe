@@ -71,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -2323,7 +2324,10 @@ fun ChatScreen(
 
     // (the artifacts ModalBottomSheet handles its own Back press: no screen-level BackHandler for it)
 
-    BackHandler(enabled = conversationBackStack.isNotEmpty() && !drawerState.isOpen && drawerState.targetValue != DrawerValue.Open && !showArtifactsDrawer) {
+    val drawerHandlesBack by remember(drawerState) {
+        derivedStateOf { drawerState.isOpen || drawerState.targetValue == DrawerValue.Open }
+    }
+    BackHandler(enabled = conversationBackStack.isNotEmpty() && !drawerHandlesBack && !showArtifactsDrawer) {
         navigateBackConversation()
     }
 
@@ -6486,7 +6490,12 @@ private fun ChatDrawerHost(
     val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
     val hasSidebarWallpaper = hasSurfaceWallpaper(SurfaceKind.SIDEBAR)
     val materialBlurDisabled = rememberMaterialBlurDisabled()
-    val drawerVisible = drawerState.currentValue == DrawerValue.Open || drawerState.targetValue == DrawerValue.Open
+    val sheetWidth = remember(drawerState) { mutableIntStateOf(0) }
+    val drawerVisible = remember(drawerState) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            ai.antigem.ui.drawer.drawerHasVisiblePixels(sheetWidth.intValue, drawerState.currentOffset)
+        }
+    }
     ModalNavigationDrawer(
         drawerState = drawerState,
         // Keep TalkBack and D-pad focus on the visible page.
@@ -6494,7 +6503,10 @@ private fun ChatDrawerHost(
         drawerContent = {
             ai.antigem.ui.drawer.AppDrawerContent(
                 vm = viewModel,
-                isOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
+                // A partial drag must not start history scrolling or expired-trash cleanup.
+                isOpen = drawerState.isOpen,
+                visible = drawerVisible,
+                modifier = Modifier.onSizeChanged { sheetWidth.intValue = it.width },
                 drawerFilters = ai.antigem.ui.drawer.DrawerFilters(
                     order = viewModel.drawerFilterOrder.collectAsStateWithLifecycle().value,
                     wrap = viewModel.drawerFilterWrap.collectAsStateWithLifecycle().value,

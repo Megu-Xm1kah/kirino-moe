@@ -37,18 +37,10 @@ fun AppDrawerContent(
     pcButton: (@Composable () -> Unit)? = null,
     accountsButton: (@Composable () -> Unit)? = null,
     claudeActions: ClaudeDrawerActions? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    visible: androidx.compose.runtime.State<Boolean>? = null
 ) {
-    // Publish this drawer's real open/opening state (the same isOpen the drawer content uses) to the
-    // window-local provider, and clean it up when this page leaves composition.
-    val drawerVisibility = LocalDrawerVisibility.current
-    val drawerVisibilityOwner = remember { Any() }
-    DisposableEffect(drawerVisibility, drawerVisibilityOwner, isOpen) {
-        if (drawerVisibility != null) drawerVisibility.setOpen(drawerVisibilityOwner, isOpen)
-        onDispose {
-            if (drawerVisibility != null) drawerVisibility.clear(drawerVisibilityOwner)
-        }
-    }
+    PublishDrawerVisibility(visible, isOpen)
     val conversations by vm.conversations.collectAsState()
     val currentConv by vm.currentConversation.collectAsState()
     val activeInstances by vm.activeInstances.collectAsState()
@@ -113,6 +105,18 @@ fun AppDrawerContent(
         claudeActions = claudeActions,
         modifier = modifier
     )
+}
+
+// Keep peek changes local to overlay registration, outside the history composition.
+@Composable
+private fun PublishDrawerVisibility(visible: androidx.compose.runtime.State<Boolean>?, isOpen: Boolean) {
+    val registry = LocalDrawerVisibility.current ?: return
+    val owner = remember { Any() }
+    val shown = visible?.value ?: isOpen
+    DisposableEffect(registry, owner, shown) {
+        registry.setOpen(owner, shown)
+        onDispose { registry.clear(owner) }
+    }
 }
 
 /**

@@ -133,21 +133,24 @@ internal fun Modifier.appearanceTintBehind(color: Color?, shape: Shape): Modifie
     }
 }
 
-/** Blurs the composable content under the open drawer, never the drawer itself. */
+/** Keep one layer and one effect across drags. Only the layer observes peek transitions. */
+@androidx.compose.runtime.Composable
 internal fun Modifier.drawerContentBackdrop(
     material: SurfaceMaterialSpec,
     hasSidebarWallpaper: Boolean,
-    drawerVisible: Boolean,
+    drawerVisible: androidx.compose.runtime.State<Boolean>,
     materialBlurDisabled: Boolean = false,
     sdkInt: Int = Build.VERSION.SDK_INT
 ): Modifier {
-    if (!drawerVisible || !DrawerBackdrop.usesContentBlur(hasSidebarWallpaper, material) ||
+    if (!DrawerBackdrop.usesContentBlur(hasSidebarWallpaper, material) ||
         !DrawerBackdrop.contentBlurAllowed(materialBlurDisabled, sdkInt)) {
         return this
     }
-    val radius = DrawerBackdrop.contentBlurDp(material)
+    val radius = with(androidx.compose.ui.platform.LocalDensity.current) { DrawerBackdrop.contentBlurDp(material).toPx() }
+    val effect = androidx.compose.runtime.remember(radius) { BlurEffect(radius, radius, TileMode.Clamp) }
     return this.graphicsLayer {
-        renderEffect = BlurEffect(radius.toPx(), radius.toPx(), TileMode.Clamp)
-        clip = true
+        val visible = drawerVisible.value
+        renderEffect = if (visible) effect else null
+        clip = visible
     }
 }

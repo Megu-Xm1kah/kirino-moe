@@ -5,6 +5,10 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.staticCompositionLocalOf
 
+// Material sets the closed anchor to minus the measured width, including in RTL.
+internal fun drawerHasVisiblePixels(widthPx: Int, offsetPx: Float): Boolean =
+    widthPx > 0 && offsetPx.isFinite() && offsetPx > -widthPx.toFloat()
+
 /**
  * Window-local visibility of the history drawer. Each AppDrawerContent instance registers under its own owner token
  * while composed, and removes the token on disposal, so an offscreen/left page cannot leave a stale open flag.

@@ -7,6 +7,18 @@ import org.junit.Test
 
 /** JVM-safe tests for the window-local history drawer visibility tracking. */
 class DrawerVisibilityTest {
+    @Test fun measuredPeekTracksReversalsWithoutWaitingForHalfway() {
+        assertFalse(drawerHasVisiblePixels(0, 0f))
+        assertFalse(drawerHasVisiblePixels(320, Float.NaN))
+        assertFalse(drawerHasVisiblePixels(320, -320f))
+        assertTrue(drawerHasVisiblePixels(320, -319f))
+        assertTrue(drawerHasVisiblePixels(320, -80f))
+        assertTrue(drawerHasVisiblePixels(320, -319f))
+        assertFalse(drawerHasVisiblePixels(320, -320f))
+        assertTrue(drawerHasVisiblePixels(480, -320f))
+        assertTrue(drawerHasVisiblePixels(480, 0f))
+    }
+
     @Test
     fun startsClosed() {
         assertFalse(DrawerVisibilityState().isOpen)

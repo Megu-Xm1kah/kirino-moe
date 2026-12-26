@@ -530,8 +530,9 @@ fun ChatHistoryDrawer(
         }
     }
 
-    // not grouped by workspace: date sections (Pinned, Today, Yesterday, …); worked out again each time the sidebar opens
-    val chatSections = remember(topLevelChats, pinnedIds, isOpen) { dateSections(topLevelChats, pinnedIds) }
+    // Refresh across midnight without regrouping the entire history on every open and close.
+    val today = remember(isOpen, topLevelChats, pinnedIds) { localMidnight() }
+    val chatSections = remember(topLevelChats, pinnedIds, today) { dateSections(topLevelChats, pinnedIds, today) }
 
     // grouped by workspace: pinned chats get their own "Pinned" group above the workspaces
     val grouped = remember(topLevelChats, pinnedIds) {
@@ -2446,14 +2447,16 @@ private fun DateSection.label(): String = when (this) {
  * [chats] (the top-level ones, in list order) split into date sections by their last activity: pinned ones first, then
  * calendar days in the phone's time zone. Each section keeps the list order; empty sections are left out.
  */
-private fun dateSections(chats: List<Conversation>, pinnedIds: Set<String>): List<Pair<DateSection, List<Conversation>>> {
-    val cal = Calendar.getInstance().apply {
+private fun localMidnight(): Long =
+    Calendar.getInstance().apply {
         set(Calendar.HOUR_OF_DAY, 0)
         set(Calendar.MINUTE, 0)
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
-    }
-    val today = cal.timeInMillis
+    }.timeInMillis
+
+private fun dateSections(chats: List<Conversation>, pinnedIds: Set<String>, today: Long): List<Pair<DateSection, List<Conversation>>> {
+    val cal = Calendar.getInstance().apply { timeInMillis = today }
     cal.add(Calendar.DAY_OF_YEAR, -1)
     val yesterday = cal.timeInMillis
     cal.add(Calendar.DAY_OF_YEAR, -6)
