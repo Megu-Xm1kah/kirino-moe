@@ -61,13 +61,14 @@ object IncomingUriGuard {
      * A chooser for AntiGem's own files without AntiGem's own screens in it: they would refuse the file (they can't
      * tell it came from AntiGem through a chooser).
      */
-    fun chooser(context: Context, target: Intent, title: CharSequence?): Intent =
-        Intent.createChooser(target, title).putExtra(
+    @Suppress("DEPRECATION")
+    fun chooser(context: Context, target: Intent, title: CharSequence?): Intent {
+        // GET_ACTIVITIES includes activity-alias entries under their own component names.
+        val own = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_ACTIVITIES)
+            .activities.orEmpty().map { ComponentName(it.packageName, it.name) }
+        return Intent.createChooser(target, title).putExtra(
             Intent.EXTRA_EXCLUDE_COMPONENTS,
-            arrayOf(
-                ComponentName(context, "ai.antigem.MainActivity"),
-                ComponentName(context, "ai.antigem.ui.miniapps.MiniAppShareActivity"),
-                ComponentName(context, "ai.antigem.ui.miniapps.MiniAppInstallActivity"),
-            )
+            own.toTypedArray()
         )
+    }
 }
