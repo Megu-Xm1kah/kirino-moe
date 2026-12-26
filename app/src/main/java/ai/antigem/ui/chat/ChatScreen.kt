@@ -61,7 +61,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import ai.antigem.data.preferences.AuthPreferences
@@ -5277,11 +5276,21 @@ private fun AgyCloudModelRow(model: AiModel, selected: Boolean, onSelect: () -> 
     }
 }
 
-/**
- * The chat header: title and home-screen pin, the workspace/status pill with the agents menu, Core and the
- * floating-window buttons, and the Chat Header Icons shortcuts. Extracted verbatim from ChatScreen; it renders
- * exactly what the Scaffold top bar rendered inline before.
- */
+@Composable
+private fun HeaderAgentHealth(entries: List<ai.antigem.ui.agents.AgentStatusEntry>) {
+    val colors = MaterialTheme.colorScheme
+    val ready = entries.count { it.isReady && !it.pending }
+    val (glyph, tint) = when {
+        entries.isEmpty() || entries.all { it.pending } -> Icons.Outlined.MoreHoriz to colors.onSurfaceVariant
+        ready == entries.size -> Icons.Outlined.CheckCircle to colors.primary
+        ready > 0 || entries.any { it.running || it.pending } -> Icons.Outlined.ErrorOutline to colors.secondary
+        else -> Icons.Outlined.RemoveCircleOutline to colors.error.copy(alpha = 0.82f)
+    }
+    // The enclosing button announces each agent's actual status.
+    Icon(glyph, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+}
+
+/** Chat title, workspace and agent controls, and the user's header shortcuts. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatTopBar(
@@ -5432,14 +5441,20 @@ private fun ChatTopBar(
                     if (isChatStarted) L.chat.screen.outside else L.chat.screen.selectProject
                 }
             }
-            val showStatusDot = isLocalToolsInstalled || AuthPreferences.currentRemoteMode ||
+            val showAgentStatus = isLocalToolsInstalled || AuthPreferences.currentRemoteMode ||
                 ai.antigem.data.local.LocalEnvironmentManager.isInstalled(context) ||
                 systemConnectionState.status != ai.antigem.data.remote.SystemStatus.OFFLINE
 
-            // title on the left; "◐ project" and the new-chat button on the right. Title and project shorten
-            // with "…" and keep a gap between them and from the screen edge, so nothing runs into anything.
+            val talkBack = LocalTalkBackOn.current
+            val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+            val projectMaxWidth = when {
+                talkBack -> 168.dp
+                screenWidth < 360 -> 96.dp
+                screenWidth < 412 -> 116.dp
+                else -> 140.dp
+            }
             Row(
-                modifier = Modifier.fillMaxWidth().padding(end = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // long-press the title: this chat on the home screen (an icon, or a widget)
@@ -5472,7 +5487,7 @@ private fun ChatTopBar(
                             Icon(
                                 Icons.Filled.Cloud,
                                 contentDescription = null,
-                                tint = Color(0xFF38BDF8),
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.5.dp)
                             )
                         }
@@ -5499,18 +5514,18 @@ private fun ChatTopBar(
                     )
                 }
                 }
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Box {
                     // before the chat starts a tap picks the project; after, it shows the agents' status
                     Row(
                         modifier = Modifier
-                            .a11yMinTouchTarget(LocalTalkBackOn.current && (!isChatStarted || showStatusDot))
-                            .widthIn(max = 150.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-                            // nothing to open (chat started, no status dot): plain text for TalkBack, not a "disabled" button
+                            .widthIn(max = projectMaxWidth)
+                            .heightIn(min = if (talkBack) 48.dp else 30.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            // nothing to open (chat started, no agent status): plain text for TalkBack, not a "disabled" button
                             .then(
-                                if (!isChatStarted || showStatusDot) Modifier.clickable(
+                                if (!isChatStarted || showAgentStatus) Modifier.clickable(
                                     role = Role.Button,
                                     onClickLabel = if (!isChatStarted) L.chat.screen.chooseProject else L.components.a11y.agentsStatus
                                 ) {
@@ -5521,19 +5536,19 @@ private fun ChatTopBar(
                                     }
                                 } else Modifier
                             )
-                            .padding(start = if (showStatusDot) 4.dp else 10.dp, end = if (isChatStarted) 10.dp else 4.dp, top = 3.dp, bottom = 3.dp),
+                            .padding(start = if (showAgentStatus) 4.dp else 10.dp, end = if (isChatStarted) 9.dp else 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (showStatusDot) {
-                            // upper half Antigravity, lower half Claude Code (one solid dot when they agree);
-                            // the dot itself always opens the agents' status, also before the chat starts
-                            // one slice per enabled agent (Antigravity, Claude Code, OpenCode)
+                        if (showAgentStatus) {
+                            // Status remains independently accessible while the project picker is active.
                             Box(
                                 modifier = Modifier
-                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
-                                    .size(20.dp)
+                                    .size(if (talkBack) 48.dp else 24.dp)
                                     .clip(CircleShape)
-                                    .clickable(role = Role.Button) { onStatusMenuOpenChange(true) }
+                                    .clickable(role = Role.Button) {
+                                        onFocusedStatusAgentChange(null)
+                                        onStatusMenuOpenChange(true)
+                                    }
                                     .semantics {
                                         contentDescription = L.components.a11y.agentStatusValue(
                                             agentEntries.joinToString { "${it.agent.label()}: ${it.label}" }
@@ -5541,29 +5556,23 @@ private fun ChatTopBar(
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
-                                ai.antigem.ui.agents.AgentStatusDot(
-                                    colors = agentEntries.map { it.color },
-                                    size = if (agentEntries.size > 2) 10.dp else 8.dp,
-                                    pulsing = agentEntries.any { it.pending }
-                                )
+                                HeaderAgentHealth(agentEntries)
                             }
                             Spacer(modifier = Modifier.width(2.dp))
                         }
                         if (isAnyGenerationOrTaskActive) {
-                            // the screen is kept on (work is running): a sun, tap it to see why
                             Box(
                                 modifier = Modifier
-                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
-                                    .size(20.dp)
+                                    .size(if (talkBack) 48.dp else 24.dp)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button) { onScreenAwakeInfoOpenChange(true) },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.LightMode,
+                                    imageVector = Icons.Outlined.PhoneAndroid,
                                     contentDescription = L.chat.screen.screenStaysOn,
-                                    tint = windowColors.warning,
-                                    modifier = Modifier.size(13.dp)
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 DropdownMenu(
                                     expanded = screenAwakeInfoOpen,
@@ -5576,9 +5585,9 @@ private fun ChatTopBar(
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(
-                                                imageVector = Icons.Rounded.LightMode,
+                                                imageVector = Icons.Outlined.PhoneAndroid,
                                                 contentDescription = null,
-                                                tint = windowColors.warning,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
@@ -5618,7 +5627,7 @@ private fun ChatTopBar(
                             text = displayedProjectName,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isChatStarted) 0.65f else 0.8f),
+                            color = if (isChatStarted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -5628,7 +5637,7 @@ private fun ChatTopBar(
                                 imageVector = Icons.Default.ArrowDropDown,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
