@@ -5,6 +5,13 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class FileOpenerRoutingTest {
+    @Test fun emptyQueriesAreInconclusiveUnderPackageVisibilityFiltering() {
+        assertEquals(false, mayHaveExternalHandler(false, 35, 28))
+        assertEquals(false, mayHaveExternalHandler(false, 29, 30))
+        assertEquals(true, mayHaveExternalHandler(false, 30, 30))
+        assertEquals(true, mayHaveExternalHandler(true, 35, 28))
+    }
+
     private val self = FileHandler("kirino.moe", "ai.antigem.MainActivity")
     private val alias = self.copy(name = "ai.antigem.DocumentAlias")
     private val reader = FileHandler("reader", "reader.View")

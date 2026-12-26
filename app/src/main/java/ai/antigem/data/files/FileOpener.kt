@@ -10,11 +10,9 @@ import androidx.core.content.FileProvider
 import java.io.File
 import ai.antigem.i18n.L
 
-/**
- * Hands files to other apps (video players, galleries, PDF readers, installers, share targets).
- * A file the app can read directly goes through FileProvider as is; anything else (a remote server, a Linux distro's
- * private folder) is first downloaded from the bridge into the app's cache.
- */
+internal fun mayHaveExternalHandler(hasMatch: Boolean, sdk: Int, targetSdk: Int) =
+    hasMatch || (sdk >= 30 && targetSdk >= 30)
+
 internal data class FileHandler(val pkg: String, val name: String)
 
 internal fun externalHandlers(own: String, matches: List<FileHandler>) = matches.filter { it.pkg != own }
@@ -22,15 +20,29 @@ internal fun externalHandlers(own: String, matches: List<FileHandler>) = matches
 internal fun preferredHandler(external: List<FileHandler>, resolved: FileHandler?, forceChooser: Boolean) =
     resolved?.takeIf { !forceChooser && it in external }
 
+/**
+ * Hands files to other apps (video players, galleries, PDF readers, installers, share targets).
+ * A file the app can read directly goes through FileProvider as is; anything else (a remote server, a Linux distro's
+ * private folder) is first downloaded from the bridge into the app's cache.
+ */
 object FileOpener {
 
     @Suppress("DEPRECATION")
-    private fun handlers(context: Context, intent: Intent): List<FileHandler> =
-        externalHandlers(context.packageName, context.packageManager
+    internal fun externalIntent(context: Context, intent: Intent, forceChooser: Boolean, title: CharSequence?): Intent? {
+        val external = externalHandlers(context.packageName, context.packageManager
             .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
             .mapNotNull { it.activityInfo }
             .filter { it.exported }
             .map { FileHandler(it.packageName, it.name) })
+        // A filtered query can miss real handlers. Let Android's chooser resolve them.
+        if (!mayHaveExternalHandler(external.isNotEmpty(), android.os.Build.VERSION.SDK_INT, context.applicationInfo.targetSdkVersion)) return null
+        val resolved = if (forceChooser) null else intent.resolveActivity(context.packageManager)
+            ?.let { FileHandler(it.packageName, it.className) }
+        val preferred = preferredHandler(external, resolved, forceChooser)
+        val start = if (preferred != null) Intent(intent).setClassName(preferred.pkg, preferred.name)
+        else IncomingUriGuard.chooser(context, intent, title)
+        return start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
 
     private fun authority(context: Context) = "${context.packageName}.fileprovider"
 
@@ -85,23 +97,20 @@ object FileOpener {
                 return null
             }
             // Starting a chooser can succeed even when the list after exclusions is empty.
-            val external = handlers(context, intent)
-            if (external.isNotEmpty()) {
-                val resolved = intent.resolveActivity(context.packageManager)?.let { FileHandler(it.packageName, it.className) }
-                val preferred = preferredHandler(external, resolved, forceChooser)
+            val title = L.files.fileOpener.openNameWith(name)
+            val start = externalIntent(context, intent, forceChooser, title)
+            if (start != null) {
                 try {
-                    val start = if (preferred != null) Intent(intent).setClassName(preferred.pkg, preferred.name)
-                    else IncomingUriGuard.chooser(context, intent, L.files.fileOpener.openNameWith(name))
-                    context.startActivity(start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    context.startActivity(start)
                     return null
                 } catch (_: ActivityNotFoundException) {
                     // The selected handler disappeared between resolution and launch.
                 }
             }
             val generic = Intent(intent).setDataAndType(uri, "*/*")
-            if (handlers(context, generic).isEmpty()) return L.files.fileOpener.noAppOnThisPhoneCan(name)
-            context.startActivity(IncomingUriGuard.chooser(context, generic, L.files.fileOpener.openNameWith(name))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val fallback = externalIntent(context, generic, true, title)
+                ?: return L.files.fileOpener.noAppOnThisPhoneCan(name)
+            context.startActivity(fallback)
             null
         } catch (_: ActivityNotFoundException) {
             L.files.fileOpener.noAppOnThisPhoneCan(name)
@@ -129,8 +138,10 @@ object FileOpener {
             clipData = ClipData.newRawUri(uris.first().second, uris.first().first).also { c -> uris.drop(1).forEach { c.addItem(ClipData.Item(it.first)) } }
         }
         return try {
-            if (handlers(context, intent).isEmpty()) return L.files.fileOpener.couldNotShare
-            context.startActivity(IncomingUriGuard.chooser(context, intent, if (uris.size == 1) L.files.fileOpener.shareValue(uris.first().second) else L.files.fileOpener.shareUriscountFiles(uris.size)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val title = if (uris.size == 1) L.files.fileOpener.shareValue(uris.first().second)
+                else L.files.fileOpener.shareUriscountFiles(uris.size)
+            val start = externalIntent(context, intent, true, title) ?: return L.files.fileOpener.couldNotShare
+            context.startActivity(start)
             null
         } catch (_: Exception) {
             L.files.fileOpener.couldNotShare

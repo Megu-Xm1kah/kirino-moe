@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -16,6 +17,7 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import ai.antigem.R
+import ai.antigem.data.files.FileOpener
 import java.io.File
 import ai.antigem.i18n.L
 
@@ -105,6 +107,7 @@ open class TermuxOpenReceiver : BroadcastReceiver() {
             }
 
             val openIntent = Intent(intentAction).apply {
+                clipData = ClipData.newRawUri(fileToShare.name, uriToShare)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 if (intentAction == Intent.ACTION_SEND) {
                     putExtra(Intent.EXTRA_STREAM, uriToShare)
@@ -114,11 +117,17 @@ open class TermuxOpenReceiver : BroadcastReceiver() {
                 }
             }
 
-            val finalIntent = if (useChooser) {
-                // AntiGem's own screens would refuse its own file from a chooser: they are left out
-                ai.antigem.data.files.IncomingUriGuard.chooser(context, openIntent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            } else {
-                openIntent
+            val finalIntent = try {
+                FileOpener.externalIntent(context, openIntent, useChooser, null)
+            } catch (_: Exception) {
+                Log.w(TAG, "Unable to resolve external file handler")
+                null
+            }
+            if (finalIntent == null) {
+                val message = if (intentAction == Intent.ACTION_SEND) L.files.fileOpener.couldNotShare
+                    else L.files.fileOpener.noAppOnThisPhoneCan(fileToShare.name)
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                return
             }
 
             launchSafely(context, finalIntent, L.receiver.termuxOpenReceiver.openFileName(fileToShare.name), fileToShare.absolutePath)
