@@ -97,10 +97,7 @@ fun Modifier.componentMaterial(
     val opacity = style.opacity
         ?.takeIf { it.isFinite() }
         ?.coerceIn(0f, 1f)
-    val blurDp = style.blurDp
-        ?.takeIf { it.isFinite() }
-        ?.coerceIn(0f, 32f)
-        ?.dp
+    val blurDp = SurfaceMaterial.resolveBlurDp(style.blurDp, style.blurEnabled)
     val fallbackBorder = LocalWindowColors.current.border.let {
         it.copy(alpha = it.alpha * 0.7f)
     }

@@ -107,12 +107,26 @@ object SurfaceMaterial {
     fun borderWidth(material: ChatBubbleMaterial): Dp =
         material.borderDp ?: if (material.style == BubbleStyle.OUTLINED) 1.dp else 0.dp
 
+    /** Default backdrop blur used when [SurfaceStyle.blurEnabled] is explicitly true and [SurfaceStyle.blurDp] is unset. */
+    const val DEFAULT_BLUR_DP = 12f
+
+    /**
+     * Resolves a style's effective backdrop blur: an explicit [blurEnabled] false disables it (0 dp), true without a
+     * [blurDp] uses [DEFAULT_BLUR_DP], and null keeps the old unset/theme-default behavior.
+     */
+    internal fun resolveBlurDp(blurDp: Float?, blurEnabled: Boolean?): Dp? = when {
+        blurEnabled == false -> 0.dp
+        blurDp != null && blurDp.isFinite() -> blurDp.coerceIn(SurfaceStyle.BLUR_DP_MIN, SurfaceStyle.BLUR_DP_MAX).dp
+        blurEnabled == true -> DEFAULT_BLUR_DP.dp
+        else -> null
+    }
+
     /** The material of [surface] on [theme], or an all-null spec when it is unset. */
     fun materialOf(theme: AppTheme, surface: SurfaceKind): SurfaceMaterialSpec {
         val style = SurfaceWallpaper.styleOf(theme, surface) ?: return SurfaceMaterialSpec()
         return SurfaceMaterialSpec(
             opacity = style.opacity?.coerceIn(0f, 1f),
-            blurDp = style.blurDp?.coerceIn(0f, 32f)?.let { it.dp },
+            blurDp = resolveBlurDp(style.blurDp, style.blurEnabled),
             borderDp = style.borderDp?.coerceIn(0f, 4f)?.let { it.dp },
             cornerDp = style.cornerDp?.coerceIn(0f, 48f)?.let { it.dp }
         )

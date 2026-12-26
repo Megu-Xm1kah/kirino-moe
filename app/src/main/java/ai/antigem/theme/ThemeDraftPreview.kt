@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,15 +50,17 @@ import ai.antigem.i18n.LocalLanguageVersion
  *
  * Draws the same wallpaper/picture selection, framing, fade, vignette, static ambient and surface material a
  * draft would have, plus a read-only miniature of the Chat, Sidebar or Terminal using the draft palette, fonts,
- * density and bubble style. It never touches ThemeManager, never writes to the shared wallpaper cache, installs no
- * pointer input and starts no animation clock.
+ * density and bubble style. When [fullScreen] is true it renders the same interface at real scale, filling the
+ * available space behind the appearance editor chrome. It never touches ThemeManager, never writes to the shared
+ * wallpaper cache, installs no pointer input and starts no animation clock.
  */
 @Composable
 fun ThemeDraftPreview(
     theme: AppTheme,
     appearance: ThemeAppearance,
     surface: SurfaceKind,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fullScreen: Boolean = false
 ) {
     val draftTheme = theme.copy(appearance = appearance)
     val scheme = ThemeManager.schemeOf(draftTheme)
@@ -96,7 +99,7 @@ fun ThemeDraftPreview(
     MaterialTheme(colorScheme = scheme, typography = typography) {
         CompositionLocalProvider(LocalMonoFontFamily provides monoFontFamily) {
             val wallpaper = resolveDraftWallpaper(draftTheme, surface, scheme)
-            val chatWallpaper = if (surface == SurfaceKind.TERMINAL) {
+            val chatWallpaper = if (surface == SurfaceKind.TERMINAL || (fullScreen && surface == SurfaceKind.SIDEBAR)) {
                 resolveDraftWallpaper(draftTheme, SurfaceKind.CHAT, scheme)
             } else null
             val style = SurfaceWallpaper.styleOf(draftTheme, surface)
@@ -104,12 +107,17 @@ fun ThemeDraftPreview(
             val topBar = resolvePreviewComponent(draftAppearance, ComponentStyles.TOP_BAR)
             val composer = resolvePreviewComponent(draftAppearance, ComponentStyles.COMPOSER)
             val bubbles = resolvePreviewComponent(draftAppearance, ComponentStyles.BUBBLES)
+            val code = resolvePreviewComponent(draftAppearance, ComponentStyles.CODE)
             val sidebarHeader = resolvePreviewComponent(draftAppearance, ComponentStyles.SIDEBAR_HEADER, rawOnly = true)
             val sidebarRow = resolvePreviewComponent(draftAppearance, ComponentStyles.SIDEBAR_ROW, rawOnly = true)
             val sidebarFooter = resolvePreviewComponent(draftAppearance, ComponentStyles.SIDEBAR_FOOTER, rawOnly = true)
             val terminal = resolvePreviewComponent(draftAppearance, ComponentStyles.TERMINAL)
             val bubbleMaterial = previewBubbleMaterial(draftTheme, bubbles.style)
             val ambient = AmbientEffects.normalize(style?.ambient)
+            val chatBackdropStyle = if (fullScreen && surface == SurfaceKind.SIDEBAR) {
+                SurfaceWallpaper.styleOf(draftTheme, SurfaceKind.CHAT)
+            } else null
+            val chatBackdropAmbient = AmbientEffects.normalize(chatBackdropStyle?.ambient)
             val background = token(tokens, "background", scheme.background)
             val terminalBg = token(tokens, "terminal_bg", scheme.background)
             val terminalFg = token(tokens, "terminal_fg", scheme.onBackground)
@@ -117,9 +125,9 @@ fun ThemeDraftPreview(
             val border = token(tokens, "border", scheme.outline)
             val shape = RoundedCornerShape(12.dp)
             val sidebarShape: Shape = DrawerBackdrop.sheetShape(DrawerBackdrop.cornerRadius(material))
-            val sidebarStyle = draftAppearance?.sidebar
+            val sidebarStyle = if (surface == SurfaceKind.SIDEBAR) style else draftAppearance?.sidebar
             val sidebarTint = DrawerBackdrop.tintColorOf(sidebarStyle)
-            val sidebarOverlay = if (surface == SurfaceKind.SIDEBAR) {
+            val sidebarOverlay = if (!fullScreen && surface == SurfaceKind.SIDEBAR) {
                 Modifier
                     .appearanceTintBehind(sidebarTint, sidebarShape)
                     .appearanceBorder(
@@ -130,63 +138,94 @@ fun ThemeDraftPreview(
                         fallbackWidth = 0.dp
                     )
             } else Modifier
-            Box(
-                modifier = modifier
+            val frameModifier = if (fullScreen) {
+                modifier.fillMaxSize()
+            } else {
+                modifier
                     .fillMaxWidth()
                     .height(160.dp)
                     .clip(shape)
                     .border(1.dp, scheme.outline.copy(alpha = 0.25f), shape)
+            }
+            Box(
+                modifier = frameModifier
                     .drawBehind {
                         val hasWallpaper = wallpaper.image != null || wallpaper.art != null
-                        if (surface == SurfaceKind.TERMINAL) {
-                            drawRect(terminalBg)
-                            // matches terminalWallpaper(): the shared chat framing when the terminal style is uncustomized,
-                            // else the terminal override; the old 55 % layer stays unless a terminal fade is set
-                            if (ChatWallpaper.inTerminal) {
-                                if (!wallpaper.framing.customized && !wallpaper.effects.customized) {
-                                    if (chatWallpaper != null && (chatWallpaper.image != null || chatWallpaper.art != null)) {
+                        when {
+                            surface == SurfaceKind.TERMINAL -> {
+                                drawRect(terminalBg)
+                                // matches terminalWallpaper(): the shared chat framing when the terminal style is uncustomized,
+                                // else the terminal override; the old 55 % layer stays unless a terminal fade is set
+                                if (ChatWallpaper.inTerminal) {
+                                    if (!wallpaper.framing.customized && !wallpaper.effects.customized) {
+                                        if (chatWallpaper != null && (chatWallpaper.image != null || chatWallpaper.art != null)) {
+                                            drawPreviewWallpaperLayer(
+                                                base = scheme.background,
+                                                alpha = 0.55f,
+                                                image = chatWallpaper.image,
+                                                art = chatWallpaper.art,
+                                                fade = chatWallpaper.fade,
+                                                framing = chatWallpaper.framing,
+                                                effects = chatWallpaper.effects,
+                                                blurLayer = chatWallpaperLayer
+                                            )
+                                        }
+                                    } else if (hasWallpaper) {
                                         drawPreviewWallpaperLayer(
                                             base = scheme.background,
-                                            alpha = 0.55f,
-                                            image = chatWallpaper.image,
-                                            art = chatWallpaper.art,
-                                            fade = chatWallpaper.fade,
-                                            framing = chatWallpaper.framing,
-                                            effects = chatWallpaper.effects,
-                                            blurLayer = chatWallpaperLayer
+                                            alpha = if (wallpaper.framing.fade == null) 0.55f else 1f,
+                                            image = wallpaper.image,
+                                            art = wallpaper.art,
+                                            fade = wallpaper.fade,
+                                            framing = wallpaper.framing,
+                                            effects = wallpaper.effects,
+                                            blurLayer = wallpaperLayer
                                         )
                                     }
-                                } else if (hasWallpaper) {
-                                    drawPreviewWallpaperLayer(
+                                }
+                            }
+                            fullScreen && surface == SurfaceKind.SIDEBAR -> {
+                                drawRect(background)
+                                if (chatWallpaper != null && (chatWallpaper.image != null || chatWallpaper.art != null)) {
+                                    drawPreviewSurface(
+                                        image = chatWallpaper.image,
+                                        art = chatWallpaper.art,
                                         base = scheme.background,
-                                        alpha = if (wallpaper.framing.fade == null) 0.55f else 1f,
+                                        fade = chatWallpaper.fade,
+                                        framing = chatWallpaper.framing,
+                                        effects = chatWallpaper.effects,
+                                        blurLayer = chatWallpaperLayer
+                                    )
+                                }
+                                if (chatBackdropAmbient != null) {
+                                    drawAmbientStatic(
+                                        effect = chatBackdropAmbient,
+                                        base = scheme.background,
+                                        primary = scheme.primary,
+                                        secondary = scheme.secondary,
+                                        tertiary = scheme.tertiary
+                                    )
+                                }
+                            }
+                            else -> {
+                                drawRect(background)
+                                if (hasWallpaper) {
+                                    drawPreviewSurface(
                                         image = wallpaper.image,
                                         art = wallpaper.art,
+                                        base = scheme.background,
                                         fade = wallpaper.fade,
                                         framing = wallpaper.framing,
                                         effects = wallpaper.effects,
                                         blurLayer = wallpaperLayer
                                     )
                                 }
-                            }
-                        } else {
-                            drawRect(background)
-                            if (hasWallpaper) {
-                                drawPreviewSurface(
-                                    image = wallpaper.image,
-                                    art = wallpaper.art,
-                                    base = scheme.background,
-                                    fade = wallpaper.fade,
-                                    framing = wallpaper.framing,
-                                    effects = wallpaper.effects,
-                                    blurLayer = wallpaperLayer
-                                )
-                            }
-                            if (surface == SurfaceKind.SIDEBAR) {
-                                drawSidebarMaterial(sidebarShape, material, scheme, hasWallpaper)
+                                if (surface == SurfaceKind.SIDEBAR) {
+                                    drawSidebarMaterial(sidebarShape, material, scheme, hasWallpaper)
+                                }
                             }
                         }
-                        if (ambient != null) {
+                        if (ambient != null && !(fullScreen && surface == SurfaceKind.SIDEBAR)) {
                             drawAmbientStatic(
                                 effect = ambient,
                                 base = if (surface == SurfaceKind.TERMINAL) terminalBg else scheme.background,
@@ -199,36 +238,113 @@ fun ThemeDraftPreview(
                     .then(sidebarOverlay)
             ) {
                 when (surface) {
-                    SurfaceKind.CHAT -> ChatSample(
-                        scheme = scheme,
-                        topBar = topBar,
-                        composer = composer,
-                        bubbles = bubbles,
-                        bubbleMaterial = bubbleMaterial,
-                        hasWallpaper = wallpaper.image != null || wallpaper.art != null,
-                        card = card,
-                        border = border,
-                        fonts = previewFonts
-                    )
-                    SurfaceKind.SIDEBAR -> SidebarSample(
-                        scheme = scheme,
-                        card = card,
-                        border = border,
-                        material = material,
-                        bubbleMaterial = bubbleMaterial,
-                        sidebarHeader = sidebarHeader,
-                        sidebarRow = sidebarRow,
-                        sidebarFooter = sidebarFooter,
-                        fonts = previewFonts
-                    )
-                    SurfaceKind.TERMINAL -> TerminalSample(
-                        scheme = scheme,
-                        foreground = terminalFg,
-                        background = terminalBg,
-                        terminal = terminal,
-                        bubbleMaterial = bubbleMaterial,
-                        fonts = previewFonts
-                    )
+                    SurfaceKind.CHAT -> if (fullScreen) {
+                        FullScreenChatSample(
+                            scheme = scheme,
+                            topBar = topBar,
+                            composer = composer,
+                            bubbles = bubbles,
+                            code = code,
+                            bubbleMaterial = bubbleMaterial,
+                            hasWallpaper = wallpaper.image != null || wallpaper.art != null,
+                            card = card,
+                            border = border,
+                            fonts = previewFonts
+                        )
+                    } else {
+                        ChatSample(
+                            scheme = scheme,
+                            topBar = topBar,
+                            composer = composer,
+                            bubbles = bubbles,
+                            bubbleMaterial = bubbleMaterial,
+                            hasWallpaper = wallpaper.image != null || wallpaper.art != null,
+                            card = card,
+                            border = border,
+                            fonts = previewFonts
+                        )
+                    }
+                    SurfaceKind.SIDEBAR -> if (fullScreen) {
+                        val drawerModifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(0.86f)
+                            .clip(sidebarShape)
+                            .drawBehind {
+                                val hasSidebarWallpaper = wallpaper.image != null || wallpaper.art != null
+                                if (hasSidebarWallpaper) {
+                                    drawPreviewSurface(
+                                        image = wallpaper.image,
+                                        art = wallpaper.art,
+                                        base = background,
+                                        fade = wallpaper.fade,
+                                        framing = wallpaper.framing,
+                                        effects = wallpaper.effects,
+                                        blurLayer = wallpaperLayer
+                                    )
+                                }
+                                drawSidebarMaterial(sidebarShape, material, scheme, hasSidebarWallpaper)
+                                if (ambient != null) {
+                                    drawAmbientStatic(
+                                        effect = ambient,
+                                        base = background,
+                                        primary = scheme.primary,
+                                        secondary = scheme.secondary,
+                                        tertiary = scheme.tertiary
+                                    )
+                                }
+                            }
+                            .appearanceTintBehind(sidebarTint, sidebarShape)
+                            .appearanceBorder(
+                                style = sidebarStyle,
+                                edge = AppearanceEdge.DRAWER,
+                                shape = sidebarShape,
+                                fallbackColor = scheme.outline.copy(alpha = 0.7f),
+                                fallbackWidth = 0.dp
+                            )
+                        FullScreenSidebarSample(
+                            modifier = drawerModifier,
+                            scheme = scheme,
+                            card = card,
+                            border = border,
+                            material = material,
+                            bubbleMaterial = bubbleMaterial,
+                            sidebarHeader = sidebarHeader,
+                            sidebarRow = sidebarRow,
+                            sidebarFooter = sidebarFooter,
+                            fonts = previewFonts
+                        )
+                    } else {
+                        SidebarSample(
+                            scheme = scheme,
+                            card = card,
+                            border = border,
+                            material = material,
+                            bubbleMaterial = bubbleMaterial,
+                            sidebarHeader = sidebarHeader,
+                            sidebarRow = sidebarRow,
+                            sidebarFooter = sidebarFooter,
+                            fonts = previewFonts
+                        )
+                    }
+                    SurfaceKind.TERMINAL -> if (fullScreen) {
+                        FullScreenTerminalSample(
+                            scheme = scheme,
+                            foreground = terminalFg,
+                            background = terminalBg,
+                            terminal = terminal,
+                            bubbleMaterial = bubbleMaterial,
+                            fonts = previewFonts
+                        )
+                    } else {
+                        TerminalSample(
+                            scheme = scheme,
+                            foreground = terminalFg,
+                            background = terminalBg,
+                            terminal = terminal,
+                            bubbleMaterial = bubbleMaterial,
+                            fonts = previewFonts
+                        )
+                    }
                 }
             }
         }
@@ -863,6 +979,594 @@ private fun TerminalSample(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+/**
+ * Full-scale live chat preview used by the full-screen appearance editor: real top bar, message bubbles, a compact
+ * code block and the bottom composer over the live wallpaper, ambient effect and material fills.
+ */
+@Composable
+private fun FullScreenChatSample(
+    scheme: androidx.compose.material3.ColorScheme,
+    topBar: PreviewComponent,
+    composer: PreviewComponent,
+    bubbles: PreviewComponent,
+    code: PreviewComponent,
+    bubbleMaterial: ChatBubbleMaterial,
+    hasWallpaper: Boolean,
+    card: Color,
+    border: Color,
+    fonts: PreviewFonts
+) {
+    val topMaterial = topBar.material
+    val composerMaterial = composer.material
+    val topShape: Shape = topMaterial.cornerDp?.let { DrawerBackdrop.headerShape(it) } ?: RectangleShape
+    val composerShape = composerMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: RoundedCornerShape(24.dp)
+    val topBlurFallback = (topMaterial.blurDp ?: 0.dp) > 0.dp
+    val topFill = SurfaceMaterial.withOpacity(
+        scheme.background,
+        topMaterial.opacity ?: when {
+            topBlurFallback -> 0.80f
+            hasWallpaper -> 0f
+            else -> 1f
+        }
+    )
+    val composerBlurFallback = (composerMaterial.blurDp ?: 0.dp) > 0.dp
+    val composerFill = SurfaceMaterial.withOpacity(
+        card,
+        composerMaterial.opacity ?: if (composerBlurFallback) 0.80f else 1f
+    )
+    val borderColor = scheme.outline.copy(alpha = 0.7f)
+    val bubbleShape = SurfaceMaterial.bubbleShape(bubbleMaterial)
+    val bubbleBorderFallback = when (bubbleMaterial.style) {
+        BubbleStyle.OUTLINED -> scheme.outline.copy(alpha = 0.7f)
+        BubbleStyle.GLASS -> scheme.onSurface.copy(alpha = 0.18f)
+        else -> scheme.onSurface.copy(alpha = 0.22f)
+    }
+    val bubbleBorderWidth = SurfaceMaterial.borderWidth(bubbleMaterial)
+    val bubbleFallbackWidth = if (bubbleBorderWidth > 0.dp || bubbleMaterial.style == BubbleStyle.OUTLINED) bubbleBorderWidth.takeIf { it > 0.dp } ?: 1.dp else 0.dp
+    val gap = when (bubbleMaterial.density) {
+        ChatDensity.COMPACT -> 6.dp
+        ChatDensity.NORMAL -> 10.dp
+        ChatDensity.COZY -> 14.dp
+    }
+    val density = bubbleMaterial.density
+    val bubblePadH = when (density) {
+        ChatDensity.COMPACT -> 10.dp
+        ChatDensity.NORMAL -> 14.dp
+        ChatDensity.COZY -> 16.dp
+    }
+    val bubblePadV = when (density) {
+        ChatDensity.COMPACT -> 6.dp
+        ChatDensity.NORMAL -> 9.dp
+        ChatDensity.COZY -> 12.dp
+    }
+    val chatSmall = fonts.chat(MaterialTheme.typography.bodySmall)
+    val codeStyle = fonts.code(MaterialTheme.typography.bodySmall)
+    val codeShape = RoundedCornerShape(12.dp)
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .drawBehind {
+                    drawSurfaceMaterial(
+                        shape = topShape,
+                        fill = topFill,
+                        borderWidth = 0.dp,
+                        borderColor = Color.Transparent
+                    )
+                }
+                .appearanceTintBehind(topBar.tint, topShape)
+                .appearanceBorder(
+                    style = topBar.style,
+                    edge = AppearanceEdge.HEADER,
+                    shape = topShape,
+                    fallbackColor = borderColor,
+                    fallbackWidth = 0.dp
+                )
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(Modifier.size(24.dp).clip(CircleShape).background(scheme.primary))
+            Text(
+                text = L.common.chat,
+                modifier = Modifier.weight(1f),
+                style = fonts.ui(MaterialTheme.typography.titleMedium),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "•••",
+                fontSize = 16.sp,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
+                maxLines = 1
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            Text(
+                text = L.drawer.chatHistoryDrawer.today,
+                style = fonts.ui(MaterialTheme.typography.labelSmall),
+                fontSize = 11.sp,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 1
+            )
+            Box(Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Here's a live preview of how your chat looks with this appearance.",
+                    modifier = Modifier
+                        .chatBubbleBackground(bubbleMaterial)
+                        .appearanceTintBehind(bubbles.tint, bubbleShape)
+                        .appearanceBorder(
+                            style = bubbles.style,
+                            edge = AppearanceEdge.COMPONENT,
+                            shape = bubbleShape,
+                            fallbackColor = bubbleBorderFallback,
+                            fallbackWidth = bubbleFallbackWidth
+                        )
+                        .padding(horizontal = bubblePadH, vertical = bubblePadV),
+                    style = chatSmall,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = scheme.onSurface,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Text(
+                    text = "Can I see the code block and composer too?",
+                    modifier = Modifier
+                        .fillMaxWidth(0.72f)
+                        .chatBubbleBackground(bubbleMaterial)
+                        .appearanceTintBehind(bubbles.tint, bubbleShape)
+                        .appearanceBorder(
+                            style = bubbles.style,
+                            edge = AppearanceEdge.COMPONENT,
+                            shape = bubbleShape,
+                            fallbackColor = bubbleBorderFallback,
+                            fallbackWidth = bubbleFallbackWidth
+                        )
+                        .padding(horizontal = bubblePadH, vertical = bubblePadV),
+                    style = chatSmall,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = scheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(codeShape)
+                    .background(scheme.surfaceVariant.copy(alpha = 0.78f), codeShape)
+                    .previewAppearanceComponent(
+                        component = code,
+                        shape = codeShape,
+                        fallbackFill = scheme.surfaceVariant,
+                        borderFallbackColor = border.copy(alpha = 0.6f)
+                    )
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "fun main() {",
+                    style = codeStyle,
+                    fontFamily = LocalMonoFontFamily.current,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    color = scheme.onSurface
+                )
+                Text(
+                    text = "    println(\"Hello, theme!\")",
+                    style = codeStyle,
+                    fontFamily = LocalMonoFontFamily.current,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    color = scheme.primary
+                )
+                Text(
+                    text = "}",
+                    style = codeStyle,
+                    fontFamily = LocalMonoFontFamily.current,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    color = scheme.onSurface
+                )
+            }
+            Box(Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Looks great — the blur and corner radius update live.",
+                    modifier = Modifier
+                        .fillMaxWidth(0.82f)
+                        .chatBubbleBackground(bubbleMaterial)
+                        .appearanceTintBehind(bubbles.tint, bubbleShape)
+                        .appearanceBorder(
+                            style = bubbles.style,
+                            edge = AppearanceEdge.COMPONENT,
+                            shape = bubbleShape,
+                            fallbackColor = bubbleBorderFallback,
+                            fallbackWidth = bubbleFallbackWidth
+                        )
+                        .padding(horizontal = bubblePadH, vertical = bubblePadV),
+                    style = chatSmall,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = scheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .height(52.dp)
+                .drawBehind {
+                    drawSurfaceMaterial(
+                        shape = composerShape,
+                        fill = composerFill,
+                        borderWidth = 0.dp,
+                        borderColor = Color.Transparent
+                    )
+                }
+                .appearanceTintBehind(composer.tint, composerShape)
+                .appearanceBorder(
+                    style = composer.style,
+                    edge = AppearanceEdge.COMPONENT,
+                    shape = composerShape,
+                    fallbackColor = border.copy(alpha = 0.75f),
+                    fallbackWidth = 1.dp
+                )
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = L.chat.screen.askAQuestionBrainstormIdeasOr,
+                modifier = Modifier.weight(1f),
+                style = fonts.ui(MaterialTheme.typography.bodyMedium),
+                fontSize = 14.sp,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(Modifier.size(30.dp).clip(CircleShape).background(scheme.primary.copy(alpha = 0.9f)))
+        }
+    }
+}
+
+/**
+ * Full-scale left drawer preview over the live chat backdrop: search bar, pinned/recent rows and footer with the
+ * sidebar's own wallpaper, material, corner radius, opacity, tint and border.
+ */
+@Composable
+private fun FullScreenSidebarSample(
+    modifier: Modifier,
+    scheme: androidx.compose.material3.ColorScheme,
+    card: Color,
+    border: Color,
+    material: SurfaceMaterialSpec,
+    bubbleMaterial: ChatBubbleMaterial,
+    sidebarHeader: PreviewComponent,
+    sidebarRow: PreviewComponent,
+    sidebarFooter: PreviewComponent,
+    fonts: PreviewFonts
+) {
+    val searchShape = RoundedCornerShape(14.dp)
+    val searchFill = SurfaceMaterial.withOpacity(card, material.opacity ?: 0.55f)
+    val borderColor = border.copy(alpha = 0.7f)
+    val rowShape = RoundedCornerShape(10.dp)
+    val headerShape = RoundedCornerShape(8.dp)
+    val uiBody = fonts.ui(MaterialTheme.typography.bodyMedium)
+    val uiLabel = fonts.ui(MaterialTheme.typography.labelSmall)
+    val rowGap = when (bubbleMaterial.density) {
+        ChatDensity.COMPACT -> 2.dp
+        ChatDensity.NORMAL -> 4.dp
+        ChatDensity.COZY -> 7.dp
+    }
+    val chatRows = listOf(
+        Triple(L.chat.screen.newChat, L.common.justNow, true),
+        Triple("Theme notes", "2m", false),
+        Triple("Terminal setup", "14m", false),
+        Triple("Weekly plan", "1h", false),
+        Triple("Code review", "Yesterday", false)
+    )
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .padding(horizontal = 14.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(rowGap)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(Modifier.size(22.dp).clip(CircleShape).background(scheme.primary))
+            Text(
+                text = "Chats",
+                style = fonts.ui(MaterialTheme.typography.titleMedium),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "×",
+                fontSize = 20.sp,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                maxLines = 1
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .drawBehind {
+                    drawSurfaceMaterial(
+                        shape = searchShape,
+                        fill = searchFill,
+                        borderWidth = 0.dp,
+                        borderColor = Color.Transparent
+                    )
+                }
+                .previewAppearanceComponent(
+                    component = sidebarHeader,
+                    shape = searchShape,
+                    fallbackFill = scheme.surface,
+                    borderFallbackColor = borderColor
+                )
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = L.drawer.chatHistoryDrawer.searchChats,
+                style = uiBody,
+                fontSize = 14.sp,
+                color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        SidebarHeader(
+            text = L.drawer.chatHistoryDrawer.pinned,
+            accent = scheme.primary,
+            pin = true,
+            component = sidebarHeader,
+            shape = headerShape,
+            borderColor = borderColor,
+            fonts = fonts
+        )
+        chatRows.forEach { (title, time, selected) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(rowShape)
+                    .previewAppearanceComponent(
+                        component = sidebarRow,
+                        shape = rowShape,
+                        fallbackFill = scheme.surface,
+                        borderFallbackColor = borderColor
+                    )
+                    .background(if (selected) scheme.secondaryContainer.copy(alpha = 0.45f) else Color.Transparent)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (selected) scheme.primary else scheme.tertiary.copy(alpha = 0.85f)))
+                Text(
+                    text = title,
+                    modifier = Modifier.weight(1f),
+                    style = uiBody,
+                    fontSize = 14.sp,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = time,
+                    style = uiLabel,
+                    fontSize = 11.sp,
+                    color = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    maxLines = 1
+                )
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .previewAppearanceComponent(
+                    component = sidebarFooter,
+                    shape = RoundedCornerShape(12.dp),
+                    fallbackFill = scheme.surface,
+                    borderFallbackColor = borderColor
+                )
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(Modifier.size(20.dp).clip(CircleShape).background(scheme.secondary.copy(alpha = 0.85f)))
+            Text(
+                text = L.common.settings,
+                style = uiBody,
+                fontSize = 13.sp,
+                color = scheme.onSurface.copy(alpha = 0.75f),
+                maxLines = 1
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = L.common.more,
+                style = uiLabel,
+                fontSize = 11.sp,
+                color = scheme.onSurface.copy(alpha = 0.55f),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Full-scale terminal preview: terminal material panel, realistic prompt/output lines, floating session pill and the
+ * extra-keys bar over the live terminal wallpaper/material.
+ */
+@Composable
+private fun FullScreenTerminalSample(
+    scheme: androidx.compose.material3.ColorScheme,
+    foreground: Color,
+    background: Color,
+    terminal: PreviewComponent,
+    bubbleMaterial: ChatBubbleMaterial,
+    fonts: PreviewFonts
+) {
+    val mono = LocalMonoFontFamily.current
+    val codeStyle = fonts.code(MaterialTheme.typography.bodySmall)
+    val lineHeight = when (bubbleMaterial.density) {
+        ChatDensity.COMPACT -> 17.sp
+        ChatDensity.NORMAL -> 20.sp
+        ChatDensity.COZY -> 23.sp
+    }
+    val termShape = terminal.material.cornerDp?.let { RoundedCornerShape(it) } ?: RoundedCornerShape(12.dp)
+    val lines = listOf(
+        "$ theme --preview" to scheme.primary,
+        "  palette     ready" to foreground.copy(alpha = 0.85f),
+        "  blur        live" to foreground.copy(alpha = 0.85f),
+        "  ambient     on" to foreground.copy(alpha = 0.85f),
+        "$ echo hello" to scheme.primary,
+        "hello" to foreground.copy(alpha = 0.82f),
+        "$ ls" to scheme.primary,
+        "chat  sidebar  terminal  settings" to foreground.copy(alpha = 0.78f),
+        "$ _" to foreground.copy(alpha = 0.55f)
+    )
+    val keys = listOf("ESC", "CTRL", "ALT", "TAB", "/", "-", "↑", "↓", "←", "→")
+    Box(Modifier.fillMaxSize().padding(12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 68.dp)
+                .clip(termShape)
+                .background(background.copy(alpha = 0.78f), termShape)
+                .previewAppearanceComponent(
+                    component = terminal,
+                    shape = termShape,
+                    fallbackFill = background,
+                    borderFallbackColor = scheme.outline.copy(alpha = 0.6f),
+                    fallbackBorderWidth = 0.dp
+                )
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(30.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(scheme.primary))
+                Text(
+                    text = L.common.terminal,
+                    fontFamily = mono,
+                    style = codeStyle,
+                    fontSize = 13.sp,
+                    color = foreground,
+                    maxLines = 1
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = L.common.preview,
+                    fontFamily = mono,
+                    style = codeStyle,
+                    fontSize = 11.sp,
+                    color = foreground.copy(alpha = 0.5f),
+                    maxLines = 1
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            lines.forEach { (line, color) ->
+                Text(
+                    text = line,
+                    fontFamily = mono,
+                    style = codeStyle,
+                    fontSize = 13.sp,
+                    lineHeight = lineHeight,
+                    color = color,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 6.dp, end = 6.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(scheme.surface.copy(alpha = 0.86f))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(scheme.primary))
+            Text(
+                text = "session 1 · bash",
+                fontFamily = mono,
+                style = codeStyle,
+                fontSize = 11.sp,
+                color = scheme.onSurface,
+                maxLines = 1
+            )
+        }
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            keys.forEach { key ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(scheme.surfaceVariant.copy(alpha = 0.82f))
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = key,
+                        fontFamily = mono,
+                        style = codeStyle,
+                        fontSize = 11.sp,
+                        color = scheme.onSurface.copy(alpha = 0.85f),
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }

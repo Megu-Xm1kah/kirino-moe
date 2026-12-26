@@ -247,6 +247,7 @@ object ThemeMcp {
             problems += "appearance must be an object (or null to clear it)"
             return current
         }
+        var global = current?.global
         var chat = current?.chat
         var sidebar = current?.sidebar
         var terminal = current?.terminal
@@ -261,6 +262,7 @@ object ThemeMcp {
         while (keys.hasNext()) {
             val raw = keys.next()
             when (val key = raw.trim().lowercase()) {
+                ThemeAppearance.KEY_GLOBAL -> global = surfaceAfter(key, raw, o, global, problems)
                 ThemeAppearance.KEY_CHAT -> chat = surfaceAfter(key, raw, o, chat, problems)
                 ThemeAppearance.KEY_SIDEBAR -> sidebar = surfaceAfter(key, raw, o, sidebar, problems)
                 ThemeAppearance.KEY_TERMINAL -> terminal = surfaceAfter(key, raw, o, terminal, problems)
@@ -276,11 +278,11 @@ object ThemeMcp {
                     ThemeAppearance.DENSITIES.joinToString(", "), { ThemeAppearance.normalizeDensity(it) }, problems)
                 "bubblestyle", "bubble_style" -> bubbleStyle = stringAfter(raw, o, "appearance.bubbleStyle", bubbleStyle,
                     ThemeAppearance.BUBBLE_STYLES.joinToString(", "), { ThemeAppearance.normalizeBubbleStyle(it) }, problems)
-                else -> problems += "unknown appearance key \"$raw\" (use chat, sidebar, terminal, components, uiFont, chatFont, monoFont, typography, density or bubbleStyle)"
+                else -> problems += "unknown appearance key \"$raw\" (use global, chat, sidebar, terminal, components, uiFont, chatFont, monoFont, typography, density or bubbleStyle)"
             }
         }
         return ThemeAppearance(
-            chat = chat, sidebar = sidebar, terminal = terminal,
+            global = global, chat = chat, sidebar = sidebar, terminal = terminal,
             uiFont = uiFont, monoFont = monoFont, chatFont = chatFont,
             density = density, bubbleStyle = bubbleStyle,
             components = components, typography = typography
@@ -442,6 +444,7 @@ object ThemeMcp {
             when (raw.trim().lowercase()) {
                 "opacity" -> style = style.copy(opacity = boundedNumber(o, raw, "$label.opacity", SurfaceStyle.OPACITY_MIN, SurfaceStyle.OPACITY_MAX, style.opacity, problems))
                 "blurdp", "blur_dp" -> style = style.copy(blurDp = boundedNumber(o, raw, "$label.blurDp", SurfaceStyle.BLUR_DP_MIN, SurfaceStyle.BLUR_DP_MAX, style.blurDp, problems))
+                "blurenabled", "blur_enabled" -> style = style.copy(blurEnabled = booleanAfter(o, raw, "$label.blurEnabled", style.blurEnabled, problems))
                 "cornerdp", "corner_dp" -> style = style.copy(cornerDp = boundedNumber(o, raw, "$label.cornerDp", SurfaceStyle.CORNER_DP_MIN, SurfaceStyle.CORNER_DP_MAX, style.cornerDp, problems))
                 "borderdp", "border_dp" -> style = style.copy(borderDp = boundedNumber(o, raw, "$label.borderDp", SurfaceStyle.BORDER_DP_MIN, SurfaceStyle.BORDER_DP_MAX, style.borderDp, problems))
                 "bordermode", "border_mode" -> style = style.copy(borderMode = borderModeAfter(o, raw, "$label.borderMode", style.borderMode, problems))
@@ -508,6 +511,7 @@ object ThemeMcp {
                 "vignette" -> style = style.copy(vignette = boundedNumber(o, raw, "$label.vignette", SurfaceStyle.VIGNETTE_MIN, SurfaceStyle.VIGNETTE_MAX, style.vignette, problems))
                 "opacity" -> style = style.copy(opacity = boundedNumber(o, raw, "$label.opacity", SurfaceStyle.OPACITY_MIN, SurfaceStyle.OPACITY_MAX, style.opacity, problems))
                 "blurdp", "blur_dp" -> style = style.copy(blurDp = boundedNumber(o, raw, "$label.blurDp", SurfaceStyle.BLUR_DP_MIN, SurfaceStyle.BLUR_DP_MAX, style.blurDp, problems))
+                "blurenabled", "blur_enabled" -> style = style.copy(blurEnabled = booleanAfter(o, raw, "$label.blurEnabled", style.blurEnabled, problems))
                 "wallpaperblurdp", "wallpaper_blur_dp" -> style = style.copy(wallpaperBlurDp = boundedNumber(o, raw, "$label.wallpaperBlurDp", SurfaceStyle.WALLPAPER_BLUR_DP_MIN, SurfaceStyle.WALLPAPER_BLUR_DP_MAX, style.wallpaperBlurDp, problems))
                 "brightness" -> style = style.copy(brightness = boundedNumber(o, raw, "$label.brightness", SurfaceStyle.BRIGHTNESS_MIN, SurfaceStyle.BRIGHTNESS_MAX, style.brightness, problems))
                 "saturation" -> style = style.copy(saturation = boundedNumber(o, raw, "$label.saturation", SurfaceStyle.SATURATION_MIN, SurfaceStyle.SATURATION_MAX, style.saturation, problems))
@@ -568,10 +572,26 @@ object ThemeMcp {
                         else problems += "$label.ambient \"$given\" is not one of ${SurfaceStyle.AMBIENTS.joinToString(", ")}"
                     }
                 }
+                "ambientenabled", "ambient_enabled" -> style = style.copy(ambientEnabled = booleanAfter(o, raw, "$label.ambientEnabled", style.ambientEnabled, problems))
                 else -> problems += "unknown appearance field \"$raw\" for $surfaceKey"
             }
         }
         return style.bounded().takeUnless { it.isEmpty() }
+    }
+
+    /** A nullable boolean patch: JSON null clears it, a boolean sets it, anything else is reported. */
+    private fun booleanAfter(o: JSONObject, key: String, label: String, current: Boolean?, problems: MutableList<String>): Boolean? {
+        if (o.isNull(key)) return null
+        val raw = o.opt(key)
+        return when (raw) {
+            is Boolean -> raw
+            is String -> when (raw.trim().lowercase()) {
+                "true" -> true
+                "false" -> false
+                else -> { problems += "$label must be true, false or null"; current }
+            }
+            else -> { problems += "$label must be true, false or null"; current }
+        }
     }
 
     /**

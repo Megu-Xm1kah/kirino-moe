@@ -73,9 +73,12 @@ object AmbientEffects {
         return v.takeIf { it in names }
     }
 
-    /** The ambient effect of [surface] on [theme], or null for inherit / none / unknown. */
-    fun effectOf(theme: AppTheme, surface: SurfaceKind): String? =
-        normalize(SurfaceWallpaper.styleOf(theme, surface)?.ambient)
+    /** The ambient effect of [surface] on [theme], or null for inherit / none / disabled / unknown. */
+    fun effectOf(theme: AppTheme, surface: SurfaceKind): String? {
+        val style = SurfaceWallpaper.styleOf(theme, surface) ?: return null
+        if (style.ambientEnabled == false) return null
+        return normalize(style.ambient)
+    }
 
     /** Whether [surface] asks for an ambient effect right now. */
     @Composable

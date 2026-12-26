@@ -47,12 +47,13 @@ object ComponentStyles {
     fun isAllowed(rawKey: String?): Boolean = normalizeKey(rawKey) != null
 
     /**
-     * Keeps only the fields a component may override: opacity, blurDp, cornerDp, borderDp, borderMode, borderColor,
-     * borderEndColor, borderOpacity, tintColor and tintOpacity. Everything else inherits from the surface.
+     * Keeps only the fields a component may override: opacity, blurDp, blurEnabled, cornerDp, borderDp, borderMode,
+     * borderColor, borderEndColor, borderOpacity, tintColor and tintOpacity. Everything else inherits from the surface.
      */
     fun restrict(style: SurfaceStyle): SurfaceStyle = SurfaceStyle(
         opacity = style.opacity,
         blurDp = style.blurDp,
+        blurEnabled = style.blurEnabled,
         cornerDp = style.cornerDp,
         borderDp = style.borderDp,
         borderMode = style.borderMode,
@@ -109,16 +110,18 @@ fun ThemeAppearance.componentOverride(key: String): SurfaceStyle? {
  */
 fun ThemeAppearance.componentStyle(key: String): SurfaceStyle {
     val canonical = ComponentStyles.normalizeKey(key) ?: key
-    val base = when (ComponentStyles.baseSurfaceKey(canonical)) {
+    val surface = when (ComponentStyles.baseSurfaceKey(canonical)) {
         "sidebar" -> sidebar
         "terminal" -> terminal
         else -> chat
-    } ?: SurfaceStyle()
+    }
+    val base = global?.mergeWith(surface) ?: surface ?: SurfaceStyle()
     val override = componentOverride(canonical) ?: return base
     val restricted = ComponentStyles.restrict(override)
     return base.copy(
         opacity = restricted.opacity ?: base.opacity,
         blurDp = restricted.blurDp ?: base.blurDp,
+        blurEnabled = restricted.blurEnabled ?: base.blurEnabled,
         cornerDp = restricted.cornerDp ?: base.cornerDp,
         borderDp = restricted.borderDp ?: base.borderDp,
         borderMode = restricted.borderMode ?: base.borderMode,

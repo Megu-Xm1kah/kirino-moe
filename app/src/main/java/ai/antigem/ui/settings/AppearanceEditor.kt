@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -31,6 +32,8 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Compare
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -68,6 +71,7 @@ import ai.antigem.theme.BuiltInThemes
 import ai.antigem.theme.ChatWallpaper
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.SurfaceKind
+import ai.antigem.theme.SurfaceMaterial
 import ai.antigem.theme.SurfaceStyle
 import ai.antigem.theme.SurfaceWallpaper
 import ai.antigem.theme.ThemeAppearance
@@ -81,9 +85,27 @@ import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.settings.search.searchableSetting
 import kotlin.math.roundToInt
 
+private enum class AppearanceCategory { EFFECTS, WALLPAPER, SURFACE, COMPONENTS }
+
+private fun categoryLabel(category: AppearanceCategory): String = when (category) {
+    AppearanceCategory.EFFECTS -> "Effects"
+    AppearanceCategory.WALLPAPER -> L.settings.themeAppearance.wallpaper
+    AppearanceCategory.SURFACE -> L.settings.themeAppearance.surface
+    AppearanceCategory.COMPONENTS -> L.settings.themeAppearance.componentTitle
+}
+
+private fun scopeLabel(surface: AppearanceSurface): String = when (surface) {
+    AppearanceSurface.GLOBAL -> "Global"
+    AppearanceSurface.CHAT -> L.settings.themeAppearance.chat
+    AppearanceSurface.SIDEBAR -> L.settings.themeAppearance.sidebar
+    AppearanceSurface.TERMINAL -> L.settings.themeAppearance.terminal
+}
+
 /**
- * Full-screen appearance editor. It owns a local working copy (with bounded undo/redo) so the shared draft,
- * including unsaved font choices, stays untouched until Save; closing with unsaved changes asks before discarding.
+ * Full-screen appearance editor. A live full-scale interface preview fills the screen behind a floating translucent
+ * bar and a collapsible, category-tabbed bottom control sheet. It owns a local working copy (with bounded undo/redo)
+ * so the shared draft, including unsaved font choices, stays untouched until Save; closing with unsaved changes asks
+ * before discarding.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -99,9 +121,12 @@ internal fun AppearanceEditorDialog(
     val history = remember(initial) { AppearanceUndoHistory(initial) }
     var working by remember(initial) { mutableStateOf(initial) }
     var surface by remember { mutableStateOf(AppearanceSurface.CHAT) }
+    var category by remember { mutableStateOf(AppearanceCategory.EFFECTS) }
+    var sheetExpanded by remember { mutableStateOf(true) }
     var selectedComponent by remember(surface) { mutableStateOf<String?>(null) }
     var compareOriginal by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    var drawnMenu by remember { mutableStateOf(false) }
     val drawnWallpapers = remember { BuiltInThemes.all.filter { themeHasArt(it.id) } }
     val hasThemeImage = theme.wallpaper == AppTheme.WALLPAPER_IMAGE
     val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -143,6 +168,7 @@ internal fun AppearanceEditorDialog(
     val displayedImage = displayed?.let { imageToDraw(it.picture, it.style) }
     val previewAspect = displayedImage?.let { aspectOf(it) }
     val previewAppearance = if (compareOriginal) initial else working
+    val canResetScope = !style.isEmpty()
 
     Dialog(
         onDismissRequest = { requestClose() },
@@ -154,565 +180,746 @@ internal fun AppearanceEditorDialog(
         )
     ) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            BoxWithConstraints(
-                Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .imePadding()
-            ) {
-                val previewHeight: Dp = when {
-                    maxHeight < 360.dp -> 54.dp
-                    maxHeight < 480.dp -> 72.dp
-                    maxHeight < 640.dp -> 96.dp
-                    else -> 116.dp
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val sheetMaxHeight = maxHeight * 0.55f
+                val gestureModifier = if (
+                    !compareOriginal &&
+                    category == AppearanceCategory.WALLPAPER &&
+                    previewAspect != null
+                ) {
+                    Modifier.wallpaperCropGestures(
+                        imageAspect = previewAspect,
+                        style = style,
+                        onChange = { updated ->
+                            val next = working.withSurfaceStyle(surface, updated.bounded())
+                            val bucket = System.currentTimeMillis() / 800L
+                            commitAppearance(next, "crop:${surface.name}:$bucket")
+                        }
+                    )
+                } else Modifier
+
+                // Full-screen live interface preview behind all editor chrome.
+                ThemeDraftPreview(
+                    theme = theme,
+                    appearance = previewAppearance,
+                    surface = surfaceKind,
+                    modifier = Modifier.fillMaxSize().then(gestureModifier),
+                    fullScreen = true
+                )
+
+                if (compareOriginal) {
+                    Text(
+                        L.settings.themeAppearance.showingOriginal,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 70.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
-                Column(Modifier.fillMaxSize()) {
-                    // Fixed top bar: close, undo/redo, compare and explicit save.
+
+                // Floating translucent top bar: close, title, undo/redo, compare, peek toggle and save.
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
+                        .border(
+                            1.dp,
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                            RoundedCornerShape(18.dp)
+                        )
+                        .padding(horizontal = 2.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { requestClose() }, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Outlined.Close, L.settings.themeAppearance.closeEditor)
+                    }
+                    Text(
+                        L.settings.themeAppearance.editorTitle,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { undo() }, enabled = history.canUndo, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, L.settings.themeAppearance.undo)
+                    }
+                    IconButton(onClick = { redo() }, enabled = history.canRedo, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.Redo, L.settings.themeAppearance.redo)
+                    }
+                    IconButton(
+                        onClick = { compareOriginal = !compareOriginal },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Compare,
+                            L.settings.themeAppearance.compareOriginal,
+                            tint = if (compareOriginal) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        )
+                    }
+                    IconButton(
+                        onClick = { sheetExpanded = !sheetExpanded },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            if (sheetExpanded) Icons.Outlined.Visibility else Icons.Outlined.ExpandLess,
+                            contentDescription = if (sheetExpanded) "Peek interface" else "Show controls",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                        )
+                    }
+                    TextButton(
+                        onClick = { onSave(working.bounded()) },
+                        enabled = canSave,
+                        modifier = Modifier.searchableSetting(
+                            SettingsSection.THEMES,
+                            L.settings.themeAppearance.save,
+                            hint = L.settings.themeAppearance.saveHint,
+                            keywords = "save apply appearance fonts"
+                        )
+                    ) {
+                        Text(
+                            L.common.save,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = if (canSave) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                        )
+                    }
+                }
+
+                // Docked translucent collapsible bottom control sheet.
+                val sheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .then(if (sheetExpanded) Modifier.heightIn(max = sheetMaxHeight) else Modifier)
+                        .clip(sheetShape)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.86f))
+                        .border(
+                            1.dp,
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                            sheetShape
+                        )
+                ) {
+                    // Handle: tap to expand or collapse the sheet.
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { sheetExpanded = !sheetExpanded }
+                            .padding(top = 8.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { requestClose() }) {
-                            Icon(Icons.Outlined.Close, L.settings.themeAppearance.closeEditor)
-                        }
-                        Text(
-                            L.settings.themeAppearance.editorTitle,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
+                        Box(
+                            Modifier
+                                .size(width = 36.dp, height = 4.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
                         )
-                        IconButton(onClick = { undo() }, enabled = history.canUndo) {
-                            Icon(Icons.AutoMirrored.Filled.Undo, L.settings.themeAppearance.undo)
-                        }
-                        IconButton(onClick = { redo() }, enabled = history.canRedo) {
-                            Icon(Icons.AutoMirrored.Filled.Redo, L.settings.themeAppearance.redo)
-                        }
-                        IconButton(onClick = { compareOriginal = !compareOriginal }) {
-                            Icon(
-                                Icons.Outlined.Compare,
-                                L.settings.themeAppearance.compareOriginal,
-                                tint = if (compareOriginal) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                            )
-                        }
-                        TextButton(
-                            onClick = { onSave(working.bounded()) },
-                            enabled = canSave,
-                            modifier = Modifier.searchableSetting(
-                                SettingsSection.THEMES,
-                                L.settings.themeAppearance.save,
-                                hint = L.settings.themeAppearance.saveHint,
-                                keywords = "save apply appearance fonts"
-                            )
-                        ) {
+                        if (!sheetExpanded) {
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                L.common.save,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = if (canSave) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                                "Tap to expand",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                             )
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
-                    // Pinned surface tabs and compact live preview.
+                    // Scope chips row (always visible, with accent dot for active overrides).
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        AppearanceChoice(L.settings.themeAppearance.chat, surface == AppearanceSurface.CHAT) { surface = AppearanceSurface.CHAT }
-                        AppearanceChoice(L.settings.themeAppearance.sidebar, surface == AppearanceSurface.SIDEBAR) { surface = AppearanceSurface.SIDEBAR }
-                        AppearanceChoice(L.settings.themeAppearance.terminal, surface == AppearanceSurface.TERMINAL) { surface = AppearanceSurface.TERMINAL }
-                    }
-                    val gestureModifier = if (!compareOriginal && previewAspect != null) {
-                        Modifier.wallpaperCropGestures(
-                            imageAspect = previewAspect,
-                            style = style,
-                            onChange = { updated ->
-                                val next = working.withSurfaceStyle(surface, updated.bounded())
-                                val bucket = System.currentTimeMillis() / 800L
-                                commitAppearance(next, "crop:${surface.name}:$bucket")
-                            }
-                        )
-                    } else Modifier
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .height(previewHeight)
-                            .clip(RoundedCornerShape(12.dp))
-                            .then(gestureModifier)
-                    ) {
-                        ThemeDraftPreview(
-                            theme = theme,
-                            appearance = previewAppearance,
-                            surface = surfaceKind,
-                            modifier = Modifier.fillMaxWidth().height(previewHeight)
-                        )
-                        if (compareOriginal) {
-                            Text(
-                                L.settings.themeAppearance.showingOriginal,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(6.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.Black.copy(alpha = 0.55f))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                        AppearanceSurface.values().forEach { scope ->
+                            val scopeOverrides = !working.surfaceStyle(scope).isEmpty()
+                            ScopeChip(
+                                label = scopeLabel(scope),
+                                selected = surface == scope,
+                                hasOverrides = scopeOverrides,
+                                onClick = {
+                                    surface = scope
+                                    selectedComponent = null
+                                    if (scope == AppearanceSurface.GLOBAL && category == AppearanceCategory.COMPONENTS) {
+                                        category = AppearanceCategory.EFFECTS
+                                    }
+                                }
                             )
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
-                    // Only the controls below scroll; the preview, tabs and top bar stay fixed.
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SearchableSetting(
-                            SettingsSection.THEMES,
-                            L.settings.themeAppearance.wallpaper,
-                            hint = L.settings.themeAppearance.wallpaperHint,
-                            keywords = "background image drawn none inherit surface"
+                    if (sheetExpanded) {
+                        // Category tabs row.
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            EditorCard {
-                                EditorSectionHeader(L.settings.themeAppearance.wallpaper, L.settings.themeAppearance.wallpaperHint)
-                                var drawnMenu by remember { mutableStateOf(false) }
-                                val drawnId = style.wallpaper
-                                    ?.takeIf { it.startsWith(AppTheme.WALLPAPER_ART) }
-                                    ?.removePrefix(AppTheme.WALLPAPER_ART)
-                                    ?.takeIf { themeHasArt(it) }
-                                val drawnName = drawnId?.let { id -> drawnWallpapers.firstOrNull { it.id == id }?.name ?: id }
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    AppearanceChoice(L.settings.themeAppearance.inherited, style.wallpaper == null) {
-                                        updateStyle { it.copy(wallpaper = null) }
+                            val categories = if (surface == AppearanceSurface.GLOBAL) {
+                                listOf(
+                                    AppearanceCategory.EFFECTS,
+                                    AppearanceCategory.WALLPAPER,
+                                    AppearanceCategory.SURFACE
+                                )
+                            } else AppearanceCategory.values().toList()
+                            categories.forEach { item ->
+                                AppearanceChoice(categoryLabel(item), category == item) { category = item }
+                            }
+                        }
+
+                        // Reset scope / Reset all actions.
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Reset scope",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (canResetScope) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = canResetScope) {
+                                        commitAppearance(working.withSurfaceStyle(surface, null))
                                     }
-                                    AppearanceChoice(L.settings.themeAppearance.none, style.wallpaper == SurfaceStyle.WALLPAPER_NONE) {
-                                        updateStyle { it.copy(wallpaper = SurfaceStyle.WALLPAPER_NONE) }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                L.settings.themeAppearance.resetOverrides,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (hasAppearanceOverrides) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = hasAppearanceOverrides) {
+                                        commitAppearance(working.withoutAppearanceOverrides())
                                     }
-                                    AppearanceChoice(
-                                        L.settings.themeAppearance.themeImage,
-                                        style.wallpaper == AppTheme.WALLPAPER_IMAGE,
-                                        enabled = hasThemeImage
+                                    .searchableSetting(
+                                        SettingsSection.THEMES,
+                                        L.settings.themeAppearance.resetOverrides,
+                                        hint = L.settings.themeAppearance.resetHint,
+                                        keywords = "reset clear appearance overrides"
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            when (category) {
+                                AppearanceCategory.EFFECTS -> {
+                                    // Blur tri-state + strength.
+                                    SearchableSetting(
+                                        SettingsSection.THEMES,
+                                        L.settings.themeAppearance.blur,
+                                        hint = L.settings.themeAppearance.blurHint,
+                                        keywords = "material blur glass backdrop toggle enable disable"
                                     ) {
-                                        updateStyle { it.copy(wallpaper = AppTheme.WALLPAPER_IMAGE) }
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                L.settings.themeAppearance.blur,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            TriStateChoices(
+                                                value = style.blurEnabled,
+                                                inheritLabel = L.settings.themeAppearance.inherited
+                                            ) { enabled ->
+                                                updateStyle { it.copy(blurEnabled = enabled) }
+                                            }
+                                            AppearanceSlider(
+                                                title = L.settings.themeAppearance.blur,
+                                                value = style.blurDp,
+                                                inheritedValue = if (style.blurEnabled == true) SurfaceMaterial.DEFAULT_BLUR_DP else 0f,
+                                                range = SurfaceStyle.BLUR_DP_MIN..SurfaceStyle.BLUR_DP_MAX,
+                                                format = { L.settings.themeAppearance.valueDp(round1(it)) },
+                                                numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
+                                                inheritedDisplay = if (style.blurEnabled == true) {
+                                                    L.settings.themeAppearance.valueDp(round1(SurfaceMaterial.DEFAULT_BLUR_DP))
+                                                } else null,
+                                                enabled = blurSupported && style.blurEnabled != false,
+                                                onChange = { value -> updateStyle("slider:${surface.name}:blurDp") { it.copy(blurDp = value) } },
+                                                onClear = { updateStyle { it.copy(blurDp = null) } },
+                                                onChangeFinished = { history.endCoalescing() }
+                                            )
+                                            if (!blurSupported) {
+                                                Text(
+                                                    L.settings.themeAppearance.blurUnsupported,
+                                                    fontSize = 11.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Ambient tri-state + effect chips.
+                                    SearchableSetting(
+                                        SettingsSection.THEMES,
+                                        L.settings.themeAppearance.ambient,
+                                        hint = L.settings.themeAppearance.ambientHint,
+                                        keywords = "ambient stars dust sparkles aurora effect toggle enable disable"
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                L.settings.themeAppearance.ambient,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            TriStateChoices(
+                                                value = style.ambientEnabled,
+                                                inheritLabel = L.settings.themeAppearance.inherited
+                                            ) { enabled ->
+                                                updateStyle { it.copy(ambientEnabled = enabled) }
+                                            }
+                                            FlowRow(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                AppearanceChoice(L.settings.themeAppearance.inherited, style.ambient == null) {
+                                                    updateStyle { it.copy(ambient = null) }
+                                                }
+                                                SurfaceStyle.AMBIENTS.forEach { ambient ->
+                                                    val label = when (ambient) {
+                                                        "none" -> L.settings.themeAppearance.ambientNone
+                                                        "stars" -> L.settings.themeAppearance.ambientStars
+                                                        "dust" -> L.settings.themeAppearance.ambientDust
+                                                        "sparkles" -> L.settings.themeAppearance.ambientSparkles
+                                                        "aurora" -> L.settings.themeAppearance.ambientAurora
+                                                        else -> ambient
+                                                    }
+                                                    AppearanceChoice(label, style.ambient == ambient) {
+                                                        updateStyle { it.copy(ambient = ambient) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Chat style: density + bubble style on Global and Chat.
+                                    if (surface == AppearanceSurface.GLOBAL || surface == AppearanceSurface.CHAT) {
+                                        SheetSection(
+                                            L.settings.themeAppearance.chatStyleTitle,
+                                            L.settings.themeAppearance.chatStyleHint
+                                        ) {
+                                            SearchableSetting(
+                                                SettingsSection.THEMES,
+                                                L.settings.themeAppearance.density,
+                                                hint = L.settings.themeAppearance.densityHint,
+                                                keywords = "chat spacing compact normal cozy density"
+                                            ) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text(
+                                                        L.settings.themeAppearance.density,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    FlowRow(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        AppearanceChoice(L.settings.themeAppearance.inherited, working.density == null) {
+                                                            commitAppearance(working.copy(density = null))
+                                                        }
+                                                        AppearanceChoice(L.settings.themeAppearance.densityCompact, working.density == "compact") {
+                                                            commitAppearance(working.copy(density = "compact"))
+                                                        }
+                                                        AppearanceChoice(L.settings.themeAppearance.densityNormal, working.density == "normal") {
+                                                            commitAppearance(working.copy(density = "normal"))
+                                                        }
+                                                        AppearanceChoice(L.settings.themeAppearance.densityCozy, working.density == "cozy") {
+                                                            commitAppearance(working.copy(density = "cozy"))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            SearchableSetting(
+                                                SettingsSection.THEMES,
+                                                L.settings.themeAppearance.bubbles,
+                                                hint = L.settings.themeAppearance.bubblesHint,
+                                                keywords = "chat bubbles style solid glass outlined gradient"
+                                            ) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text(
+                                                        L.settings.themeAppearance.bubbles,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    FlowRow(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        AppearanceChoice(L.settings.themeAppearance.inherited, working.bubbleStyle == null) {
+                                                            commitAppearance(working.copy(bubbleStyle = null))
+                                                        }
+                                                        AppearanceChoice(L.settings.themeAppearance.bubbleSolid, working.bubbleStyle == "solid") {
+                                                            commitAppearance(working.copy(bubbleStyle = "solid"))
+                                                        }
+                                                        AppearanceChoice(L.settings.themeAppearance.bubbleGlass, working.bubbleStyle == "glass") {
+                                                            commitAppearance(working.copy(bubbleStyle = "glass"))
+                                                        }
+                                                        AppearanceChoice(L.settings.themeAppearance.bubbleOutlined, working.bubbleStyle == "outlined") {
+                                                            commitAppearance(working.copy(bubbleStyle = "outlined"))
+                                                        }
+                                                        AppearanceChoice(L.settings.themeAppearance.bubbleGradient, working.bubbleStyle == "gradient") {
+                                                            commitAppearance(working.copy(bubbleStyle = "gradient"))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                                Box {
-                                    OutlinedButton(
-                                        onClick = { drawnMenu = true },
-                                        shape = RoundedCornerShape(10.dp)
+
+                                AppearanceCategory.WALLPAPER -> {
+                                    SearchableSetting(
+                                        SettingsSection.THEMES,
+                                        L.settings.themeAppearance.wallpaper,
+                                        hint = L.settings.themeAppearance.wallpaperHint,
+                                        keywords = "background image drawn none inherit surface"
                                     ) {
-                                        Text(
-                                            if (drawnName != null) L.settings.themeAppearance.drawnWallpaperValue(drawnName)
-                                            else L.settings.themeAppearance.drawnWallpaper,
-                                            fontSize = 12.5.sp
-                                        )
-                                    }
-                                    DropdownMenu(expanded = drawnMenu, onDismissRequest = { drawnMenu = false }) {
-                                        drawnWallpapers.forEach { wallpaper ->
-                                            DropdownMenuItem(
-                                                text = { Text(wallpaper.name) },
-                                                onClick = {
-                                                    updateStyle { it.copy(wallpaper = AppTheme.WALLPAPER_ART + wallpaper.id) }
-                                                    drawnMenu = false
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                L.settings.themeAppearance.wallpaper,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            val drawnId = style.wallpaper
+                                                ?.takeIf { it.startsWith(AppTheme.WALLPAPER_ART) }
+                                                ?.removePrefix(AppTheme.WALLPAPER_ART)
+                                                ?.takeIf { themeHasArt(it) }
+                                            val drawnName = drawnId?.let { id -> drawnWallpapers.firstOrNull { it.id == id }?.name ?: id }
+                                            FlowRow(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                AppearanceChoice(L.settings.themeAppearance.inherited, style.wallpaper == null) {
+                                                    updateStyle { it.copy(wallpaper = null) }
                                                 }
+                                                AppearanceChoice(L.settings.themeAppearance.none, style.wallpaper == SurfaceStyle.WALLPAPER_NONE) {
+                                                    updateStyle { it.copy(wallpaper = SurfaceStyle.WALLPAPER_NONE) }
+                                                }
+                                                AppearanceChoice(
+                                                    L.settings.themeAppearance.themeImage,
+                                                    style.wallpaper == AppTheme.WALLPAPER_IMAGE,
+                                                    enabled = hasThemeImage
+                                                ) {
+                                                    updateStyle { it.copy(wallpaper = AppTheme.WALLPAPER_IMAGE) }
+                                                }
+                                            }
+                                            Box {
+                                                OutlinedButton(
+                                                    onClick = { drawnMenu = true },
+                                                    shape = RoundedCornerShape(10.dp)
+                                                ) {
+                                                    Text(
+                                                        if (drawnName != null) L.settings.themeAppearance.drawnWallpaperValue(drawnName)
+                                                        else L.settings.themeAppearance.drawnWallpaper,
+                                                        fontSize = 12.5.sp
+                                                    )
+                                                }
+                                                DropdownMenu(expanded = drawnMenu, onDismissRequest = { drawnMenu = false }) {
+                                                    drawnWallpapers.forEach { wallpaper ->
+                                                        DropdownMenuItem(
+                                                            text = { Text(wallpaper.name) },
+                                                            onClick = {
+                                                                updateStyle { it.copy(wallpaper = AppTheme.WALLPAPER_ART + wallpaper.id) }
+                                                                drawnMenu = false
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (!hasThemeImage) {
+                                                Text(
+                                                    L.settings.themeAppearance.themeImageUnavailable,
+                                                    fontSize = 11.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                                                )
+                                            }
+                                            Text(
+                                                "Drag or pinch the visible preview to crop the wallpaper.",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                                             )
                                         }
                                     }
-                                }
-                                if (!hasThemeImage) {
-                                    Text(
-                                        L.settings.themeAppearance.themeImageUnavailable,
-                                        fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.fade,
-                                    hint = L.settings.themeAppearance.fadeHint,
-                                    keywords = "wallpaper cover opacity fade"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.fade,
-                                        value = style.fade,
-                                        inheritedValue = 0.5f,
-                                        range = SurfaceStyle.FADE_MIN..SurfaceStyle.FADE_MAX,
-                                        format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:fade") { it.copy(fade = value) } },
-                                        onClear = { updateStyle { it.copy(fade = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.zoom,
-                                    hint = L.settings.themeAppearance.zoomHint,
-                                    keywords = "scale picture wallpaper zoom"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.zoom,
-                                        value = style.zoom,
-                                        inheritedValue = 1f,
-                                        range = SurfaceStyle.ZOOM_MIN..SurfaceStyle.ZOOM_MAX,
-                                        format = { L.settings.themeAppearance.valueZoom(round1(it)) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.ZOOM),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:zoom") { it.copy(zoom = value) } },
-                                        onClear = { updateStyle { it.copy(zoom = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.offsetX,
-                                    hint = L.settings.themeAppearance.offsetXHint,
-                                    keywords = "horizontal offset pan focus"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.offsetX,
-                                        value = style.offsetX,
-                                        inheritedValue = 0f,
-                                        range = SurfaceStyle.OFFSET_MIN..SurfaceStyle.OFFSET_MAX,
-                                        format = { L.settings.themeAppearance.valueNumber(round2(it)) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.NUMBER, signed = true),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:offsetX") { it.copy(offsetX = value) } },
-                                        onClear = { updateStyle { it.copy(offsetX = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.offsetY,
-                                    hint = L.settings.themeAppearance.offsetYHint,
-                                    keywords = "vertical offset pan focus"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.offsetY,
-                                        value = style.offsetY,
-                                        inheritedValue = 0f,
-                                        range = SurfaceStyle.OFFSET_MIN..SurfaceStyle.OFFSET_MAX,
-                                        format = { L.settings.themeAppearance.valueNumber(round2(it)) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.NUMBER, signed = true),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:offsetY") { it.copy(offsetY = value) } },
-                                        onClear = { updateStyle { it.copy(offsetY = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.vignette,
-                                    hint = L.settings.themeAppearance.vignetteHint,
-                                    keywords = "edges dark vignette"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.vignette,
-                                        value = style.vignette,
-                                        inheritedValue = 0f,
-                                        range = SurfaceStyle.VIGNETTE_MIN..SurfaceStyle.VIGNETTE_MAX,
-                                        format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:vignette") { it.copy(vignette = value) } },
-                                        onClear = { updateStyle { it.copy(vignette = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                            }
-                        }
 
-                        if (picture != null) {
-                            EditorCard {
-                                EditorSectionHeader(
-                                    L.settings.themeAppearance.pictureAdjustments,
-                                    L.settings.themeAppearance.pictureAdjustmentsHint
-                                )
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.wallpaperBlur,
-                                    hint = L.settings.themeAppearance.wallpaperBlurHint,
-                                    keywords = "picture wallpaper blur soft background"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.wallpaperBlur,
-                                        value = style.wallpaperBlurDp,
-                                        inheritedValue = 0f,
-                                        range = SurfaceStyle.WALLPAPER_BLUR_DP_MIN..SurfaceStyle.WALLPAPER_BLUR_DP_MAX,
-                                        format = { L.settings.themeAppearance.valueDp(round1(it)) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:wallpaperBlurDp") { it.copy(wallpaperBlurDp = value) } },
-                                        onClear = { updateStyle { it.copy(wallpaperBlurDp = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.brightness,
-                                    hint = L.settings.themeAppearance.brightnessHint,
-                                    keywords = "picture wallpaper brightness light dark"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.brightness,
-                                        value = style.brightness,
-                                        inheritedValue = 1f,
-                                        range = SurfaceStyle.BRIGHTNESS_MIN..SurfaceStyle.BRIGHTNESS_MAX,
-                                        format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:brightness") { it.copy(brightness = value) } },
-                                        onClear = { updateStyle { it.copy(brightness = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.saturation,
-                                    hint = L.settings.themeAppearance.saturationHint,
-                                    keywords = "picture wallpaper saturation color vivid muted"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.saturation,
-                                        value = style.saturation,
-                                        inheritedValue = 1f,
-                                        range = SurfaceStyle.SATURATION_MIN..SurfaceStyle.SATURATION_MAX,
-                                        format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:saturation") { it.copy(saturation = value) } },
-                                        onClear = { updateStyle { it.copy(saturation = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.dim,
-                                    hint = L.settings.themeAppearance.dimHint,
-                                    keywords = "picture wallpaper dim darken shade"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.dim,
-                                        value = style.dim,
-                                        inheritedValue = 0f,
-                                        range = SurfaceStyle.DIM_MIN..SurfaceStyle.DIM_MAX,
-                                        format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:dim") { it.copy(dim = value) } },
-                                        onClear = { updateStyle { it.copy(dim = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                            }
-                        }
-
-                        SearchableSetting(
-                            SettingsSection.THEMES,
-                            L.settings.themeAppearance.ambient,
-                            hint = L.settings.themeAppearance.ambientHint,
-                            keywords = "ambient stars dust sparkles aurora effect"
-                        ) {
-                            EditorCard {
-                                EditorSectionHeader(L.settings.themeAppearance.ambient, L.settings.themeAppearance.ambientHint)
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    AppearanceChoice(L.settings.themeAppearance.inherited, style.ambient == null) {
-                                        updateStyle { it.copy(ambient = null) }
-                                    }
-                                    SurfaceStyle.AMBIENTS.forEach { ambient ->
-                                        val label = when (ambient) {
-                                            "none" -> L.settings.themeAppearance.ambientNone
-                                            "stars" -> L.settings.themeAppearance.ambientStars
-                                            "dust" -> L.settings.themeAppearance.ambientDust
-                                            "sparkles" -> L.settings.themeAppearance.ambientSparkles
-                                            "aurora" -> L.settings.themeAppearance.ambientAurora
-                                            else -> ambient
-                                        }
-                                        AppearanceChoice(label, style.ambient == ambient) {
-                                            updateStyle { it.copy(ambient = ambient) }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // The terminal has no material layer: hide its material/border controls, while its persisted fields
-                        // (opacity, borderDp, cornerDp, blurDp, borderMode, border colors, borderOpacity) stay untouched.
-                        if (surface != AppearanceSurface.TERMINAL) {
-                            EditorCard {
-                                EditorSectionHeader(
-                                    L.settings.themeAppearance.materialTitle,
-                                    L.settings.themeAppearance.materialHint
-                                )
-                                AppearanceMaterialSliders(
-                                    style = style,
-                                    effectiveStyle = null,
-                                    prefix = surface.name,
-                                    blurSupported = blurSupported,
-                                    onStyleUpdate = { coalesceKey, transform -> updateStyle(coalesceKey, transform) },
-                                    onCoalesceFinished = { history.endCoalescing() }
-                                )
-                            }
-
-                            EditorCard {
-                                EditorSectionHeader(
-                                    L.settings.themeAppearance.borderStyleTitle,
-                                    L.settings.themeAppearance.borderStyleHint
-                                )
-                                if (style.borderDp == 0f) {
-                                    Text(
-                                        L.settings.themeAppearance.borderWidthZeroHint,
-                                        fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                    )
-                                }
-                                AppearanceBorderControls(
-                                    style = style,
-                                    effectiveStyle = null,
-                                    prefix = surface.name,
-                                    onStyleUpdate = { coalesceKey, transform -> updateStyle(coalesceKey, transform) },
-                                    onCoalesceFinished = { history.endCoalescing() }
-                                )
-                            }
-                        }
-
-                        // Surface tint applies to every surface; components can override it independently.
-                        EditorCard {
-                            EditorSectionHeader(
-                                L.settings.themeAppearance.tintTitle,
-                                L.settings.themeAppearance.tintHint
-                            )
-                            AppearanceTintControls(
-                                style = style,
-                                effectiveStyle = null,
-                                prefix = surface.name,
-                                onStyleUpdate = { coalesceKey, transform -> updateStyle(coalesceKey, transform) },
-                                onCoalesceFinished = { history.endCoalescing() }
-                            )
-                        }
-
-                        AppearanceComponentSection(
-                            surface = surface,
-                            appearance = working,
-                            selectedKey = selectedComponent,
-                            onSelect = { selectedComponent = it },
-                            onStyleUpdate = { componentKey, coalesceKey, transform ->
-                                val raw = working.componentOverride(componentKey) ?: SurfaceStyle()
-                                val updated = working.withComponentOverride(componentKey, transform(raw))
-                                commitAppearance(updated, coalesceKey)
-                            },
-                            onClear = { componentKey ->
-                                commitAppearance(working.withComponentOverride(componentKey, null))
-                            },
-                            onCoalesceFinished = { history.endCoalescing() },
-                            blurSupported = blurSupported
-                        )
-
-                        EditorCard {
-                            EditorSectionHeader(
-                                L.settings.themeAppearance.chatStyleTitle,
-                                L.settings.themeAppearance.chatStyleHint
-                            )
-                            SearchableSetting(
-                                SettingsSection.THEMES,
-                                L.settings.themeAppearance.density,
-                                hint = L.settings.themeAppearance.densityHint,
-                                keywords = "chat spacing compact normal cozy density"
-                            ) {
-                                Column {
-                                    Text(
-                                        L.settings.themeAppearance.density,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Spacer(Modifier.height(6.dp))
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    SearchableSetting(
+                                        SettingsSection.THEMES,
+                                        L.settings.themeAppearance.fade,
+                                        hint = L.settings.themeAppearance.fadeHint,
+                                        keywords = "wallpaper cover opacity fade"
                                     ) {
-                                        AppearanceChoice(L.settings.themeAppearance.inherited, working.density == null) {
-                                            commitAppearance(working.copy(density = null))
-                                        }
-                                        AppearanceChoice(L.settings.themeAppearance.densityCompact, working.density == "compact") {
-                                            commitAppearance(working.copy(density = "compact"))
-                                        }
-                                        AppearanceChoice(L.settings.themeAppearance.densityNormal, working.density == "normal") {
-                                            commitAppearance(working.copy(density = "normal"))
-                                        }
-                                        AppearanceChoice(L.settings.themeAppearance.densityCozy, working.density == "cozy") {
-                                            commitAppearance(working.copy(density = "cozy"))
-                                        }
+                                        AppearanceSlider(
+                                            title = L.settings.themeAppearance.fade,
+                                            value = style.fade,
+                                            inheritedValue = 0.5f,
+                                            range = SurfaceStyle.FADE_MIN..SurfaceStyle.FADE_MAX,
+                                            format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                                            numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+                                            onChange = { value -> updateStyle("slider:${surface.name}:fade") { it.copy(fade = value) } },
+                                            onClear = { updateStyle { it.copy(fade = null) } },
+                                            onChangeFinished = { history.endCoalescing() }
+                                        )
                                     }
-                                }
-                            }
-                            SearchableSetting(
-                                SettingsSection.THEMES,
-                                L.settings.themeAppearance.bubbles,
-                                hint = L.settings.themeAppearance.bubblesHint,
-                                keywords = "chat bubbles style solid glass outlined gradient"
-                            ) {
-                                Column {
-                                    Text(
-                                        L.settings.themeAppearance.bubbles,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Spacer(Modifier.height(6.dp))
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    SearchableSetting(
+                                        SettingsSection.THEMES,
+                                        L.settings.themeAppearance.zoom,
+                                        hint = L.settings.themeAppearance.zoomHint,
+                                        keywords = "scale picture wallpaper zoom"
                                     ) {
-                                        AppearanceChoice(L.settings.themeAppearance.inherited, working.bubbleStyle == null) {
-                                            commitAppearance(working.copy(bubbleStyle = null))
-                                        }
-                                        AppearanceChoice(L.settings.themeAppearance.bubbleSolid, working.bubbleStyle == "solid") {
-                                            commitAppearance(working.copy(bubbleStyle = "solid"))
-                                        }
-                                        AppearanceChoice(L.settings.themeAppearance.bubbleGlass, working.bubbleStyle == "glass") {
-                                            commitAppearance(working.copy(bubbleStyle = "glass"))
-                                        }
-                                        AppearanceChoice(L.settings.themeAppearance.bubbleOutlined, working.bubbleStyle == "outlined") {
-                                            commitAppearance(working.copy(bubbleStyle = "outlined"))
-                                        }
-                                        AppearanceChoice(L.settings.themeAppearance.bubbleGradient, working.bubbleStyle == "gradient") {
-                                            commitAppearance(working.copy(bubbleStyle = "gradient"))
+                                        AppearanceSlider(
+                                            title = L.settings.themeAppearance.zoom,
+                                            value = style.zoom,
+                                            inheritedValue = 1f,
+                                            range = SurfaceStyle.ZOOM_MIN..SurfaceStyle.ZOOM_MAX,
+                                            format = { L.settings.themeAppearance.valueZoom(round1(it)) },
+                                            numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.ZOOM),
+                                            onChange = { value -> updateStyle("slider:${surface.name}:zoom") { it.copy(zoom = value) } },
+                                            onClear = { updateStyle { it.copy(zoom = null) } },
+                                            onChangeFinished = { history.endCoalescing() }
+                                        )
+                                    }
+                                    SearchableSetting(
+                                        SettingsSection.THEMES,
+                                        L.settings.themeAppearance.vignette,
+                                        hint = L.settings.themeAppearance.vignetteHint,
+                                        keywords = "edges dark vignette"
+                                    ) {
+                                        AppearanceSlider(
+                                            title = L.settings.themeAppearance.vignette,
+                                            value = style.vignette,
+                                            inheritedValue = 0f,
+                                            range = SurfaceStyle.VIGNETTE_MIN..SurfaceStyle.VIGNETTE_MAX,
+                                            format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                                            numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+                                            onChange = { value -> updateStyle("slider:${surface.name}:vignette") { it.copy(vignette = value) } },
+                                            onClear = { updateStyle { it.copy(vignette = null) } },
+                                            onChangeFinished = { history.endCoalescing() }
+                                        )
+                                    }
+                                    SearchableSetting(
+                                        SettingsSection.THEMES,
+                                        L.settings.themeAppearance.offsetX,
+                                        hint = L.settings.themeAppearance.offsetXHint,
+                                        keywords = "horizontal offset pan focus"
+                                    ) {
+                                        AppearanceSlider(
+                                            title = L.settings.themeAppearance.offsetX,
+                                            value = style.offsetX,
+                                            inheritedValue = 0f,
+                                            range = SurfaceStyle.OFFSET_MIN..SurfaceStyle.OFFSET_MAX,
+                                            format = { L.settings.themeAppearance.valueNumber(round2(it)) },
+                                            numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.NUMBER, signed = true),
+                                            onChange = { value -> updateStyle("slider:${surface.name}:offsetX") { it.copy(offsetX = value) } },
+                                            onClear = { updateStyle { it.copy(offsetX = null) } },
+                                            onChangeFinished = { history.endCoalescing() }
+                                        )
+                                    }
+                                    SearchableSetting(
+                                        SettingsSection.THEMES,
+                                        L.settings.themeAppearance.offsetY,
+                                        hint = L.settings.themeAppearance.offsetYHint,
+                                        keywords = "vertical offset pan focus"
+                                    ) {
+                                        AppearanceSlider(
+                                            title = L.settings.themeAppearance.offsetY,
+                                            value = style.offsetY,
+                                            inheritedValue = 0f,
+                                            range = SurfaceStyle.OFFSET_MIN..SurfaceStyle.OFFSET_MAX,
+                                            format = { L.settings.themeAppearance.valueNumber(round2(it)) },
+                                            numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.NUMBER, signed = true),
+                                            onChange = { value -> updateStyle("slider:${surface.name}:offsetY") { it.copy(offsetY = value) } },
+                                            onClear = { updateStyle { it.copy(offsetY = null) } },
+                                            onChangeFinished = { history.endCoalescing() }
+                                        )
+                                    }
+
+                                    if (picture != null) {
+                                        SheetSection(
+                                            L.settings.themeAppearance.pictureAdjustments,
+                                            L.settings.themeAppearance.pictureAdjustmentsHint
+                                        ) {
+                                            SearchableSetting(
+                                                SettingsSection.THEMES,
+                                                L.settings.themeAppearance.wallpaperBlur,
+                                                hint = L.settings.themeAppearance.wallpaperBlurHint,
+                                                keywords = "picture wallpaper blur soft background"
+                                            ) {
+                                                AppearanceSlider(
+                                                    title = L.settings.themeAppearance.wallpaperBlur,
+                                                    value = style.wallpaperBlurDp,
+                                                    inheritedValue = 0f,
+                                                    range = SurfaceStyle.WALLPAPER_BLUR_DP_MIN..SurfaceStyle.WALLPAPER_BLUR_DP_MAX,
+                                                    format = { L.settings.themeAppearance.valueDp(round1(it)) },
+                                                    numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
+                                                    onChange = { value -> updateStyle("slider:${surface.name}:wallpaperBlurDp") { it.copy(wallpaperBlurDp = value) } },
+                                                    onClear = { updateStyle { it.copy(wallpaperBlurDp = null) } },
+                                                    onChangeFinished = { history.endCoalescing() }
+                                                )
+                                            }
+                                            SearchableSetting(
+                                                SettingsSection.THEMES,
+                                                L.settings.themeAppearance.brightness,
+                                                hint = L.settings.themeAppearance.brightnessHint,
+                                                keywords = "picture wallpaper brightness light dark"
+                                            ) {
+                                                AppearanceSlider(
+                                                    title = L.settings.themeAppearance.brightness,
+                                                    value = style.brightness,
+                                                    inheritedValue = 1f,
+                                                    range = SurfaceStyle.BRIGHTNESS_MIN..SurfaceStyle.BRIGHTNESS_MAX,
+                                                    format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                                                    numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+                                                    onChange = { value -> updateStyle("slider:${surface.name}:brightness") { it.copy(brightness = value) } },
+                                                    onClear = { updateStyle { it.copy(brightness = null) } },
+                                                    onChangeFinished = { history.endCoalescing() }
+                                                )
+                                            }
+                                            SearchableSetting(
+                                                SettingsSection.THEMES,
+                                                L.settings.themeAppearance.saturation,
+                                                hint = L.settings.themeAppearance.saturationHint,
+                                                keywords = "picture wallpaper saturation color vivid muted"
+                                            ) {
+                                                AppearanceSlider(
+                                                    title = L.settings.themeAppearance.saturation,
+                                                    value = style.saturation,
+                                                    inheritedValue = 1f,
+                                                    range = SurfaceStyle.SATURATION_MIN..SurfaceStyle.SATURATION_MAX,
+                                                    format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                                                    numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+                                                    onChange = { value -> updateStyle("slider:${surface.name}:saturation") { it.copy(saturation = value) } },
+                                                    onClear = { updateStyle { it.copy(saturation = null) } },
+                                                    onChangeFinished = { history.endCoalescing() }
+                                                )
+                                            }
+                                            SearchableSetting(
+                                                SettingsSection.THEMES,
+                                                L.settings.themeAppearance.dim,
+                                                hint = L.settings.themeAppearance.dimHint,
+                                                keywords = "picture wallpaper dim darken shade"
+                                            ) {
+                                                AppearanceSlider(
+                                                    title = L.settings.themeAppearance.dim,
+                                                    value = style.dim,
+                                                    inheritedValue = 0f,
+                                                    range = SurfaceStyle.DIM_MIN..SurfaceStyle.DIM_MAX,
+                                                    format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                                                    numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+                                                    onChange = { value -> updateStyle("slider:${surface.name}:dim") { it.copy(dim = value) } },
+                                                    onClear = { updateStyle { it.copy(dim = null) } },
+                                                    onChangeFinished = { history.endCoalescing() }
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        }
 
-                        OutlinedButton(
-                            onClick = { commitAppearance(working.withoutAppearanceOverrides()) },
-                            enabled = hasAppearanceOverrides,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .searchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.resetOverrides,
-                                    hint = L.settings.themeAppearance.resetHint,
-                                    keywords = "reset clear appearance overrides"
-                                )
-                        ) {
-                            Text(L.settings.themeAppearance.resetOverrides, fontSize = 12.5.sp)
+                                AppearanceCategory.SURFACE -> {
+                                    // The terminal has no material layer: hide its material/border controls, while its
+                                    // persisted fields stay untouched.
+                                    if (surface != AppearanceSurface.TERMINAL) {
+                                        SheetSection(
+                                            L.settings.themeAppearance.materialTitle,
+                                            L.settings.themeAppearance.materialHint
+                                        ) {
+                                            AppearanceMaterialSliders(
+                                                style = style,
+                                                effectiveStyle = null,
+                                                prefix = surface.name,
+                                                blurSupported = blurSupported,
+                                                showBlur = false,
+                                                onStyleUpdate = { coalesceKey, transform -> updateStyle(coalesceKey, transform) },
+                                                onCoalesceFinished = { history.endCoalescing() }
+                                            )
+                                        }
+                                        SheetSection(
+                                            L.settings.themeAppearance.borderStyleTitle,
+                                            L.settings.themeAppearance.borderStyleHint
+                                        ) {
+                                            if (style.borderDp == 0f) {
+                                                Text(
+                                                    L.settings.themeAppearance.borderWidthZeroHint,
+                                                    fontSize = 11.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                                )
+                                            }
+                                            AppearanceBorderControls(
+                                                style = style,
+                                                effectiveStyle = null,
+                                                prefix = surface.name,
+                                                onStyleUpdate = { coalesceKey, transform -> updateStyle(coalesceKey, transform) },
+                                                onCoalesceFinished = { history.endCoalescing() }
+                                            )
+                                        }
+                                    }
+                                    SheetSection(
+                                        L.settings.themeAppearance.tintTitle,
+                                        L.settings.themeAppearance.tintHint
+                                    ) {
+                                        AppearanceTintControls(
+                                            style = style,
+                                            effectiveStyle = null,
+                                            prefix = surface.name,
+                                            onStyleUpdate = { coalesceKey, transform -> updateStyle(coalesceKey, transform) },
+                                            onCoalesceFinished = { history.endCoalescing() }
+                                        )
+                                    }
+                                }
+
+                                AppearanceCategory.COMPONENTS -> {
+                                    AppearanceComponentSection(
+                                        surface = surface,
+                                        appearance = working,
+                                        selectedKey = selectedComponent,
+                                        onSelect = { selectedComponent = it },
+                                        onStyleUpdate = { componentKey, coalesceKey, transform ->
+                                            val raw = working.componentOverride(componentKey) ?: SurfaceStyle()
+                                            val updated = working.withComponentOverride(componentKey, transform(raw))
+                                            commitAppearance(updated, coalesceKey)
+                                        },
+                                        onClear = { componentKey ->
+                                            commitAppearance(working.withComponentOverride(componentKey, null))
+                                        },
+                                        onCoalesceFinished = { history.endCoalescing() },
+                                        blurSupported = blurSupported
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -737,6 +944,92 @@ internal fun AppearanceEditorDialog(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun ScopeChip(
+    label: String,
+    selected: Boolean,
+    hasOverrides: Boolean,
+    onClick: () -> Unit
+) {
+    val windowColors = LocalWindowColors.current
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) windowColors.primary.copy(alpha = 0.14f) else Color.Transparent)
+            .border(
+                1.dp,
+                if (selected) windowColors.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = when {
+                selected -> windowColors.primary
+                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+            },
+            maxLines = 1
+        )
+        if (hasOverrides) {
+            Spacer(Modifier.width(5.dp))
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(windowColors.primary)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TriStateChoices(
+    value: Boolean?,
+    inheritLabel: String,
+    onChange: (Boolean?) -> Unit
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        AppearanceChoice(inheritLabel, value == null) { onChange(null) }
+        AppearanceChoice("On", value == true) { onChange(true) }
+        AppearanceChoice("Off", value == false) { onChange(false) }
+    }
+}
+
+@Composable
+private fun SheetSection(
+    title: String,
+    hint: String? = null,
+    content: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
+            Text(
+                title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (hint != null) {
+                Text(
+                    hint,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                )
+            }
+        }
+        content()
     }
 }
 
@@ -781,6 +1074,8 @@ internal fun AppearanceMaterialSliders(
     effectiveStyle: SurfaceStyle?,
     prefix: String,
     blurSupported: Boolean,
+    showBlur: Boolean = true,
+    blurTriState: Boolean = false,
     onStyleUpdate: (String?, (SurfaceStyle) -> SurfaceStyle) -> Unit,
     onCoalesceFinished: () -> Unit
 ) {
@@ -843,32 +1138,41 @@ internal fun AppearanceMaterialSliders(
             onChangeFinished = onCoalesceFinished
         )
     }
-    SearchableSetting(
-        SettingsSection.THEMES,
-        L.settings.themeAppearance.blur,
-        hint = L.settings.themeAppearance.blurHint,
-        keywords = "material blur glass backdrop"
-    ) {
-        Column {
-            AppearanceSlider(
-                title = L.settings.themeAppearance.blur,
-                value = style.blurDp,
-                inheritedValue = 0f,
-                range = SurfaceStyle.BLUR_DP_MIN..SurfaceStyle.BLUR_DP_MAX,
-                format = formatDp,
-                numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
-                inheritedDisplay = effectiveStyle?.let { formatDp(it.blurDp ?: 0f) },
-                enabled = blurSupported,
-                onChange = { value -> onStyleUpdate("slider:$prefix:blurDp") { it.copy(blurDp = value) } },
-                onClear = { onStyleUpdate(null) { it.copy(blurDp = null) } },
-                onChangeFinished = onCoalesceFinished
-            )
-            if (!blurSupported) {
-                Text(
-                    L.settings.themeAppearance.blurUnsupported,
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+    if (showBlur) {
+        SearchableSetting(
+            SettingsSection.THEMES,
+            L.settings.themeAppearance.blur,
+            hint = L.settings.themeAppearance.blurHint,
+            keywords = "material blur glass backdrop toggle enable disable"
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (blurTriState) {
+                    TriStateChoices(
+                        value = style.blurEnabled,
+                        inheritLabel = L.settings.themeAppearance.inherited
+                    ) { enabled -> onStyleUpdate(null) { it.copy(blurEnabled = enabled) } }
+                }
+                AppearanceSlider(
+                    title = L.settings.themeAppearance.blur,
+                    value = style.blurDp,
+                    inheritedValue = if (blurTriState && style.blurEnabled == true) SurfaceMaterial.DEFAULT_BLUR_DP else 0f,
+                    range = SurfaceStyle.BLUR_DP_MIN..SurfaceStyle.BLUR_DP_MAX,
+                    format = formatDp,
+                    numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
+                    inheritedDisplay = effectiveStyle?.let { formatDp(it.blurDp ?: 0f) }
+                        ?: if (blurTriState && style.blurEnabled == true) formatDp(SurfaceMaterial.DEFAULT_BLUR_DP) else null,
+                    enabled = blurSupported && style.blurEnabled != false,
+                    onChange = { value -> onStyleUpdate("slider:$prefix:blurDp") { it.copy(blurDp = value) } },
+                    onClear = { onStyleUpdate(null) { it.copy(blurDp = null) } },
+                    onChangeFinished = onCoalesceFinished
                 )
+                if (!blurSupported) {
+                    Text(
+                        L.settings.themeAppearance.blurUnsupported,
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                    )
+                }
             }
         }
     }
