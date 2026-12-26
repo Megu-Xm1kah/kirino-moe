@@ -2091,9 +2091,12 @@ fun MarkdownImageView(
     val fullscreenUrl = if (isBoxChat) image.url else resolvedUrl
     val coilData: Any? = remember(resolvedUrl, isBoxChat) {
         val cachedFile = if (isBoxChat) null else HubMediaResolver.cachedFile(HubMediaResolver.normalizeKey(image.url))
-        val localFile = resolvedUrl.removePrefix("file://").takeIf { resolvedUrl.startsWith("file://") }?.let(::File)
+        // a phone file is handed to Coil as the file it is (its stamp then busts a stale memory-cache entry)
+        val localFile: java.io.File? =
+            if (resolvedUrl.startsWith("file://")) java.io.File(resolvedUrl.removePrefix("file://")).takeIf { it.canRead() } else null
         when {
             cachedFile != null -> cachedFile
+            localFile != null -> localFile
             resolvedUrl.startsWith("data:image/") -> {
                 try {
                     android.util.Base64.decode(resolvedUrl.substringAfter("base64,"), android.util.Base64.DEFAULT)
@@ -2101,8 +2104,6 @@ fun MarkdownImageView(
                     resolvedUrl
                 }
             }
-            // a phone file goes to Coil as the file it is, so its stamp can bust a stale memory-cache entry
-            localFile != null && localFile.canRead() -> localFile
             resolvedUrl.isNotBlank() -> resolvedUrl
             else -> null
         }
