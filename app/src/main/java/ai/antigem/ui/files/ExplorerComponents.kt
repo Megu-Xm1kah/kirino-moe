@@ -18,6 +18,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -50,7 +51,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -198,7 +202,6 @@ internal fun formatPosixOctal(perms: Set<PosixFilePermission>): String {
 
 // ---------------- icon tile / thumbnail ----------------
 
-private val TwigFolderAmber = Color(0xFFF2C14E)
 private val TwigDocBlue = Color(0xFF4C9AFF)
 private val TwigCodeLavender = Color(0xFFA78BFA)
 private val TwigCodeCyan = Color(0xFF38BDF8)
@@ -230,8 +233,10 @@ private fun twigFilledIcon(kind: FileKind, name: String, expandedFolder: Boolean
     FileKind.BINARY -> Icons.AutoMirrored.Filled.InsertDriveFile
 }
 
+/** Folders follow the active theme's primary color instead of a hardcoded amber. */
+@Composable
 private fun twigIconTint(kind: FileKind, name: String): Color = when (kind) {
-    FileKind.FOLDER -> TwigFolderAmber
+    FileKind.FOLDER -> MaterialTheme.colorScheme.primary
     FileKind.TEXT, FileKind.MARKDOWN, FileKind.DOCUMENT -> TwigDocBlue
     FileKind.CODE -> when (FileKinds.extOf(name)) {
         "sh", "bash", "zsh", "fish", "bat", "ps1" -> TwigExecGreen
@@ -812,7 +817,7 @@ internal fun InlinePropertiesPanel(
                         Icon(
                             Icons.Filled.FolderOpen,
                             contentDescription = L.common.open,
-                            tint = TwigFolderAmber,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -982,49 +987,10 @@ private fun InlinePropRow(
 /** A quick place in the tree's collapsible roots bar: a phone folder, the bridge home or the Cloud workspace. */
 internal data class TreeQuickRoot(val label: String, val side: ExplorerSide, val path: String)
 
-/** One rendered line of the tree: a folder/file row, an inline image grid, or a loading placeholder. */
-private sealed interface TreeRow {
-    val depth: Int
-    data class Folder(val entry: ExplorerEntry, override val depth: Int) : TreeRow
-    data class File(val entry: ExplorerEntry, override val depth: Int) : TreeRow
-    data class Images(val entries: List<ExplorerEntry>, override val depth: Int) : TreeRow
-    data class Loading(override val depth: Int) : TreeRow
-}
-
-/** Flattens the expanded folders under [entries] into tree rows: subfolders and non-image files first, images last. */
-private fun flattenTree(
-    entries: List<ExplorerEntry>,
-    depth: Int,
-    expanded: Map<String, List<ExplorerEntry>>,
-    side: ExplorerSide,
-    loading: Set<String>
-): List<TreeRow> {
-    val out = mutableListOf<TreeRow>()
-    val images = mutableListOf<ExplorerEntry>()
-    for (e in entries) {
-        if (!e.isDir && FileKinds.of(e.name) == FileKind.IMAGE) {
-            images += e
-            continue
-        }
-        if (e.isDir) {
-            out += TreeRow.Folder(e, depth)
-            val key = "${side.name}|${e.path}"
-            val children = expanded[key]
-            if (children != null) {
-                out += if (key in loading) listOf(TreeRow.Loading(depth + 1)) else flattenTree(children, depth + 1, expanded, side, loading)
-            }
-        } else {
-            out += TreeRow.File(e, depth)
-        }
-    }
-    if (images.isNotEmpty()) out += TreeRow.Images(images, depth)
-    return out
-}
-
 /**
  * One Twig-style tree row:
  * - Leading `>` chevron toggles the compact inline Properties panel for any folder or file.
- * - Bare filled icon (no container box); expanded folders show an open golden folder icon.
+ * - Bare filled icon (no container box); folders take the theme primary, expanded ones the open folder icon.
  * - Folder sub-metadata under the name, subtle right-aligned size + date, and 1-tap checkmark.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -1079,24 +1045,15 @@ private fun TreeEntryRow(
             .clip(RoundedCornerShape(8.dp))
             .background(rowBg)
             .combinedClickable(onClick = onClick, onLongClick = onLongPress)
-            .padding(start = 2.dp, end = 4.dp, top = 5.dp, bottom = 5.dp)
+            .padding(start = 6.dp, end = 4.dp, top = 5.dp, bottom = 5.dp)
             .alpha(if (entry.hidden) 0.72f else 1f),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (depth > 0) {
-            Box(
-                Modifier
-                    .width(1.5.dp)
-                    .height(22.dp)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
-            )
-            Spacer(Modifier.width(3.dp))
-        }
         IconButton(onClick = onToggleInspect, modifier = Modifier.size(24.dp)) {
             Icon(
                 imageVector = if (inspected) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = L.common.details,
-                tint = if (inspected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                tint = if (inspected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                 modifier = Modifier.size(17.dp)
             )
         }
@@ -1111,8 +1068,12 @@ private fun TreeEntryRow(
         Column(Modifier.weight(1f)) {
             Text(
                 entry.name,
-                fontSize = 13.5.sp,
-                fontWeight = if (entry.isDir) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = 14.sp,
+                fontWeight = when {
+                    expandedNow -> FontWeight.Bold
+                    entry.isDir -> FontWeight.SemiBold
+                    else -> FontWeight.Normal
+                },
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1120,8 +1081,8 @@ private fun TreeEntryRow(
             if (entry.isDir && folderMeta.isNotBlank()) {
                 Text(
                     folderMeta,
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1132,16 +1093,16 @@ private fun TreeEntryRow(
             if (!entry.isDir) {
                 Text(
                     FileKinds.formatSize(entry.size),
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                     maxLines = 1
                 )
             }
             if (modDate.isNotBlank()) {
                 Text(
                     modDate,
-                    fontSize = 9.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                     maxLines = 1
                 )
             }
@@ -1150,7 +1111,7 @@ private fun TreeEntryRow(
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = if (isSelected) L.common.selected else L.common.open,
-                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f),
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -1233,154 +1194,400 @@ internal fun ExplorerTreePane(
 ) {
     val side = LocalExplorerSide.current
     val windowColors = LocalWindowColors.current
-    val rows = remember(rootEntries, expanded, loading) { flattenTree(rootEntries, 0, expanded, side, loading) }
     val folderName = rootPath.trimEnd('/').substringAfterLast('/').ifBlank { "/" }
+    // the deepest folder whose children are shown in the tree, on this side; `null` when nothing is expanded
+    val prefix = "${side.name}|"
+    val listed = remember(rootEntries, expanded) {
+        (rootEntries + expanded.values.flatten()).associateBy { it.path }
+    }
+    val deepest = remember(expanded, listed) {
+        expanded.keys.asSequence()
+            .filter { it.startsWith(prefix) && it.length > prefix.length }
+            .mapNotNull { listed[it.removePrefix(prefix)] }
+            .maxByOrNull { it.path.length }
+    }
+    val base = rootPath.trimEnd('/')
+    val crumbs = remember(deepest, base) {
+        (deepest?.path ?: base).removePrefix(base).trim('/').split('/').filter { it.isNotBlank() }
+    }
 
-    LazyColumn(modifier = modifier, contentPadding = PaddingValues(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 96.dp)) {
-        if (quickRoots.isNotEmpty()) {
-            item(key = "quick_roots") {
-                LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    items(quickRoots, key = { "${it.side.name}|${it.path}" }) { r ->
-                        Surface(
-                            onClick = { onPickQuickRoot(r) },
-                            shape = RoundedCornerShape(50),
-                            color = windowColors.surface.copy(alpha = 0.55f),
-                            border = BorderStroke(0.75.dp, windowColors.border.copy(alpha = 0.22f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
+    Column(modifier = modifier) {
+        TreePathBar(
+            crumbs = crumbs,
+            inside = deepest != null && crumbs.isNotEmpty(),
+            onUp = if (deepest != null) {
+                { onToggleExpand(deepest) }
+            } else {
+                null
+            }
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 96.dp)
+        ) {
+            if (quickRoots.isNotEmpty()) {
+                item(key = "quick_roots") {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items(quickRoots, key = { "${it.side.name}|${it.path}" }) { r ->
+                            Surface(
+                                onClick = { onPickQuickRoot(r) },
+                                shape = RoundedCornerShape(50),
+                                color = windowColors.surface.copy(alpha = 0.55f),
+                                border = BorderStroke(0.75.dp, windowColors.border.copy(alpha = 0.22f))
                             ) {
-                                Icon(
-                                    when (r.side) {
-                                        ExplorerSide.PHONE -> Icons.Outlined.PhoneAndroid
-                                        ExplorerSide.CLOUD -> Icons.Filled.Cloud
-                                        ExplorerSide.BRIDGE -> Icons.Outlined.Computer
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = if (r.side == ExplorerSide.CLOUD) Color(0xFF38BDF8) else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = r.label,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        when (r.side) {
+                                            ExplorerSide.PHONE -> Icons.Outlined.PhoneAndroid
+                                            ExplorerSide.CLOUD -> Icons.Filled.Cloud
+                                            ExplorerSide.BRIDGE -> Icons.Outlined.Computer
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = if (r.side == ExplorerSide.CLOUD) Color(0xFF38BDF8) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = r.label,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+            // the current folder: soft frosted frame, its children indented inside
+            item(key = "tree_root") {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(windowColors.background.copy(alpha = 0.52f))
+                        .border(BorderStroke(0.75.dp, windowColors.border.copy(alpha = 0.22f)), RoundedCornerShape(10.dp))
+                        .padding(vertical = 4.dp, horizontal = 2.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.FolderOpen, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                folderName,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                rootPath,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.MiddleEllipsis
+                            )
+                    }
+            }
         }
-        // the current folder: soft frosted frame, its children indented inside
-        item(key = "tree_root") {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(windowColors.background.copy(alpha = 0.52f))
-                    .border(BorderStroke(0.75.dp, windowColors.border.copy(alpha = 0.22f)), RoundedCornerShape(10.dp))
-                    .padding(vertical = 4.dp, horizontal = 2.dp)
-            ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.FolderOpen, null, tint = TwigFolderAmber, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(folderName, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(rootPath, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                    }
-                }
-                HorizontalDivider(Modifier.padding(horizontal = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-                rows.forEach { row ->
-                    when (row) {
-                        is TreeRow.Folder -> {
-                            val key = "${side.name}|${row.entry.path}"
-                            val isExpanded = expanded.containsKey(key)
-                            val isInspected = inspectedPath == row.entry.path
-                            TreeEntryRow(
-                                entry = row.entry,
-                                depth = row.depth,
-                                expandedNow = isExpanded,
-                                inspected = isInspected,
-                                isSelected = row.entry.path in selected,
-                                thumbnails = thumbnails,
-                                expandedChildren = expanded[key],
-                                onToggleInspect = { onToggleInspect(row.entry) },
-                                onClick = { onToggleExpand(row.entry) },
-                                onLongPress = { onLongPress(row.entry) },
-                                onQuickCheck = { onQuickCheck(row.entry) }
-                            )
-                            AnimatedVisibility(
-                                visible = isInspected,
-                                enter = expandVertically() + fadeIn(),
-                                exit = shrinkVertically() + fadeOut()
-                            ) {
-                                InlinePropertiesPanel(
-                                    entry = row.entry,
-                                    depth = row.depth,
-                                    onClose = onCloseInspect,
-                                    onCopied = onCopiedMessage,
-                                    onEnterFolder = {
-                                        onCloseInspect()
-                                        onOpenFolder(row.entry)
-                                    }
-                                )
-                            }
-                        }
-                        is TreeRow.File -> {
-                            val isInspected = inspectedPath == row.entry.path
-                            TreeEntryRow(
-                                entry = row.entry,
-                                depth = row.depth,
-                                expandedNow = false,
-                                inspected = isInspected,
-                                isSelected = row.entry.path in selected,
-                                thumbnails = thumbnails,
-                                onToggleInspect = { onToggleInspect(row.entry) },
-                                onClick = { onOpenFile(row.entry) },
-                                onLongPress = { onLongPress(row.entry) },
-                                onQuickCheck = { onQuickCheck(row.entry) }
-                            )
-                            AnimatedVisibility(
-                                visible = isInspected,
-                                enter = expandVertically() + fadeIn(),
-                                exit = shrinkVertically() + fadeOut()
-                            ) {
-                                InlinePropertiesPanel(
-                                    entry = row.entry,
-                                    depth = row.depth,
-                                    onClose = onCloseInspect,
-                                    onCopied = onCopiedMessage
-                                )
-                            }
-                        }
-                        is TreeRow.Images -> TreeImageGrid(row.entries, row.depth, selected, onQuickCheck, onPreviewImage)
-                        is TreeRow.Loading -> {
-                            Row(
-                                Modifier.fillMaxWidth().padding(start = (row.depth * 14 + 28).dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(8.dp))
-                                Text(L.common.loading, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
-                            }
-                        }
-                    }
-                }
+        treeGroups(
+            rootEntries, 0, expanded, loading, side, inspectedPath, selected, thumbnails,
+            TreeGroupCallbacks(
+                onToggleExpand = onToggleExpand,
+                onOpenFile = onOpenFile,
+                onLongPress = onLongPress,
+                onQuickCheck = onQuickCheck,
+                onToggleInspect = onToggleInspect,
+                onCloseInspect = onCloseInspect,
+                onCopiedMessage = onCopiedMessage,
+                onOpenFolder = onOpenFolder,
+                onPreviewImage = onPreviewImage
+            )
+        )
+        }
+    }
+}
+
+/**
+ * Pinned parent-path bar above the tree. While nothing is expanded it names the current folder; inside an
+ * expanded folder it shows the relative parent segments (`home › projects`) and a collapse action.
+ */
+@Composable
+private fun TreePathBar(
+    crumbs: List<String>,
+    inside: Boolean,
+    onUp: (() -> Unit)?
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (inside) Icons.Filled.FolderOpen else Icons.Filled.Folder,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = crumbs.joinToString(" › "),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.88f),
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (onUp != null) {
+            IconButton(onClick = onUp, modifier = Modifier.size(24.dp)) {
+                Icon(
+                    Icons.Outlined.KeyboardArrowUp,
+                    contentDescription = L.common.collapse,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }
 }
+
+/** Per-folder rendering callbacks threaded through the recursive tree groups. */
+private class TreeGroupCallbacks(
+    val onToggleExpand: (ExplorerEntry) -> Unit,
+    val onOpenFile: (ExplorerEntry) -> Unit,
+    val onLongPress: (ExplorerEntry) -> Unit,
+    val onQuickCheck: (ExplorerEntry) -> Unit,
+    val onToggleInspect: (ExplorerEntry) -> Unit,
+    val onCloseInspect: () -> Unit,
+    val onCopiedMessage: (String) -> Unit,
+    val onOpenFolder: (ExplorerEntry) -> Unit,
+    val onPreviewImage: (ExplorerEntry) -> Unit
+)
+
+/**
+ * Recursive slice of the tree. An expanded folder becomes a `TreeFolderGroup` whose frame spans from its
+ * header row down to its last child, including nested expansions, image grids and loading rows.
+ */
+private fun LazyListScope.treeGroups(
+    entries: List<ExplorerEntry>,
+    depth: Int,
+    expanded: Map<String, List<ExplorerEntry>>,
+    loading: Set<String>,
+    side: ExplorerSide,
+    inspectedPath: String?,
+    selected: Set<String>,
+    thumbnails: Boolean,
+    c: TreeGroupCallbacks
+) {
+    val images = entries.filter { !it.isDir && FileKinds.of(it.name) == FileKind.IMAGE }
+    entries.forEach { e ->
+        if (!e.isDir && FileKinds.of(e.name) == FileKind.IMAGE) return@forEach
+        val key = "${side.name}|${e.path}"
+        val children = expanded[key]
+        if (children != null) {
+            item(key) {
+                TreeFolderGroup(e, children, depth, expanded, loading, side, inspectedPath, selected, thumbnails, c)
+            }
+        } else {
+            item(key) {
+                TreeRowAndInspect(e, depth, null, inspectedPath, selected, thumbnails, c)
+            }
+        }
+    }
+    if (images.isNotEmpty()) {
+        item("images:${side.name}|${images.first().path}") {
+            TreeImageGrid(images, depth, selected, c.onQuickCheck, c.onPreviewImage)
+        }
+    }
+}
+
+/** One expanded folder framed with all its rows: the accent stripe runs header -> last child. */
+@Composable
+private fun TreeFolderGroup(
+    entry: ExplorerEntry,
+    children: List<ExplorerEntry>,
+    depth: Int,
+    expanded: Map<String, List<ExplorerEntry>>,
+    loading: Set<String>,
+    side: ExplorerSide,
+    inspectedPath: String?,
+    selected: Set<String>,
+    thumbnails: Boolean,
+    c: TreeGroupCallbacks
+) {
+    val shape = RoundedCornerShape(10.dp)
+    val accent = MaterialTheme.colorScheme.primary
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = (depth * 14 + 4).dp, end = 4.dp, top = 2.dp, bottom = 4.dp)
+            .clip(shape)
+            .background(accent.copy(alpha = 0.05f))
+            .border(1.dp, accent.copy(alpha = 0.35f), shape)
+            .drawBehind {
+                drawLine(
+                    color = accent,
+                    start = Offset(2.dp.toPx(), 8.dp.toPx()),
+                    end = Offset(2.dp.toPx(), size.height - 8.dp.toPx()),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+            .padding(start = 4.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+    ) {
+        TreeRowAndInspect(entry, depth, children, inspectedPath, selected, thumbnails, c)
+        val key = "${side.name}|${entry.path}"
+        if (key in loading) {
+            TreeLoadingRow()
+        } else {
+            TreeNestedGroups(children, depth + 1, expanded, loading, side, inspectedPath, selected, thumbnails, c)
+        }
+    }
+}
+
+/** The rows under one expanded folder, composed directly so the enclosing frame wraps them. */
+@Composable
+private fun TreeNestedGroups(
+    entries: List<ExplorerEntry>,
+    depth: Int,
+    expanded: Map<String, List<ExplorerEntry>>,
+    loading: Set<String>,
+    side: ExplorerSide,
+    inspectedPath: String?,
+    selected: Set<String>,
+    thumbnails: Boolean,
+    c: TreeGroupCallbacks
+) {
+    val images = entries.filter { !it.isDir && FileKinds.of(it.name) == FileKind.IMAGE }
+    entries.forEach { e ->
+        if (!e.isDir && FileKinds.of(e.name) == FileKind.IMAGE) return@forEach
+        val key = "${side.name}|${e.path}"
+        val children = expanded[key]
+        androidx.compose.runtime.key(key) {
+            if (children != null) {
+                TreeFolderGroup(e, children, depth, expanded, loading, side, inspectedPath, selected, thumbnails, c)
+            } else {
+                TreeRowAndInspect(e, depth, null, inspectedPath, selected, thumbnails, c)
+            }
+        }
+    }
+    if (images.isNotEmpty()) {
+        androidx.compose.runtime.key("images:${side.name}|${images.first().path}") {
+            TreeImageGrid(images, depth, selected, c.onQuickCheck, c.onPreviewImage)
+        }
+    }
+}
+
+/** A loading row for a folder whose listing is still on its way. */
+@Composable
+private fun TreeLoadingRow() {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 28.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(L.common.loading, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f))
+    }
+}
+
+/** One tree row plus its inline Properties panel, shared by every level of the recursive tree. */
+@Composable
+private fun TreeRowAndInspect(
+    entry: ExplorerEntry,
+    depth: Int,
+    expandedChildren: List<ExplorerEntry>?,
+    inspectedPath: String?,
+    selected: Set<String>,
+    thumbnails: Boolean,
+    c: TreeGroupCallbacks
+) {
+    val isInspected = inspectedPath == entry.path
+    if (entry.isDir) {
+        TreeEntryRow(
+            entry = entry,
+            depth = depth,
+            expandedNow = expandedChildren != null,
+            inspected = isInspected,
+            isSelected = entry.path in selected,
+            thumbnails = thumbnails,
+            expandedChildren = expandedChildren,
+            onToggleInspect = { c.onToggleInspect(entry) },
+            onClick = { c.onToggleExpand(entry) },
+            onLongPress = { c.onLongPress(entry) },
+            onQuickCheck = { c.onQuickCheck(entry) }
+        )
+        AnimatedVisibility(
+            visible = isInspected,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            InlinePropertiesPanel(
+                entry = entry,
+                depth = depth,
+                onClose = c.onCloseInspect,
+                onCopied = c.onCopiedMessage,
+                onEnterFolder = {
+                    c.onCloseInspect()
+                    c.onOpenFolder(entry)
+                }
+            )
+        }
+    } else {
+        TreeEntryRow(
+            entry = entry,
+            depth = depth,
+            expandedNow = false,
+            inspected = isInspected,
+            isSelected = entry.path in selected,
+            thumbnails = thumbnails,
+            onToggleInspect = { c.onToggleInspect(entry) },
+            onClick = { c.onOpenFile(entry) },
+            onLongPress = { c.onLongPress(entry) },
+            onQuickCheck = { c.onQuickCheck(entry) }
+        )
+        AnimatedVisibility(
+            visible = isInspected,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            InlinePropertiesPanel(
+                entry = entry,
+                depth = depth,
+                onClose = c.onCloseInspect,
+                onCopied = c.onCopiedMessage
+            )
+        }
+    }
+}
+        TreeGroupCallbacks(
+            onToggleExpand = onToggleExpand,
+            onOpenFile = onOpenFile,
+            onLongPress = onLongPress,
+            onQuickCheck = onQuickCheck,
+            onToggleInspect = onToggleInspect,
+            onCloseInspect = onCloseInspect,
+            onCopiedMessage = onCopiedMessage,
+            onOpenFolder = onOpenFolder,
+            onPreviewImage = onPreviewImage
+        )
+    )
+}
+
 
 /** One thumb-reachable action of the right rail: an icon with a tiny label underneath. */
 @Composable
