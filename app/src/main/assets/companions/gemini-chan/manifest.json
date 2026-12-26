@@ -8,8 +8,21 @@
   "states": {
     "idle": {
       "sheet": "idle.png",
-      "frames": 8,
-      "fps": 8,
+      "frames": 24,
+      "fps": 12,
+      "loop": true
+    },
+    "idle_fidget": {
+      "sheet": "idle_fidget.png",
+      "frames": 24,
+      "fps": 12,
+      "loop": false,
+      "holdMs": 2200
+    },
+    "fly": {
+      "sheet": "fly.png",
+      "frames": 16,
+      "fps": 12,
       "loop": true
     },
     "drag": {
@@ -82,8 +95,8 @@
     },
     "sit": {
       "sheet": "sit.png",
-      "frames": 8,
-      "fps": 7,
+      "frames": 24,
+      "fps": 12,
       "loop": true
     },
     "pet": {

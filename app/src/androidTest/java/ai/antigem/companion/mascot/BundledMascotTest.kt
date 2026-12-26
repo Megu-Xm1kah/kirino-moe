@@ -24,13 +24,15 @@ class BundledMascotTest {
 
     private val expectedStates: Map<String, Triple<Int, Int, Boolean>> = linkedMapOf(
         // state to (frames, fps, loop)
-        "idle" to Triple(8, 8, true),
+        "idle" to Triple(24, 12, true),
+        "idle_fidget" to Triple(24, 12, false),
+        "fly" to Triple(16, 12, true),
         "drag" to Triple(8, 10, true),
         "landing" to Triple(8, 12, false),
         "dizzy" to Triple(8, 9, true),
         "angry" to Triple(8, 9, true),
         "peek" to Triple(8, 7, true),
-        "sit" to Triple(8, 7, true),
+        "sit" to Triple(24, 12, true),
         "thinking" to Triple(8, 8, true),
         "working" to Triple(8, 8, true),
         "waiting" to Triple(4, 8, true),
