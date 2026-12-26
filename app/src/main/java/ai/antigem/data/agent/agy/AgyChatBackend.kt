@@ -752,10 +752,15 @@ class AgyChatBackend(
     @Volatile private var currentAssistantMsgId: String? = null
     @Volatile private var currentTrajectoryId: String = ""
 
-    /** Starts hub monitoring, conversation sync and auth checks (formerly ChatViewModel.init). */
-    override fun start() {
-        // 1. Hub status live monitoring via WebSocket
-        backendScope.launch {
+    private var hubMonitorJob: Job? = null
+
+    private fun ensureHubMonitorRunning(forceRestart: Boolean = false) {
+        if (forceRestart) {
+            hubMonitorJob?.cancel()
+            hubMonitorJob = null
+        }
+        if (hubMonitorJob?.isActive == true) return
+        hubMonitorJob = backendScope.launch {
             while (currentCoroutineContext().isActive) {
                 try {
                     val wsUrl = AuthPreferences.currentBridgeWsUrl
@@ -801,6 +806,9 @@ class AgyChatBackend(
                             }
                         }
                     }
+                    delay(500)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     _isServerOnline.value = false
                     _isBridgeOnline.value = false
@@ -810,6 +818,12 @@ class AgyChatBackend(
                 }
             }
         }
+    }
+
+    /** Starts hub monitoring, conversation sync and auth checks (formerly ChatViewModel.init). */
+    override fun start() {
+        // 1. Hub status live monitoring via WebSocket
+        ensureHubMonitorRunning()
 
         backendScope.launch {
             agyBridgeService.loginUrlEvents.collect { url ->
@@ -1273,6 +1287,20 @@ class AgyChatBackend(
     override fun onAppForegrounded() {
         android.util.Log.d("ChatViewModel", "App foregrounded: inspecting RPC streams...")
         backendScope.launch {
+            if (!systemConnectionState.value.isReady) {
+                val reconciled = agyBridgeService.reconcileServerStatus(AuthPreferences.currentBridgeHttpUrl)
+                if (reconciled?.status == "online") {
+                    _isServerOnline.value = true
+                    _isBridgeOnline.value = true
+                    _conversationError.value = null
+                    if (hubMonitorJob?.isActive != true || !systemConnectionState.value.isBridgeOnline) {
+                        ensureHubMonitorRunning(forceRestart = true)
+                    }
+                } else if (hubMonitorJob?.isActive != true) {
+                    ensureHubMonitorRunning()
+                }
+            }
+
             val conv = _currentConversation.value
             val isExistingConv = conv != null && conv.title != "New Chat" && _conversations.value.any { it.id == conv.id }
             val isSyncActive = syncJob?.isActive == true
@@ -1285,7 +1313,11 @@ class AgyChatBackend(
                 startPersistentStream(conv.id)
             }
             refreshQuotas()
-            if (!_agyAuthInfo.value.isLoggedIn || _agyAuthInfo.value.status == ai.antigem.data.remote.AgyHubClient.AgyAuthStatus.CHECKING) {
+            if (!_agyAuthInfo.value.isLoggedIn ||
+                _agyAuthInfo.value.status == ai.antigem.data.remote.AgyHubClient.AgyAuthStatus.CHECKING ||
+                _agyAuthInfo.value.status == ai.antigem.data.remote.AgyHubClient.AgyAuthStatus.OFFLINE ||
+                _agyAuthInfo.value.isOffline
+            ) {
                 checkAgyAuthStatus(userInitiated = false)
             }
             ai.antigem.data.daemon.IdeDaemonManager.checkHealthAndReconnect(isSilent = true)

@@ -31,6 +31,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 data class AgyConversationSummary(
     val id: String,
@@ -226,6 +227,44 @@ class AgyBridgeService(
     private var currentAuthChecking: Boolean = false
     private var currentHubStatus: String = "idle"
     private var currentHubError: String? = null
+    private val hubMonitorGeneration = AtomicLong(0L)
+    @Volatile private var activeHubMonitorSocket: WebSocket? = null
+
+    internal fun nextHubMonitorGeneration(): Long = hubMonitorGeneration.incrementAndGet()
+
+    internal fun isCurrentHubMonitorGeneration(gen: Long): Boolean = hubMonitorGeneration.get() == gen
+
+    internal fun onHubMonitorOpened(gen: Long): Boolean {
+        if (!isCurrentHubMonitorGeneration(gen)) return false
+        isBridgeConnected = true
+        _connectionState.value = BridgeConnectionState.CONNECTED_READY
+        recomputeSystemConnectionState()
+        return true
+    }
+
+    internal fun onHubMonitorClosedOrFailed(gen: Long): Boolean {
+        if (!isCurrentHubMonitorGeneration(gen)) return false
+        isBridgeConnected = false
+        _connectionState.value = BridgeConnectionState.OFFLINE_ERROR
+        updateHubStatus(AgyHubStatus(status = "stopped"))
+        return true
+    }
+
+    internal fun applyReconciledServerStatus(status: AgyHubStatus): AgyHubStatus {
+        isBridgeConnected = true
+        _connectionState.value = BridgeConnectionState.CONNECTED_READY
+        updateHubStatus(status)
+        return status
+    }
+
+    /**
+     * Reconciles local bridge/hub state via HTTP `GET /api/status` when the WebSocket monitor
+     * may have missed a transition or was reset while the hub remained online.
+     */
+    suspend fun reconcileServerStatus(httpBaseUrl: String = AuthPreferences.currentBridgeHttpUrl): AgyHubStatus? {
+        val status = fetchServerStatus(httpBaseUrl) ?: return null
+        return applyReconciledServerStatus(status)
+    }
 
     fun recomputeSystemConnectionState() {
         if (!isBridgeConnected) {
@@ -270,6 +309,11 @@ class AgyBridgeService(
     }
 
     fun resetState() {
+        hubMonitorGeneration.incrementAndGet()
+        activeHubMonitorSocket?.let { ws ->
+            try { ws.cancel() } catch (_: Exception) {}
+        }
+        activeHubMonitorSocket = null
         isBridgeConnected = false
         _connectionState.value = BridgeConnectionState.OFFLINE_ERROR
         _hubStatus.value = AgyHubStatus(status = "stopped")
@@ -489,17 +533,20 @@ class AgyBridgeService(
         }
 
     fun monitorHubStatus(wsUrl: String = AuthPreferences.currentBridgeWsUrl): Flow<AgyHubStatus> = callbackFlow {
+        val myGen = nextHubMonitorGeneration()
+        activeHubMonitorSocket?.let { prev ->
+            try { prev.cancel() } catch (_: Exception) {}
+        }
         val request = Request.Builder().url(wsEndpoint(wsUrl, hubCsrf = true)).build()
         val wsListener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                isBridgeConnected = true
-                _connectionState.value = BridgeConnectionState.CONNECTED_READY
-                recomputeSystemConnectionState()
+                if (!onHubMonitorOpened(myGen)) return
                 // what every chat waits for, as the bridge knows it now (changes then come on this socket)
                 ai.antigem.data.attention.AttentionHub.onBridgeConnected()
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (!isCurrentHubMonitorGeneration(myGen)) return
                 isBridgeConnected = true
                 try {
                     val root = JSONObject(text)
@@ -536,30 +583,28 @@ class AgyBridgeService(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                isBridgeConnected = false
-                _connectionState.value = BridgeConnectionState.OFFLINE_ERROR
-                val stopped = AgyHubStatus(status = "stopped")
-                updateHubStatus(stopped)
-                trySend(stopped)
+                if (onHubMonitorClosedOrFailed(myGen)) {
+                    trySend(AgyHubStatus(status = "stopped"))
+                }
                 close(t)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                isBridgeConnected = false
-                _connectionState.value = BridgeConnectionState.OFFLINE_ERROR
-                val stopped = AgyHubStatus(status = "stopped")
-                updateHubStatus(stopped)
-                trySend(stopped)
+                if (onHubMonitorClosedOrFailed(myGen)) {
+                    trySend(AgyHubStatus(status = "stopped"))
+                }
                 close()
             }
         }
 
         val ws = wsClient.newWebSocket(request, wsListener)
+        activeHubMonitorSocket = ws
         awaitClose {
-            ws.cancel()
-            isBridgeConnected = false
-            _connectionState.value = BridgeConnectionState.OFFLINE_ERROR
-            updateHubStatus(AgyHubStatus(status = "stopped"))
+            if (activeHubMonitorSocket === ws) {
+                activeHubMonitorSocket = null
+            }
+            try { ws.cancel() } catch (_: Exception) {}
+            onHubMonitorClosedOrFailed(myGen)
         }
     }.flowOn(Dispatchers.IO)
 
