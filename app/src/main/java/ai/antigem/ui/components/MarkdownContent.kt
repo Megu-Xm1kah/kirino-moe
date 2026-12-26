@@ -2804,7 +2804,7 @@ private val BR_REGEX = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
 internal val INLINE_MARKDOWN_PATTERN: Pattern = Pattern.compile(
     // a link to a file relative to the chat's project folder ([Foo.kt](src/Foo.kt#L42), as VS Code chats write them):
     // no scheme, and a "/" or "." in it so plain words in parentheses stay text
-    """(\[([^\[\]\r\n]*?)\]\(((?:https?|conversation)://[^\s)]+|(?:file://|/|(?![A-Za-z][A-Za-z0-9+.\-]*:)(?=[^\r\n)\]]*[./])[A-Za-z0-9_.~\-])(?:[^()\\\r\n]++|\\[^\r\n]|\((?:[^()\\\r\n]++|\\[^\r\n])*\))+)\))|""" +
+    """(\[([^\[\]\r\n]*?)\]\(((?:https?|conversation)://[^\s)]+|(?:file://|/|(?![A-Za-z][A-Za-z0-9+.\-]*:)(?=(?:[^()\\\r\n\]./]++|\\[^\r\n]|\((?:[^()\\\r\n]++|\\[^\r\n])*\))*[./])[A-Za-z0-9_.~\-])(?:[^()\\\r\n]++|\\[^\r\n]|\((?:[^()\\\r\n]++|\\[^\r\n])*\))+)\))|""" +
     "(<a\\s+href=[\"']((?:https?|file|conversation)://[^\"']+|/[^\"']+)[\"']\\s*>(.*?)</a>)|" + // 4: HTML Link
     """(file:///(?:[^\s()\\<>"'\]]++|\\[^\r\n]|\([^\r\n()]*\))+)|""" +
     "(conversation://[a-zA-Z0-9_./\\-#]+)|" +                                         // 8: Bare conversation link

@@ -38,14 +38,23 @@ import java.io.File
 import ai.antigem.i18n.L
 
 /** A hidden folder anywhere in the path (~/.ssh, ~/.claude, .git…), or AntiGem's own data outside the home folder. */
-internal fun isPrivateFilePath(context: Context, path: String): Boolean {
+internal fun isPrivateFilePath(context: Context, path: String, local: Boolean): Boolean =
+    privateForRememberedOpen(path, local) { clean ->
+        Triple(File(clean).canonicalPath, File(context.applicationInfo.dataDir).canonicalPath,
+            ai.antigem.data.local.LocalEnvironmentManager.getHomeDir(context).canonicalPath)
+    }
+
+// Only the source host can resolve symlinks. Never validate a remote path against the phone.
+internal fun privateForRememberedOpen(
+    path: String,
+    local: Boolean,
+    resolve: (String) -> Triple<String, String, String>
+): Boolean {
+    fun hidden(value: String) = value.split('/').any { it.startsWith(".") && it != "." && it != ".." }
     val clean = path.removePrefix("file://").trimEnd('/')
-    if (clean.split('/').dropLast(1).any { it.startsWith(".") && it != "." && it != ".." }) return true
-    if (clean.substringAfterLast('/').startsWith(".")) return true
-    val data = runCatching { File(context.applicationInfo.dataDir).canonicalPath }.getOrNull() ?: return false
-    val home = runCatching { ai.antigem.data.local.LocalEnvironmentManager.getHomeDir(context).canonicalPath }.getOrNull() ?: return false
-    val canon = runCatching { File(clean).canonicalPath }.getOrDefault(clean)
-    return (canon == data || canon.startsWith("$data/")) && !(canon == home || canon.startsWith("$home/"))
+    if (!local || !clean.startsWith('/') || hidden(clean)) return true
+    val (canon, data, home) = runCatching { resolve(clean) }.getOrNull() ?: return true
+    return hidden(canon) || ((canon == data || canon.startsWith("$data/")) && !(canon == home || canon.startsWith("$home/")))
 }
 
 /**
@@ -143,7 +152,8 @@ class FileLinkOpener internal constructor(private val context: Context, private 
                     // a file in a hidden or private folder (keys, logins, app data) never goes to another app on a
                     // remembered choice: the user picks each time
                     val remembered = ExplorerPrefs.rememberedChoice(FileKinds.extOf(r.name))
-                        ?.takeUnless { (it == OpenChoice.EXTERNAL || it == OpenChoice.SHARE) && isPrivateFilePath(context, r.path) }
+                        ?.takeUnless { it == OpenChoice.SHARE || (it == OpenChoice.EXTERNAL &&
+                            isPrivateFilePath(context, r.path, r.local && !useCloudApi(r.path))) }
                     when {
                         alwaysAsk -> sheet = SheetRequest(r)
                         r.textual -> openInIde(r, force = false)
@@ -214,15 +224,7 @@ class FileLinkOpener internal constructor(private val context: Context, private 
 
     private suspend fun openInIde(f: FileProbe.Result.Found, force: Boolean) {
         if (useCloudApi(f.path) && !f.textual) {
-            // a Cloud binary has no editor: preview the downloaded copy loc/save it elsewhere
-            val local = previewLocalFile(f) ?: return
-            if (FileKinds.of(f.name) == FileKind.MARKDOWN) {
-                onPreviewMarkdown(local.absolutePath)
-            } else {
-                runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", local) }
-                    .onSuccess { uri -> FileOpener.view(context, uri, f.name, contentMime = f.mime)?.let(::toast) }
-                    .onFailure { toast(it.message ?: L.files.fileLinkOpener.couldNotOpenName(f.name)) }
-            }
+            sheet = SheetRequest(f, ide = false)
             return
         }
         if (useCloudApi(f.path)) {
@@ -236,16 +238,10 @@ class FileLinkOpener internal constructor(private val context: Context, private 
             }
             when (outcome) {
                 is IdeFileLauncher.Outcome.Opened -> onOpenedInIde()
-                // not text after all (or the IDE could not take it): the cached preview still opens
-                is IdeFileLauncher.Outcome.NeedsConfirm -> previewLocalFile(f)?.let { local ->
-                    runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", local) }
-                        .onSuccess { uri -> FileOpener.view(context, uri, f.name, contentMime = f.mime)?.let(::toast) }
-                        .onFailure { toast(it.message ?: L.files.fileLinkOpener.couldNotOpenName(f.name)) }
-                }
-                is IdeFileLauncher.Outcome.Failed -> previewLocalFile(f)?.let { local ->
-                    runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", local) }
-                        .onSuccess { uri -> FileOpener.view(context, uri, f.name, contentMime = f.mime)?.let(::toast) }
-                        .onFailure { toast(it.message ?: L.files.fileLinkOpener.couldNotOpenName(f.name)) }
+                is IdeFileLauncher.Outcome.NeedsConfirm -> sheet = SheetRequest(f.copy(textual = false), ide = false)
+                is IdeFileLauncher.Outcome.Failed -> {
+                    toast(outcome.message)
+                    sheet = SheetRequest(f, ide = false)
                 }
             }
             return

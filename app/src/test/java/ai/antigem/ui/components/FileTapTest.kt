@@ -8,6 +8,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FileTapTest {
+    @Test fun relativeExtensionAfterParenthesesStaysInItsOwnLink() {
+        val matcher = INLINE_MARKDOWN_PATTERN.matcher("[plain](no extension) [config](My File (copy).jsonc)")
+        assertTrue(matcher.find())
+        assertEquals("My File (copy).jsonc", matcher.group(3))
+    }
+
+    @Test fun rememberedExternalRequiresVerifiablePublicDestination() {
+        fun blocked(path: String, target: String, local: Boolean = true) =
+            ai.antigem.ui.files.privateForRememberedOpen(path, local) { Triple(target, "/app", "/app/home") }
+        val alias = "/app/home/report.pdf"
+        assertEquals(false, blocked(alias, alias))
+        assertTrue(blocked(alias, "/app/home/.ssh/key.pdf"))
+        assertTrue(blocked(alias, "/app/home/.secret"))
+        assertTrue(blocked("/app/home/.private/report.pdf", alias))
+        assertTrue(blocked(alias, "/app/home-backup/report.pdf"))
+        assertTrue(blocked(alias, alias, local = false))
+        assertTrue(ai.antigem.ui.files.privateForRememberedOpen(alias, true) { throw java.io.IOException() })
+    }
+
     @Test fun markdownKeepsTheWholeDestination() {
         val link = """[config](My Folder/a+b (copy)\(2\).jsonc#L2)"""
         val matcher = INLINE_MARKDOWN_PATTERN.matcher("$link [next](src/main.kt)")

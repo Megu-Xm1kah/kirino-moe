@@ -312,6 +312,7 @@ fun FileExplorer(
     var actionsFor by remember { mutableStateOf<ExplorerEntry?>(null) }
     val favorites by ExplorerPrefs.favorites.collectAsState()
     var openWithFor by remember(side) { mutableStateOf<ExplorerEntry?>(null) }
+    var failedCloudIde by remember(side) { mutableStateOf<ExplorerEntry?>(null) }
     var deleteTargets by remember { mutableStateOf<List<ExplorerEntry>?>(null) }
     var renameTarget by remember { mutableStateOf<ExplorerEntry?>(null) }
     var compressTargets by remember { mutableStateOf<List<ExplorerEntry>?>(null) }
@@ -558,8 +559,15 @@ fun FileExplorer(
             busy = null
             when (r) {
                 is IdeFileLauncher.Outcome.Opened -> onOpenedInIde?.invoke()
-                is IdeFileLauncher.Outcome.NeedsConfirm -> notText = e to r.mimeType
-                is IdeFileLauncher.Outcome.Failed -> snack(r.message)
+                is IdeFileLauncher.Outcome.NeedsConfirm, is IdeFileLauncher.Outcome.Failed -> {
+                    if (r is IdeFileLauncher.Outcome.Failed) snack(r.message)
+                    if (side == ExplorerSide.CLOUD) {
+                        failedCloudIde = e
+                        openWithFor = e
+                    } else if (r is IdeFileLauncher.Outcome.NeedsConfirm) {
+                        notText = e to r.mimeType
+                    }
+                }
             }
         }
     }
@@ -675,7 +683,8 @@ fun FileExplorer(
             else -> {
                 val remembered = ExplorerPrefs.rememberedChoice(FileKinds.extOf(e.name))
                 val allowed = remembered != null && remembered != OpenChoice.SHARE &&
-                    !(remembered == OpenChoice.EXTERNAL && isPrivateFilePath(context, e.path)) &&
+                    !(remembered == OpenChoice.EXTERNAL && isPrivateFilePath(context, e.path,
+                        side == ExplorerSide.PHONE || (side == ExplorerSide.BRIDGE && FileExplorerApi.isLocallyReadable(e.path)))) &&
                     openOptionsFor(e, ideAvailable, cloudText = side == ExplorerSide.CLOUD && isCloudTextPreviewable(e))
                         .any { it.choice == remembered && !it.warn }
                 if (allowed && remembered != null) perform(e, remembered) else openWithFor = e
@@ -1555,16 +1564,17 @@ fun FileExplorer(
     openWithFor?.let { e ->
         OpenWithSheet(
             entry = e,
-            ideAvailable = ideAvailable,
+            ideAvailable = ideAvailable && failedCloudIde != e,
             onChoose = { choice, rememberIt ->
                 openWithFor = null
+                failedCloudIde = null
                 if (rememberIt) {
                     ExplorerPrefs.rememberChoice(FileKinds.extOf(e.name), choice)
                     snack(".${FileKinds.extOf(e.name)} files now open with: ${choice.label}. Change it in Sort & view.")
                 }
                 perform(e, choice)
             },
-            onDismiss = { openWithFor = null },
+            onDismiss = { openWithFor = null; failedCloudIde = null },
             cloudText = (side == ExplorerSide.CLOUD && isCloudTextPreviewable(e))
         )
     }
