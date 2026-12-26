@@ -273,6 +273,7 @@ fun FileExplorer(
     // keyed "${side.name}|$path": the listing of one expanded folder, loaded on demand
     var expandedTree by remember { mutableStateOf<Map<String, List<ExplorerEntry>>>(emptyMap()) }
     var loadingTreePaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var treeExpandGen by remember { mutableIntStateOf(0) }
     var inspectedPath by remember { mutableStateOf<String?>(null) }
 
     // ----- listing state -----
@@ -340,6 +341,7 @@ fun FileExplorer(
         res.onSuccess { l ->
             if (pushFrom != null && pushFrom != l.path) history.add(pushFrom)
             path = l.path
+            treeExpandGen += 1
             home = l.home
             entries = l.entries
             loadError = null
@@ -364,6 +366,7 @@ fun FileExplorer(
     }
 
     fun reload(silent: Boolean = true) {
+        treeExpandGen += 1
         scope.launch {
             if (!silent) refreshing = true
             val keep = selected.keys.toSet()
@@ -388,6 +391,7 @@ fun FileExplorer(
         loadError = null
         entries = emptyList()
         path = folder
+        treeExpandGen += 1
         val homeFolder = if (to == ExplorerSide.CLOUD) "/data/workspace" else "~"
         scope.launch { if (!load(folder, null) && folder != homeFolder) load(homeFolder, null) }
     }
@@ -473,7 +477,10 @@ fun FileExplorer(
             if (multiTab && t >= 0) { activeTab = t; saveTabs() }
             side = ExplorerSide.BRIDGE; history.clear(); loaded = false
         }
-        if (!loaded) path = target
+        if (!loaded) {
+            path = target
+            treeExpandGen += 1
+        }
         val from = if (loaded) path else null
         // consume() just changed navRequest, which cancels this effect: load in the explorer's own scope
         scope.launch {
@@ -1254,6 +1261,8 @@ fun FileExplorer(
                                 thumbnails = settings.thumbnails,
                                 onToggleExpand = { folder ->
                                     val key = "${side.name}|${folder.path}"
+                                    treeExpandGen += 1
+                                    val gen = treeExpandGen
                                     if (expandedTree.containsKey(key)) {
                                         // collapsing a folder also hides everything that was expanded under it
                                         val kept = expandedTree.filterKeys { k -> !k.startsWith("$key/") }
@@ -1264,10 +1273,15 @@ fun FileExplorer(
                                         expandedTree = expandedTree.filterKeys { k -> k.length < key.length && key.startsWith("$k/") }
                                         loadingTreePaths = loadingTreePaths + key
                                         scope.launch {
-                                            src().list(folder.path).onSuccess { l ->
-                                                expandedTree = expandedTree + (key to l.entries)
-                                            }.onFailure { snack(it.message ?: L.files.fileExplorer.cannotOpenFolder) }
-                                            loadingTreePaths = loadingTreePaths - key
+                                            try {
+                                                src().list(folder.path).onSuccess { l ->
+                                                    if (gen == treeExpandGen) {
+                                                        expandedTree = expandedTree + (key to l.entries)
+                                                    }
+                                                }.onFailure { snack(it.message ?: L.files.fileExplorer.cannotOpenFolder) }
+                                            } finally {
+                                                loadingTreePaths = loadingTreePaths - key
+                                            }
                                         }
                                     }
                                 },

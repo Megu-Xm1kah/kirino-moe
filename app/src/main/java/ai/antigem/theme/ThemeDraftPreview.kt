@@ -113,11 +113,10 @@ fun ThemeDraftPreview(
             val sidebarFooter = resolvePreviewComponent(draftAppearance, ComponentStyles.SIDEBAR_FOOTER, rawOnly = true)
             val terminal = resolvePreviewComponent(draftAppearance, ComponentStyles.TERMINAL)
             val bubbleMaterial = previewBubbleMaterial(draftTheme, bubbles.style)
-            val ambient = AmbientEffects.normalize(style?.ambient)
-            val chatBackdropStyle = if (fullScreen && surface == SurfaceKind.SIDEBAR) {
-                SurfaceWallpaper.styleOf(draftTheme, SurfaceKind.CHAT)
+            val ambient = AmbientEffects.effectOf(draftTheme, surface)
+            val chatBackdropAmbient = if (fullScreen && surface == SurfaceKind.SIDEBAR) {
+                AmbientEffects.effectOf(draftTheme, SurfaceKind.CHAT)
             } else null
-            val chatBackdropAmbient = AmbientEffects.normalize(chatBackdropStyle?.ambient)
             val background = token(tokens, "background", scheme.background)
             val terminalBg = token(tokens, "terminal_bg", scheme.background)
             val terminalFg = token(tokens, "terminal_fg", scheme.onBackground)

@@ -160,6 +160,9 @@ fun LocalTerminalContent(
     // The terminal closes only by the red exit button, never because the last session was closed
     var explicitExit by remember { mutableStateOf(false) }
 
+    // Reopening the retained page clears a stale exit flag from the previous close
+    LaunchedEffect(isVisible) { if (isVisible) explicitExit = false }
+
     // Ensure sessions are restored from remote tmux or created
     LaunchedEffect(customSession) {
         if (customSession == null && sessions.isEmpty()) {
@@ -173,6 +176,7 @@ fun LocalTerminalContent(
         if (customSession == null) {
             if (sessions.isNotEmpty()) {
                 hasEverHadSessions = true
+                explicitExit = false
             } else if (hasEverHadSessions && !isSyncingTmux) {
                 if (explicitExit) {
                     onClose()

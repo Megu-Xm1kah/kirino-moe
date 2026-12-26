@@ -1299,23 +1299,24 @@ internal fun ExplorerTreePane(
                                 maxLines = 1,
                                 overflow = TextOverflow.MiddleEllipsis
                             )
+                        }
                     }
+                }
             }
-        }
-        treeGroups(
-            rootEntries, 0, expanded, loading, side, inspectedPath, selected, thumbnails,
-            TreeGroupCallbacks(
-                onToggleExpand = onToggleExpand,
-                onOpenFile = onOpenFile,
-                onLongPress = onLongPress,
-                onQuickCheck = onQuickCheck,
-                onToggleInspect = onToggleInspect,
-                onCloseInspect = onCloseInspect,
-                onCopiedMessage = onCopiedMessage,
-                onOpenFolder = onOpenFolder,
-                onPreviewImage = onPreviewImage
+            treeGroups(
+                rootEntries, 0, expanded, loading, side, inspectedPath, selected, thumbnails,
+                TreeGroupCallbacks(
+                    onToggleExpand = onToggleExpand,
+                    onOpenFile = onOpenFile,
+                    onLongPress = onLongPress,
+                    onQuickCheck = onQuickCheck,
+                    onToggleInspect = onToggleInspect,
+                    onCloseInspect = onCloseInspect,
+                    onCopiedMessage = onCopiedMessage,
+                    onOpenFolder = onOpenFolder,
+                    onPreviewImage = onPreviewImage
+                )
             )
-        )
         }
     }
 }
@@ -1573,19 +1574,6 @@ private fun TreeRowAndInspect(
             )
         }
     }
-}
-        TreeGroupCallbacks(
-            onToggleExpand = onToggleExpand,
-            onOpenFile = onOpenFile,
-            onLongPress = onLongPress,
-            onQuickCheck = onQuickCheck,
-            onToggleInspect = onToggleInspect,
-            onCloseInspect = onCloseInspect,
-            onCopiedMessage = onCopiedMessage,
-            onOpenFolder = onOpenFolder,
-            onPreviewImage = onPreviewImage
-        )
-    )
 }
 
 
