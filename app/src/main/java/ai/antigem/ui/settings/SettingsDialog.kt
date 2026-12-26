@@ -610,6 +610,7 @@ internal fun SettingsDialog(
 
                     SettingsSection.APPEARANCE -> AppearanceSubScreen(
                         chatFontScale = deps.chatFontScale,
+                        switcherDocked = deps.switcherDocked,
                         floatingSwitcherOrientation = deps.floatingSwitcherOrientation,
                         floatingSwitcherItems = deps.floatingSwitcherItems,
                         floatingSwitcherAutoCollapseSec = deps.floatingSwitcherAutoCollapseSec,
@@ -617,6 +618,7 @@ internal fun SettingsDialog(
                         cardBorder = cardBorder,
                         onSetChatFontScale = deps.onSetChatFontScale,
                         onApplyAppFontScale = deps.onApplyAppFontScale,
+                        onSetSwitcherDocked = deps.onSetSwitcherDocked,
                         onSetFloatingSwitcherOrientation = deps.onSetFloatingSwitcherOrientation,
                         floatingSwitcherHandleIcon = deps.floatingSwitcherHandleIcon,
                         onSetFloatingSwitcherHandleIcon = deps.onSetFloatingSwitcherHandleIcon,

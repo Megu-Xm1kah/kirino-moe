@@ -52,6 +52,7 @@ internal fun ChatSettingsSurface(
     val floatingSwitcherAutoCollapseSec by vm.floatingSwitcherAutoCollapseSec.collectAsState()
     val floatingSwitcherHandleIcon by vm.floatingSwitcherHandleIcon.collectAsState()
     val floatingSwitcherItems by vm.floatingSwitcherItems.collectAsState()
+    val switcherDocked by vm.switcherDocked.collectAsState()
     val floatingSwitcherOrientation by vm.floatingSwitcherOrientation.collectAsState()
     val globalSecuritySettings by vm.globalSecuritySettings.collectAsState()
     val globalSettingsError by vm.globalSettingsError.collectAsState()
@@ -205,9 +206,11 @@ internal fun ChatSettingsSurface(
                     pluginActionStatusMessage = pluginActionStatusMessage,
                     pluginActionErrorMessage = pluginActionErrorMessage,
                     onClearPluginStatus = { vm.clearPluginActionStatus() },
+                    switcherDocked = switcherDocked,
                     floatingSwitcherOrientation = floatingSwitcherOrientation,
                     floatingSwitcherItems = floatingSwitcherItems,
                     floatingSwitcherAutoCollapseSec = floatingSwitcherAutoCollapseSec,
+                    onSetSwitcherDocked = { vm.setSwitcherDocked(it) },
                     onSetFloatingSwitcherOrientation = { vm.setFloatingSwitcherOrientation(it) },
                     floatingSwitcherHandleIcon = floatingSwitcherHandleIcon,
                     onSetFloatingSwitcherHandleIcon = { vm.setFloatingSwitcherHandleIcon(it) },

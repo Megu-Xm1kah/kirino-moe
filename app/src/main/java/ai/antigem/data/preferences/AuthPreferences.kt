@@ -113,6 +113,7 @@ class AuthPreferences(private val context: Context) {
         val COMPOSER_LOCKED = androidx.datastore.preferences.core.booleanPreferencesKey("composer_locked")
         val IS_FLOATING_BUBBLE_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_floating_bubble_enabled")
         val AUTO_SHOW_FLOATING_BUBBLE_ON_MINIMIZE = androidx.datastore.preferences.core.booleanPreferencesKey("auto_show_floating_bubble_on_minimize")
+        val SWITCHER_DOCKED = androidx.datastore.preferences.core.booleanPreferencesKey("switcher_docked")
         val IS_FLOATING_SWITCHER_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_floating_switcher_enabled")
         val FLOATING_SWITCHER_ORIENTATION = stringPreferencesKey("floating_switcher_orientation")
         val FLOATING_SWITCHER_ITEMS = stringPreferencesKey("floating_switcher_items")
@@ -404,7 +405,7 @@ class AuthPreferences(private val context: Context) {
         )
         private val MIRRORED_BOOLEANS = listOf(
             AUTO_SHOW_FLOATING_BUBBLE_ON_MINIMIZE, CHAT_HEADER_HIDDEN, GROUP_AGENT_STEPS, IS_FLOATING_BUBBLE_ENABLED, IS_FLOATING_DIAGNOSTICS_ENABLED,
-            IS_FLOATING_NETWORK_INSPECTOR_ENABLED, IS_FLOATING_SWITCHER_ENABLED, IS_NETWORK_INSPECTOR_ENABLED, FLOATING_SWITCHER_KEEP_ABOVE_INPUT,
+            IS_FLOATING_NETWORK_INSPECTOR_ENABLED, IS_FLOATING_SWITCHER_ENABLED, SWITCHER_DOCKED, IS_NETWORK_INSPECTOR_ENABLED, FLOATING_SWITCHER_KEEP_ABOVE_INPUT,
             FLOATING_SWITCHER_LOCKED,
             COMPOSER_LOCKED, PAGE_OVERVIEW_KEEP_SCROLL, PAGE_OVERVIEW_TWO_FINGER_TAP, SHOW_MESSAGE_STATS, TERMINAL_CHAR_BASED_INPUT,
             TERMINAL_SESSION_PILL_ENABLED,
@@ -1261,6 +1262,15 @@ class AuthPreferences(private val context: Context) {
     suspend fun saveAutoShowFloatingBubbleOnMinimize(enabled: Boolean) {
         syncPrefs.edit().putBoolean("auto_show_floating_bubble_on_minimize", enabled).apply()
         context.dataStore.edit { it[AUTO_SHOW_FLOATING_BUBBLE_ON_MINIMIZE] = enabled }
+    }
+
+    val switcherDocked: Flow<Boolean> = context.dataStore.data.map { it[SWITCHER_DOCKED] ?: false }
+
+    fun getSwitcherDockedSync(): Boolean = syncPrefs.getBoolean("switcher_docked", false)
+
+    suspend fun saveSwitcherDocked(docked: Boolean) {
+        syncPrefs.edit().putBoolean("switcher_docked", docked).apply()
+        context.dataStore.edit { it[SWITCHER_DOCKED] = docked }
     }
 
     val isFloatingSwitcherEnabled: Flow<Boolean> = context.dataStore.data

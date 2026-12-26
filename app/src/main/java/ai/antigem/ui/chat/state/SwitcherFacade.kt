@@ -24,6 +24,13 @@ class SwitcherFacade(private val prefs: AuthPreferences, private val scope: Coro
     val isFloatingSwitcherEnabled: StateFlow<Boolean> = prefs.isFloatingSwitcherEnabled
         .stateIn(scope, SharingStarted.WhileSubscribed(5000), prefs.getFloatingSwitcherEnabledSync())
 
+    val switcherDocked = prefs.switcherDocked
+        .stateIn(scope, SharingStarted.WhileSubscribed(5000), prefs.getSwitcherDockedSync())
+
+    fun setSwitcherDocked(docked: Boolean) {
+        scope.launch { prefs.saveSwitcherDocked(docked) }
+    }
+
     val floatingSwitcherOrientation: StateFlow<String> = prefs.floatingSwitcherOrientation
         .stateIn(scope, SharingStarted.WhileSubscribed(5000), prefs.getFloatingSwitcherOrientationSync())
 

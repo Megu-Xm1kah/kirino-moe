@@ -7,6 +7,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.material3.MaterialTheme
@@ -355,6 +361,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val floatingSwitcherOrientation by chatViewModel.floatingSwitcherOrientation.collectAsState()
+            val switcherDocked by chatViewModel.switcherDocked.collectAsState()
             val savedSwitcherItems by chatViewModel.floatingSwitcherItems.collectAsState()
             val floatingSwitcherItems = remember(savedSwitcherItems) {
                 if ("settings" in savedSwitcherItems) savedSwitcherItems else savedSwitcherItems + "settings"
@@ -615,7 +622,7 @@ class MainActivity : ComponentActivity() {
                             // the page overview covers the pages: their native views (terminal, editor, WebView) leave TalkBack too
                             ai.antigem.ui.components.LocalCoveredForTalkBack provides (showPageOverview && talkBackOn)
                         ) {
-                            Box(modifier = Modifier.fillMaxSize()) {
+                            val screens: @androidx.compose.runtime.Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
                                 // The chat (and Settings, which it hosts) is composed only while it is in front: on
                                 // other pages its collectors and per-token recomposition used to keep running behind
                                 // an alpha-0 layer. The ViewModel and its state stay alive in ChatViewModelHolder,
@@ -1000,8 +1007,9 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
+                            }
 
-                                // Floating App Switcher Across Whole App (always on; renders on top of Chat, IDE, Terminal, Browser)
+                            Box(modifier = Modifier.fillMaxSize()) {
                                 // Its Terminal needs a shell: SSH, server mode, or the local Linux tools (turned on here when
                                 // installed but off); without any, it offers to install the Linux tools instead.
                                 val switcherUseSsh by chatViewModel.useSshTerminal.collectAsState(initial = false)
@@ -1089,6 +1097,20 @@ class MainActivity : ComponentActivity() {
                                     chatDrawerVisibility,
                                     teamsDrawerVisibility
                                 )
+                                Column(
+                                    if (switcherDocked) Modifier.fillMaxSize().windowInsetsPadding(
+                                        WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
+                                    ) else Modifier.fillMaxSize()
+                                ) {
+                                    if (switcherDocked) {
+                                        ai.antigem.ui.components.DockedSwitcher(currentViewMode, floatingSwitcherItems) { id ->
+                                            if (id == "settings") settingsWindow.open = true
+                                            else openPageFromOverview(id)
+                                        }
+                                    }
+                                    Box(Modifier.weight(1f).fillMaxSize(), content = screens)
+                                }
+
                                 val pageOverviewScope = rememberCoroutineScope()
                                 ai.antigem.ui.components.PageOverview(
                                     visible = showPageOverview,
@@ -1106,7 +1128,7 @@ class MainActivity : ComponentActivity() {
                                     onDismiss = { showPageOverview = false },
                                     keepScroll = pageOverviewKeepScroll
                                 )
-                                if (!hideFloatingOverlays) {
+                                if (!switcherDocked && !hideFloatingOverlays) {
                                     ai.antigem.ui.components.FloatingSwitcherWidget(
                                         currentViewMode = currentViewMode,
                                         orientation = floatingSwitcherOrientation,

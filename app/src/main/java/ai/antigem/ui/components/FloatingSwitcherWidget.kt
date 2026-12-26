@@ -2,6 +2,10 @@ package ai.antigem.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -451,45 +455,7 @@ fun FloatingSwitcherWidget(
         val switcherItems: @Composable () -> Unit = {
             items.forEach { itemId ->
                 val id = itemId.lowercase()
-                val isSelected = when (id) {
-                    "chat" -> currentViewMode == AppViewMode.CHAT && !settingsSelected
-                    "ide" -> currentViewMode == AppViewMode.IDE
-                    "browser" -> currentViewMode == AppViewMode.BROWSER
-                    "terminal" -> currentViewMode == AppViewMode.TERMINAL
-                    "notes" -> currentViewMode == AppViewMode.NOTES
-                    "files" -> currentViewMode == AppViewMode.FILES
-                    "run" -> currentViewMode == AppViewMode.RUN
-                    "private" -> currentViewMode == AppViewMode.PRIVATE_SPACE
-                    "teams" -> currentViewMode == AppViewMode.TEAMS
-                    "settings" -> settingsSelected
-                    else -> false
-                }
-                val iconVector: ImageVector = when (id) {
-                    "chat" -> Icons.Outlined.ChatBubbleOutline
-                    "ide" -> Icons.Outlined.Code
-                    "terminal" -> Icons.Outlined.Terminal
-                    "browser" -> Icons.Outlined.Language
-                    "notes" -> Icons.Outlined.EditNote
-                    "files" -> Icons.Outlined.FolderOpen
-                    "run" -> Icons.Outlined.PlayCircle
-                    "private" -> Icons.Outlined.Shield
-                    "teams" -> Icons.Outlined.Groups
-                    "settings" -> Icons.Outlined.Settings
-                    else -> Icons.Outlined.ChatBubbleOutline
-                }
-                val contentDesc = when (id) {
-                    "chat" -> L.common.chat
-                    "ide" -> "IDE"
-                    "terminal" -> L.common.terminal
-                    "browser" -> L.common.browser
-                    "notes" -> L.common.notes
-                    "files" -> L.common.files
-                    "run" -> L.common.run
-                    "private" -> L.privateSpace.title
-                    "teams" -> L.common.teams
-                    "settings" -> L.common.settings
-                    else -> itemId
-                }
+                val (isSelected, iconVector, contentDesc) = switcherShortcut(id, currentViewMode, settingsSelected)
                 FloatingSwitcherItemButton(
                     icon = iconVector,
                     contentDescription = contentDesc,
@@ -720,6 +686,108 @@ fun FloatingSwitcherWidget(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun switcherShortcut(
+    id: String,
+    currentViewMode: AppViewMode,
+    settingsSelected: Boolean
+): Triple<Boolean, ImageVector, String> {
+    val isSelected = when (id) {
+        "chat" -> currentViewMode == AppViewMode.CHAT && !settingsSelected
+        "ide" -> currentViewMode == AppViewMode.IDE
+        "browser" -> currentViewMode == AppViewMode.BROWSER
+        "terminal" -> currentViewMode == AppViewMode.TERMINAL
+        "notes" -> currentViewMode == AppViewMode.NOTES
+        "files" -> currentViewMode == AppViewMode.FILES
+        "run" -> currentViewMode == AppViewMode.RUN
+        "private" -> currentViewMode == AppViewMode.PRIVATE_SPACE
+        "teams" -> currentViewMode == AppViewMode.TEAMS
+        "settings" -> settingsSelected
+        else -> false
+    }
+    val iconVector: ImageVector = when (id) {
+        "chat" -> Icons.Outlined.ChatBubbleOutline
+        "ide" -> Icons.Outlined.Code
+        "terminal" -> Icons.Outlined.Terminal
+        "browser" -> Icons.Outlined.Language
+        "notes" -> Icons.Outlined.EditNote
+        "files" -> Icons.Outlined.FolderOpen
+        "run" -> Icons.Outlined.PlayCircle
+        "private" -> Icons.Outlined.Shield
+        "teams" -> Icons.Outlined.Groups
+        "settings" -> Icons.Outlined.Settings
+        else -> Icons.Outlined.ChatBubbleOutline
+    }
+    val contentDesc = when (id) {
+        "chat" -> L.common.chat
+        "ide" -> "IDE"
+        "terminal" -> L.common.terminal
+        "browser" -> L.common.browser
+        "notes" -> L.common.notes
+        "files" -> L.common.files
+        "run" -> L.common.run
+        "private" -> L.privateSpace.title
+        "teams" -> L.common.teams
+        "settings" -> L.common.settings
+        else -> id
+    }
+    return Triple(isSelected, iconVector, contentDesc)
+}
+
+@Composable
+internal fun DockedSwitcher(
+    currentViewMode: AppViewMode,
+    items: List<String>,
+    onOpen: (String) -> Unit
+) {
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    val tabHeight = if (rememberTalkBackOn()) 48.dp else 40.dp
+    val tabWidth = 48.dp
+    val active = items.indexOfFirst {
+        it.equals(if (currentViewMode == AppViewMode.PRIVATE_SPACE) "private" else currentViewMode.name, true)
+    }
+    LaunchedEffect(active, scroll.viewportSize, density) {
+        if (active >= 0 && scroll.viewportSize > 0) {
+            val width = with(density) { tabWidth.roundToPx() }
+            val start = active * width
+            val end = start + width
+            if (start < scroll.value) scroll.animateScrollTo(start)
+            else if (end > scroll.value + scroll.viewportSize) scroll.animateScrollTo(end - scroll.viewportSize)
+        }
+    }
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Row(
+            Modifier.fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .horizontalScroll(scroll).selectableGroup(),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            items.forEach { item ->
+                val id = item.lowercase()
+                val (selected, icon, label) = switcherShortcut(id, currentViewMode, currentViewMode == AppViewMode.SETTINGS)
+                Box(
+                    Modifier.width(tabWidth).height(tabHeight)
+                        .selectable(selected, role = Role.Tab) { onOpen(id) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+                    ) {
+                        Icon(
+                            icon, contentDescription = label,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp).size(20.dp),
+                            tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

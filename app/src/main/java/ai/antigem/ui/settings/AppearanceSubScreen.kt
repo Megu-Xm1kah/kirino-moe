@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +49,7 @@ import ai.antigem.ui.components.a11yMinTouchTarget
 @Composable
 internal fun AppearanceSubScreen(
     chatFontScale: Float,
+    switcherDocked: Boolean,
     floatingSwitcherOrientation: String,
     floatingSwitcherItems: List<String>,
     floatingSwitcherAutoCollapseSec: Int,
@@ -55,6 +57,7 @@ internal fun AppearanceSubScreen(
     cardBorder: BorderStroke,
     onSetChatFontScale: (Float) -> Unit,
     onApplyAppFontScale: (Float) -> Unit,
+    onSetSwitcherDocked: (Boolean) -> Unit,
     onSetFloatingSwitcherOrientation: (String) -> Unit,
     floatingSwitcherHandleIcon: String,
     onSetFloatingSwitcherHandleIcon: (String) -> Unit,
@@ -539,188 +542,216 @@ internal fun AppearanceSubScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // The page overview (on/off, which pill opens it, its layout) and the pills' size
-                SwitcherOverviewOptions(handleIcon = floatingSwitcherHandleIcon)
-                // The icon panel's own options only while the switcher pill has one (not when its tap opens the overview)
-                val iconPanelInUse = rememberPageOverviewMode() != "SWITCHER"
-
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                Spacer(modifier = Modifier.height(14.dp))
-
-                if (iconPanelInUse) {
-                    // Layout Orientation Selector
-                    Text(
-                        text = L.settings.dialog.layoutOrientation,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.searchableSetting(
-                            SettingsSection.APPEARANCE, L.settings.dialog.layoutOrientation, keywords = "switcher vertical horizontal direction"
-                        ).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val isVert = floatingSwitcherOrientation.equals("VERTICAL", ignoreCase = true)
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .selectable(selected = isVert, role = Role.RadioButton) { onSetFloatingSwitcherOrientation("VERTICAL") },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isVert) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, if (isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Outlined.ExpandLess, contentDescription = null, tint = if (isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(L.settings.dialog.vertical, fontSize = 12.sp, fontWeight = if (isVert) FontWeight.Bold else FontWeight.Normal, color = if (isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface)
+                Column(
+                    Modifier.searchableSetting(
+                        SettingsSection.APPEARANCE, L.settings.dialog.switcherPlacement,
+                        keywords = "switcher floating docked tabs top bar pill"
+                    ).fillMaxWidth()
+                ) {
+                    Text(L.settings.dialog.switcherPlacement, fontWeight = FontWeight.Medium)
+                    Row(Modifier.fillMaxWidth().selectableGroup()) {
+                        listOf(false to L.settings.dialog.switcherFloating, true to L.settings.dialog.switcherDocked)
+                            .forEach { (docked, label) ->
+                                val selected = switcherDocked == docked
+                                Row(
+                                    Modifier.weight(1f).selectable(selected, role = Role.RadioButton) {
+                                        onSetSwitcherDocked(docked)
+                                    }.heightIn(min = 48.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(selected = selected, onClick = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(label, fontSize = 13.sp)
+                                }
                             }
-                        }
-
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .selectable(selected = !isVert, role = Role.RadioButton) { onSetFloatingSwitcherOrientation("HORIZONTAL") },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (!isVert) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, if (!isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = if (!isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(L.settings.dialog.horizontal, fontSize = 12.sp, fontWeight = if (!isVert) FontWeight.Bold else FontWeight.Normal, color = if (!isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
                     }
-
-                    Spacer(modifier = Modifier.height(14.dp))
                 }
 
-                // Collapsed Pill Icon Selector
-                Text(
-                    text = L.settings.dialog.collapsedIcon,
-                    modifier = Modifier.searchableSetting(
-                        SettingsSection.APPEARANCE, L.settings.dialog.collapsedIcon, hint = L.settings.dialog.theIconOnTheSmallHandle,
-                        keywords = "switcher handle pill symbol"
-                    ),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = L.settings.dialog.theIconOnTheSmallHandle,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                val handleIcons = ai.antigem.ui.components.FloatingSwitcherHandleIcons
-                // an unknown saved id shows the default icon, so mark that one
-                val selectedHandleIcon = handleIcons.firstOrNull { it.first == floatingSwitcherHandleIcon }?.first
-                    ?: handleIcons.first().first
-                handleIcons.chunked(4).forEach { rowIcons ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        rowIcons.forEach { (iconId, icon) ->
-                            val isSelected = iconId == selectedHandleIcon
+                if (!switcherDocked) {
+                    // The page overview (on/off, which pill opens it, its layout) and the pills' size
+                    SwitcherOverviewOptions(handleIcon = floatingSwitcherHandleIcon)
+                    // The icon panel's own options only while the switcher pill has one (not when its tap opens the overview)
+                    val iconPanelInUse = rememberPageOverviewMode() != "SWITCHER"
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    if (iconPanelInUse) {
+                        // Layout Orientation Selector
+                        Text(
+                            text = L.settings.dialog.layoutOrientation,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.searchableSetting(
+                                SettingsSection.APPEARANCE, L.settings.dialog.layoutOrientation, keywords = "switcher vertical horizontal direction"
+                            ).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val isVert = floatingSwitcherOrientation.equals("VERTICAL", ignoreCase = true)
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onSetFloatingSwitcherHandleIcon(iconId) },
+                                    .selectable(selected = isVert, role = Role.RadioButton) { onSetFloatingSwitcherOrientation("VERTICAL") },
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                                color = if (isVert) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, if (isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = iconId.replaceFirstChar { it.uppercase() },
-                                        tint = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Icon(Icons.Outlined.ExpandLess, contentDescription = null, tint = if (isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(L.settings.dialog.vertical, fontSize = 12.sp, fontWeight = if (isVert) FontWeight.Bold else FontWeight.Normal, color = if (isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .selectable(selected = !isVert, role = Role.RadioButton) { onSetFloatingSwitcherOrientation("HORIZONTAL") },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (!isVert) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, if (!isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = if (!isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(L.settings.dialog.horizontal, fontSize = 12.sp, fontWeight = if (!isVert) FontWeight.Bold else FontWeight.Normal, color = if (!isVert) windowColors.primary else MaterialTheme.colorScheme.onSurface)
                                 }
                             }
                         }
-                        // a short last row keeps the same cell width
-                        repeat(4 - rowIcons.size) { Spacer(modifier = Modifier.weight(1f)) }
+
+                        Spacer(modifier = Modifier.height(14.dp))
                     }
-                }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                if (iconPanelInUse) {
-                    // Auto-Collapse Timeout Selector
+                    // Collapsed Pill Icon Selector
                     Text(
-                        text = L.settings.dialog.autoCollapseTimeout,
+                        text = L.settings.dialog.collapsedIcon,
+                        modifier = Modifier.searchableSetting(
+                            SettingsSection.APPEARANCE, L.settings.dialog.collapsedIcon, hint = L.settings.dialog.theIconOnTheSmallHandle,
+                            keywords = "switcher handle pill symbol"
+                        ),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = L.settings.dialog.automaticallyCollapsesIntoASmallHandle,
+                        text = L.settings.dialog.theIconOnTheSmallHandle,
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    val timeouts = listOf(0 to L.common.never, 3 to "3s", 5 to "5s", 10 to "10s", 15 to "15s")
-                    Row(
-                        modifier = Modifier.searchableSetting(
-                            SettingsSection.APPEARANCE, L.settings.dialog.autoCollapseTimeout, hint = L.settings.dialog.automaticallyCollapsesIntoASmallHandle,
-                            keywords = "switcher hide seconds delay"
-                        ).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        timeouts.forEach { (sec, label) ->
-                            val isSelected = floatingSwitcherAutoCollapseSec == sec
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .selectable(selected = isSelected, role = Role.RadioButton) { onSetFloatingSwitcherAutoCollapseSec(sec) },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
+                    val handleIcons = ai.antigem.ui.components.FloatingSwitcherHandleIcons
+                    // an unknown saved id shows the default icon, so mark that one
+                    val selectedHandleIcon = handleIcons.firstOrNull { it.first == floatingSwitcherHandleIcon }?.first
+                        ?: handleIcons.first().first
+                    handleIcons.chunked(4).forEach { rowIcons ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowIcons.forEach { (iconId, icon) ->
+                                val isSelected = iconId == selectedHandleIcon
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onSetFloatingSwitcherHandleIcon(iconId) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
                                 ) {
-                                    Text(
-                                        text = label,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = iconId.replaceFirstChar { it.uppercase() },
+                                            tint = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
+                            // a short last row keeps the same cell width
+                            repeat(4 - rowIcons.size) { Spacer(modifier = Modifier.weight(1f)) }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
+
+                    if (iconPanelInUse) {
+                        // Auto-Collapse Timeout Selector
+                        Text(
+                            text = L.settings.dialog.autoCollapseTimeout,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = L.settings.dialog.automaticallyCollapsesIntoASmallHandle,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val timeouts = listOf(0 to L.common.never, 3 to "3s", 5 to "5s", 10 to "10s", 15 to "15s")
+                        Row(
+                            modifier = Modifier.searchableSetting(
+                                SettingsSection.APPEARANCE, L.settings.dialog.autoCollapseTimeout, hint = L.settings.dialog.automaticallyCollapsesIntoASmallHandle,
+                                keywords = "switcher hide seconds delay"
+                            ).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            timeouts.forEach { (sec, label) ->
+                                val isSelected = floatingSwitcherAutoCollapseSec == sec
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .a11yMinTouchTarget(LocalTalkBackOn.current)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .selectable(selected = isSelected, role = Role.RadioButton) { onSetFloatingSwitcherAutoCollapseSec(sec) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                    }
+
                 }
 
                 // Customize Items Order & Visibility
@@ -855,18 +886,20 @@ internal fun AppearanceSubScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Reset Position Button
-                OutlinedButton(
-                    onClick = onResetFloatingSwitcherPosition,
-                    modifier = Modifier.searchableSetting(
-                        SettingsSection.APPEARANCE, L.settings.dialog.resetScreenPositionToRightCenter, keywords = "switcher pill move back"
-                    ).fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = windowColors.primary)
-                ) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(L.settings.dialog.resetScreenPositionToRightCenter, fontSize = 12.sp)
+                if (!switcherDocked) {
+                    // Reset Position Button
+                    OutlinedButton(
+                        onClick = onResetFloatingSwitcherPosition,
+                        modifier = Modifier.searchableSetting(
+                            SettingsSection.APPEARANCE, L.settings.dialog.resetScreenPositionToRightCenter, keywords = "switcher pill move back"
+                        ).fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = windowColors.primary)
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(L.settings.dialog.resetScreenPositionToRightCenter, fontSize = 12.sp)
+                    }
                 }
             }
         }

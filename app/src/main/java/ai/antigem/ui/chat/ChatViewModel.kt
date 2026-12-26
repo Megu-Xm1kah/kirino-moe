@@ -2745,6 +2745,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     val isFloatingSwitcherEnabled get() = switcherFacade.isFloatingSwitcherEnabled
 
+    val switcherDocked get() = switcherFacade.switcherDocked
     val floatingSwitcherOrientation get() = switcherFacade.floatingSwitcherOrientation
 
     val floatingSwitcherHandleIcon get() = switcherFacade.floatingSwitcherHandleIcon
@@ -2765,6 +2766,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setFloatingSwitcherEnabled(enabled: Boolean) = switcherFacade.setFloatingSwitcherEnabled(enabled)
 
+    fun setSwitcherDocked(docked: Boolean) = switcherFacade.setSwitcherDocked(docked)
     fun setFloatingSwitcherOrientation(orientation: String) = switcherFacade.setFloatingSwitcherOrientation(orientation)
 
     fun setFloatingSwitcherHandleIcon(icon: String) = switcherFacade.setFloatingSwitcherHandleIcon(icon)
