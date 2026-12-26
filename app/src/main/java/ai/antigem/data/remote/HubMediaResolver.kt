@@ -32,6 +32,39 @@ object HubMediaResolver {
         return uriOrPath.trim().removePrefix("file://")
     }
 
+    /** `lastModified:length` of the file behind [coilData] (a `File`, a `file://` uri or a path), or null when unreadable. */
+    fun fileStampFor(coilData: Any?): String? {
+        val file = when (coilData) {
+            is File -> coilData
+            is String -> {
+                val s = coilData.trim()
+                when {
+                    s.isBlank() -> null
+                    s.startsWith("file://") -> runCatching { android.net.Uri.parse(s).path?.let(::File) }.getOrNull()
+                    s.startsWith("/") -> File(s.substringBefore('#'))
+                    else -> null
+                }
+            }
+            else -> null
+        } ?: return null
+        return runCatching {
+            if (file.isFile && file.canRead()) "${file.lastModified()}:${file.length()}" else null
+        }.getOrNull()
+    }
+
+    /**
+     * The memory cache key Coil is given for a local picture. The file's stamp (`lastModified:length`) and the pixel
+     * size go into it: a file the agent overwrote at the same path never shows its old content again.
+     * `baseKey` is the key the picture was resolved by (a Box chat's is its Box URI, never a bare phone path).
+     */
+    fun memoryCacheKeyFor(baseKey: String, coilData: Any?, sizePx: Int? = null): String? {
+        if (baseKey.isBlank()) return null
+        val stamp = fileStampFor(coilData)
+        return baseKey +
+            (if (stamp != null) "|$stamp" else "") +
+            (if (sizePx != null) "@$sizePx" else "")
+    }
+
     /**
      * The file a source was resolved to in this process (its cached copy, or the phone file it is), or null when it
      * was not resolved yet or the copy was trimmed away since.

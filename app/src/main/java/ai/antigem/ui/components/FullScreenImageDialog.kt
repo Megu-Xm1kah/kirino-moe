@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -75,7 +76,15 @@ fun FullScreenImageDialog(
     }
 
     val isBoxPath = isBoxChat && memKey.startsWith("/")
-    val finalUri = if (isBoxPath) resolvedUri else resolvedUri.ifBlank { imageUrl }
+    var retryNonce by remember(imageUrl, isBoxChat) { mutableIntStateOf(0) }
+    // the file may have been (re)written since: resolve again on every retry
+    val finalUri = remember(resolvedUri, retryNonce) {
+        if (isBoxPath) resolvedUri
+        else resolvedUri.ifBlank {
+            if (retryNonce == 0) imageUrl
+            else ai.antigem.data.remote.HubMediaResolver.getResolvedUriSync(context, imageUrl, isBoxChat = false)
+        }
+    }
     val coilData: Any? = remember(finalUri, memKey, isBoxChat) {
         val cachedFile = if (isBoxChat) null else ai.antigem.data.remote.HubMediaResolver.cachedFile(memKey)
         when {
@@ -92,6 +101,44 @@ fun FullScreenImageDialog(
             else -> null
         }
     }
+    val fileStamp = remember(coilData, retryNonce) { ai.antigem.data.remote.HubMediaResolver.fileStampFor(coilData) }
+    var isLoading by remember(coilData, fileStamp, retryNonce) { mutableStateOf(coilData != null) }
+    var isError by remember(coilData, fileStamp, retryNonce) { mutableStateOf(false) }
+    val imageRequest = remember(context, coilData, fileStamp, retryNonce) {
+        (coilData ?: imageUrl.takeIf { it.isNotBlank() })?.let { data ->
+            ImageRequest.Builder(context)
+                .data(data)
+                // a Box picture is keyed by its resolved Box URI, never by the bare path a phone picture may share
+                .memoryCacheKey(
+                    ai.antigem.data.remote.HubMediaResolver.memoryCacheKeyFor(
+                        if (isBoxPath) finalUri else memKey,
+                        coilData
+                    )
+                )
+                .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 AntiGem/1.0")
+                .decoderFactory(SvgDecoder.Factory())
+                .crossfade(false)
+                .listener(
+                    onStart = { isLoading = true; isError = false },
+                    onSuccess = { _, _ -> isLoading = false; isError = false },
+                    onError = { _, res ->
+                        isLoading = false
+                        isError = true
+                        android.util.Log.e("FullScreenImageDialog", "Failed to load image $finalUri: ${res.throwable.message}")
+                    }
+                )
+                .build()
+        }
+    }
+    val zoomableModifier = Modifier
+        .fillMaxSize()
+        .padding(16.dp)
+        .graphicsLayer(
+            scaleX = scale,
+            scaleY = scale,
+            translationX = offset.x,
+            translationY = offset.y
+        )
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -137,27 +184,42 @@ fun FullScreenImageDialog(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                if (coilData != null) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(coilData)
-                            .memoryCacheKey((if (isBoxPath) finalUri else memKey).ifBlank { null })
-                            .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 AntiGem/1.0")
-                            .decoderFactory(SvgDecoder.Factory())
-                            .crossfade(false)
-                            .build(),
+                when {
+                    imageRequest != null && !isError -> AsyncImage(
+                        model = imageRequest,
                         contentDescription = title,
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp)
-                            .graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationX = offset.x,
-                                translationY = offset.y
-                            )
+                        modifier = zoomableModifier
                     )
+                    // a bridge picture still being fetched, or one decoding: nothing to draw yet
+                    imageUrl.isNotBlank() -> Unit
+                }
+                if (isLoading && imageUrl.isNotBlank()) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(28.dp),
+                        strokeWidth = 2.dp,
+                        color = windowColors.onTerminal(Color.White)
+                    )
+                }
+                if (isError) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Default.BrokenImage,
+                            contentDescription = L.components.markdown.failedToLoadImage,
+                            tint = windowColors.onTerminal(Color.White),
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FilledTonalButton(onClick = { retryNonce++ }) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(L.common.retry)
+                        }
+                    }
                 }
             }
 

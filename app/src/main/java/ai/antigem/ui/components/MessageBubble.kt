@@ -1466,8 +1466,15 @@ internal fun UserMessageImageItem(
             AsyncImage(
                 model = coil.request.ImageRequest.Builder(context)
                     .data(coilData)
-                    // a Box picture is keyed by its resolved Box URI, never by the bare path a phone picture may share
-                    .memoryCacheKey((if (isBoxPath) finalUri else memKey).ifBlank { null }?.let { k -> sizePx?.let { "$k@$it" } ?: k })
+                    // a Box picture is keyed by its resolved Box URI, never by the bare path a phone picture may share;
+                    // the file's stamp goes in, so an overwritten file never shows its old content
+                    .memoryCacheKey(
+                        HubMediaResolver.memoryCacheKeyFor(
+                            if (isBoxPath) finalUri else memKey,
+                            coilData,
+                            sizePx
+                        )
+                    )
                     .apply { sizePx?.let { size(it) } }
                     .crossfade(false)
                     .listener(

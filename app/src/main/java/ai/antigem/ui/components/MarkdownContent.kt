@@ -2069,14 +2069,71 @@ fun MarkdownImageView(
     val context = LocalContext.current
     var showFullDialog by remember { mutableStateOf(false) }
     val isBoxChat = LocalChatIsBox.current
+    var retryNonce by remember(image.url, isBoxChat) { mutableIntStateOf(0) }
     var resolvedUrl by remember(image.url, isBoxChat) {
         mutableStateOf(HubMediaResolver.getResolvedUriSync(context, image.url, isBoxChat = isBoxChat))
     }
 
-    LaunchedEffect(image.url, isBoxChat) {
+    // fetch a bridge picture once; on a retry, resolve again (the file may have been written since)
+    LaunchedEffect(image.url, isBoxChat, retryNonce) {
+        if (retryNonce > 0) {
+            resolvedUrl = HubMediaResolver.getResolvedUriSync(context, image.url, isBoxChat = isBoxChat)
+        }
         if (!HubMediaResolver.isLocalOrCached(context, image.url, isBoxChat = isBoxChat)) {
             val res = HubMediaResolver.resolveMediaUri(context, image.url, isBoxChat = isBoxChat)
             if (res.isNotBlank()) resolvedUrl = res
+        }
+    }
+
+    // a bridge picture not fetched yet: nothing to draw, and never "" for Coil
+    val isResolving = resolvedUrl.isBlank() && image.url.isNotBlank()
+    // a Box picture opens by its original remote path so the dialog hits the box cache key instead of a phone cache path
+    val fullscreenUrl = if (isBoxChat) image.url else resolvedUrl
+    val coilData: Any? = remember(resolvedUrl, isBoxChat) {
+        val cachedFile = if (isBoxChat) null else HubMediaResolver.cachedFile(HubMediaResolver.normalizeKey(image.url))
+        val localFile = resolvedUrl.removePrefix("file://").takeIf { resolvedUrl.startsWith("file://") }?.let(::File)
+        when {
+            cachedFile != null -> cachedFile
+            resolvedUrl.startsWith("data:image/") -> {
+                try {
+                    android.util.Base64.decode(resolvedUrl.substringAfter("base64,"), android.util.Base64.DEFAULT)
+                } catch (_: Exception) {
+                    resolvedUrl
+                }
+            }
+            // a phone file goes to Coil as the file it is, so its stamp can bust a stale memory-cache entry
+            localFile != null && localFile.canRead() -> localFile
+            resolvedUrl.isNotBlank() -> resolvedUrl
+            else -> null
+        }
+    }
+    val fileStamp = remember(coilData, retryNonce) { HubMediaResolver.fileStampFor(coilData) }
+    var isImageLoading by remember(coilData, fileStamp, retryNonce) { mutableStateOf(coilData != null) }
+    var isImageError by remember(coilData, fileStamp, retryNonce) { mutableStateOf(false) }
+    val imageRequest = remember(context, coilData, fileStamp, retryNonce) {
+        coilData?.let { data ->
+            ImageRequest.Builder(context)
+                .data(data)
+                // a Box picture is keyed by its resolved Box URI, never by the bare path a phone picture may share
+                .memoryCacheKey(
+                    HubMediaResolver.memoryCacheKeyFor(
+                        if (isBoxChat) resolvedUrl else HubMediaResolver.normalizeKey(image.url),
+                        data
+                    )
+                )
+                .crossfade(true)
+                .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 AntiGem/1.0")
+                .decoderFactory(SvgDecoder.Factory())
+                .listener(
+                    onStart = { isImageLoading = true; isImageError = false },
+                    onSuccess = { _, _ -> isImageLoading = false; isImageError = false },
+                    onError = { _, res ->
+                        isImageLoading = false
+                        isImageError = true
+                        android.util.Log.e("MarkdownImageView", "Failed to load image $resolvedUrl: ${res.throwable.message}")
+                    }
+                )
+                .build()
         }
     }
 
@@ -2086,9 +2143,6 @@ fun MarkdownImageView(
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        var isImageLoading by remember(resolvedUrl) { mutableStateOf(resolvedUrl.isNotBlank()) }
-        var isImageError by remember(resolvedUrl) { mutableStateOf(false) }
-
         Surface(
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
@@ -2096,8 +2150,9 @@ fun MarkdownImageView(
                     BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)),
                     RoundedCornerShape(12.dp)
                 )
-                .clickable(onClickLabel = L.components.a11y.viewImage, role = Role.Image) {
-                    showFullDialog = true
+                // a failed picture is retried on tap, a loaded one opens the viewer
+                .clickable(onClickLabel = if (isImageError) L.common.retry else L.components.a11y.viewImage, role = Role.Image) {
+                    if (isImageError) retryNonce++ else showFullDialog = true
                 },
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
@@ -2108,29 +2163,19 @@ fun MarkdownImageView(
                     .fillMaxWidth()
                     .heightIn(min = 120.dp, max = 340.dp)
             ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(resolvedUrl)
-                        .crossfade(true)
-                        .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 AntiGem/1.0")
-                        .decoderFactory(SvgDecoder.Factory())
-                        .listener(
-                            onStart = { isImageLoading = true; isImageError = false },
-                            onSuccess = { _, _ -> isImageLoading = false; isImageError = false },
-                            onError = { _, res ->
-                                isImageLoading = false
-                                isImageError = true
-                                android.util.Log.e("MarkdownImageView", "Failed to load image $resolvedUrl: ${res.throwable.message}")
-                            }
-                        )
-                        .build(),
-                    // never an unlabeled image for TalkBack
-                    contentDescription = image.alt.ifBlank { L.components.a11y.image },
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // only a real source: "" would make Coil fail at once (and flash the broken-image icon)
+                if (imageRequest != null && !isImageError) {
+                    AsyncImage(
+                        model = imageRequest,
+                        // never an unlabeled image for TalkBack
+                        contentDescription = image.alt.ifBlank { L.components.a11y.image },
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
-                if (isImageLoading) {
+                // a bridge picture still being fetched, or one decoding
+                if ((isResolving || isImageLoading) && !isImageError) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(24.dp),
                         strokeWidth = 2.dp,
@@ -2155,6 +2200,15 @@ fun MarkdownImageView(
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        // tap the card to try again
+                        Icon(
+                            imageVector = Icons.Outlined.RestartAlt,
+                            contentDescription = L.common.retry,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .size(18.dp)
+                        )
                     }
                 }
             }
@@ -2176,8 +2230,7 @@ fun MarkdownImageView(
 
     if (showFullDialog) {
         FullScreenImageDialog(
-            // Box chats pass the original remote path so FullScreenImageDialog hits the box cache key instead of re-fetching a phone cache path
-            imageUrl = if (isBoxChat) image.url else resolvedUrl,
+            imageUrl = fullscreenUrl,
             title = image.alt,
             onDismiss = { showFullDialog = false }
         )
