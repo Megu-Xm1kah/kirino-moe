@@ -32,7 +32,7 @@ class MascotPhysicsTest {
     fun nearLeftEdgePeeksLeftWithInwardTilt() {
         val result = resolve(x = 20f, y = 600f)
         assertEquals(MascotDockState.PEEK_LEFT, result.state)
-        assertEquals(-0.38f * w, result.positionPx.x, eps)
+        assertEquals(-MascotPhysics.PEEK_HIDDEN_FRACTION * w, result.positionPx.x, eps)
         assertEquals(600f, result.positionPx.y, eps)
         assertEquals(10f, result.tiltDegrees, eps)
         val visible = (result.positionPx.x + w - bounds.left) / w
@@ -43,7 +43,7 @@ class MascotPhysicsTest {
     fun nearRightEdgePeeksRightMirrored() {
         val result = resolve(x = bounds.right - w - 10f, y = 600f)
         assertEquals(MascotDockState.PEEK_RIGHT, result.state)
-        assertEquals(bounds.right - w + 0.38f * w, result.positionPx.x, eps)
+        assertEquals(bounds.right - w + MascotPhysics.PEEK_HIDDEN_FRACTION * w, result.positionPx.x, eps)
         assertEquals(-10f, result.tiltDegrees, eps)
         val visible = (bounds.right - result.positionPx.x) / w
         assertTrue("more than 60% must stay visible, was $visible", visible > 0.6f)

@@ -61,11 +61,11 @@ data class MascotParticle(
  * everything here is unit-testable on the JVM.
  */
 object MascotPhysics {
-    /** Fraction of the sprite width that hides past the screen edge while peeking. */
-    const val PEEK_HIDDEN_FRACTION: Float = 0.38f
+    /** Fraction of the sprite width that hides past the screen edge while peeking (`peek.png` has ~11% side margin). */
+    const val PEEK_HIDDEN_FRACTION: Float = 0.14f
 
-    /** Fraction of the sprite width tucked past the bezel for side-edge peek docking (~64% visible). */
-    const val EDGE_PEEK_TUCK_FRACTION: Float = 0.36f
+    /** Fraction of the sprite width tucked past the bezel for side-edge peek docking so `peek.png` sits flush. */
+    const val EDGE_PEEK_TUCK_FRACTION: Float = 0.14f
 
     /** Normalized horizontal strip width at each screen edge that triggers side-edge peek tucking. */
     const val EDGE_PEEK_STRIP_FRACTION: Float = 0.06f

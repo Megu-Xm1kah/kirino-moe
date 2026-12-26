@@ -1256,10 +1256,10 @@ internal fun clampOverlayPosition(
 }
 
 /**
- * `peek.png` is drawn peeking out from the RIGHT edge facing left, so flip horizontally on
- * [OverlayRestEdge.PEEK_LEFT] and keep unflipped on [OverlayRestEdge.PEEK_RIGHT].
+ * `peek.png` is drawn peeking out from the LEFT edge (cut-off wall on the left, facing right),
+ * so flip horizontally on [OverlayRestEdge.PEEK_RIGHT] and keep unflipped on [OverlayRestEdge.PEEK_LEFT].
  */
-internal fun shouldMirrorOverlayPeek(edge: OverlayRestEdge): Boolean = edge == OverlayRestEdge.PEEK_LEFT
+internal fun shouldMirrorOverlayPeek(edge: OverlayRestEdge): Boolean = edge == OverlayRestEdge.PEEK_RIGHT
 
 /** Converts overlay window top-left pixels inside an overlay area into normalized `0f..1f` coordinates. */
 internal fun overlayPxToNormalized(

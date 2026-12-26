@@ -246,8 +246,8 @@ class CompanionSystemOverlayLogicTest {
             ),
         )
         // Peek orientation: left edge flips horizontally so she faces inward; right edge stays unflipped.
-        assertTrue(shouldMirrorOverlayPeek(OverlayRestEdge.PEEK_LEFT))
-        assertFalse(shouldMirrorOverlayPeek(OverlayRestEdge.PEEK_RIGHT))
+        assertFalse(shouldMirrorOverlayPeek(OverlayRestEdge.PEEK_LEFT))
+        assertTrue(shouldMirrorOverlayPeek(OverlayRestEdge.PEEK_RIGHT))
         assertFalse(shouldMirrorOverlayPeek(OverlayRestEdge.FREE))
     }
 
