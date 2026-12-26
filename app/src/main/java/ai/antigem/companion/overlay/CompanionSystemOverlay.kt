@@ -17,10 +17,12 @@ import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.animation.OvershootInterpolator
 import ai.antigem.companion.mascot.CompanionAwarenessLevel
 import ai.antigem.companion.mascot.DragShakeDetector
 import ai.antigem.companion.mascot.HardSlamTracker
+import ai.antigem.companion.mascot.MascotDockState
 import ai.antigem.companion.mascot.MascotFlingStep
 import ai.antigem.companion.mascot.MascotParticleSystem
 import ai.antigem.companion.mascot.MascotPhysics
@@ -74,6 +76,7 @@ object CompanionSystemOverlay {
     private var win: OverlayWindow? = null
     private var spriteView: CompanionOverlaySpriteView? = null
     private var flingFrame: Choreographer.FrameCallback? = null
+    private var tuckFrame: Choreographer.FrameCallback? = null
     private var vfxFrame: Choreographer.FrameCallback? = null
     private var overlayScope: CoroutineScope? = null
     private var systemReceiver: BroadcastReceiver? = null
@@ -90,6 +93,7 @@ object CompanionSystemOverlay {
     private var activeTempPose: CompanionOverlayPose? = null
     private var edgeStripPx = 48
     private var spriteMarginPx = 28
+    private var spriteSizePx = 200
     private var lastAreaWidth = 0
     private var lastAreaHeight = 0
     private var lastInteraction: OverlayInteraction? = null
@@ -148,6 +152,7 @@ object CompanionSystemOverlay {
         edgeStripPx = (OVERLAY_EDGE_STRIP_DP * density).roundToInt().coerceAtLeast(1)
         spriteMarginPx = (WINDOW_MARGIN_DP * density).roundToInt().coerceAtLeast(8)
         val spriteSize = (settings.sizeDp * density).roundToInt().coerceAtLeast((48 * density).roundToInt())
+        spriteSizePx = spriteSize
         val windowSize = spriteSize + spriteMarginPx * 2
         val area = app.overlayArea() ?: Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
         lastAreaWidth = area.width()
@@ -162,7 +167,12 @@ object CompanionSystemOverlay {
             areaRight = area.right,
             areaBottom = area.bottom,
         )
-        val p = overlayParams(windowSize, windowSize, title = "Gemini Chan").apply {
+        val p = overlayParams(
+            width = windowSize,
+            height = windowSize,
+            flags = WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            title = "Gemini Chan",
+        ).apply {
             x = initX
             y = initY
         }
@@ -198,6 +208,7 @@ object CompanionSystemOverlay {
                     reclampIfAreaChanged(app)
                     dragging = true
                     cancelRoamTimer()
+                    cancelTuckAnim()
                     cancelTemporaryPose()
                     rawTracker.reset()
                     rawTracker.addSample(e.rawX, e.rawY, e.eventTime)
@@ -229,6 +240,7 @@ object CompanionSystemOverlay {
                         // Spring-tethered keychain follow for silky drag feel.
                         val lerpedX = p.x + ((targetX - p.x) * 0.72f).roundToInt()
                         val lerpedY = p.y + ((targetY - p.y) * 0.72f).roundToInt()
+                        val dragTuckPx = (spriteSize * MascotPhysics.EDGE_PEEK_TUCK_FRACTION).roundToInt() + spriteMarginPx
                         val (clampedX, clampedY) = clampOverlayPosition(
                             x = lerpedX,
                             y = lerpedY,
@@ -238,6 +250,7 @@ object CompanionSystemOverlay {
                             areaTop = liveArea.top,
                             areaRight = liveArea.right,
                             areaBottom = liveArea.bottom,
+                            horizontalTuckPx = dragTuckPx,
                         )
                         p.x = clampedX
                         p.y = clampedY
@@ -308,6 +321,7 @@ object CompanionSystemOverlay {
     fun hide(savePlace: Boolean = true) {
         dragging = false
         cancelRoamTimer()
+        cancelTuckAnim()
         cancelFling()
         cancelVfxLoop()
         cancelPendingTap()
@@ -522,11 +536,78 @@ object CompanionSystemOverlay {
             view.setPose(CompanionOverlayPose.IDLE, mirror = false)
             return
         }
-        when (resolveOverlayRestEdge(w.params.x, w.params.width, area.left, area.right, edgeStripPx)) {
-            OverlayRestEdge.PEEK_LEFT -> view.setPose(CompanionOverlayPose.PEEK, mirror = false)
-            OverlayRestEdge.PEEK_RIGHT -> view.setPose(CompanionOverlayPose.PEEK, mirror = true)
-            OverlayRestEdge.FREE -> view.setPose(CompanionOverlayPose.IDLE, mirror = false)
+        val spriteLeftX = w.params.x + spriteMarginPx
+        val restEdge = resolveOverlayRestEdge(spriteLeftX, spriteSizePx, area.left, area.right, edgeStripPx)
+        when (restEdge) {
+            OverlayRestEdge.PEEK_LEFT -> {
+                val targetX = MascotPhysics.computeEdgeTuckedX(
+                    edge = MascotDockState.PEEK_LEFT,
+                    spriteSizePx = spriteSizePx.toFloat(),
+                    areaLeftPx = area.left.toFloat(),
+                    areaRightPx = area.right.toFloat(),
+                    marginPx = spriteMarginPx.toFloat(),
+                ).roundToInt()
+                view.setPose(CompanionOverlayPose.PEEK, mirror = shouldMirrorOverlayPeek(restEdge))
+                animateToTuckedX(targetX)
+            }
+            OverlayRestEdge.PEEK_RIGHT -> {
+                val targetX = MascotPhysics.computeEdgeTuckedX(
+                    edge = MascotDockState.PEEK_RIGHT,
+                    spriteSizePx = spriteSizePx.toFloat(),
+                    areaLeftPx = area.left.toFloat(),
+                    areaRightPx = area.right.toFloat(),
+                    marginPx = spriteMarginPx.toFloat(),
+                ).roundToInt()
+                view.setPose(CompanionOverlayPose.PEEK, mirror = shouldMirrorOverlayPeek(restEdge))
+                animateToTuckedX(targetX)
+            }
+            OverlayRestEdge.FREE -> {
+                cancelTuckAnim()
+                view.setPose(CompanionOverlayPose.IDLE, mirror = false)
+            }
         }
+    }
+
+    private fun animateToTuckedX(targetX: Int) {
+        val w = win ?: return
+        cancelTuckAnim()
+        if (quietMode || abs(w.params.x - targetX) <= 1) {
+            w.params.x = targetX
+            safeUpdateWindow(w)
+            return
+        }
+        val startX = w.params.x.toFloat()
+        val deltaX = targetX - startX
+        val durationNanos = 180_000_000L
+        var startNanos = 0L
+        val frame = object : Choreographer.FrameCallback {
+            override fun doFrame(nanos: Long) {
+                if (win !== w) return
+                if (startNanos == 0L) startNanos = nanos
+                val t = ((nanos - startNanos).toFloat() / durationNanos.toFloat()).coerceIn(0f, 1f)
+                // Smooth cubic ease-out into the bezel.
+                val eased = 1f - (1f - t) * (1f - t) * (1f - t)
+                w.params.x = (startX + deltaX * eased).roundToInt()
+                if (!safeUpdateWindow(w)) {
+                    tuckFrame = null
+                    return
+                }
+                if (t < 1f) {
+                    Choreographer.getInstance().postFrameCallback(this)
+                } else {
+                    w.params.x = targetX
+                    safeUpdateWindow(w)
+                    tuckFrame = null
+                }
+            }
+        }
+        tuckFrame = frame
+        Choreographer.getInstance().postFrameCallback(frame)
+    }
+
+    private fun cancelTuckAnim() {
+        tuckFrame?.let { Choreographer.getInstance().removeFrameCallback(it) }
+        tuckFrame = null
     }
 
     /**
@@ -538,6 +619,7 @@ object CompanionSystemOverlay {
         val w = win ?: return
         val view = spriteView ?: return
         val p = w.params
+        cancelTuckAnim()
         cancelFling()
 
         var posX = p.x.toFloat()
@@ -1151,7 +1233,10 @@ internal fun pickRandomOverlayInteraction(last: OverlayInteraction?, seed: Int):
     return candidates[idx]
 }
 
-/** Clamps an overlay window's `(x, y)` inside `[areaLeft..areaRight - width] x [areaTop..areaBottom - height]`. */
+/**
+ * Clamps an overlay window's `(x, y)` inside `[areaLeft - horizontalTuckPx..areaRight - width + horizontalTuckPx]`
+ * horizontally while keeping `y` strictly inside `[areaTop..areaBottom - height]` (safe status/nav bars).
+ */
 internal fun clampOverlayPosition(
     x: Int,
     y: Int,
@@ -1161,11 +1246,20 @@ internal fun clampOverlayPosition(
     areaTop: Int,
     areaRight: Int,
     areaBottom: Int,
+    horizontalTuckPx: Int = 0,
 ): Pair<Int, Int> {
-    val maxX = (areaRight - width).coerceAtLeast(areaLeft)
+    val tuck = horizontalTuckPx.coerceAtLeast(0)
+    val minX = areaLeft - tuck
+    val maxX = (areaRight - width + tuck).coerceAtLeast(minX)
     val maxY = (areaBottom - height).coerceAtLeast(areaTop)
-    return x.coerceIn(areaLeft, maxX) to y.coerceIn(areaTop, maxY)
+    return x.coerceIn(minX, maxX) to y.coerceIn(areaTop, maxY)
 }
+
+/**
+ * `peek.png` is drawn peeking out from the RIGHT edge facing left, so flip horizontally on
+ * [OverlayRestEdge.PEEK_LEFT] and keep unflipped on [OverlayRestEdge.PEEK_RIGHT].
+ */
+internal fun shouldMirrorOverlayPeek(edge: OverlayRestEdge): Boolean = edge == OverlayRestEdge.PEEK_LEFT
 
 /** Converts overlay window top-left pixels inside an overlay area into normalized `0f..1f` coordinates. */
 internal fun overlayPxToNormalized(

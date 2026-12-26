@@ -228,6 +228,27 @@ class CompanionSystemOverlayLogicTest {
                 areaLeft = 40, areaTop = 80, areaRight = 1040, areaBottom = 1880,
             ),
         )
+        // With horizontalTuckPx enabled, x may tuck past left/right edges while y stays strictly inside safe bars!
+        assertEquals(
+            -32 to 80,
+            clampOverlayPosition(
+                x = -200, y = -100, width = 200, height = 200,
+                areaLeft = 40, areaTop = 80, areaRight = 1040, areaBottom = 1880,
+                horizontalTuckPx = 72,
+            ),
+        )
+        assertEquals(
+            912 to 1680,
+            clampOverlayPosition(
+                x = 1200, y = 2200, width = 200, height = 200,
+                areaLeft = 40, areaTop = 80, areaRight = 1040, areaBottom = 1880,
+                horizontalTuckPx = 72,
+            ),
+        )
+        // Peek orientation: left edge flips horizontally so she faces inward; right edge stays unflipped.
+        assertTrue(shouldMirrorOverlayPeek(OverlayRestEdge.PEEK_LEFT))
+        assertFalse(shouldMirrorOverlayPeek(OverlayRestEdge.PEEK_RIGHT))
+        assertFalse(shouldMirrorOverlayPeek(OverlayRestEdge.FREE))
     }
 
     @Test

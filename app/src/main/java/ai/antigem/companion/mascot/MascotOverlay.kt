@@ -990,7 +990,9 @@ fun MascotOverlay(
                 }
                 .then(spriteModifier),
         ) {
-            val mirrorPeekRight = effectiveDock == MascotDockState.PEEK_RIGHT &&
+            // `peek.png` naturally peeks out from the RIGHT edge facing left, so flip horizontally
+            // when peeking from the LEFT edge so she always faces inward toward the screen.
+            val mirrorPeekLeft = effectiveDock == MascotDockState.PEEK_LEFT &&
                 loaded.manifest.effectiveStateName(requestedState) == MascotStates.PEEK
             // Living transforms sit on an inner layer so the hitbox's drag deltas stay untransformed.
             Box(
@@ -1000,7 +1002,7 @@ fun MascotOverlay(
                         val breath = breathPhase?.value ?: 0f
                         val squashScale = MascotPhysics.squashScale(squash.value)
                         transformOrigin = TransformOrigin(0.5f, 1f)
-                        scaleX = if (mirrorPeekRight) -squashScale.x else squashScale.x
+                        scaleX = if (mirrorPeekLeft) -squashScale.x else squashScale.x
                         scaleY = squashScale.y * MascotPhysics.breathScaleY(breath)
                         translationY = hop.value - breathLiftPx * breath
                         rotationZ = tilt.value + spinRotation

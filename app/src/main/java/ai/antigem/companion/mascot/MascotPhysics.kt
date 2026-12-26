@@ -64,6 +64,12 @@ object MascotPhysics {
     /** Fraction of the sprite width that hides past the screen edge while peeking. */
     const val PEEK_HIDDEN_FRACTION: Float = 0.38f
 
+    /** Fraction of the sprite width tucked past the bezel for side-edge peek docking (~64% visible). */
+    const val EDGE_PEEK_TUCK_FRACTION: Float = 0.36f
+
+    /** Normalized horizontal strip width at each screen edge that triggers side-edge peek tucking. */
+    const val EDGE_PEEK_STRIP_FRACTION: Float = 0.06f
+
     /** Resting tilt (degrees) while peeking from the left edge; the right edge mirrors it. */
     const val PEEK_TILT_DEGREES: Float = 10f
 
@@ -365,6 +371,48 @@ object MascotPhysics {
         MascotDockState.PEEK_LEFT -> PEEK_TILT_DEGREES
         MascotDockState.PEEK_RIGHT -> -PEEK_TILT_DEGREES
         MascotDockState.FREE, MascotDockState.COMPOSER_PERCH -> 0f
+    }
+
+    /**
+     * Horizontal peek tuck offset in pixels for a normalized resting [posX] (`0f..1f`):
+     * - Within the left edge strip (`posX <= peekStripFraction`) -> `-spriteSizePx * EDGE_PEEK_TUCK_FRACTION`
+     * - Within the right edge strip (`posX >= 1f - peekStripFraction`) -> `+spriteSizePx * EDGE_PEEK_TUCK_FRACTION`
+     * - Free-floating away from both edges -> `0f`
+     */
+    fun computeEdgePeekOffsetPx(
+        posX: Float,
+        spriteSizePx: Float,
+        screenWidthPx: Float,
+        peekStripFraction: Float = EDGE_PEEK_STRIP_FRACTION,
+    ): Float {
+        if (!posX.isFinite() || !spriteSizePx.isFinite() || !screenWidthPx.isFinite()) return 0f
+        if (spriteSizePx <= 0f || screenWidthPx <= 0f) return 0f
+        val strip = peekStripFraction.coerceIn(0f, 0.45f)
+        val tuck = spriteSizePx * EDGE_PEEK_TUCK_FRACTION
+        return when {
+            posX <= strip -> -tuck
+            posX >= 1f - strip -> tuck
+            else -> 0f
+        }
+    }
+
+    /**
+     * Target window top-left X coordinate (px) when tucked into [edge], accounting for an optional
+     * transparent [marginPx] around the sprite inside a padded overlay window.
+     */
+    fun computeEdgeTuckedX(
+        edge: MascotDockState,
+        spriteSizePx: Float,
+        areaLeftPx: Float,
+        areaRightPx: Float,
+        marginPx: Float = 0f,
+    ): Float {
+        val tuck = spriteSizePx.coerceAtLeast(0f) * EDGE_PEEK_TUCK_FRACTION
+        return when (edge) {
+            MascotDockState.PEEK_LEFT -> areaLeftPx - marginPx - tuck
+            MascotDockState.PEEK_RIGHT -> areaRightPx - spriteSizePx - marginPx + tuck
+            MascotDockState.FREE, MascotDockState.COMPOSER_PERCH -> areaLeftPx
+        }
     }
 
     internal fun isUsable(spriteWidthPx: Float, spriteHeightPx: Float, bounds: MascotBounds): Boolean =

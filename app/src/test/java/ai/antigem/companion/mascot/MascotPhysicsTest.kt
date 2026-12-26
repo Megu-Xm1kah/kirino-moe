@@ -266,4 +266,34 @@ class MascotPhysicsTest {
         assertTrue(!tracker.recordSlam(18_000L))
         assertTrue(tracker.recordSlam(19_500L))
     }
+
+    @Test
+    fun edgePeekOffsetAndTuckedXComputeSideBezelTuck() {
+        val spriteSize = 200f
+        val expectedTuck = spriteSize * MascotPhysics.EDGE_PEEK_TUCK_FRACTION
+
+        // Left strip -> tucks left by -36% of sprite width.
+        assertEquals(-expectedTuck, MascotPhysics.computeEdgePeekOffsetPx(0f, spriteSize, 1080f), eps)
+        assertEquals(-expectedTuck, MascotPhysics.computeEdgePeekOffsetPx(0.06f, spriteSize, 1080f), eps)
+
+        // Right strip -> tucks right by +36% of sprite width.
+        assertEquals(expectedTuck, MascotPhysics.computeEdgePeekOffsetPx(0.94f, spriteSize, 1080f), eps)
+        assertEquals(expectedTuck, MascotPhysics.computeEdgePeekOffsetPx(1f, spriteSize, 1080f), eps)
+
+        // Free-float in middle -> zero tuck.
+        assertEquals(0f, MascotPhysics.computeEdgePeekOffsetPx(0.5f, spriteSize, 1080f), eps)
+        assertEquals(0f, MascotPhysics.computeEdgePeekOffsetPx(0.2f, spriteSize, 1080f), eps)
+
+        // Tucked window X with 28px padding margin.
+        assertEquals(
+            -28f - expectedTuck,
+            MascotPhysics.computeEdgeTuckedX(MascotDockState.PEEK_LEFT, spriteSize, 0f, 1080f, marginPx = 28f),
+            eps,
+        )
+        assertEquals(
+            1080f - spriteSize - 28f + expectedTuck,
+            MascotPhysics.computeEdgeTuckedX(MascotDockState.PEEK_RIGHT, spriteSize, 0f, 1080f, marginPx = 28f),
+            eps,
+        )
+    }
 }
