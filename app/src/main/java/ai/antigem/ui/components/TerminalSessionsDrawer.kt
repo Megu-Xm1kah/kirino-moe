@@ -285,6 +285,8 @@ fun TerminalSessionsDrawer(
     onCloseSession: (LocalPtySession) -> Unit,
     /** The stop icon, after the user confirms: closes every session and stops their processes. */
     onCloseAllSessions: () -> Unit,
+    /** The red exit button: closes this terminal (the in-app one, or KiriTerm's activity). */
+    onExitTerminal: () -> Unit,
     /** The gear; null = no gear (no settings screen where this terminal runs). */
     onOpenSettings: (() -> Unit)?
 ) {
@@ -402,6 +404,16 @@ fun TerminalSessionsDrawer(
                             enabled = sessions.isNotEmpty(),
                             tint = windowColors.danger,
                             onClick = { confirmCloseAll = true }
+                        )
+                        // Exit (red): unlike close-all above, this leaves the sessions for the next open
+                        DrawerButton(
+                            icon = Icons.Outlined.StopCircle,
+                            contentDescription = "Exit terminal",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                state.snapClosed()
+                                onExitTerminal()
+                            }
                         )
                     }
                 }

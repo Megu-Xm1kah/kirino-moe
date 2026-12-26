@@ -1255,8 +1255,13 @@ fun FileExplorer(
                                 onToggleExpand = { folder ->
                                     val key = "${side.name}|${folder.path}"
                                     if (expandedTree.containsKey(key)) {
-                                        expandedTree = expandedTree - key
+                                        // collapsing a folder also hides everything that was expanded under it
+                                        val kept = expandedTree.filterKeys { k -> !k.startsWith("$key/") }
+                                        expandedTree = kept - key
                                     } else {
+                                        // accordion: keep only the ancestors of the folder being opened, so every other
+                                        // open parent (and its children) closes; a nested child keeps its parent open
+                                        expandedTree = expandedTree.filterKeys { k -> k.length < key.length && key.startsWith("$k/") }
                                         loadingTreePaths = loadingTreePaths + key
                                         scope.launch {
                                             src().list(folder.path).onSuccess { l ->

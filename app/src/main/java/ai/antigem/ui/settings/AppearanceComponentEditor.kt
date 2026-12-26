@@ -41,6 +41,7 @@ import ai.antigem.ui.settings.search.SearchableSetting
 
 /** The components belonging to each surface tab, in display order. */
 internal fun componentKeysForSurface(surface: AppearanceSurface): List<String> = when (surface) {
+    AppearanceSurface.GLOBAL -> emptyList()
     AppearanceSurface.CHAT -> listOf(
         ComponentStyles.TOP_BAR,
         ComponentStyles.COMPOSER,
@@ -88,6 +89,7 @@ internal fun componentLabel(key: String): String = when (ComponentStyles.normali
 }
 
 private fun componentSurfaceLabel(surface: AppearanceSurface): String = when (surface) {
+    AppearanceSurface.GLOBAL -> L.settings.themeAppearance.chat
     AppearanceSurface.CHAT -> L.settings.themeAppearance.chat
     AppearanceSurface.SIDEBAR -> L.settings.themeAppearance.sidebar
     AppearanceSurface.TERMINAL -> L.settings.themeAppearance.terminal
@@ -175,6 +177,7 @@ internal fun AppearanceComponentSection(
                 effectiveStyle = effective,
                 prefix = "component:${surface.name}:$selected",
                 blurSupported = blurSupported,
+                blurTriState = true,
                 onStyleUpdate = { coalesceKey, transform ->
                     onStyleUpdate(selected, coalesceKey, transform)
                 },

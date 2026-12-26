@@ -50,7 +50,7 @@ object DrawerBackdrop {
     /** Resolves a [SurfaceStyle] into the material fields used by [wallpaperBackdropMaterial]. */
     fun materialOf(style: SurfaceStyle?): SurfaceMaterialSpec = SurfaceMaterialSpec(
         opacity = style?.opacity?.coerceIn(0f, 1f),
-        blurDp = style?.blurDp?.coerceIn(0f, MAX_BLUR_DP)?.let { it.dp },
+        blurDp = SurfaceMaterial.resolveBlurDp(style?.blurDp, style?.blurEnabled),
         borderDp = style?.borderDp?.coerceIn(0f, 4f)?.let { it.dp },
         cornerDp = style?.cornerDp?.coerceIn(0f, 48f)?.let { it.dp }
     )

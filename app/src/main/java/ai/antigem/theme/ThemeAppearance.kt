@@ -39,6 +39,11 @@ data class SurfaceStyle(
     val opacity: Float? = null,
     /** Backdrop blur of this surface's material in dp, 0..32. Null keeps the theme's default. */
     val blurDp: Float? = null,
+    /**
+     * Tri-state blur switch: true forces blur on (using [blurDp], or 12 dp when null), false disables blur for this
+     * surface/component, null inherits the theme's default behavior.
+     */
+    val blurEnabled: Boolean? = null,
     /** Blur of this surface's wallpaper in dp, 0..32. Null clears it and inherits the theme's normal wallpaper. */
     val wallpaperBlurDp: Float? = null,
     /** Brightness of this surface's wallpaper, 0..2 (1 = unchanged). Null clears it and inherits the theme's normal wallpaper. */
@@ -70,14 +75,20 @@ data class SurfaceStyle(
      * Ambient background effect: one of [AMBIENTS] ("none" explicitly turns it off; the renderer handles it). Null
      * clears the override and inherits the theme's default.
      */
-    val ambient: String? = null
+    val ambient: String? = null,
+    /**
+     * Tri-state ambient effect switch: true allows the chosen ambient effect, false disables ambient effects for this
+     * surface, null inherits the theme's default behavior.
+     */
+    val ambientEnabled: Boolean? = null
 ) {
     /** Whether every field is null (inherits the theme's normal look). */
     fun isEmpty(): Boolean =
         wallpaper == null && fade == null && zoom == null && offsetX == null && offsetY == null && vignette == null &&
-            opacity == null && blurDp == null && wallpaperBlurDp == null && brightness == null && saturation == null &&
-            dim == null && borderDp == null && cornerDp == null && borderMode == null && borderColor == null &&
-            borderEndColor == null && borderOpacity == null && tintColor == null && tintOpacity == null && ambient == null
+            opacity == null && blurDp == null && blurEnabled == null && wallpaperBlurDp == null && brightness == null &&
+            saturation == null && dim == null && borderDp == null && cornerDp == null && borderMode == null && borderColor == null &&
+            borderEndColor == null && borderOpacity == null && tintColor == null && tintOpacity == null && ambient == null &&
+            ambientEnabled == null
 
     /** This style with every numeric field inside its allowed range (non-finite numbers dropped) and a valid ambient. */
     fun bounded(): SurfaceStyle = copy(
@@ -103,6 +114,39 @@ data class SurfaceStyle(
         ambient = ambient?.let { normalizeAmbient(it) }
     )
 
+    /**
+     * Overlays every non-null field of [override] on top of this style. Used to cascade the global appearance layer
+     * into each surface (and component) while explicit surface/component choices keep winning.
+     */
+    fun mergeWith(override: SurfaceStyle?): SurfaceStyle {
+        if (override == null) return this
+        return SurfaceStyle(
+            wallpaper = override.wallpaper ?: wallpaper,
+            fade = override.fade ?: fade,
+            zoom = override.zoom ?: zoom,
+            offsetX = override.offsetX ?: offsetX,
+            offsetY = override.offsetY ?: offsetY,
+            vignette = override.vignette ?: vignette,
+            opacity = override.opacity ?: opacity,
+            blurDp = override.blurDp ?: blurDp,
+            blurEnabled = override.blurEnabled ?: blurEnabled,
+            wallpaperBlurDp = override.wallpaperBlurDp ?: wallpaperBlurDp,
+            brightness = override.brightness ?: brightness,
+            saturation = override.saturation ?: saturation,
+            dim = override.dim ?: dim,
+            borderDp = override.borderDp ?: borderDp,
+            cornerDp = override.cornerDp ?: cornerDp,
+            borderMode = override.borderMode ?: borderMode,
+            borderColor = override.borderColor ?: borderColor,
+            borderEndColor = override.borderEndColor ?: borderEndColor,
+            borderOpacity = override.borderOpacity ?: borderOpacity,
+            tintColor = override.tintColor ?: tintColor,
+            tintOpacity = override.tintOpacity ?: tintOpacity,
+            ambient = override.ambient ?: ambient,
+            ambientEnabled = override.ambientEnabled ?: ambientEnabled
+        )
+    }
+
     /** Only the fields that are set, under the same keys as this class's properties. */
     fun toJson(): JSONObject = JSONObject().apply {
         wallpaper?.let { put(KEY_WALLPAPER, it) }
@@ -113,6 +157,7 @@ data class SurfaceStyle(
         vignette?.let { put(KEY_VIGNETTE, it.toDouble()) }
         opacity?.let { put(KEY_OPACITY, it.toDouble()) }
         blurDp?.let { put(KEY_BLUR_DP, it.toDouble()) }
+        blurEnabled?.let { put(KEY_BLUR_ENABLED, it) }
         wallpaperBlurDp?.let { put(KEY_WALLPAPER_BLUR_DP, it.toDouble()) }
         brightness?.let { put(KEY_BRIGHTNESS, it.toDouble()) }
         saturation?.let { put(KEY_SATURATION, it.toDouble()) }
@@ -126,6 +171,7 @@ data class SurfaceStyle(
         tintColor?.let { put(KEY_TINT_COLOR, it) }
         tintOpacity?.let { put(KEY_TINT_OPACITY, it.toDouble()) }
         ambient?.let { put(KEY_AMBIENT, it) }
+        ambientEnabled?.let { put(KEY_AMBIENT_ENABLED, it) }
     }
 
     companion object {
@@ -137,6 +183,7 @@ data class SurfaceStyle(
         const val KEY_VIGNETTE = "vignette"
         const val KEY_OPACITY = "opacity"
         const val KEY_BLUR_DP = "blurDp"
+        const val KEY_BLUR_ENABLED = "blurEnabled"
         const val KEY_WALLPAPER_BLUR_DP = "wallpaperBlurDp"
         const val KEY_BRIGHTNESS = "brightness"
         const val KEY_SATURATION = "saturation"
@@ -150,6 +197,7 @@ data class SurfaceStyle(
         const val KEY_TINT_COLOR = "tintColor"
         const val KEY_TINT_OPACITY = "tintOpacity"
         const val KEY_AMBIENT = "ambient"
+        const val KEY_AMBIENT_ENABLED = "ambientEnabled"
 
         /** Explicitly no wallpaper on this surface; null instead clears the override and inherits the theme's. */
         const val WALLPAPER_NONE = "none"
@@ -263,6 +311,7 @@ data class SurfaceStyle(
                 vignette = number(o, KEY_VIGNETTE),
                 opacity = number(o, KEY_OPACITY),
                 blurDp = number(o, KEY_BLUR_DP),
+                blurEnabled = bool(o, KEY_BLUR_ENABLED),
                 wallpaperBlurDp = number(o, KEY_WALLPAPER_BLUR_DP) ?: number(o, KEY_WALLPAPER_BLUR_DP_ALT),
                 brightness = number(o, KEY_BRIGHTNESS),
                 saturation = number(o, KEY_SATURATION),
@@ -275,7 +324,8 @@ data class SurfaceStyle(
                 borderOpacity = number(o, KEY_BORDER_OPACITY),
                 tintColor = if (o.has(KEY_TINT_COLOR) && !o.isNull(KEY_TINT_COLOR)) normalizeTintColor(o.optString(KEY_TINT_COLOR)) else null,
                 tintOpacity = number(o, KEY_TINT_OPACITY),
-                ambient = if (o.has(KEY_AMBIENT) && !o.isNull(KEY_AMBIENT)) normalizeAmbient(o.optString(KEY_AMBIENT)) else null
+                ambient = if (o.has(KEY_AMBIENT) && !o.isNull(KEY_AMBIENT)) normalizeAmbient(o.optString(KEY_AMBIENT)) else null,
+                ambientEnabled = bool(o, KEY_AMBIENT_ENABLED)
             ).bounded()
             return style.takeUnless { it.isEmpty() }
         }
@@ -284,6 +334,15 @@ data class SurfaceStyle(
             if (!o.has(key) || o.isNull(key)) return null
             val d = o.optDouble(key, Double.NaN)
             return if (d.isFinite()) d.toFloat() else null
+        }
+
+        private fun bool(o: JSONObject, key: String): Boolean? {
+            if (!o.has(key) || o.isNull(key)) return null
+            return when (val raw = o.opt(key)) {
+                is Boolean -> raw
+                is String -> raw.trim().lowercase().toBooleanStrictOrNull()
+                else -> null
+            }
         }
     }
 }
@@ -295,6 +354,11 @@ data class SurfaceStyle(
  * look; per-role typography tuning is stored under [typography].
  */
 data class ThemeAppearance(
+    /**
+     * Global appearance defaults layered under every surface (chat, sidebar, terminal) unless a surface overrides a
+     * field. Null leaves each surface exactly as it was.
+     */
+    val global: SurfaceStyle? = null,
     val chat: SurfaceStyle? = null,
     val sidebar: SurfaceStyle? = null,
     val terminal: SurfaceStyle? = null,
@@ -330,11 +394,12 @@ data class ThemeAppearance(
 ) {
     /** Whether every surface, component and root field is unset (inherits the theme's normal look). */
     fun isEmpty(): Boolean =
-        chat == null && sidebar == null && terminal == null && uiFont == null && monoFont == null &&
+        global == null && chat == null && sidebar == null && terminal == null && uiFont == null && monoFont == null &&
             chatFont == null && density == null && bubbleStyle == null && components.isEmpty() && typography.isEmpty()
 
     /** This appearance with every field validated/bounded and empty surfaces turned into null. */
     fun bounded(): ThemeAppearance = ThemeAppearance(
+        global = global?.bounded()?.takeUnless { it.isEmpty() },
         chat = chat?.bounded()?.takeUnless { it.isEmpty() },
         sidebar = sidebar?.bounded()?.takeUnless { it.isEmpty() },
         terminal = terminal?.bounded()?.takeUnless { it.isEmpty() },
@@ -349,6 +414,7 @@ data class ThemeAppearance(
 
     /** Only the fields that are set, under the same keys as this class's properties. */
     fun toJson(): JSONObject = JSONObject().apply {
+        global?.takeUnless { it.isEmpty() }?.let { put(KEY_GLOBAL, it.toJson()) }
         chat?.takeUnless { it.isEmpty() }?.let { put(KEY_CHAT, it.toJson()) }
         sidebar?.takeUnless { it.isEmpty() }?.let { put(KEY_SIDEBAR, it.toJson()) }
         terminal?.takeUnless { it.isEmpty() }?.let { put(KEY_TERMINAL, it.toJson()) }
@@ -372,6 +438,7 @@ data class ThemeAppearance(
     }
 
     companion object {
+        const val KEY_GLOBAL = "global"
         const val KEY_CHAT = "chat"
         const val KEY_SIDEBAR = "sidebar"
         const val KEY_TERMINAL = "terminal"
@@ -423,6 +490,7 @@ data class ThemeAppearance(
         fun fromJson(o: JSONObject?): ThemeAppearance? {
             if (o == null) return null
             val appearance = ThemeAppearance(
+                global = SurfaceStyle.fromJson(o.optJSONObject(KEY_GLOBAL)),
                 chat = SurfaceStyle.fromJson(o.optJSONObject(KEY_CHAT)),
                 sidebar = SurfaceStyle.fromJson(o.optJSONObject(KEY_SIDEBAR)),
                 terminal = SurfaceStyle.fromJson(o.optJSONObject(KEY_TERMINAL)),

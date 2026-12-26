@@ -157,6 +157,9 @@ fun LocalTerminalContent(
 
     var hasEverHadSessions by remember { mutableStateOf(false) }
 
+    // The terminal closes only by the red exit button, never because the last session was closed
+    var explicitExit by remember { mutableStateOf(false) }
+
     // Ensure sessions are restored from remote tmux or created
     LaunchedEffect(customSession) {
         if (customSession == null && sessions.isEmpty()) {
@@ -164,13 +167,18 @@ fun LocalTerminalContent(
         }
     }
 
-    // Auto close terminal dialog ONLY when all sessions are closed by the user
+    // Closing the last session keeps the terminal open: it gets a new session instead (only the red exit button
+    // in the pill, the sessions dropdown or the drawer closes it)
     LaunchedEffect(sessions, customSession) {
         if (customSession == null) {
             if (sessions.isNotEmpty()) {
                 hasEverHadSessions = true
             } else if (hasEverHadSessions && !isSyncingTmux) {
-                onClose()
+                if (explicitExit) {
+                    onClose()
+                } else {
+                    LocalTerminalManager.createNewSession(context)
+                }
             }
         }
     }
@@ -402,6 +410,7 @@ fun LocalTerminalContent(
         val currentPty = customSession ?: LocalTerminalManager.sessions.value.find { it.id == LocalTerminalManager.activeSessionId.value } ?: activeSession
         if (currentPty.isExited.value && (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || fallbackString == "\r" || fallbackString == "\n")) {
             if (customSession != null) {
+                explicitExit = true
                 onClose()
             } else {
                 LocalTerminalManager.closeSession(currentPty.id)
@@ -1000,6 +1009,12 @@ fun LocalTerminalContent(
             )
         }
 
+        // the red exit button (the only way this terminal closes with sessions left)
+        val exitTerminal: () -> Unit = {
+            explicitExit = true
+            onClose()
+        }
+
         // DRAGGABLE FLOATING TAB PILL (Move anywhere on screen); can be turned off in Settings → Terminal
         if (showFloatingPill && sessionPillEnabled && customSession == null) {
             val pillShape = if (terminalOverride != null) {
@@ -1093,6 +1108,20 @@ fun LocalTerminalContent(
                                         )
                                         IconButton(
                                             onClick = {
+                                                renamingSession = sess
+                                                isTabsMenuExpanded = false
+                                            },
+                                            modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(20.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Edit,
+                                                contentDescription = L.components.terminalSessionsDrawer.renameSessionName(sessTitle),
+                                                tint = Color.Gray,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
                                                 sessionToClose = sess
                                                 isTabsMenuExpanded = false
                                             },
@@ -1157,6 +1186,32 @@ fun LocalTerminalContent(
                                 }
                             }
                         }
+
+                        // Exit KiriTerm (red): the only item here that closes this terminal; closing a tab never does
+                        HorizontalDivider(thickness = 0.5.dp, color = windowColors.editorText.copy(alpha = 0.2f))
+
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Exit terminal",
+                                    color = windowColors.danger,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.PowerSettingsNew,
+                                    contentDescription = null,
+                                    tint = windowColors.danger,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            onClick = {
+                                isTabsMenuExpanded = false
+                                exitTerminal()
+                            }
+                        )
                     }
                 }
 
@@ -1172,14 +1227,20 @@ fun LocalTerminalContent(
 
                 Spacer(modifier = Modifier.width(2.dp))
 
-                // Close / Hide Button
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(24.dp)
+                // Red exit button: the only tap (besides the dropdown's Exit item and the drawer's exit) that
+                // closes this terminal; closing a tab never does
+                Box(
+                    modifier = Modifier
+                        .a11yMinTouchTarget(LocalTalkBackOn.current)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(windowColors.danger)
+                        .clickable(onClickLabel = "Exit terminal", onClick = exitTerminal),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = L.common.close,
+                        imageVector = Icons.Default.PowerSettingsNew,
+                        contentDescription = "Exit terminal",
                         tint = Color.White,
                         modifier = Modifier.size(14.dp)
                     )
@@ -1205,6 +1266,7 @@ fun LocalTerminalContent(
                 onRenameSession = { sess, name -> LocalTerminalManager.renameSession(sess.id, name) },
                 onCloseSession = { sessionToClose = it },
                 onCloseAllSessions = { LocalTerminalManager.closeAll() },
+                onExitTerminal = exitTerminal,
                 onOpenSettings = onOpenSettings
             )
         }

@@ -4,17 +4,19 @@ import ai.antigem.theme.SurfaceKind
 import ai.antigem.theme.SurfaceStyle
 import ai.antigem.theme.ThemeAppearance
 
-/** The surfaces the appearance editor can style. */
-internal enum class AppearanceSurface { CHAT, SIDEBAR, TERMINAL }
+/** The scopes the appearance editor can style: the global layer and each individual surface. */
+internal enum class AppearanceSurface { GLOBAL, CHAT, SIDEBAR, TERMINAL }
 
+/** The surface kind used to render a live preview for this scope (Global previews the Chat interface). */
 internal fun AppearanceSurface.toSurfaceKind(): SurfaceKind = when (this) {
-    AppearanceSurface.CHAT -> SurfaceKind.CHAT
+    AppearanceSurface.GLOBAL, AppearanceSurface.CHAT -> SurfaceKind.CHAT
     AppearanceSurface.SIDEBAR -> SurfaceKind.SIDEBAR
     AppearanceSurface.TERMINAL -> SurfaceKind.TERMINAL
 }
 
 internal fun ThemeAppearance.surfaceStyle(surface: AppearanceSurface): SurfaceStyle =
     when (surface) {
+        AppearanceSurface.GLOBAL -> global
         AppearanceSurface.CHAT -> chat
         AppearanceSurface.SIDEBAR -> sidebar
         AppearanceSurface.TERMINAL -> terminal
@@ -22,14 +24,16 @@ internal fun ThemeAppearance.surfaceStyle(surface: AppearanceSurface): SurfaceSt
 
 internal fun ThemeAppearance.withSurfaceStyle(surface: AppearanceSurface, style: SurfaceStyle?): ThemeAppearance =
     when (surface) {
+        AppearanceSurface.GLOBAL -> copy(global = style?.takeUnless { it.isEmpty() })
         AppearanceSurface.CHAT -> copy(chat = style?.takeUnless { it.isEmpty() })
         AppearanceSurface.SIDEBAR -> copy(sidebar = style?.takeUnless { it.isEmpty() })
         AppearanceSurface.TERMINAL -> copy(terminal = style?.takeUnless { it.isEmpty() })
     }
 
 /**
- * Clears appearance overrides (surfaces, density and bubbles) while preserving the shared font draft (uiFont and
- * monoFont). The appearance editor does not own the font controls, so resetting it must never drop unsaved fonts.
+ * Clears appearance overrides (global layer, surfaces, density and bubbles) while preserving the shared font draft
+ * (uiFont and monoFont). The appearance editor does not own the font controls, so resetting it must never drop unsaved
+ * fonts.
  */
 internal fun ThemeAppearance.withoutAppearanceOverrides(): ThemeAppearance =
     ThemeAppearance(uiFont = uiFont, monoFont = monoFont)

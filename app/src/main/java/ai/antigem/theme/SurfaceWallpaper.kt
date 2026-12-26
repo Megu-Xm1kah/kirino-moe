@@ -48,11 +48,22 @@ data class SurfaceFraming(
  * A [SurfaceStyle] becomes a [SurfaceFraming]. A null value always inherits the current behavior.
  */
 object SurfaceWallpaper {
-    /** The appearance style of [surface] on [theme], or null when the theme leaves it alone. */
-    fun styleOf(theme: AppTheme, surface: SurfaceKind): SurfaceStyle? = when (surface) {
-        SurfaceKind.CHAT -> theme.appearance?.chat
-        SurfaceKind.SIDEBAR -> theme.appearance?.sidebar
-        SurfaceKind.TERMINAL -> theme.appearance?.terminal
+    /**
+     * The appearance style of [surface] on [theme], or null when the theme leaves it alone. The theme's global
+     * appearance layer is merged underneath the surface's own style, so global choices cascade to every surface
+     * unless the surface overrides them.
+     */
+    fun styleOf(theme: AppTheme, surface: SurfaceKind): SurfaceStyle? {
+        val appearance = theme.appearance ?: return null
+        val specific = when (surface) {
+            SurfaceKind.CHAT -> appearance.chat
+            SurfaceKind.SIDEBAR -> appearance.sidebar
+            SurfaceKind.TERMINAL -> appearance.terminal
+        }
+        val global = appearance.global
+        if (global == null) return specific
+        if (specific == null) return global
+        return global.mergeWith(specific)
     }
 
     /** [style] as a [SurfaceFraming], clamping every value to its contract range and filling defaults. */
