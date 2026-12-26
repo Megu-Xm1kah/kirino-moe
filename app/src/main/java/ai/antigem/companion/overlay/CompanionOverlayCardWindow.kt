@@ -58,6 +58,7 @@ import ai.antigem.companion.mascot.rememberMascotActivity
 import ai.antigem.companion.runtime.buildCompanionRuntimeDigest
 import ai.antigem.companion.runtime.rememberCompanionActivitySnapshot
 import ai.antigem.data.agent.HiddenChats
+import ai.antigem.data.remote.AgyBridgeService
 import ai.antigem.i18n.L
 import ai.antigem.theme.AppFontScale
 import ai.antigem.theme.GeminiTheme
@@ -69,7 +70,9 @@ import ai.antigem.ui.chat.ChatViewModelHolder
 import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.rememberTalkBackOn
 import ai.antigem.ui.overlay.canOverlay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -91,13 +94,22 @@ object CompanionOverlayCardWindow {
             mainHandler.post { show(appContext, onDismissed) }
             return
         }
-        if (!appContext.canOverlay()) return
+        if (!appContext.canOverlay()) {
+            onDismissed()
+            return
+        }
         if (rootView != null) {
             dismissCallback = onDismissed
             return
         }
-        val app = appContext as? Application ?: return
-        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val app = appContext as? Application ?: run {
+            onDismissed()
+            return
+        }
+        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: run {
+            onDismissed()
+            return
+        }
 
         val composeOwner = OverlayComposeOwner { hide() }
         val initialSettings = MascotPreferences.read(appContext)
@@ -178,6 +190,13 @@ object CompanionOverlayCardWindow {
                 }
 
                 val mascotSettings = MascotPreferences.current()
+                LaunchedEffect(Unit) {
+                    if (!AgyBridgeService.instance.systemConnectionState.value.isReady) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { AgyBridgeService.instance.reconcileServerStatus() }
+                        }
+                    }
+                }
                 LaunchedEffect(
                     mascotSettings.blurOverlayBackground,
                     mascotSettings.overlayBackgroundBlurDp
@@ -232,6 +251,7 @@ object CompanionOverlayCardWindow {
         val added = runCatching { wm.addView(container, params) }.isSuccess
         if (!added) {
             composeOwner.destroy()
+            onDismissed()
             return
         }
 

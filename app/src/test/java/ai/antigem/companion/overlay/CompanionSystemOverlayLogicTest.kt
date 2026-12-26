@@ -291,13 +291,43 @@ class CompanionSystemOverlayLogicTest {
     fun roamDelayBoundsMatchAwarenessLevels() {
         for (seed in -5..25) {
             val expr = nextOverlayRoamDelayMs(CompanionAwarenessLevel.EXPRESSIVE, seed)
-            assertTrue("EXPRESSIVE delay out of range: $expr", expr in 18_000L..34_000L)
+            assertTrue("EXPRESSIVE delay out of range: $expr", expr in 10_000L..18_000L)
 
             val aware = nextOverlayRoamDelayMs(CompanionAwarenessLevel.AWARE, seed)
-            assertTrue("AWARE delay out of range: $aware", aware in 35_000L..65_000L)
+            assertTrue("AWARE delay out of range: $aware", aware in 14_000L..24_000L)
 
             assertEquals(Long.MAX_VALUE, nextOverlayRoamDelayMs(CompanionAwarenessLevel.SILENT, seed))
         }
+    }
+
+    @Test
+    fun chaoticRoamActionsAndSupermanMirrorAndFightHandBehaveAsExpected() {
+        val allActions = OverlayRoamAction.entries.toSet()
+        assertTrue(OverlayRoamAction.SUPERMAN_CRUISE in allActions)
+        assertTrue(OverlayRoamAction.PINBALL_ZOOMIES in allActions)
+        assertTrue(OverlayRoamAction.EDGE_SLIDE in allActions)
+        assertTrue(OverlayRoamAction.SELF_YEET_FLIP in allActions)
+
+        val pinball = computeRoamImpulse(
+            OverlayRoamAction.PINBALL_ZOOMIES, posX = 50f, posY = 600f,
+            areaLeft = 0f, areaTop = 0f, areaRight = 1080f, areaBottom = 1920f, sizePx = 200f, seed = 100,
+        )
+        val pinballSpeed = kotlin.math.hypot(pinball.first, pinball.second)
+        assertTrue("Pinball speed out of range: $pinballSpeed", pinballSpeed in 1_790f..2_410f)
+
+        val yeet = computeRoamImpulse(
+            OverlayRoamAction.SELF_YEET_FLIP, posX = 400f, posY = 800f,
+            areaLeft = 0f, areaTop = 0f, areaRight = 1080f, areaBottom = 1920f, sizePx = 200f, seed = 3,
+        )
+        assertTrue("Expected upward yeet impulse, got ${yeet.second}", yeet.second < -500f)
+
+        assertTrue(computeSupermanFlightMirror(-100f))
+        assertFalse(computeSupermanFlightMirror(0f))
+        assertFalse(computeSupermanFlightMirror(100f))
+
+        // Base ~25% chance when recentSlams == 0, ~55% when recentSlams > 0.
+        assertEquals(25, (0 until 100).count { shouldFightHand(recentSlams = 0, seed = it) })
+        assertEquals(55, (0 until 100).count { shouldFightHand(recentSlams = 2, seed = it) })
     }
 
     @Test
