@@ -40,7 +40,7 @@ object BundledMascot {
 
     const val MAX_ASSET_BYTES_PER_FILE = 8 * 1024 * 1024
     const val MAX_ASSET_BYTES_TOTAL = 16 * 1024 * 1024
-    const val MAX_DECODED_BYTES = 8L * 1024 * 1024
+    const val MAX_DECODED_BYTES = 24L * 1024 * 1024
 
     private const val MAX_PACK_ID_LENGTH = 64
     private val PACK_ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]*$")
