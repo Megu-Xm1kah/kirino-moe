@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Kirino</string>
-    <string name="anti_term_name">AntiTerm</string>
+    <string name="anti_term_name">KiriTerm</string>
     <string name="interceptor_name">Interceptor</string>
     <string name="termux_name">Termux</string>
     <string name="accessibility_service_name">Kirino Android Automation</string>

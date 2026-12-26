@@ -25,7 +25,7 @@ enum class HomeAction(
     NEW_DSH("new_dsh", { L.homescreen.homeAction.dshChat }, { L.homescreen.homeAction.aNewDshChat }, 0xFF4D6BFE, R.drawable.ic_home_add_chat, AgentKind.DSH),
     NEW_FX("new_fx", { L.homescreen.homeAction.fxChat }, { L.homescreen.homeAction.aNewFxChat }, 0xFFF43F5E, R.drawable.ic_home_add_chat, AgentKind.FX),
     TERMINAL("terminal", { L.homescreen.homeAction.terminal }, { L.homescreen.homeAction.theTerminalPage }, 0xFF334155, R.drawable.ic_home_terminal),
-    TERMINAL_WINDOW("terminal_window", { "AntiTerm" }, { L.homescreen.homeAction.theTerminalInAWindowOf }, 0xFF1E293B, R.drawable.ic_home_window),
+    TERMINAL_WINDOW("terminal_window", { "KiriTerm" }, { L.homescreen.homeAction.theTerminalInAWindowOf }, 0xFF1E293B, R.drawable.ic_home_window),
     BROWSER("browser", { L.homescreen.homeAction.browser }, { L.homescreen.homeAction.antigemsWebBrowser }, 0xFF0EA5E9, R.drawable.ic_home_browser),
     IDE("ide", { L.homescreen.homeAction.code }, { L.homescreen.homeAction.theCodeEditor }, 0xFF6366F1, R.drawable.ic_home_code),
     FILES("files", { L.homescreen.homeAction.files }, { L.homescreen.homeAction.theFileManager }, 0xFFF59E0B, R.drawable.ic_home_folder),

@@ -991,7 +991,7 @@ internal fun AppearanceSubScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                             modifier = Modifier.searchableSetting(
-                                SettingsSection.APPEARANCE, L.settings.dialog.launcherIconNameStyle, keywords = "antiterm termux terminal classic"
+                                SettingsSection.APPEARANCE, L.settings.dialog.launcherIconNameStyle, keywords = "antiterm kiriterm termux terminal classic"
                             ).padding(bottom = 8.dp)
                         )
 
@@ -1031,7 +1031,7 @@ internal fun AppearanceSubScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     ai.antigem.ui.components.AppIconImage(
-                                        contentDescription = "AntiTerm",
+                                        contentDescription = "KiriTerm",
                                         modifier = Modifier.matchParentSize()
                                     )
                                 }
@@ -1040,7 +1040,7 @@ internal fun AppearanceSubScreen(
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "AntiTerm",
+                                        text = "KiriTerm",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
