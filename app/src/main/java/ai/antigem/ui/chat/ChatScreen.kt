@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import ai.antigem.ui.components.label
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -68,6 +69,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.draw.clip
@@ -5445,13 +5447,13 @@ private fun ChatTopBar(
                 ai.antigem.data.local.LocalEnvironmentManager.isInstalled(context) ||
                 systemConnectionState.status != ai.antigem.data.remote.SystemStatus.OFFLINE
 
-            val talkBack = LocalTalkBackOn.current
-            val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-            val projectMaxWidth = when {
-                talkBack -> 168.dp
-                screenWidth < 360 -> 96.dp
-                screenWidth < 412 -> 116.dp
-                else -> 140.dp
+            val projectMaxWidth = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380) 84.dp else 112.dp
+            val statusDescription = L.components.a11y.agentStatusValue(
+                agentEntries.joinToString { "${it.agent.label()}: ${it.label}" }
+            )
+            val openStatus = {
+                onFocusedStatusAgentChange(null)
+                onStatusMenuOpenChange(true)
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
@@ -5515,55 +5517,31 @@ private fun ChatTopBar(
                 }
                 }
                 Spacer(modifier = Modifier.width(6.dp))
+                // Reserve title space before measuring the shortcuts. Crowded headers scroll
+                // instead of shrinking individual hit regions or pushing the title off screen.
+                Row(
+                    modifier = Modifier.layout { measurable, constraints ->
+                        val available = constraints.maxWidth
+                        val reserve = minOf(96.dp.roundToPx(), available / 3)
+                        val controls = measurable.measure(constraints.copy(maxWidth = available - reserve))
+                        layout(controls.width, controls.height) { controls.placeRelative(0, 0) }
+                    }.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                 Box {
-                    // before the chat starts a tap picks the project; after, it shows the agents' status
-                    Row(
-                        modifier = Modifier
-                            .widthIn(max = projectMaxWidth)
-                            .heightIn(min = if (talkBack) 48.dp else 30.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            // nothing to open (chat started, no agent status): plain text for TalkBack, not a "disabled" button
-                            .then(
-                                if (!isChatStarted || showAgentStatus) Modifier.clickable(
-                                    role = Role.Button,
-                                    onClickLabel = if (!isChatStarted) L.chat.screen.chooseProject else L.components.a11y.agentsStatus
-                                ) {
-                                    if (!isChatStarted) onShowProjectPickerDialogChange(true)
-                                    else {
-                                        onFocusedStatusAgentChange(null)
-                                        onStatusMenuOpenChange(true)
-                                    }
-                                } else Modifier
-                            )
-                            .padding(start = if (showAgentStatus) 4.dp else 10.dp, end = if (isChatStarted) 9.dp else 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (showAgentStatus) {
-                            // Status remains independently accessible while the project picker is active.
-                            Box(
-                                modifier = Modifier
-                                    .size(if (talkBack) 48.dp else 24.dp)
-                                    .clip(CircleShape)
-                                    .clickable(role = Role.Button) {
-                                        onFocusedStatusAgentChange(null)
-                                        onStatusMenuOpenChange(true)
-                                    }
-                                    .semantics {
-                                        contentDescription = L.components.a11y.agentStatusValue(
-                                            agentEntries.joinToString { "${it.agent.label()}: ${it.label}" }
-                                        )
-                                    },
-                                contentAlignment = Alignment.Center
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!isChatStarted && showAgentStatus) {
+                            IconButton(
+                                onClick = openStatus,
+                                modifier = Modifier.size(48.dp).semantics { contentDescription = statusDescription }
                             ) {
                                 HeaderAgentHealth(agentEntries)
                             }
-                            Spacer(modifier = Modifier.width(2.dp))
                         }
                         if (isAnyGenerationOrTaskActive) {
                             Box(
                                 modifier = Modifier
-                                    .size(if (talkBack) 48.dp else 24.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button) { onScreenAwakeInfoOpenChange(true) },
                                 contentAlignment = Alignment.Center
@@ -5621,24 +5599,52 @@ private fun ChatTopBar(
                                     }
                                 }
                             }
-                            Spacer(modifier = Modifier.width(2.dp))
                         }
-                        Text(
-                            text = displayedProjectName,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (isChatStarted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (!isChatStarted) {
-                            Icon(
-                                imageVector = Icons.Default.ArrowDropDown,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        // The visible chip stays compact inside its own full-height target.
+                        val hasStatus = isChatStarted && showAgentStatus
+                        Box(
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, maxWidth = projectMaxWidth, minHeight = 48.dp)
+                                .then(when {
+                                    !isChatStarted -> Modifier.clickable(
+                                        role = Role.Button, onClickLabel = L.chat.screen.chooseProject
+                                    ) { onShowProjectPickerDialogChange(true) }
+                                    hasStatus -> Modifier.clickable(
+                                        role = Role.Button, onClickLabel = L.components.a11y.agentsStatus,
+                                        onClick = openStatus
+                                    )
+                                    else -> Modifier
+                                }),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .heightIn(min = 30.dp)
+                                    .padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (hasStatus) {
+                                    Box(Modifier.semantics { contentDescription = statusDescription }) {
+                                        HeaderAgentHealth(agentEntries)
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                Text(
+                                    text = displayedProjectName,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isChatStarted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (!isChatStarted) {
+                                    Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                     ai.antigem.ui.agents.AgentStatusMenu(
@@ -5842,6 +5848,7 @@ private fun ChatTopBar(
                             }
                         )
                     }
+                }
                 }
             }
         },
