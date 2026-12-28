@@ -20,6 +20,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -68,7 +73,7 @@ fun ThemeAppearanceSettings(
         keywords = "appearance wallpaper material ambient font density bubbles theme editor"
     ) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(22.dp),
             color = cardBg,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
             modifier = Modifier.fillMaxWidth()
@@ -77,6 +82,12 @@ fun ThemeAppearanceSettings(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                ai.antigem.theme.ThemeDraftPreview(
+                    theme = theme,
+                    appearance = appearance,
+                    surface = ai.antigem.theme.SurfaceKind.CHAT,
+                    modifier = Modifier.fillMaxWidth().height(146.dp).clip(RoundedCornerShape(14.dp))
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         L.settings.themeAppearance.title,
@@ -100,15 +111,17 @@ fun ThemeAppearanceSettings(
                 }
                 Button(
                     onClick = { open = true },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.searchableSetting(
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).searchableSetting(
                         SettingsSection.THEMES,
                         L.settings.themeAppearance.openEditor,
                         hint = L.settings.themeAppearance.openEditorHint,
                         keywords = "customize appearance editor"
                     )
                 ) {
-                    Text(L.settings.themeAppearance.openEditor, fontSize = 12.5.sp)
+                    Icon(Icons.Outlined.Tune, null, Modifier.size(19.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(L.settings.themeAppearance.openEditor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -136,19 +149,19 @@ internal fun AppearanceChoice(label: String, selected: Boolean, enabled: Boolean
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         color = when {
             !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-            selected -> windowColors.primary
+            selected -> MaterialTheme.colorScheme.onPrimaryContainer
             else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
         },
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) windowColors.primary.copy(alpha = 0.14f) else Color.Transparent)
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
             .border(
                 1.dp,
-                if (selected) windowColors.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                if (selected) windowColors.primary.copy(alpha = 0.55f) else Color.Transparent,
                 RoundedCornerShape(14.dp)
             )
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 13.dp, vertical = 9.dp)
     )
 }
 
@@ -192,29 +205,26 @@ internal fun AppearanceSlider(
             )
             Text(
                 if (value == null) {
-                    inheritedDisplay?.let { L.settings.themeAppearance.inheritedEffective(it) }
-                        ?: L.settings.themeAppearance.inherited
+                    L.settings.themeAppearance.inheritedEffective(inheritedDisplay ?: format(currentValue))
                 } else format(value),
                 fontSize = 11.5.sp,
                 fontWeight = if (value == null) FontWeight.Normal else FontWeight.SemiBold,
-                color = muted,
+                color = if (value != null && enabled) windowColors.primary else muted,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = enabled && value != null, role = Role.Button) { editValue = true }
+                    .background(windowColors.primary.copy(alpha = if (value == null) .05f else .12f))
+                    .clickable(enabled = enabled, role = Role.Button) { editValue = true }
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             )
             if (value != null) {
                 Spacer(Modifier.width(4.dp))
-                Text(
-                    L.settings.themeAppearance.clearOverride,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = windowColors.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = enabled) { if (onClear != null) onClear() else onChange(null) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                )
+                IconButton(
+                    onClick = { if (onClear != null) onClear() else onChange(null) },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(Icons.Outlined.RestartAlt, L.settings.themeAppearance.clearOverride,
+                        tint = windowColors.primary, modifier = Modifier.size(19.dp))
+                }
             }
         }
         Slider(
@@ -228,7 +238,8 @@ internal fun AppearanceSlider(
             thumb = {
                 Box(
                     Modifier
-                        .size(18.dp)
+                        .size(22.dp)
+                        .border(3.dp, MaterialTheme.colorScheme.surface, CircleShape)
                         .clip(CircleShape)
                         .background(if (enabled) windowColors.primary else windowColors.primary.copy(alpha = 0.35f))
                 )
@@ -236,7 +247,7 @@ internal fun AppearanceSlider(
             track = { state ->
                 SliderDefaults.Track(
                     sliderState = state,
-                    modifier = Modifier.height(4.dp),
+                    modifier = Modifier.height(7.dp),
                     enabled = enabled,
                     colors = sliderColors
                 )

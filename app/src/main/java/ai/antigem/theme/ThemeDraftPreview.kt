@@ -1,6 +1,16 @@
 package ai.antigem.theme
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.material.icons.outlined.*
+import ai.antigem.ui.agents.AgentMark
+import ai.antigem.domain.model.AgentKind
+import ai.antigem.ui.claude.ControlChip
+import ai.antigem.ui.drawer.PanelMode
+import ai.antigem.ui.drawer.panelOptions
+import ai.antigem.ui.drawer.scrim
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +38,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
@@ -54,7 +65,7 @@ import ai.antigem.i18n.LocalLanguageVersion
  * draft would have, plus a read-only miniature of the Chat, Sidebar or Terminal using the draft palette, fonts,
  * density and bubble style. When [fullScreen] is true it renders the same interface at real scale, filling the
  * available space behind the appearance editor chrome. It never touches ThemeManager, never writes to the shared
- * wallpaper cache, installs no pointer input and starts no animation clock.
+ * wallpaper cache or opens a session. Only the interactive editor uses animated effects.
  */
 @Composable
 fun ThemeDraftPreview(
@@ -125,7 +136,10 @@ fun ThemeDraftPreview(
             val card = token(tokens, "card", scheme.surface)
             val border = token(tokens, "border", scheme.outline)
             val shape = RoundedCornerShape(12.dp)
-            val sidebarShape: Shape = DrawerBackdrop.sheetShape(DrawerBackdrop.cornerRadius(material))
+            val panels = panelOptions()
+            val detached = fullScreen && surface == SurfaceKind.SIDEBAR && panels.history != PanelMode.Classic
+            val sidebarShape: Shape = if (detached) RoundedCornerShape(material.cornerDp ?: 24.dp)
+                else DrawerBackdrop.sheetShape(DrawerBackdrop.cornerRadius(material))
             val sidebarStyle = if (surface == SurfaceKind.SIDEBAR) style else draftAppearance?.sidebar
             val sidebarTint = DrawerBackdrop.tintColorOf(sidebarStyle)
             val sidebarOverlay = if (!fullScreen && surface == SurfaceKind.SIDEBAR) {
@@ -148,8 +162,24 @@ fun ThemeDraftPreview(
                     .clip(shape)
                     .border(1.dp, scheme.outline.copy(alpha = 0.25f), shape)
             }
+            Column(modifier = frameModifier) {
+                if (fullScreen) {
+                    val prefs = rememberPreviewPrefs()
+                    val tabs = remember(prefs) {
+                        val saved = prefs.getFloatingSwitcherItemsSync()
+                        if ("settings" in saved) saved else saved + "settings"
+                    }
+                    if (prefs.getSwitcherDockedSync()) {
+                        Box(Modifier.clearAndSetSemantics { }) {
+                            ai.antigem.ui.components.DockedSwitcher(
+                                if (surface == SurfaceKind.TERMINAL) ai.antigem.AppViewMode.TERMINAL else ai.antigem.AppViewMode.CHAT,
+                                tabs
+                            ) { }
+                        }
+                    }
+                }
             Box(
-                modifier = frameModifier
+                modifier = Modifier.fillMaxSize()
                     .drawBehind {
                         val hasWallpaper = wallpaper.image != null || wallpaper.art != null
                         when {
@@ -272,9 +302,23 @@ fun ThemeDraftPreview(
                         )
                     }
                     SurfaceKind.SIDEBAR -> if (fullScreen) {
+                        val focus = panels.leftFocus
+                        val floating = panels.history == PanelMode.Floating
+                        val allowed = DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco)
+                        Box(Modifier.fillMaxSize().drawerContentBackdrop(
+                            material = material, hasSidebarWallpaper = wallpaper.image != null || wallpaper.art != null,
+                            drawerVisible = remember { androidx.compose.runtime.mutableStateOf(true) },
+                            materialBlurDisabled = !allowed, focusDp = focus.radius
+                        )) {
+                            FullScreenChatSample(scheme, topBar, composer, bubbles, code, bubbleMaterial,
+                                chatWallpaper?.image != null || chatWallpaper?.art != null, card, border, previewFonts)
+                        }
+                        Box(Modifier.fillMaxSize().background(focus.scrim(allowed)))
                         val drawerModifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(0.86f)
+                            .fillMaxWidth(focus.width / 100f)
+                            .then(if (detached) Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp) else Modifier)
+                            .wrapContentHeight(androidx.compose.ui.BiasAlignment.Vertical(if (floating) panels.historyBias else 0f))
+                            .fillMaxHeight(if (floating) panels.historyHeight else 1f)
                             .clip(sidebarShape)
                             .drawBehind {
                                 val hasSidebarWallpaper = wallpaper.image != null || wallpaper.art != null
@@ -298,11 +342,13 @@ fun ThemeDraftPreview(
                             )
                             .appearanceTintBehind(sidebarTint, sidebarShape)
                             .appearanceBorder(
-                                style = sidebarStyle,
+                                style = if (detached && sidebarStyle?.borderMode == null)
+                                    (sidebarStyle ?: SurfaceStyle()).copy(borderMode = SurfaceStyle.BORDER_MODE_OUTLINE)
+                                    else sidebarStyle,
                                 edge = AppearanceEdge.DRAWER,
                                 shape = sidebarShape,
-                                fallbackColor = scheme.outline.copy(alpha = 0.7f),
-                                fallbackWidth = 0.dp
+                                fallbackColor = if (detached) scheme.primary.copy(alpha = .4f) else scheme.outline.copy(alpha = .7f),
+                                fallbackWidth = if (detached && focus.preset != 5) 1.dp else 0.dp
                             )
                         FullScreenSidebarSample(
                             modifier = drawerModifier,
@@ -350,8 +396,15 @@ fun ThemeDraftPreview(
                     }
                 }
             }
+            }
         }
     }
+}
+
+@Composable
+private fun rememberPreviewPrefs(): ai.antigem.data.preferences.AuthPreferences {
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    return remember(context) { ai.antigem.data.preferences.AuthPreferences(context) }
 }
 
 private class DraftWallpaper(
@@ -1048,9 +1101,14 @@ private fun FullScreenChatSample(
     }
     val chatSmall = fonts.chat(MaterialTheme.typography.bodySmall)
     val codeStyle = fonts.code(MaterialTheme.typography.bodySmall)
-    val codeShape = RoundedCornerShape(12.dp)
-    Column(Modifier.fillMaxSize()) {
-        Row(
+    val codeShape = RoundedCornerShape(code.material.cornerDp ?: 12.dp)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val short = maxHeight < 300.dp
+    val wide = maxWidth >= 360.dp
+    val prefs = rememberPreviewPrefs()
+    val header = remember(prefs) { prefs.getChatHeaderItemsSync() }
+    Column(Modifier.fillMaxSize().then(if (short) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+        if (!prefs.getChatHeaderHiddenSync()) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
@@ -1074,65 +1132,26 @@ private fun FullScreenChatSample(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(Modifier.size(24.dp).clip(CircleShape).background(scheme.primary))
-            Text(
-                text = L.common.chat,
-                modifier = Modifier.weight(1f),
-                style = fonts.ui(MaterialTheme.typography.titleMedium),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "•••",
-                fontSize = 16.sp,
-                color = scheme.onSurfaceVariant.copy(alpha = 0.75f),
-                maxLines = 1
-            )
+            Icon(Icons.Outlined.Menu, null, tint = scheme.onSurface, modifier = Modifier.size(21.dp))
+            AgentMark(AgentKind.CODEX, size = 18.dp)
+            Text(L.settings.studio.sampleTitle, Modifier.weight(1f), style = fonts.ui(MaterialTheme.typography.titleSmall),
+                fontWeight = FontWeight.Bold, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (wide) ControlChip("kirino", icon = Icons.Outlined.Info, color = scheme.primary)
+            if ("core" in header) Icon(Icons.Outlined.Dashboard, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            Icon(if (panelOptions().companionShortcut) Icons.Outlined.AutoAwesome else Icons.Outlined.PictureInPictureAlt,
+                null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            if ("newchat" in header) Icon(Icons.Outlined.Add, null, tint = scheme.onSurface, modifier = Modifier.size(21.dp))
         }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .then(if (short) Modifier else Modifier.weight(1f).verticalScroll(rememberScrollState()))
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
-            Text(
-                text = L.drawer.chatHistoryDrawer.today,
-                style = fonts.ui(MaterialTheme.typography.labelSmall),
-                fontSize = 11.sp,
-                color = scheme.onSurfaceVariant.copy(alpha = 0.65f),
-                modifier = Modifier.fillMaxWidth(),
-                maxLines = 1
-            )
-            Box(Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Here's a live preview of how your chat looks with this appearance.",
-                    modifier = Modifier
-                        .chatBubbleBackground(bubbleMaterial)
-                        .appearanceTintBehind(bubbles.tint, bubbleShape)
-                        .appearanceBorder(
-                            style = bubbles.style,
-                            edge = AppearanceEdge.COMPONENT,
-                            shape = bubbleShape,
-                            fallbackColor = bubbleBorderFallback,
-                            fallbackWidth = bubbleFallbackWidth
-                        )
-                        .padding(horizontal = bubblePadH, vertical = bubblePadV),
-                    style = chatSmall,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    color = scheme.onSurface,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Text(
-                    text = "Can I see the code block and composer too?",
+                    text = L.settings.studio.sampleRequest,
                     modifier = Modifier
                         .fillMaxWidth(0.72f)
                         .chatBubbleBackground(bubbleMaterial)
@@ -1153,11 +1172,12 @@ private fun FullScreenChatSample(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            Text(L.settings.studio.sampleReply, style = chatSmall, color = scheme.onSurface, lineHeight = 21.sp)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(codeShape)
-                    .background(scheme.surfaceVariant.copy(alpha = 0.78f), codeShape)
+                    .background(card, codeShape)
                     .previewAppearanceComponent(
                         component = code,
                         shape = codeShape,
@@ -1167,6 +1187,15 @@ private fun FullScreenChatSample(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("KOTLIN", Modifier.weight(1f), style = fonts.ui(MaterialTheme.typography.labelSmall),
+                        color = scheme.primary, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Outlined.OpenInFull, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Outlined.ContentCopy, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(border.copy(alpha = .4f)))
+                Spacer(Modifier.height(5.dp))
                 Text(
                     text = "fun main() {",
                     style = codeStyle,
@@ -1192,35 +1221,26 @@ private fun FullScreenChatSample(
                     color = scheme.onSurface
                 )
             }
-            Box(Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Looks great — the blur and corner radius update live.",
-                    modifier = Modifier
-                        .fillMaxWidth(0.82f)
-                        .chatBubbleBackground(bubbleMaterial)
-                        .appearanceTintBehind(bubbles.tint, bubbleShape)
-                        .appearanceBorder(
-                            style = bubbles.style,
-                            edge = AppearanceEdge.COMPONENT,
-                            shape = bubbleShape,
-                            fallbackColor = bubbleBorderFallback,
-                            fallbackWidth = bubbleFallbackWidth
-                        )
-                        .padding(horizontal = bubblePadH, vertical = bubblePadV),
-                    style = chatSmall,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    color = scheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Text(L.settings.studio.sampleDone, style = chatSmall, color = scheme.onSurface)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("↓ 614   ↑ 789", color = scheme.tertiary, style = codeStyle)
+                Text("20s   gpt-6.3-astra", color = scheme.onSurfaceVariant, style = codeStyle)
             }
         }
-        Row(
+        val options = panelOptions()
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (options.contextFirst) ControlChip(L.chat.agyChatControls.contextPercent(65), icon = Icons.Outlined.DataUsage, color = scheme.tertiary)
+            ControlChip(L.codex.chatUi.plan, icon = Icons.Outlined.Lightbulb, color = scheme.tertiary)
+            ControlChip(L.settings.studio.sampleAccess, icon = Icons.Outlined.WarningAmber, color = scheme.secondary, highlighted = true)
+            ControlChip(L.codex.chatUi.reasoningCodexeffortlabel("Max"), icon = Icons.Outlined.Psychology, color = scheme.primary, highlighted = true)
+            if (!options.contextFirst) ControlChip(L.chat.agyChatControls.contextPercent(65), icon = Icons.Outlined.DataUsage, color = scheme.tertiary)
+            ControlChip(L.codex.chatUi.limits, icon = Icons.Outlined.Info, color = scheme.onSurfaceVariant)
+        }
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .height(52.dp)
+                .padding(horizontal = 14.dp, vertical = 6.dp)
                 .drawBehind {
                     drawSurfaceMaterial(
                         shape = composerShape,
@@ -1237,21 +1257,25 @@ private fun FullScreenChatSample(
                     fallbackColor = border.copy(alpha = 0.75f),
                     fallbackWidth = 1.dp
                 )
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp)
         ) {
-            Text(
-                text = L.chat.screen.askAQuestionBrainstormIdeasOr,
-                modifier = Modifier.weight(1f),
-                style = fonts.ui(MaterialTheme.typography.bodyMedium),
-                fontSize = 14.sp,
-                color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Box(Modifier.size(30.dp).clip(CircleShape).background(scheme.primary.copy(alpha = 0.9f)))
+            Text(L.chat.screen.askAQuestionBrainstormIdeasOr, style = fonts.chat(MaterialTheme.typography.bodyMedium),
+                color = scheme.onSurfaceVariant.copy(alpha = .72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.Add, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Lock, null, tint = scheme.primary, modifier = Modifier.size(19.dp))
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                    ControlChip("GPT-6.3-Astra", icon = Icons.Outlined.AutoAwesome, color = scheme.onSurface)
+                    ControlChip("/", color = scheme.onSurfaceVariant)
+                    ControlChip("3", icon = Icons.Outlined.Layers, color = scheme.primary)
+                }
+                Icon(Icons.Outlined.ArrowUpward, null, tint = scheme.onPrimary,
+                    modifier = Modifier.size(34.dp).background(scheme.primary, CircleShape).padding(6.dp))
+            }
         }
+    }
     }
 }
 
@@ -1272,8 +1296,6 @@ private fun FullScreenSidebarSample(
     sidebarFooter: PreviewComponent,
     fonts: PreviewFonts
 ) {
-    val searchShape = RoundedCornerShape(14.dp)
-    val searchFill = SurfaceMaterial.withOpacity(card, material.opacity ?: 0.55f)
     val borderColor = border.copy(alpha = 0.7f)
     val rowShape = RoundedCornerShape(10.dp)
     val headerShape = RoundedCornerShape(8.dp)
@@ -1285,11 +1307,11 @@ private fun FullScreenSidebarSample(
         ChatDensity.COZY -> 7.dp
     }
     val chatRows = listOf(
-        Triple(L.chat.screen.newChat, L.common.justNow, true),
-        Triple("Theme notes", "2m", false),
-        Triple("Terminal setup", "14m", false),
-        Triple("Weekly plan", "1h", false),
-        Triple("Code review", "Yesterday", false)
+        Triple(L.settings.studio.sampleProject, "2m", false),
+        Triple(L.settings.studio.sampleTitle, L.common.justNow, true),
+        Triple(L.settings.studio.sampleReview, "14m", false),
+        Triple(L.settings.studio.sampleFiles, "1h", false),
+        Triple(L.chat.screen.newChat, "2h", false)
     )
     Column(
         modifier = modifier
@@ -1302,59 +1324,21 @@ private fun FullScreenSidebarSample(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(Modifier.size(22.dp).clip(CircleShape).background(scheme.primary))
-            Text(
-                text = "Chats",
-                style = fonts.ui(MaterialTheme.typography.titleMedium),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.onSurface,
-                maxLines = 1
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = "×",
-                fontSize = 20.sp,
-                color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                maxLines = 1
-            )
+            Text("Kirino", Modifier.weight(1f), style = fonts.ui(MaterialTheme.typography.titleMedium),
+                fontWeight = FontWeight.Bold, color = scheme.onSurface, maxLines = 1)
+            for (icon in listOf(Icons.Outlined.Search, Icons.Outlined.Add, Icons.Outlined.MoreVert)) {
+                Icon(icon, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .drawBehind {
-                    drawSurfaceMaterial(
-                        shape = searchShape,
-                        fill = searchFill,
-                        borderWidth = 0.dp,
-                        borderColor = Color.Transparent
-                    )
-                }
-                .previewAppearanceComponent(
-                    component = sidebarHeader,
-                    shape = searchShape,
-                    fallbackFill = scheme.surface,
-                    borderFallbackColor = borderColor
-                )
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Search,
-                contentDescription = null,
-                tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = L.drawer.chatHistoryDrawer.searchChats,
-                style = uiBody,
-                fontSize = 14.sp,
-                color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        Box(Modifier.fillMaxWidth().height(1.dp).background(borderColor.copy(alpha = .3f)))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+            ControlChip(L.settings.studio.sampleAll, color = scheme.primary, highlighted = true)
+            for ((agent, name) in listOf(AgentKind.AGY to "AGY", AgentKind.OPENCODE to "OC",
+                AgentKind.CODEX to "Codex", AgentKind.DSH to "DSH")) {
+                AgentMark(agent, size = 17.dp)
+                Text(name, style = uiLabel, color = scheme.onSurfaceVariant)
+            }
         }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()),
@@ -1362,18 +1346,19 @@ private fun FullScreenSidebarSample(
         ) {
             Spacer(Modifier.height(4.dp))
             SidebarHeader(
-                text = L.drawer.chatHistoryDrawer.pinned,
+                text = L.drawer.chatHistoryDrawer.today,
                 accent = scheme.primary,
-                pin = true,
+                pin = false,
                 component = sidebarHeader,
                 shape = headerShape,
                 borderColor = borderColor,
                 fonts = fonts
             )
-            chatRows.forEach { (title, time, selected) ->
+            chatRows.forEachIndexed { index, (title, time, selected) ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(start = if (index in 1..2) 18.dp else 0.dp)
                         .clip(rowShape)
                         .previewAppearanceComponent(
                             component = sidebarRow,
@@ -1386,16 +1371,12 @@ private fun FullScreenSidebarSample(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (selected) scheme.primary else scheme.tertiary.copy(alpha = 0.85f)))
-                    Text(
-                        text = title,
-                        modifier = Modifier.weight(1f),
-                        style = uiBody,
-                        fontSize = 14.sp,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (selected) Box(Modifier.size(3.dp, 22.dp).background(scheme.primary, CircleShape))
+                    AgentMark(if (index in 1..2) AgentKind.CODEX else AgentKind.AGY, size = 18.dp)
+                    Text(title, Modifier.weight(1f), style = uiBody, fontSize = 13.sp,
+                        color = if (selected) scheme.primary else scheme.onSurface,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         text = time,
                         style = uiLabel,
@@ -1420,22 +1401,12 @@ private fun FullScreenSidebarSample(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(Modifier.size(20.dp).clip(CircleShape).background(scheme.secondary.copy(alpha = 0.85f)))
-            Text(
-                text = L.common.settings,
-                style = uiBody,
-                fontSize = 13.sp,
-                color = scheme.onSurface.copy(alpha = 0.75f),
-                maxLines = 1
-            )
+            Icon(Icons.Outlined.Settings, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            Icon(Icons.Outlined.MoreVert, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
             Spacer(Modifier.weight(1f))
-            Text(
-                text = L.common.more,
-                style = uiLabel,
-                fontSize = 11.sp,
-                color = scheme.onSurface.copy(alpha = 0.55f),
-                maxLines = 1
-            )
+            AgentMark(AgentKind.AGY, size = 18.dp)
+            AgentMark(AgentKind.CODEX, size = 18.dp)
+            Text(L.settings.studio.sampleAccounts, style = uiLabel, color = scheme.onSurface, maxLines = 1)
         }
     }
 }

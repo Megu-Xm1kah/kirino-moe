@@ -65,7 +65,8 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
     var toDelete by remember { mutableStateOf<AppTheme?>(null) }
     var renameTarget by remember { mutableStateOf<AppTheme?>(null) }
     var favorites by remember { mutableStateOf(ThemeGalleryFavorites.load(context)) }
-    var showAllThemes by rememberSaveable { mutableStateOf(false) }
+    var showLight by rememberSaveable { mutableStateOf(false) }
+    var showDark by rememberSaveable { mutableStateOf(false) }
 
     // One draft for fonts and all other appearance controls so saving one never drops the other's unsaved choices.
     // Keyed by the theme id (not object identity) so renaming the active theme preserves the unsaved draft.
@@ -143,7 +144,12 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
     val darkThemes = remember(all, favorites) { favoritesFirst(all.filter { it.dark }, favorites) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val activeColors = remember(activeTheme) { ThemeManager.schemeOf(activeTheme) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).background(activeColors.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Brush, null, tint = activeColors.onPrimaryContainer, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(10.dp))
             Text(
                 L.settings.studio.activeTheme(activeTheme.name),
                 modifier = Modifier.weight(1f),
@@ -183,8 +189,8 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
             selectedId = lightId,
             cardBg = cardBg,
             favorites = favorites,
-            showAll = showAllThemes,
-            onToggleShowAll = { showAllThemes = !showAllThemes },
+            showAll = showLight,
+            onToggleShowAll = { showLight = !showLight },
             onPick = ::pick,
             onFavorite = ::toggleThemeFavorite,
             onRename = { renameTarget = it },
@@ -202,8 +208,8 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
             selectedId = darkId,
             cardBg = cardBg,
             favorites = favorites,
-            showAll = showAllThemes,
-            onToggleShowAll = { showAllThemes = !showAllThemes },
+            showAll = showDark,
+            onToggleShowAll = { showDark = !showDark },
             onPick = ::pick,
             onFavorite = ::toggleThemeFavorite,
             onRename = { renameTarget = it },
@@ -397,7 +403,7 @@ internal fun ThemeCard(
     fun col(k: String, d: Color = Color.Gray) = c[k] ?: d
     val accent = MaterialTheme.colorScheme.primary
     val windowColors = LocalWindowColors.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(18.dp)
     val warnings = remember(t) { themeContrastWarnings(t) }
     var showWarnings by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -412,7 +418,7 @@ internal fun ThemeCard(
             .clickable { onClick() }
     ) {
         // the theme's background and wallpaper thumbnail, then the sample UI on top
-        Box(Modifier.fillMaxWidth().height(84.dp).background(col("background"))) {
+        Box(Modifier.fillMaxWidth().height(100.dp).background(col("background"))) {
             ThemeCardThumbnail(
                 theme = t,
                 baseColor = col("background"),

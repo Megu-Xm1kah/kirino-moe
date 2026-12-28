@@ -6,6 +6,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.Button
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -90,7 +99,7 @@ import kotlin.math.roundToInt
 private enum class AppearanceCategory { EFFECTS, WALLPAPER, SURFACE, COMPONENTS }
 
 private fun categoryLabel(category: AppearanceCategory): String = when (category) {
-    AppearanceCategory.EFFECTS -> "Effects"
+    AppearanceCategory.EFFECTS -> L.settings.studio.effectsTab
     AppearanceCategory.WALLPAPER -> L.settings.themeAppearance.wallpaper
     AppearanceCategory.SURFACE -> L.settings.themeAppearance.surface
     AppearanceCategory.COMPONENTS -> L.settings.themeAppearance.componentTitle
@@ -124,7 +133,24 @@ internal fun AppearanceEditorDialog(
     var working by remember(initial) { mutableStateOf(initial) }
     var surface by remember { mutableStateOf(AppearanceSurface.CHAT) }
     var category by remember { mutableStateOf(AppearanceCategory.EFFECTS) }
-    var sheetExpanded by remember { mutableStateOf(true) }
+    val sheet = remember { androidx.compose.animation.core.Animatable(.53f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var drag by remember { mutableFloatStateOf(-1f) }
+    var available by remember { mutableFloatStateOf(1f) }
+    val fraction = remember { { if (drag >= 0f) drag else sheet.value } }
+    val sheetExpanded by remember { androidx.compose.runtime.derivedStateOf { fraction() > .18f } }
+    val sectionScroll = androidx.compose.runtime.key(surface, category) { rememberScrollState() }
+    suspend fun settle(target: Float) {
+        if (drag >= 0f) {
+            sheet.snapTo(drag)
+            drag = -1f
+        }
+        sheet.animateTo(target, androidx.compose.animation.core.spring(dampingRatio = .92f, stiffness = 480f))
+    }
+    fun toggleSheet() { scope.launch { settle(if (sheetExpanded) .10f else .53f) } }
+    val resize = rememberDraggableState { delta ->
+        drag = (fraction() - delta / available).coerceIn(.10f, .82f)
+    }
     var selectedComponent by remember(surface) { mutableStateOf<String?>(null) }
     var compareOriginal by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
@@ -186,7 +212,8 @@ internal fun AppearanceEditorDialog(
         )
     ) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
+                .onSizeChanged { available = it.height.coerceAtLeast(1).toFloat() }) {
                 val gestureModifier = if (
                     !compareOriginal &&
                     category == AppearanceCategory.WALLPAPER &&
@@ -247,7 +274,7 @@ internal fun AppearanceEditorDialog(
                         )
                     }
                     IconButton(
-                        onClick = { sheetExpanded = !sheetExpanded },
+                        onClick = { toggleSheet() },
                         modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
@@ -256,8 +283,9 @@ internal fun AppearanceEditorDialog(
                             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
                         )
                     }
-                    TextButton(
+                    Button(
                         onClick = { onSave(working.bounded()) },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
                         enabled = canSave,
                         modifier = Modifier.searchableSetting(
                             SettingsSection.THEMES,
@@ -270,7 +298,7 @@ internal fun AppearanceEditorDialog(
                             L.common.save,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            color = if (canSave) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                            maxLines = 1
                         )
                     }
                 }
@@ -290,7 +318,12 @@ internal fun AppearanceEditorDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 6.dp)
-                        .then(if (sheetExpanded) Modifier.fillMaxHeight(0.55f) else Modifier)
+                        .layout { measurable, constraints ->
+                            val height = (constraints.maxHeight * fraction()).roundToInt()
+                                .coerceIn(constraints.minHeight, constraints.maxHeight)
+                            val child = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+                            layout(child.width, height) { child.placeRelative(0, 0) }
+                        }
                         .clip(sheetShape)
                         .background(MaterialTheme.colorScheme.surface)
                         .border(
@@ -303,14 +336,20 @@ internal fun AppearanceEditorDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { sheetExpanded = !sheetExpanded }
-                            .padding(top = 8.dp, bottom = 2.dp),
+                            .draggable(resize, Orientation.Vertical,
+                                onDragStarted = { sheet.stop(); drag = sheet.value },
+                                onDragStopped = { velocity ->
+                                    val target = studioAnchor(fraction(), velocity / available)
+                                    scope.launch { settle(target) }
+                                })
+                            .clickable { toggleSheet() }
+                            .height(32.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             Modifier
-                                .size(width = 36.dp, height = 4.dp)
+                                .size(width = 52.dp, height = 5.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
                         )
@@ -324,8 +363,7 @@ internal fun AppearanceEditorDialog(
                         }
                     }
 
-                    // Scope chips row (always visible, with accent dot for active overrides).
-                    Row(
+                    if (sheetExpanded) Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -368,7 +406,8 @@ internal fun AppearanceEditorDialog(
                                     fontSize = 13.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                                     color = if (active) windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) windowColors.primary.copy(alpha = .13f) else Color.Transparent)
                                         .clickable { category = item }
                                         .padding(horizontal = 10.dp, vertical = 10.dp)
                                 )
@@ -380,7 +419,7 @@ internal fun AppearanceEditorDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .verticalScroll(androidx.compose.runtime.key(surface, category) { rememberScrollState() })
+                                .verticalScroll(sectionScroll)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -394,9 +433,8 @@ internal fun AppearanceEditorDialog(
                                         keywords = "material blur glass backdrop toggle enable disable"
                                     ) {
                                         EditorCard {
-                                            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                                                Text(L.settings.themeAppearance.blur, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                                Spacer(Modifier.width(10.dp))
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text(L.settings.themeAppearance.blur, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                                 TriStateChoices(
                                                     value = style.blurEnabled,
                                                     inheritLabel = L.settings.themeAppearance.inherited
@@ -951,9 +989,9 @@ private fun ScopeChip(
             },
             maxLines = 1
         )
-        if (hasOverrides && selected) {
+        if (hasOverrides) {
             Spacer(Modifier.width(5.dp))
-            Text(L.settings.studio.custom, fontSize = 10.sp, color = windowColors.primary)
+            Box(Modifier.size(6.dp).clip(CircleShape).background(windowColors.primary))
         }
     }
 }
@@ -1476,8 +1514,32 @@ private fun aspectOf(image: ImageBitmap): Float? =
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StudioRail(content: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) { content() }
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
+}
+
+@Composable
+private fun LookTile(label: String, effect: String, selected: Boolean, apply: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val color = when (effect) {
+        "snow" -> Color(0xFF92D8FF)
+        "petals" -> Color(0xFFFF96BC)
+        else -> Color(0xFFBA9CFF)
+    }
+    val gradient = androidx.compose.ui.graphics.Brush.linearGradient(listOf(color.copy(alpha = .42f),
+        scheme.surfaceContainerHigh, color.copy(alpha = .12f)))
+    val shape = RoundedCornerShape(14.dp)
+    Row(Modifier.clip(shape).background(gradient)
+        .border(1.dp, color.copy(alpha = if (selected) .85f else .24f), shape)
+        .clickable(onClick = apply).padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(when (effect) {
+            "snow" -> Icons.Outlined.AcUnit
+            "petals" -> Icons.Outlined.LocalFlorist
+            else -> Icons.Outlined.AutoAwesome
+        }, null, tint = scheme.onSurface, modifier = Modifier.size(16.dp))
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 private fun effectLabel(effect: String?): String = when (effect) {
@@ -1506,6 +1568,7 @@ private fun effectLabel(effect: String?): String = when (effect) {
     else -> L.settings.themeAppearance.ambientNone
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AmbientCard(
     theme: AppTheme,
@@ -1547,21 +1610,21 @@ private fun AmbientCard(
                     Text(L.settings.studio.looks, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     StudioRail {
                         SearchableSetting(SettingsSection.THEMES, L.settings.studio.frost) {
-                            AppearanceChoice(L.settings.studio.frost, false) {
+                            LookTile(L.settings.studio.frost, "snow", params?.effect == "snow") {
                                 update(null) { it.copy(ambientEnabled = true, ambient = "snow", ambientColorMode = "mono",
                                     ambientSpeed = 0.65f, ambientDrift = -0.22f, ambientAlpha = 1f,
                                     ambientDensity = 1f, ambientIntensity = 1f, ambientSize = 1f) }
                             }
                         }
                         SearchableSetting(SettingsSection.THEMES, L.settings.studio.bloom) {
-                            AppearanceChoice(L.settings.studio.bloom, false) {
+                            LookTile(L.settings.studio.bloom, "petals", params?.effect == "petals") {
                                 update(null) { it.copy(ambientEnabled = true, ambient = "petals", ambientColorMode = "duo",
                                     ambientSpeed = 0.8f, ambientDrift = 0.3f, ambientAlpha = 1f,
                                     ambientDensity = 1f, ambientIntensity = 1f, ambientSize = 1f) }
                             }
                         }
                         SearchableSetting(SettingsSection.THEMES, L.settings.studio.prism) {
-                            AppearanceChoice(L.settings.studio.prism, false) {
+                            LookTile(L.settings.studio.prism, "bokeh", params?.effect == "bokeh") {
                                 update(null) { it.copy(ambientEnabled = true, ambient = "bokeh", ambientColorMode = "rainbow",
                                     ambientSpeed = 0.5f, ambientDrift = 0.12f, ambientAlpha = 1f,
                                     ambientDensity = 1f, ambientIntensity = 1f, ambientSize = 1f) }
@@ -1571,21 +1634,35 @@ private fun AmbientCard(
                 }
             }
             val source = if (surface == AppearanceSurface.GLOBAL) null else working.global?.ambient
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                (listOf<String?>(null) + SurfaceStyle.AMBIENTS).chunked(2).forEach { pair ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        pair.forEach { effect ->
-                            val label = if (effect == null) L.settings.themeAppearance.inheritedEffective(effectLabel(source))
-                                else effectLabel(effect)
-                            AppearanceChoice(label, style.ambient == effect) {
-                                update(null) {
-                                    it.copy(ambient = effect, ambientEnabled = when (effect) {
-                                        null -> null
-                                        SurfaceStyle.AMBIENT_NONE -> false
-                                        else -> true
-                                    })
-                                }
+            var choosing by remember(surface) { mutableStateOf(false) }
+            val current = style.ambient?.let { effectLabel(it) }
+                ?: L.settings.themeAppearance.inheritedEffective(effectLabel(source))
+            OutlinedButton(onClick = { choosing = !choosing }, modifier = Modifier.fillMaxWidth()
+                .searchableSetting(SettingsSection.THEMES, L.settings.studio.pattern,
+                    keywords = "particles rain snow petals waves aurora glow")) {
+                Icon(Icons.Outlined.AutoAwesome, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(L.settings.studio.pattern, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(current, fontWeight = FontWeight.Bold, maxLines = 2)
+                }
+                Icon(if (choosing) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+            }
+            androidx.compose.animation.AnimatedVisibility(visible = choosing) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (listOf<String?>(null) + SurfaceStyle.AMBIENTS).forEach { effect ->
+                        val label = if (effect == null) L.settings.themeAppearance.inheritedEffective(effectLabel(source))
+                            else effectLabel(effect)
+                        AppearanceChoice(label, style.ambient == effect) {
+                            update(null) {
+                                it.copy(ambient = effect, ambientEnabled = when (effect) {
+                                    null -> null
+                                    SurfaceStyle.AMBIENT_NONE -> false
+                                    else -> true
+                                })
                             }
+                            choosing = false
                         }
                     }
                 }
@@ -1700,6 +1777,15 @@ private fun AmbientCard(
                 }
             }
         }
+    }
+}
+
+internal fun studioAnchor(fraction: Float, velocity: Float): Float {
+    val projected = fraction - velocity.coerceIn(-2f, 2f) * .13f
+    return when {
+        projected < .315f -> .10f
+        projected < .66f -> .53f
+        else -> .79f
     }
 }
 
