@@ -114,7 +114,11 @@ func TestFeatureLive(t *testing.T) {
 			q := r.URL.Query()
 			now := time.Now()
 			days, err := strconv.Atoi(q.Get("project"))
-			want := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -days)
+			offset := 0
+			if days > 1 {
+				offset = days - 1
+			}
+			want := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -offset)
 			if err != nil || q.Get("from") != strconv.FormatInt(want.UnixMilli(), 10) {
 				t.Error(q)
 			}

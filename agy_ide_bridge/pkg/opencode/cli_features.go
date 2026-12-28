@@ -233,7 +233,11 @@ func (m *Manager) featureStats(w http.ResponseWriter, r *http.Request) {
 		}
 		args = append(args, "--days", q.Get("days"))
 		now := time.Now()
-		from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -int(days)).UnixMilli()
+		offsetDays := 0
+		if days > 1 {
+			offsetDays = int(days - 1)
+		}
+		from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -offsetDays).UnixMilli()
 		params.Set("from", strconv.FormatInt(from, 10))
 	}
 	if project := q.Get("project"); project != "" {
