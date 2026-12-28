@@ -507,6 +507,7 @@ class MainActivity : ComponentActivity() {
                 scope = windowThemeScope
             ) {
                 val windowColors = ai.antigem.theme.LocalWindowColors.current
+                ai.antigem.theme.StudioPreview.Host()
                 val terminalIsLight = windowColors.terminalBg.luminance() > 0.5f
                 val barBackground = windowColors.background
                 DisposableEffect(currentViewMode, useDarkTheme, terminalIsLight, barBackground) {

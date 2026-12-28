@@ -122,7 +122,9 @@ object McpToolRegistry {
             schema = { ai.antigem.theme.ThemeMcp.tools() },
             instructions = { ai.antigem.theme.ThemeMcp.INSTRUCTIONS },
             writeGuarded = true,
-            readOnlyTools = setOf("theme_list", "theme_get", "theme_tokens", "theme_export"),
+            readOnlyTools = setOf("theme_list", "theme_get", "theme_tokens", "theme_export",
+                "theme_schema", "theme_inspect", "theme_resolve", "theme_validate", "theme_diff",
+                "theme_effect_list", "theme_audit"),
         ),
         McpEndpoint.LANGUAGE to Descriptor(
             schema = { ai.antigem.i18n.LanguageMcp.tools() },

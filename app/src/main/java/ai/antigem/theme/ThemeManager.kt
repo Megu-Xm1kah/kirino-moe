@@ -28,6 +28,7 @@ import java.util.UUID
 object ThemeManager {
     private var prefs: SharedPreferences? = null
     private var appContext: Context? = null
+    internal fun application(): Context? = appContext
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     var customThemes by mutableStateOf<List<AppTheme>>(emptyList())

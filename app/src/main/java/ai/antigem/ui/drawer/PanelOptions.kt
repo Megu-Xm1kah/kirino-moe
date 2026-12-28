@@ -196,8 +196,11 @@ internal class PanelOptions(context: android.content.Context) {
 
 private var sharedOptions: PanelOptions? = null
 
+internal fun sharedPanels(context: android.content.Context): PanelOptions =
+    sharedOptions ?: PanelOptions(context.applicationContext).also { sharedOptions = it }
+
 @Composable
 internal fun panelOptions(): PanelOptions {
     val app = LocalContext.current.applicationContext
-    return remember(app) { sharedOptions ?: PanelOptions(app).also { sharedOptions = it } }
+    return remember(app) { sharedPanels(app) }
 }

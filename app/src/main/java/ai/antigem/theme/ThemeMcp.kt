@@ -40,7 +40,11 @@ object ThemeMcp {
         "samples the actual saved picture of a registered theme's own wallpaper (id/name, default the theme on screen) without changing the app's " +
         "wallpaper, cache or selection. If a theme has only drawn art or its picture is unavailable, theme_wallpaper says so and does not fall back to token colors. " +
         "For image sources, contrast ratios are estimates from sampled colors, not actual rendered contrast; the returned suggested_theme.colors and " +
-        "suggested_theme.dark can be passed to theme_create."
+        "suggested_theme.dark can be passed to theme_create. " +
+        "For precise edits use theme_schema, theme_inspect, theme_validate then theme_patch with revision. " +
+        "Patch accepts nested colors and appearance like theme_update. Omit to keep, null appearance fields inherit. " +
+        "Use theme_effect_list for procedural recipes. Set ambient=procedural and layers on a surface. " +
+        "theme_focus is app-wide, separate from theme files. Render synthetic previews only when requested."
 
     private fun prop(type: String, description: String, enum: List<String>? = null) = JSONObject().apply {
         put("type", type); put("description", description)
@@ -103,6 +107,7 @@ object ThemeMcp {
             put("ambientSize", nullableProp("number", "0.5 to 2.2, null inherits"))
             put("ambientAlpha", nullableProp("number", "0 to 1, null inherits"))
             put("ambientDrift", nullableProp("number", "-1 to 1, null inherits"))
+            put("layers", ParticleLayer.schema().put("type", JSONArray().put("array").put("null")))
         })
     }
 
@@ -171,6 +176,40 @@ object ThemeMcp {
     }
 
     fun tools(): JSONArray = JSONArray().apply {
+        ThemeStudioMcp.operations.forEach { (name, description) ->
+            val fields = mutableListOf<Pair<String, JSONObject>>()
+            val required = mutableListOf<String>()
+            if (name !in listOf("theme_schema","theme_effect_list","theme_focus","theme_companion","theme_drawer")) fields.add(idProp)
+            if (name in listOf("theme_patch","theme_diff","theme_validate","theme_preview","theme_render")) {
+                fields.add("patch" to prop("object","Nested changes. Use theme_schema for fields, bounds and null inheritance."))
+                if (name == "theme_patch") required.add("patch")
+            }
+            if (name in listOf("theme_restore","theme_patch","theme_effect_create","theme_recipe","theme_randomize"))
+                fields.add("revision" to prop("string","Expected revision from theme_inspect"))
+            if (name in listOf("theme_effect_create","theme_recipe","theme_randomize","theme_preview","theme_render"))
+                fields.add("surface" to prop("string","Default chat",listOf("global","chat","sidebar","terminal")))
+            when (name) {
+                "theme_diff" -> fields.add("other" to prop("string","Second theme id instead of patch"))
+                "theme_restore" -> { required.add("snapshot"); fields.add("snapshot" to prop("string","Snapshot or undo token")) }
+                "theme_effect_create" -> { required.add("layers"); fields.add("layers" to ParticleLayer.schema()) }
+                "theme_recipe" -> { required.add("recipe"); fields.add("recipe" to prop("string","Preset",listOf("rain","halo","prism"))) }
+                "theme_randomize" -> { required.add("seed"); fields.add("seed" to prop("integer","Deterministic seed")) }
+                "theme_drawer" -> {
+                    required.add("target")
+                    fields.add("target" to prop("string","Drawer",listOf("history","core")))
+                    fields.add("patch" to prop("object","mode Classic/Inset/Floating, width 68..92 percent, height 0.72..0.96, bias -1..1, gesture Edge/Wide/Half/Anywhere/Disabled"))
+                }
+                "theme_companion" -> fields.add("patch" to prop("object",
+                    "inheritFocus and blurOverlayBackground booleans, focusDim 0..0.8, overlayBackgroundBlurDp 0..32, " +
+                    "cardOpacity .45..1, cardBlurDp 0..28, cardTintHex #RRGGBB or empty, cardCornerDp 12..36, " +
+                    "cardHeightFraction 0.42..0.85, featherDp 0..28, cardStyle glass/solid/minimal. Set inheritFocus=false for independent background controls."))
+                "theme_focus" -> {
+                    fields.add("target" to prop("string","Default global",listOf("global","history","core","menu","sheet","dialog")))
+                    fields.add("patch" to prop("object","radius 0..32 dp, dim 0..80 percent, tint 0 black 1 accent 2 surface. Mask bits 1/2/4. Omit to read."))
+                }
+            }
+            put(tool(name,description,required,*fields.toTypedArray()))
+        }
         put(tool("theme_list", "Every theme (built-in and custom), light or dark, and which one is used for each side and on screen now."))
         put(tool("theme_get", "All colors of one theme (as hex), plus its readability check.", emptyList(), idProp))
         put(tool("theme_tokens", "Every color token a theme can set, what it is used for, and which ones are the seeds to give when creating a theme."))
@@ -214,7 +253,36 @@ object ThemeMcp {
     private fun json(o: JSONObject) = text(o.toString(2))
     private fun error(message: String) = text(message).put("isError", true)
 
-    private fun target(args: JSONObject): AppTheme? = args.optString("id").trim().ifBlank { null }?.let { ThemeManager.find(it) } ?: ThemeManager.current
+    internal fun target(args: JSONObject): AppTheme? {
+        val id = args.optString("id").trim()
+        return if (id.isEmpty()) ThemeManager.current else ThemeManager.find(id)
+    }
+
+    private fun studioPatch(): JSONObject {
+        // Clone before enriching the schema so older clients retain their original tool signatures.
+        val appearance = JSONObject(appearanceProp.second.toString())
+        fun annotate(node: JSONObject) {
+            val type = node.opt("type")
+            if (type is String) {
+                node.put("type",JSONArray().put(type).put("null"))
+                node.optJSONArray("enum")?.put(JSONObject.NULL)
+            }
+            if (type == "number" || type == "integer") {
+                val bounds = Regex("^(-?[0-9.]+) to ([0-9.]+)").find(node.optString("description"))
+                bounds?.groupValues?.get(1)?.toDoubleOrNull()?.let { node.put("minimum",it) }
+                bounds?.groupValues?.get(2)?.toDoubleOrNull()?.let { node.put("maximum",it) }
+            }
+            node.optJSONObject("properties")?.let { fields ->
+                fields.keys().forEach { annotate(fields.getJSONObject(it)) }
+            }
+        }
+        annotate(appearance)
+        return prop("object","Strict custom theme patch").put("additionalProperties",false)
+        .put("properties",JSONObject().put("colors",colorsProp.second).put("appearance",appearance)
+            .put("wallpaper",nullableProp("string","Art ID or none")).put("wallpaper_fade",nullableProp("number","0 to 0.95"))
+            .put("remove",JSONObject().put("type","array").put("items",prop("string","Color token")))
+            .put("name",prop("string","1–40 characters")).put("about",prop("string","Up to 200 characters")))
+    }
 
     private fun themeJson(t: AppTheme) = JSONObject().apply {
         put("id", t.id); put("name", t.name); put("dark", t.dark); put("built_in", t.builtIn)
@@ -236,7 +304,7 @@ object ThemeMcp {
     }
 
     /** Parses "colors"; unknown tokens and bad values are reported, not applied. */
-    private fun colorsOf(args: JSONObject, problems: MutableList<String>): Map<String, Long> {
+    internal fun colorsOf(args: JSONObject, problems: MutableList<String>): Map<String, Long> {
         val o = args.optJSONObject("colors") ?: return emptyMap()
         val out = LinkedHashMap<String, Long>()
         o.keys().forEach { k ->
@@ -254,7 +322,7 @@ object ThemeMcp {
      * it. Inside it, omitted surfaces and fields keep their value and JSON null clears that surface or field. Bad
      * values are reported in [problems] and not applied. Returns null when nothing is left set.
      */
-    private fun appearanceOf(args: JSONObject, current: ThemeAppearance?, problems: MutableList<String>): ThemeAppearance? {
+    internal fun appearanceOf(args: JSONObject, current: ThemeAppearance?, problems: MutableList<String>): ThemeAppearance? {
         if (!args.has("appearance")) return current
         if (args.isNull("appearance")) return null
         val o = args.optJSONObject("appearance")
@@ -600,6 +668,7 @@ object ThemeMcp {
                 "ambientsize", "ambient_size" -> style = style.copy(ambientSize = boundedNumber(o, raw, "$label.ambientSize", 0.5f, 2.2f, style.ambientSize, problems))
                 "ambientalpha", "ambient_alpha" -> style = style.copy(ambientAlpha = boundedNumber(o, raw, "$label.ambientAlpha", 0f, 1f, style.ambientAlpha, problems))
                 "ambientdrift", "ambient_drift" -> style = style.copy(ambientDrift = boundedNumber(o, raw, "$label.ambientDrift", -1f, 1f, style.ambientDrift, problems))
+                "layers" -> style = style.copy(layers = if (o.isNull(raw)) null else ParticleLayer.parse(o.getJSONArray(raw)))
                 else -> problems += "unknown appearance field \"$raw\" for $surfaceKey"
             }
         }
@@ -694,8 +763,21 @@ object ThemeMcp {
         })
     }
 
-    suspend fun call(name: String, args: JSONObject): JSONObject = try {
+    suspend fun call(name: String, args: JSONObject): JSONObject {
+        return try {
         when (name) {
+            "theme_schema" -> json(JSONObject().put("patch",studioPatch()).put("tokens",JSONArray(ThemeTokens.keys.toList()))
+                .put("effects",JSONArray(SurfaceStyle.AMBIENTS)).put("instructions", INSTRUCTIONS))
+            "theme_effect_list" -> json(JSONObject().put("effects",JSONArray(SurfaceStyle.AMBIENTS))
+                .put("schema",ParticleLayer.schema()).put("example",JSONArray(ParticleLayer.defaults.map { it.json() })))
+            in ThemeStudioMcp.operations -> {
+                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                    ThemeStudioMcp.execute(name,args)
+                }
+                if (name == "theme_render") JSONObject().put("content", JSONArray().put(JSONObject()
+                    .put("type","image").put("mimeType","image/png").put("data",result.getString("png"))))
+                else json(result)
+            }
             "theme_list" -> json(JSONObject().apply {
                 put("mode", ThemeManager.mode().lowercase())
                 put("light_side", ThemeManager.lightId); put("dark_side", ThemeManager.darkId); put("on_screen", ThemeManager.current.id)
@@ -767,6 +849,7 @@ object ThemeMcp {
                 val problems = ArrayList<String>()
                 val colors = colorsOf(args, problems)
                 val appearance = appearanceOf(args, null, problems)
+                if (problems.isNotEmpty()) return error(problems.joinToString())
                 val base = args.optString("base").trim().ifBlank { null }?.let { ThemeManager.find(it) ?: return error("No base theme \"$it\".") }
                     ?: BuiltInThemes.default(dark)
                 if (base.dark != dark) problems += "base ${base.name} is a ${if (base.dark) "dark" else "light"} theme; its colors were still used where you gave none"
@@ -782,6 +865,7 @@ object ThemeMcp {
                 val problems = ArrayList<String>()
                 val changes = colorsOf(args, problems)
                 val appearance = appearanceOf(args, t.appearance, problems)
+                if (problems.isNotEmpty()) return error(problems.joinToString())
                 val remove = args.optJSONArray("remove")?.let { a -> (0 until a.length()).map { a.optString(it).trim().lowercase() } }.orEmpty()
                 val updated = withWallpaper(ThemeManager.saveCustom(t.copy(
                     name = args.optString("name").trim().ifBlank { t.name }.take(40),
@@ -841,5 +925,6 @@ object ThemeMcp {
         }
     } catch (e: Exception) {
         error("$name failed: ${e.message ?: e.javaClass.simpleName}")
+    }
     }
 }
