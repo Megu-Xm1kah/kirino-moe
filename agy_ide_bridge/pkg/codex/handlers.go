@@ -34,6 +34,10 @@ var upgrader = websocket.Upgrader{
 //	GET  /api/codex/cli/job; POST /api/codex/cli/{install|update}   install or update Codex
 //	/api/codex/providers[/...]              custom providers (providers.go)
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	m.serveHTTP(w, r, m.runCLICommand)
+}
+
+func (m *Manager) serveHTTP(w http.ResponseWriter, r *http.Request, run cliCommandRunner) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/codex")
 	switch {
 	case path == "/ws":
@@ -47,7 +51,13 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/status" && r.Method == http.MethodGet:
 		m.handleStatus(w, r)
 	case path == "/doctor" && r.Method == http.MethodGet:
-		m.handleDoctor(w, r)
+		m.handleDoctor(w, r, run)
+	case path == "/features" && r.Method == http.MethodGet:
+		handleCLIAction(w, r, run, "features", "list")
+	case (path == "/features/enable" || path == "/features/disable") && r.Method == http.MethodPost:
+		handleCLIAction(w, r, run, "features", strings.TrimPrefix(path, "/features/"))
+	case (path == "/remote-control/start" || path == "/remote-control/stop" || path == "/remote-control/pair") && r.Method == http.MethodPost:
+		handleCLIAction(w, r, run, "remote-control", strings.TrimPrefix(path, "/remote-control/"))
 	case path == "/turns-meta" && r.Method == http.MethodGet:
 		m.handleTurnsMeta(w, r)
 	case path == "/start" && r.Method == http.MethodPost:
@@ -79,21 +89,20 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (m *Manager) handleDoctor(w http.ResponseWriter, r *http.Request) {
-	bin, err := m.ResolveBinary()
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
-		return
-	}
+func (m *Manager) handleDoctor(w http.ResponseWriter, r *http.Request, run cliCommandRunner) {
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	cmd := m.command(ctx, bin, "doctor", "--json")
-	cmd.Dir = m.WorkspaceDir
-	output, err := cmd.Output()
+	args := []string{"doctor", "--json"}
+	if v := r.URL.Query().Get("network_only"); v == "true" || v == "1" {
+		args = append(args, "--network-only")
+	}
+	output, err := run(ctx, args...)
 	if !json.Valid(output) {
 		message := "Codex did not return a diagnostics report"
 		if ctx.Err() != nil {
 			message = "Codex diagnostics timed out"
+		} else if errors.Is(err, errNotInstalled) {
+			message = err.Error()
 		} else if err != nil {
 			message += ": " + err.Error()
 		}
