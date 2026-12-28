@@ -8,6 +8,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ThemePerformanceTest {
+    @org.junit.Test
+    fun particleLayoutsShareOnlyMatchingEffectAndCount() {
+        val rain = AmbientEffects.sceneFor("rain", 1f)
+        org.junit.Assert.assertSame(rain, AmbientEffects.sceneFor("rain", 1.001f))
+        org.junit.Assert.assertNotSame(rain, AmbientEffects.sceneFor("rain", .5f))
+        org.junit.Assert.assertNotSame(rain, AmbientEffects.sceneFor("snow", 1f))
+    }
+
     @Test
     fun preferenceKeysAndDefaultsAreStable() {
         assertEquals("theme_performance", ThemePerformance.PREFS_NAME)

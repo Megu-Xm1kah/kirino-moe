@@ -494,6 +494,7 @@ class MainActivity : ComponentActivity() {
             val openCompanion: () -> Unit = remember(companionHostController) { { companionHostController.open() } }
             // chat messages divide the app text size out again (Settings → Appearance; see AppFontScale)
             androidx.compose.runtime.CompositionLocalProvider(
+                ai.antigem.theme.LocalAmbientClocks provides ai.antigem.theme.rememberAmbientClocks(),
                 ai.antigem.theme.LocalAppFontScale provides appFontScale,
                 ai.antigem.ui.components.LocalTalkBackOn provides talkBackOnRoot,
                 LocalOpenCompanion provides openCompanion

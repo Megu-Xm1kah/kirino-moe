@@ -2457,12 +2457,7 @@ fun ChatScreen(
         androidx.compose.ui.platform.LocalUriHandler provides safeUriHandler,
         ai.antigem.ui.components.LocalSnackbarHostState provides snackbarHostState
     ) {
-        // the theme's wallpaper behind the whole chat screen (TEST: only a few themes have one, see ThemeExtras)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .themeWallpaper()
-        ) {
+        Box(Modifier.fillMaxSize()) {
             ChatDrawerHost(
                 viewModel = viewModel,
                 drawerState = drawerState,
@@ -6568,7 +6563,10 @@ private fun ChatDrawerHost(
                 )
         ) {
             CompositionLocalProvider(LocalWorkspacePaused provides
-                ((panels.pause || panels.eco) && (coreOpen || drawerVisible.value))) { content() }
+                ((panels.pause || panels.eco) && (coreOpen || drawerVisible.value))) {
+                // Keep the wallpaper and its ambient clock inside the same focus layer as the feed.
+                Box(Modifier.fillMaxSize().themeWallpaper()) { content() }
+            }
         }
     }
 }

@@ -6,6 +6,11 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -65,6 +70,52 @@ data class AmbientParams(
 internal class AmbientScene(val effect: String, val motes: List<AmbientMote>)
 internal val LocalWorkspacePaused = androidx.compose.runtime.compositionLocalOf { false }
 
+// A window owns its clocks. Only mounted, animating surfaces hold a lease.
+// Register after composition so a discarded composition cannot leak a running job.
+internal class AmbientClocks(private val scope: CoroutineScope) {
+    private class Clock(val phase: State<Float>, val job: Job, var users: Int = 1)
+    private val clocks = mutableMapOf<Int, Clock>()
+
+    private fun acquire(period: Int): State<Float> {
+        clocks[period]?.let { it.users++; return it.phase }
+        val phase = Animatable(0f)
+        val job = scope.launch {
+            phase.animateTo(1f, infiniteRepeatable(
+                animation = tween(durationMillis = period, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ))
+        }
+        val clock = Clock(phase.asState(), job)
+        clocks[period] = clock
+        return clock.phase
+    }
+
+    @Composable
+    fun phase(period: Int): State<Float>? {
+        var state by remember(this, period) { mutableStateOf<State<Float>?>(null) }
+        DisposableEffect(this, period) {
+            state = acquire(period)
+            onDispose {
+                val clock = clocks.getValue(period)
+                clock.users--
+                if (clock.users == 0) {
+                    clocks.remove(period)
+                    clock.job.cancel()
+                }
+            }
+        }
+        return state
+    }
+}
+
+internal val LocalAmbientClocks = androidx.compose.runtime.staticCompositionLocalOf<AmbientClocks?> { null }
+
+@Composable
+internal fun rememberAmbientClocks(): AmbientClocks {
+    val scope = rememberCoroutineScope()
+    return remember(scope) { AmbientClocks(scope) }
+}
+
 object AmbientEffects {
     const val NONE = "none"
     const val STARS = "stars"
@@ -107,6 +158,9 @@ object AmbientEffects {
     @Composable
     fun hasAmbient(surface: SurfaceKind): Boolean = effectOf(LocalWindowTheme.current, surface) != null
 
+    // Share immutable layouts across preview tiles. Bound retention while scrubbing density.
+    private val scenes = LinkedHashMap<Pair<String, Int>, AmbientScene>(24, .75f, true)
+
     /** The fixed particle layout for [effect] (the same every time for a given effect). */
     internal fun sceneFor(effect: String, density: Float = 1f): AmbientScene {
         val seed = when (effect) {
@@ -115,7 +169,6 @@ object AmbientEffects {
             SPARKLES -> 1299709
             else -> 15485863
         }
-        val rnd = Random(seed)
         val baseCount = when (effect) {
             STARS -> 34
             DUST -> 26
@@ -133,6 +186,9 @@ object AmbientEffects {
             else -> 0
         }
         val count = if (baseCount == 0) 0 else (baseCount * density).roundToInt().coerceIn(4, 120)
+        val cacheKey = effect to count
+        synchronized(scenes) { scenes[cacheKey] }?.let { return it }
+        val rnd = Random(seed)
         val motes = List(count) { index ->
             AmbientMote(
                 x = rnd.nextFloat(),
@@ -143,7 +199,12 @@ object AmbientEffects {
                 drift = 0.02f + rnd.nextFloat() * 0.04f
             )
         }
-        return AmbientScene(effect, motes)
+        return AmbientScene(effect, motes).also { result ->
+            synchronized(scenes) {
+                scenes[cacheKey] = result
+                if (scenes.size > 24) scenes.remove(scenes.keys.first())
+            }
+        }
     }
 }
 
@@ -182,13 +243,17 @@ internal fun Modifier.ambientPreview(
         pauseAmbientAnimations = pauseAmbientAnimations,
         lifecycleStarted = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     )
-    val phaseState: State<Float>? = if (animate) key(params.speed) {
+    val clocks = LocalAmbientClocks.current
+    val period = (24000f / params.speed).roundToInt().coerceIn(4000, 96000)
+    val phaseState: State<Float>? = if (animate && clocks != null) {
+        clocks.phase(period)
+    } else if (animate) key(params.speed) {
         val transition = rememberInfiniteTransition(label = "ambient_preview")
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = (24000f / params.speed).roundToInt().coerceIn(4000, 96000), easing = LinearEasing),
+                animation = tween(durationMillis = period, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "ambient_phase_preview"
