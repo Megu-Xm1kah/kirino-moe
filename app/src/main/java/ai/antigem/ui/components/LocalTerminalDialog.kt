@@ -131,8 +131,8 @@ fun LocalTerminalContent(
     showSessionHeader: Boolean = true,
     /** The screen whose keyboard focus this terminal takes; null = none (the Run screen's terminal). */
     focusScreenMode: ai.antigem.AppViewMode? = ai.antigem.AppViewMode.TERMINAL,
-    /** Focus the terminal and open the keyboard when it appears; off for the Run screen (a build log, maybe off screen). */
-    showKeyboardOnOpen: Boolean = true,
+    /** Opt in to opening the soft keyboard when the terminal view is created. */
+    showKeyboardOnOpen: Boolean = false,
     /** Whether this terminal is the screen shown now (hidden screens stay composed): a hidden one closes its sessions drawer. */
     isVisible: Boolean = true,
     /** Something drawn over this terminal (the IDE's sidebar): TalkBack can't reach the terminal meanwhile. */
@@ -258,7 +258,10 @@ fun LocalTerminalContent(
                 androidx.core.view.WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = terminalIsLight
                 androidx.core.view.WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = terminalIsLight
             }
-            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            window.setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN or
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            )
         }
         onDispose {}
     }
@@ -290,12 +293,7 @@ fun LocalTerminalContent(
         focusCoordinator.registerScreen(
             mode = focusScreenMode,
             onRequestFocus = {
-                val tv = currentTerminalView
-                if (tv != null) {
-                    tv.requestFocus()
-                    val imm = tv.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
-                    imm?.showSoftInput(tv, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
-                }
+                currentTerminalView?.requestFocus()
             },
             onClearFocus = {
                 currentTerminalView?.clearFocus()

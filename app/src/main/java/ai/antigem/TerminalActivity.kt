@@ -19,6 +19,10 @@ class TerminalActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
         enableEdgeToEdge()
         showTermuxIconInRecents()
         ai.antigem.data.service.AntiGemService.start(this, fromForeground = true)
