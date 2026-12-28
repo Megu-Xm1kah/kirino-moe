@@ -38,15 +38,26 @@ internal fun CoreToolbox(
     val context = LocalContext.current.applicationContext
     var tab by remember { mutableStateOf(Tool.Files) }
     var commandFilter by remember { mutableStateOf("") }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         for (tool in Tool.values()) {
-            FilterChip(tab == tool, { commandFilter = ""; tab = tool }, { Text(when (tool) {
+            Surface(onClick = { commandFilter = ""; tab = tool }, modifier = Modifier.weight(1f).padding(2.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = if (tab == tool) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent) {
+                Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(when (tool) {
+                        Tool.Files -> Icons.Outlined.Folder
+                        Tool.Memory -> Icons.Outlined.Bookmarks
+                        Tool.Commands -> Icons.Outlined.Terminal
+                        Tool.Project -> Icons.Outlined.Dashboard
+                    }, null, Modifier.size(19.dp))
+                    Text(when (tool) {
                 Tool.Project -> L.workspacePanel.workspace
                 Tool.Files -> L.workspacePanel.files
                 Tool.Memory -> L.workspacePanel.memory
                 Tool.Commands -> L.workspacePanel.run
-            }) })
+                    }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
     }
     if (tab == Tool.Commands) {
@@ -56,6 +67,7 @@ internal fun CoreToolbox(
     var machine by remember { mutableStateOf(CoreScope.PHONE) }
     var query by remember(tab, machine) { mutableStateOf("") }
     var directory by remember(tab, machine) { mutableStateOf<String?>(null) }
+    val trail = remember(tab, machine) { mutableStateListOf<String>() }
     val home = remember(context) { CoreCatalog.home(context) }
     val catalog = remember(home) { CoreCatalog.entries(home) }
     val pins by CorePinnedStore.pins.collectAsState()
@@ -96,8 +108,8 @@ internal fun CoreToolbox(
             })
             Spacer(Modifier.width(6.dp))
         }
-        TextButton(agents) { Text(L.workspacePanel.agents) }
-        TextButton(logs) { Text(L.workspacePanel.logs) }
+        IconButton(agents) { Icon(Icons.Outlined.Groups, L.workspacePanel.agents) }
+        IconButton(logs) { Icon(Icons.Outlined.ReceiptLong, L.workspacePanel.logs) }
     }
     val folder = directory
     val source = machine
@@ -124,9 +136,17 @@ internal fun CoreToolbox(
         var loading by remember { mutableStateOf(folder != null) }
         var failed by remember { mutableStateOf(false) }
         if (folder != null) {
-            androidx.activity.compose.BackHandler { directory = null }
-            TextButton({ directory = null }, Modifier.fillMaxWidth()) {
-                Text("‹  $folder", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            fun backTo(index: Int) {
+                while (trail.size > index + 1) trail.removeAt(trail.lastIndex)
+                directory = trail.lastOrNull()
+                query = ""
+            }
+            androidx.activity.compose.BackHandler { backTo(trail.lastIndex - 1) }
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                TextButton({ backTo(-1) }) { Text(L.workspacePanel.core) }
+                trail.forEachIndexed { index, path ->
+                    TextButton({ backTo(index) }) { Text("› " + path.trimEnd('/').substringAfterLast('/')) }
+                }
             }
             LaunchedEffect(folder, source) {
                 val result = withContext(Dispatchers.IO) {
@@ -216,6 +236,7 @@ internal fun CoreToolbox(
                     Column(Modifier.weight(1f).clickable {
                         if (isFolder) {
                             query = ""
+                            trail.add(row.path)
                             directory = row.path
                         } else open(row.path, source, false)
                     }.padding(vertical = 12.dp)) {

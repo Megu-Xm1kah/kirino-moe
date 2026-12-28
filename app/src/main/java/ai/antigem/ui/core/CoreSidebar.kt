@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -212,9 +214,11 @@ internal fun CoreSidebar(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Icon(Icons.Outlined.Dashboard, null, Modifier.padding(end = 10.dp).size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary)
                             Text(
                                 text = L.workspacePanel.core,
                                 fontSize = 16.sp,
@@ -222,6 +226,9 @@ internal fun CoreSidebar(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
+                            IconButton(onClick = { onClose(); onOpenSettings(SettingsSection.APPEARANCE) }) {
+                                Icon(Icons.Outlined.Settings, L.common.settings, Modifier.size(19.dp))
+                            }
                             IconButton(onClick = onClose) {
                                 Icon(Icons.Outlined.Close, L.common.close, modifier = Modifier.size(19.dp))
                             }

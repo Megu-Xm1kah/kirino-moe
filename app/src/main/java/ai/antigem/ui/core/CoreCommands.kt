@@ -57,17 +57,20 @@ internal fun CoreCommands(initialFilter: String) {
         }
         items(commands.filter { it.scope == CommandScope.PHONE && it.label.contains(filter.trim(), true) },
             key = { it.id }) { command ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable { editing = command }.padding(vertical = 12.dp)) {
                     Text(command.label, style = MaterialTheme.typography.titleSmall)
                     Text(if (reviewed[command.id] == command) L.workspacePanel.play else L.workspacePanel.review,
                         color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                 }
-                IconButton({
+                FilledTonalIconButton({
                     if (reviewed[command.id] == command) launch(command) else pending = command
                 }, enabled = running == null) {
                     Icon(Icons.Filled.PlayArrow, L.workspacePanel.play)
                 }
+            }
             }
         }
     }
