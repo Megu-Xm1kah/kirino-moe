@@ -1068,7 +1068,7 @@ fun ChatHistoryDrawer(
     // the sidebar's wallpaper (its own appearance, else the theme's shared wallpaper): drawn behind a see-through
     // sheet, cut to its shape. Material opacity, border and corner radius come from appearance.sidebar.
     val showSidebarWallpaper = hasSurfaceWallpaper(SurfaceKind.SIDEBAR)
-    val sidebarStyle = LocalWindowTheme.current.appearance?.sidebar
+    val sidebarStyle = ai.antigem.theme.SurfaceWallpaper.styleOf(LocalWindowTheme.current, SurfaceKind.SIDEBAR)
     val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
     val sidebarTint = DrawerBackdrop.tintColorOf(sidebarStyle)
     val materialBlurDisabled = rememberMaterialBlurDisabled()
@@ -2958,10 +2958,6 @@ private fun ChatHistoryItemRow(
             )
             .clip(RoundedCornerShape(8.dp))
             .componentMaterial(ComponentStyles.SIDEBAR_ROW, RoundedCornerShape(8.dp), Color.Transparent)
-            .then(
-                if (isActivelyRunning) Modifier.border(1.dp, harnessAccent.copy(alpha = 0.38f), RoundedCornerShape(8.dp))
-                else Modifier
-            )
             .then(
                 when {
                     isActionSelected -> Modifier.background(windowColors.primary.copy(alpha = DrawerBackdrop.ACTIVE_TINT_ALPHA))

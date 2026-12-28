@@ -240,7 +240,7 @@ class AppearanceBorderTest {
     }
 
     @Test
-    fun drawerLineUsesExposedEndAndHardwareCornerInsetsInLtrAndRtl() {
+    fun drawerLineUsesExposedEndIgnoringHardwareCornersInLtrAndRtl() {
         val insets = AppearanceCornerInsets(
             topLeft = 10f,
             topRight = 20f,
@@ -256,8 +256,8 @@ class AppearanceBorderTest {
             cornerInsets = insets
         )!!
         assertFalse(ltr.horizontal)
-        assertEquals(Offset(298f, 20f), ltr.start)
-        assertEquals(Offset(298f, 760f), ltr.end)
+        assertEquals(Offset(298f, 0f), ltr.start)
+        assertEquals(Offset(298f, 800f), ltr.end)
 
         val rtl = appearanceBorderLine(
             edge = AppearanceEdge.DRAWER,
@@ -268,11 +268,11 @@ class AppearanceBorderTest {
             cornerInsets = insets
         )!!
         assertFalse(rtl.horizontal)
-        assertEquals(Offset(2f, 10f), rtl.start)
-        assertEquals(Offset(2f, 770f), rtl.end)
+        assertEquals(Offset(2f, 0f), rtl.start)
+        assertEquals(Offset(2f, 800f), rtl.end)
 
-        // Hardware corner radii that consume the whole edge leave no line.
-        assertNull(
+        // Even extreme display radii cannot erase an interior edge.
+        assertNotNull(
             appearanceBorderLine(
                 edge = AppearanceEdge.DRAWER,
                 viewportWidth = 300f,

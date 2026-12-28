@@ -1,12 +1,8 @@
 package ai.antigem.theme
 
-import android.os.Build
-import android.view.RoundedCorner
-import android.view.View
-import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -19,7 +15,6 @@ import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -90,7 +85,6 @@ fun Modifier.appearanceBorder(
     fallbackColor: Color,
     fallbackWidth: Dp = 0.dp
 ): Modifier {
-    val view = LocalView.current
     val spec = resolveAppearanceBorderSpec(
         mode = style?.borderMode,
         borderDp = style?.borderDp,
@@ -101,14 +95,13 @@ fun Modifier.appearanceBorder(
         fallbackColor = fallbackColor,
         fallbackWidthDp = fallbackWidth.value
     ) ?: return this
-    return this.drawWithContent {
-        drawContent()
-        drawAppearanceBorder(
-            spec = spec,
-            edge = edge,
-            shape = shape,
-            cornerInsets = readHardwareCornerInsets(view)
-        )
+    return drawWithCache {
+        val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+        val insets = AppearanceCornerInsets()
+        onDrawWithContent {
+            drawContent()
+            drawAppearanceBorder(spec, edge, path, insets)
+        }
     }
 }
 
@@ -188,7 +181,7 @@ internal fun resolveAppearanceBorderSpec(
 /**
  * Pure geometry for the single line of a header, drawer or component separator, kept fully inside
  * the viewport (inset by half the stroke). A drawer's exposed end is right in LTR and left in RTL,
- * and its ends are additionally inset by the hardware corner radius on that physical side.
+ * independent of the device corners outside the sheet.
  */
 internal fun appearanceBorderLine(
     edge: AppearanceEdge,
@@ -217,10 +210,8 @@ internal fun appearanceBorderLine(
         }
         AppearanceEdge.DRAWER -> {
             val x = if (rtl) half else viewportWidth - half
-            val topCorner = if (rtl) cornerInsets.topLeft else cornerInsets.topRight
-            val bottomCorner = if (rtl) cornerInsets.bottomLeft else cornerInsets.bottomRight
-            val top = max(half, topCorner)
-            val bottom = viewportHeight - max(half, bottomCorner)
+            val top = 0f
+            val bottom = viewportHeight
             if (bottom <= top) null
             else AppearanceBorderLine(
                 start = Offset(x, top),
@@ -235,19 +226,17 @@ internal fun appearanceBorderLine(
 private fun DrawScope.drawAppearanceBorder(
     spec: AppearanceBorderSpec,
     edge: AppearanceEdge,
-    shape: Shape,
+    path: Path,
     cornerInsets: AppearanceCornerInsets
 ) {
     if (size.width <= 0f || size.height <= 0f) return
     val strokePx = spec.widthDp.dp.toPx()
     if (!strokePx.isFinite() || strokePx <= 0f) return
-    val outline = shape.createOutline(size, layoutDirection, this)
-    val path = Path().apply { addOutline(outline) }
     val gradient = spec.mode == AppearanceBorderMode.GRADIENT
     when (spec.renderMode) {
         AppearanceBorderMode.NONE -> return
         AppearanceBorderMode.INNER_GLOW -> {
-            if (edge == AppearanceEdge.COMPONENT) {
+            if (edge == AppearanceEdge.COMPONENT || edge == AppearanceEdge.DRAWER) {
                 drawShapeInnerGlow(path, strokePx, spec.startColor)
             } else {
                 drawEdgeInnerGlow(
@@ -262,7 +251,7 @@ private fun DrawScope.drawAppearanceBorder(
         AppearanceBorderMode.OUTLINE,
         AppearanceBorderMode.GRADIENT,
         AppearanceBorderMode.SEPARATOR -> {
-            if (edge == AppearanceEdge.COMPONENT &&
+            if ((edge == AppearanceEdge.COMPONENT || edge == AppearanceEdge.DRAWER) &&
                 spec.renderMode != AppearanceBorderMode.SEPARATOR
             ) {
                 drawShapeOutline(
@@ -443,29 +432,5 @@ private fun DrawScope.drawEdgeInnerGlow(
                 )
             }
         }
-    }
-}
-
-private fun readHardwareCornerInsets(view: View): AppearanceCornerInsets {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return AppearanceCornerInsets()
-    return readHardwareCornerInsetsApi31(view)
-}
-
-@RequiresApi(Build.VERSION_CODES.S)
-private fun readHardwareCornerInsetsApi31(view: View): AppearanceCornerInsets {
-    return try {
-        val insets = view.rootWindowInsets ?: return AppearanceCornerInsets()
-        AppearanceCornerInsets(
-            topLeft = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)
-                ?.radius?.toFloat() ?: 0f,
-            topRight = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)
-                ?.radius?.toFloat() ?: 0f,
-            bottomLeft = insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)
-                ?.radius?.toFloat() ?: 0f,
-            bottomRight = insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)
-                ?.radius?.toFloat() ?: 0f
-        )
-    } catch (_: Throwable) {
-        AppearanceCornerInsets()
     }
 }
