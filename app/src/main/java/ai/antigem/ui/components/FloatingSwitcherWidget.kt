@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -792,7 +791,7 @@ internal fun DockedSwitcher(
                 val (selected, icon, label) = switcherShortcut(id, currentViewMode, currentViewMode == AppViewMode.SETTINGS)
                 Box(
                     Modifier.width(tabWidth).height(tabHeight)
-                        .selectable(selected, role = Role.Tab) { onOpen(id) },
+                        .headerPress(selected = selected) { onOpen(id) },
                     contentAlignment = Alignment.Center
                 ) {
                     Surface(

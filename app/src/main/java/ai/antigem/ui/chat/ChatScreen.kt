@@ -1,5 +1,8 @@
 package ai.antigem.ui.chat
 
+import ai.antigem.ui.components.HeaderButton
+import ai.antigem.ui.components.headerPress
+
 import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import ai.antigem.ui.drawer.FocusSheet as ModalBottomSheet
 import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
@@ -5505,7 +5508,7 @@ private fun ChatTopBar(
                 Box {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (!isChatStarted && showAgentStatus) {
-                            IconButton(
+                            HeaderButton(
                                 onClick = openStatus,
                                 modifier = Modifier.size(48.dp).semantics { contentDescription = statusDescription }
                             ) {
@@ -5517,7 +5520,7 @@ private fun ChatTopBar(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .clickable(role = Role.Button) { onScreenAwakeInfoOpenChange(true) },
+                                    .headerPress { onScreenAwakeInfoOpenChange(true) },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -5580,11 +5583,11 @@ private fun ChatTopBar(
                             modifier = Modifier
                                 .sizeIn(minWidth = 48.dp, maxWidth = projectMaxWidth, minHeight = 48.dp)
                                 .then(when {
-                                    !isChatStarted -> Modifier.clickable(
-                                        role = Role.Button, onClickLabel = L.chat.screen.chooseProject
+                                    !isChatStarted -> Modifier.headerPress(
+                                        onClickLabel = L.chat.screen.chooseProject
                                     ) { onShowProjectPickerDialogChange(true) }
-                                    hasStatus -> Modifier.clickable(
-                                        role = Role.Button, onClickLabel = L.components.a11y.agentsStatus,
+                                    hasStatus -> Modifier.headerPress(
+                                        onClickLabel = L.components.a11y.agentsStatus,
                                         onClick = openStatus
                                     )
                                     else -> Modifier
@@ -5676,7 +5679,7 @@ private fun ChatTopBar(
                             .a11yMinTouchTarget(LocalTalkBackOn.current)
                             .size(34.dp)
                             .clip(CircleShape)
-                            .clickable(role = Role.Button) {
+                            .headerPress {
                                 onStatusMenuOpenChange(false)
                                 onFocusedStatusAgentChange(null)
                                 titleMenuOpen = false
@@ -5704,7 +5707,7 @@ private fun ChatTopBar(
                             .a11yMinTouchTarget(LocalTalkBackOn.current)
                             .size(34.dp)
                             .clip(CircleShape)
-                            .clickable(role = Role.Button) {
+                            .headerPress {
                                 if (openGemini != null) openGemini()
                                 else context.startActivity(FloatingChatActivity.intent(context, floatingChatId))
                             },
@@ -5747,7 +5750,7 @@ private fun ChatTopBar(
                             .a11yMinTouchTarget(LocalTalkBackOn.current)
                             .size(34.dp)
                             .clip(CircleShape)
-                            .clickable(enabled = id != "more" || headerMenuConv != null, role = Role.Button) {
+                            .headerPress(enabled = id != "more" || headerMenuConv != null) {
                                 when (id) {
                                     "more" -> chatMenuOpen = true
                                     "newchat" -> {
@@ -5832,7 +5835,7 @@ private fun ChatTopBar(
         },
         navigationIcon = {
             if (conversationBackStack.isNotEmpty()) {
-                IconButton(onClick = navigateBackConversation) {
+                HeaderButton(onClick = navigateBackConversation) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = L.common.back,
@@ -5842,7 +5845,7 @@ private fun ChatTopBar(
             } else {
                 // right after the first setup: a one-time tip on this button (see MenuTipAnchor)
                 ai.antigem.ui.onboarding.MenuTipAnchor(enabled = !isInFloatingWindow && !showSettingsDialog, menuOpen = drawerState.isOpen) {
-                    IconButton(onClick = {
+                    HeaderButton(onClick = {
                         ai.antigem.ui.onboarding.FirstSetup.dismissMenuTip()
                         scope.launch { drawerState.open() }
                     }) {
@@ -5858,14 +5861,14 @@ private fun ChatTopBar(
         actions = {
             // Browser, Terminal and the IDE are in the floating switcher (always on)
             if (isInFloatingWindow) {
-                IconButton(onClick = onMinimizeWindow) {
+                HeaderButton(onClick = onMinimizeWindow) {
                     Icon(
                         imageVector = Icons.Default.Remove,
                         contentDescription = L.chat.screen.minimizeToBubble,
                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
                     )
                 }
-                IconButton(onClick = onOpenFullScreen) {
+                HeaderButton(onClick = onOpenFullScreen) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                         contentDescription = L.chat.screen.openFullScreen,
@@ -5874,7 +5877,7 @@ private fun ChatTopBar(
                 }
             }
             if (isDevModeEnabled) {
-                IconButton(onClick = { onShowChatTelemetryDialogChange(true) }) {
+                HeaderButton(onClick = { onShowChatTelemetryDialogChange(true) }) {
                     Icon(
                         imageVector = Icons.Outlined.Analytics,
                         contentDescription = L.chat.screen.chatTelemetryTokens,
