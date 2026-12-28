@@ -1103,7 +1103,7 @@ class BrowserSessionManager private constructor() {
                 if (tab.navGeneration.get() != expectedGen || tabs.none { it.id == tab.id }) return@load
                 val effectiveCtx = ctx ?: tab.webView?.context ?: return@load
                 var wv = tab.webView
-                if (expectedWebView != null && wv != null && wv !== expectedWebView) return@load
+                if (wv !== expectedWebView) return@load
                 if (wv == null) {
                     wv = ensureWebViewAttached(effectiveCtx, tab, isDark = true)
                 }
