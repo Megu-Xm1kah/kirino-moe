@@ -32,7 +32,9 @@ fun rememberSmoothedStreamingText(target: String, isStreaming: Boolean): Streami
     if (!isStreaming || rememberReducedMotion()) return StreamingRevealState(target, target.length, 1f)
     val latest by rememberUpdatedState(target)
     var shown by remember { mutableStateOf(StreamingRevealState("", 0, 1f)) }
-    val effective = if (target.startsWith(shown.text)) shown else {
+    // Only an incoming edit can invalidate the prefix. Reveal and fade frames keep the same target.
+    val replacementNeeded = remember(target) { !target.startsWith(shown.text) }
+    val effective = if (!replacementNeeded || shown.text === target) shown else {
         val replacement = StreamingRevealState(target, target.length, 1f)
         SideEffect { shown = replacement }
         replacement

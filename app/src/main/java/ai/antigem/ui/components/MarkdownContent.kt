@@ -2806,6 +2806,17 @@ internal val INLINE_MARKDOWN_PATTERN: Pattern = Pattern.compile(
     Pattern.DOTALL or Pattern.CASE_INSENSITIVE
 )
 
+/** One pass over plain paragraphs, matching the rich formatter's token boundary. */
+internal fun hasInlineMarkdown(text: String): Boolean {
+    for (index in text.indices) {
+        when (text[index]) {
+            '*', '_', '`', '[', '<', '$', '\\', '~' -> return true
+            ':' -> if (text.startsWith("://", index)) return true
+        }
+    }
+    return false
+}
+
 object MarkdownTextCache {
     /** Room for formatted text, in estimated bytes: thousands of normal paragraphs, few giant ones. */
     private const val MAX_BYTES = 8 * 1024 * 1024
@@ -2879,11 +2890,8 @@ object MarkdownTextCache {
         codeTuning: FontTuning? = null
     ): FormattedInlineResult {
         // Fast path for plain text without markdown tokens
-        if (!text.contains('*') && !text.contains('_') && !text.contains('`') &&
-            !text.contains("://") && !text.contains('[') && !text.contains('<') && !text.contains('$') &&
-            !text.contains('\\') && !text.contains('~')
-        ) {
-            val clean = if (text.contains("<br", ignoreCase = true)) text.replace(BR_REGEX, "\n") else text
+        if (!hasInlineMarkdown(text)) {
+            val clean = text
             val str = if (isStrikethrough) {
                 AnnotatedString(clean, spanStyles = listOf(AnnotatedString.Range(SpanStyle(textDecoration = TextDecoration.LineThrough, color = Color.Gray), 0, clean.length)))
             } else {
