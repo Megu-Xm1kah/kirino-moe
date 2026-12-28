@@ -916,7 +916,7 @@ func main() {
 	defer cancel()
 	_ = server.Shutdown(ctx)
 	_ = server.Close()
-	geminiWebMgr.Stop()
+	geminiWebMgr.Shutdown()
 
 	fmt.Println("✅ antiGem Go server stopped.")
 	runLogFile.Close()

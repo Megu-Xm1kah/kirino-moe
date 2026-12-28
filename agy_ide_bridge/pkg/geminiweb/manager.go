@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +23,7 @@ const prefix = "/api/gemini-web"
 
 type child struct {
 	done chan struct{}
-	stop func()
+	stop func(force bool)
 }
 
 type Manager struct {
@@ -37,6 +38,7 @@ type Manager struct {
 	process  *child
 	inFlight int
 	pending  bool
+	closed   bool
 	timer    *time.Timer
 }
 
@@ -57,15 +59,25 @@ func NewManager(home string) *Manager {
 			if len(v) >= 2 && (v[0] == '"' || v[0] == 39) && v[len(v)-1] == v[0] {
 				v = v[1 : len(v)-1]
 			}
-			m.env = append(m.env, k+"="+v)
 			switch k {
 			case "GEMINI_API_HOST":
+				if v != "127.0.0.1" && v != "localhost" && v != "::1" {
+					v = "127.0.0.1"
+				}
 				host = v
 			case "GEMINI_API_PORT":
+				if n, err := strconv.ParseUint(v, 10, 16); err != nil || n == 0 {
+					v = "8100"
+				} else {
+					v = strconv.Itoa(int(n))
+				}
 				port = v
+			default:
+				m.env = append(m.env, k+"="+v)
 			}
 		}
 	}
+	m.env = append(m.env, "GEMINI_API_HOST="+host, "GEMINI_API_PORT="+port)
 	u := &url.URL{Scheme: "http", Host: net.JoinHostPort(host, port)}
 	m.target = u.String()
 	m.start = m.spawn
@@ -95,8 +107,8 @@ func (m *Manager) spawn() (*child, error) {
 	}
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
-	return &child{done, func() {
-		procgroup.Terminate(cmd.Process.Pid, false)
+	return &child{done, func(force bool) {
+		procgroup.Terminate(cmd.Process.Pid, force)
 		select {
 		case <-done:
 		case <-time.After(3 * time.Second):
@@ -137,7 +149,7 @@ func (m *Manager) acquire() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reap()
-	if m.pending {
+	if m.closed || m.pending {
 		return false
 	}
 	if m.process == nil && !m.healthy(context.Background()) {
@@ -202,13 +214,21 @@ func (m *Manager) stopLocked() {
 	if m.process == nil {
 		return
 	}
-	if m.inFlight > 0 {
+	if !m.closed && m.inFlight > 0 {
 		m.pending = true
 		return
 	}
-	m.process.stop()
+	m.process.stop(m.closed)
 	m.process = nil
 	m.pending = false
+}
+
+// Shutdown permanently disables startup and force-stops any managed process.
+func (m *Manager) Shutdown() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closed = true
+	m.stopLocked()
 }
 
 func (m *Manager) Stop() {

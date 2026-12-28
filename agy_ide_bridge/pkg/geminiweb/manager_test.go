@@ -18,6 +18,7 @@ import (
 )
 
 type fixture struct {
+	forced atomic.Bool
 	*Manager
 	online        atomic.Bool
 	starts, stops atomic.Int32
@@ -69,7 +70,12 @@ func setup(t *testing.T) *fixture {
 		f.starts.Add(1)
 		f.online.Store(true)
 		done := make(chan struct{})
-		return &child{done, func() { f.stops.Add(1); f.online.Store(false); close(done) }}, nil
+		return &child{done, func(force bool) {
+			f.forced.Store(force)
+			f.stops.Add(1)
+			f.online.Store(false)
+			close(done)
+		}}, nil
 	}
 	f.after = func(d time.Duration, cb func()) *time.Timer {
 		if d != 15*time.Minute {
@@ -104,6 +110,58 @@ func TestStatusAndMissingVenv(t *testing.T) {
 	w = f.request("GET", "/models")
 	if w.Code != 503 || !json.Valid(w.Body.Bytes()) || f.starts.Load() != 0 {
 		t.Fatal("missing venv")
+	}
+}
+
+func TestShutdownDuringStream(t *testing.T) {
+	f := setup(t)
+	front := httptest.NewServer(f)
+	defer front.Close()
+	defer close(f.finish)
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(front.URL + prefix + "/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode)
+	}
+	f.Stop()
+	if f.stops.Load() != 0 {
+		t.Fatal("ordinary stop interrupted stream")
+	}
+	f.Shutdown()
+	if !f.forced.Load() || f.stops.Load() != 1 || f.online.Load() {
+		t.Fatal("shutdown did not force stop synchronously")
+	}
+	f.Shutdown()
+	if f.request("GET", "/models").Code != 503 || f.starts.Load() != 1 || f.stops.Load() != 1 {
+		t.Fatal("shutdown was not terminal")
+	}
+}
+
+func TestAddressValidation(t *testing.T) {
+	for _, tc := range []struct{ host, port, target string }{
+		{"0.0.0.0", "65536", "127.0.0.1:8100"},
+		{"example.org", "0", "127.0.0.1:8100"},
+		{"localhost", "invalid", "localhost:8100"},
+		{"::1", "65535", "[::1]:65535"},
+		{"127.0.0.1", "1", "127.0.0.1:1"},
+	} {
+		home := t.TempDir()
+		dir := filepath.Join(home, ".config")
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		data := "GEMINI_API_HOST=" + tc.host + "\nGEMINI_API_PORT=" + tc.port
+		if err := os.WriteFile(filepath.Join(dir, "gemini-web-api.env"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		m := NewManager(home)
+		if m.target != "http://"+tc.target {
+			t.Errorf("expected %s", tc.target)
+		}
 	}
 }
 
