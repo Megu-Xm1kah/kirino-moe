@@ -1,5 +1,6 @@
 package ai.antigem.ui.privatespace
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.chatPartBackground
 import android.accessibilityservice.AccessibilityServiceInfo

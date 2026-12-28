@@ -1,5 +1,6 @@
 package ai.antigem.ui.settings
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import ai.antigem.theme.pageWallpaper
 import ai.antigem.theme.chatPartBackground
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -32,7 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.window.Dialog
+import ai.antigem.ui.drawer.FocusDialog as Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack

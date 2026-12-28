@@ -4,6 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class CoreEdgeSwipeTest {
+    @Test fun zonesRespectDensityAndStartingSide() {
+        val zones = ai.antigem.ui.drawer.SwipeZone.values()
+        assertEquals(listOf(false, true, true, true, false), zones.map { acceptsSwipe(it, 144f, 600f, 2f) })
+        assertEquals(listOf(false, false, false, true, false), zones.map { acceptsSwipe(it, 599f, 600f, 2f) })
+        assertEquals(listOf(true, true, true, true, false), zones.map { acceptsSwipe(it, 48f, 600f, 2f) })
+    }
     @Test fun releaseRespectsDistanceFlingAndReversal() {
         assertEquals(false, releaseCore(15f, 900f))
         assertEquals(true, releaseCore(20f, 800f))

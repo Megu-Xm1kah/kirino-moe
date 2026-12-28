@@ -1,5 +1,7 @@
 package ai.antigem.ui.ide
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
+import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background

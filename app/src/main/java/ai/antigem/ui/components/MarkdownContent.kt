@@ -58,7 +58,7 @@ import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.window.Dialog
+import ai.antigem.ui.drawer.FocusDialog as Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -2227,7 +2227,7 @@ fun YouTubeVideoView(
     var customViewCallback by remember { mutableStateOf<android.webkit.WebChromeClient.CustomViewCallback?>(null) }
 
     if (customFullscreenView != null) {
-        androidx.compose.ui.window.Dialog(
+        Dialog(
             onDismissRequest = {
                 try {
                     customViewCallback?.onCustomViewHidden()

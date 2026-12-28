@@ -28,7 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
+import ai.antigem.ui.drawer.FocusDialog as Dialog
 import androidx.compose.ui.window.DialogProperties
 import ai.antigem.data.local.LocalServerManager
 import ai.antigem.data.local.LocalServerStatus

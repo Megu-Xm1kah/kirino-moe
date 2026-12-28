@@ -1,5 +1,6 @@
 package ai.antigem.ui.settings
 
+import ai.antigem.ui.drawer.FocusSheet as ModalBottomSheet
 import ai.antigem.data.clipboard.SafeClipboard
 import ai.antigem.ui.components.bouncyVerticalScroll
 import ai.antigem.ui.components.mergedIntoRow
@@ -40,7 +41,7 @@ import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material3.AlertDialog
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -434,7 +435,7 @@ internal fun ServersSubScreen(
 
     if (showProfileMenu) {
         val list = remember(profileTick) { authPrefs.listProfiles(true) + authPrefs.listProfiles(false) }
-        androidx.compose.material3.ModalBottomSheet(
+        ModalBottomSheet(
             onDismissRequest = { showProfileMenu = false },
             sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.background,

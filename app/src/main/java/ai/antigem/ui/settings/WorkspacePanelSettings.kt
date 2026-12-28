@@ -2,6 +2,8 @@ package ai.antigem.ui.settings
 
 import ai.antigem.i18n.L
 import ai.antigem.ui.drawer.PanelMode
+import ai.antigem.ui.drawer.FocusTarget
+import ai.antigem.ui.drawer.SwipeZone
 import ai.antigem.ui.drawer.PanelOptions
 import ai.antigem.ui.drawer.panelOptions
 import ai.antigem.ui.settings.search.searchableSetting
@@ -21,6 +23,11 @@ internal fun WorkspacePanelSettings() {
     val options = panelOptions()
     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .35f)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OverlaySettings()
+            HorizontalDivider()
+            PanelToggle(L.workspacePanel.linked, options.linked, Modifier.searchableSetting(
+                SettingsSection.APPEARANCE, L.workspacePanel.linked
+            ), options::link)
             PanelChoice(L.workspacePanel.history, options.history, Modifier.searchableSetting(
                 SettingsSection.APPEARANCE, L.workspacePanel.history, keywords = "floating inset left sidebar"
             )) { options.choose(true, it) }
@@ -32,6 +39,11 @@ internal fun WorkspacePanelSettings() {
                     SettingsSection.APPEARANCE, L.workspacePanel.historyPosition
                 )) { options.position(true, options.historyHeight, it) }
             }
+            PanelDetails(options, true, L.workspacePanel.historyPreset, L.workspacePanel.historyFocus,
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.historyPreset),
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.historyFocus))
+            if (!options.linked) {
+            HorizontalDivider()
             PanelChoice(L.workspacePanel.layout, options.core, Modifier.searchableSetting(
                 SettingsSection.APPEARANCE, L.workspacePanel.layout, keywords = "floating inset right sidebar"
             )) { options.choose(false, it) }
@@ -43,11 +55,19 @@ internal fun WorkspacePanelSettings() {
                     SettingsSection.APPEARANCE, L.workspacePanel.corePosition
                 )) { options.position(false, options.coreHeight, it) }
             }
-            Row(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.swipe),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(L.workspacePanel.swipe, Modifier.weight(1f))
-                Switch(options.swipe, options::gesture)
+            PanelDetails(options, false, L.workspacePanel.corePreset, L.workspacePanel.coreFocus,
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.corePreset),
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.coreFocus))
             }
+            HorizontalDivider()
+            ZoneChoice(L.workspacePanel.historyZone, options.historyZone, Modifier.searchableSetting(
+                SettingsSection.APPEARANCE, L.workspacePanel.historyZone, keywords = "gesture left drawer anywhere"
+            )) { options.gesture(true, it) }
+            ZoneChoice(L.workspacePanel.coreZone, options.coreZone, Modifier.searchableSetting(
+                SettingsSection.APPEARANCE, L.workspacePanel.coreZone, keywords = "gesture right drawer anywhere"
+            )) { options.gesture(false, it) }
+            Text(L.workspacePanel.zoneHint, style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
             PanelToggle(L.workspacePanel.dense, options.dense, Modifier.searchableSetting(
                 SettingsSection.APPEARANCE, L.workspacePanel.dense
             )) { options.chips(it, options.contextFirst) }
@@ -71,22 +91,52 @@ internal fun WorkspacePanelSettings() {
                 Text(L.workspacePanel.companion, Modifier.weight(1f))
                 Switch(options.companionShortcut, options::companion)
             }
-            PanelToggle(L.workspacePanel.linked, options.linked, Modifier.searchableSetting(
-                SettingsSection.APPEARANCE, L.workspacePanel.linked
-            ), options::link)
+        }
+    }
+}
+
+@Composable
+private fun ZoneChoice(title: String, value: SwipeZone, modifier: Modifier, save: (SwipeZone) -> Unit) {
+    Column(modifier) {
+        Text(title, style = MaterialTheme.typography.titleSmall)
+        val labels = listOf(L.workspacePanel.edgeZone, L.workspacePanel.wideZone, L.workspacePanel.halfZone,
+            L.workspacePanel.anyZone, L.workspacePanel.disabled)
+        SwipeZone.values().toList().chunked(3).forEach { group ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                group.forEach { zone ->
+                    FilterChip(zone == value, { save(zone) }, { Text(labels[zone.ordinal]) }, Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OverlaySettings() {
+    val options = panelOptions()
+    var target by remember { mutableStateOf(FocusTarget.Global) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(L.workspacePanel.overlayFocus, Modifier.searchableSetting(SettingsSection.APPEARANCE,
+            L.workspacePanel.overlayFocus, hint = L.workspacePanel.focusHint, keywords = "global blur dim background darken"),
+            style = MaterialTheme.typography.titleMedium)
+        Text(L.workspacePanel.focusHint, style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(target == FocusTarget.Global, { target = FocusTarget.Global }, { Text(L.workspacePanel.base) },
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.base))
+            FilterChip(target == FocusTarget.Sheet, { target = FocusTarget.Sheet }, { Text(L.workspacePanel.sheetFocus) },
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.sheetFocus))
+            FilterChip(target == FocusTarget.Dialog, { target = FocusTarget.Dialog }, { Text(L.workspacePanel.dialogFocus) },
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.dialogFocus))
+            FilterChip(target == FocusTarget.Menu, { target = FocusTarget.Menu }, { Text(L.workspacePanel.menuFocus) },
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.menuFocus))
+        }
+        key(target) { FocusFields(options, target) }
             PanelToggle(L.workspacePanel.eco, options.eco, Modifier.searchableSetting(
                 SettingsSection.APPEARANCE, L.workspacePanel.eco
             )) { options.performance(it, options.pause) }
             PanelToggle(L.workspacePanel.pause, options.pause, Modifier.searchableSetting(
                 SettingsSection.APPEARANCE, L.workspacePanel.pause
             )) { options.performance(options.eco, it) }
-            PanelDetails(options, true, L.workspacePanel.historyPreset, L.workspacePanel.historyFocus,
-                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.historyPreset),
-                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.historyFocus))
-            if (!options.linked) PanelDetails(options, false, L.workspacePanel.corePreset, L.workspacePanel.coreFocus,
-                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.corePreset),
-                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.coreFocus))
-        }
     }
 }
 
@@ -118,19 +168,50 @@ private fun PanelDetails(options: PanelOptions, left: Boolean, preset: String, f
             Text("$focus  ·  ${spec.radius} dp / ${spec.dim}%  " + if (expanded) "−" else "+")
         }
         if (expanded) {
+            val target = if (left) FocusTarget.History else FocusTarget.Core
             PanelScale(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.width),
-                L.workspacePanel.width, spec.width, 68, 92, "%") { options.focus(left, spec.copy(width = it)) }
-            PanelScale(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.radius),
-                L.workspacePanel.radius, spec.radius, 0, 32, " dp") { options.focus(left, spec.copy(radius = it)) }
-            PanelScale(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.dim),
-                L.workspacePanel.dim, spec.dim, 0, 80, "%") { options.focus(left, spec.copy(dim = it)) }
-            Text(L.workspacePanel.tint, Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.tint))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(L.workspacePanel.black, L.workspacePanel.accent, L.workspacePanel.neutral).forEachIndexed { i, name ->
-                    FilterChip(spec.tint == i, { options.focus(left, spec.copy(tint = i)) }, { Text(name) })
-                }
+                L.workspacePanel.width, spec.width, 68, 92, "%") {
+                options.update(target, spec.copy(width = it), options.mask(target))
+            }
+            FocusFields(options, target)
+        }
+    }
+}
+
+@Composable
+private fun FocusFields(options: PanelOptions, target: FocusTarget) {
+    val spec = options.resolved(target)
+    val global = target == FocusTarget.Global
+    val bits = if (global) 7 else options.mask(target)
+    @Composable fun source(bit: Int) {
+        if (!global) {
+            if (bits and bit == 0) Text(L.workspacePanel.base, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary)
+            else TextButton({ options.update(target, spec, bits and bit.inv()) },
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.base)) {
+                Text(L.workspacePanel.customValue + "  →  " + L.workspacePanel.base)
             }
         }
+    }
+    source(1)
+    PanelScale(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.radius),
+        L.workspacePanel.radius, spec.radius, 0, 32, " dp") { options.update(target, spec.copy(radius = it), bits or 1) }
+    source(2)
+    PanelScale(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.dim),
+        L.workspacePanel.dim, spec.dim, 0, 80, "%") { options.update(target, spec.copy(dim = it), bits or 2) }
+    source(4)
+    Text(L.workspacePanel.tint, Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.tint))
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(L.workspacePanel.black, L.workspacePanel.accent, L.workspacePanel.neutral).forEachIndexed { i, name ->
+            FilterChip(spec.tint == i, { options.update(target, spec.copy(tint = i), bits or 4) }, { Text(name) })
+        }
+    }
+    if (global) TextButton({ options.update(target, ai.antigem.ui.drawer.PanelFocus(24, 45), 7) },
+        Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.resetFocus)) {
+        Text(L.workspacePanel.resetFocus)
+    } else if (bits != 0) TextButton({ options.update(target, spec, 0) },
+        Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.restoreFocus)) {
+        Text(L.workspacePanel.restoreFocus)
     }
 }
 

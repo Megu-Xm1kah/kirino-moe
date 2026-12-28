@@ -1,5 +1,6 @@
 package ai.antigem.ui.checkpoint
 
+import ai.antigem.ui.drawer.FocusSheet as ModalBottomSheet
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically

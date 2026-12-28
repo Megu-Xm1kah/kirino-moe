@@ -42,7 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.AlertDialog
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -303,7 +303,7 @@ fun OpenCodeSideQuestionDialog(backend: OpenCodeChatBackend, initialQuestion: St
     var answer by remember { mutableStateOf("") }
     var failure by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
-    androidx.compose.material3.AlertDialog(
+    AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Ask a side question") },
         text = {

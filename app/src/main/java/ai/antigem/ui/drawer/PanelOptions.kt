@@ -4,6 +4,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 
 internal enum class PanelMode { Classic, Inset, Floating }
+internal enum class SwipeZone { Edge, Wide, Half, Anywhere, Disabled }
+internal enum class FocusTarget { Global, History, Core, Sheet, Dialog, Menu }
 
 internal data class PanelFocus(
     val radius: Int, val dim: Int, val tint: Int = 0, val preset: Int = 0, val width: Int = 82
@@ -55,21 +57,46 @@ internal class PanelOptions(context: android.content.Context) {
     var core by mutableStateOf(mode("core"))
         private set
     private fun read(prefix: String, left: Boolean) = PanelFocus(
-        prefs.getInt(prefix+"Radius", prefs.getInt("blur", 0)).coerceIn(0, 32),
-        prefs.getInt(prefix+"Dim", if (left) 32 else 50).coerceIn(0, 80),
-        prefs.getInt(prefix+"Tint", 0).coerceIn(0, 2),
+        prefs.getInt(prefix+"Radius", prefs.getInt("blur", global.radius)).coerceIn(0, 32),
+        prefs.getInt(prefix+"Dim", global.dim).coerceIn(0, 80),
+        prefs.getInt(prefix+"Tint", global.tint).coerceIn(0, 2),
         prefs.getInt(prefix+"Preset", 0).coerceIn(0, 6),
         prefs.getInt(prefix+"Width", if (left) 82 else 92).coerceIn(68, 92)
     )
-    var leftFocus by mutableStateOf(read("history", true))
-        private set
-    var rightFocus by mutableStateOf(read("core", false))
-        private set
+    private val global get() = PanelFocus(prefs.getInt("globalRadius", 24),
+        prefs.getInt("globalDim", 45), prefs.getInt("globalTint", 0))
+    private fun key(target: FocusTarget) = target.name.lowercase()
+    private val specs = mutableStateMapOf<FocusTarget, PanelFocus>()
+    private val masks = mutableStateMapOf<FocusTarget, Int>()
+    private val fields = listOf("Radius", "Dim", "Tint")
+    init {
+        for (target in FocusTarget.values()) {
+            val prefix = key(target)
+            val drawer = target == FocusTarget.History || target == FocusTarget.Core
+            specs[target] = if (target == FocusTarget.Global) global else read(prefix, target == FocusTarget.History)
+            masks[target] = fields.indices.sumOf { i ->
+                if (prefs.contains(prefix + fields[i]) || (drawer && i == 0 &&
+                    prefs.contains("blur") && !prefs.contains(prefix + "Migrated"))) 1 shl i else 0
+            }
+        }
+    }
+    val leftFocus get() = resolved(FocusTarget.History)
+    val rightFocus get() = resolved(FocusTarget.Core)
+    fun mask(target: FocusTarget) = masks.getValue(target)
+    fun resolved(target: FocusTarget): PanelFocus {
+        val base = specs.getValue(FocusTarget.Global)
+        if (target == FocusTarget.Global) return base
+        val local = specs.getValue(target)
+        val bits = mask(target)
+        return local.copy(radius = if (bits and 1 == 0) base.radius else local.radius,
+            dim = if (bits and 2 == 0) base.dim else local.dim,
+            tint = if (bits and 4 == 0) base.tint else local.tint)
+    }
     var linked by mutableStateOf(prefs.getBoolean("linked", false))
         private set
     var eco by mutableStateOf(prefs.getBoolean("eco", false))
         private set
-    var pause by mutableStateOf(prefs.getBoolean("pause", false))
+    var pause by mutableStateOf(prefs.getBoolean("pause", true))
         private set
 
     fun performance(ecoMode: Boolean, paused: Boolean) {
@@ -84,13 +111,18 @@ internal class PanelOptions(context: android.content.Context) {
         if (value) {
             choose(true, history)
             position(true, historyHeight, historyBias)
-            focus(true, leftFocus)
+            update(FocusTarget.History, leftFocus, mask(FocusTarget.History))
         }
     }
     var companionShortcut by mutableStateOf(prefs.getBoolean("companionShortcut", false))
         private set
-    var swipe by mutableStateOf(prefs.getBoolean("swipe", true))
+    var historyZone by mutableStateOf(zone("historyZone", true))
         private set
+    var coreZone by mutableStateOf(zone("coreZone", prefs.getBoolean("swipe", true)))
+        private set
+    private fun zone(name: String, enabled: Boolean) = SwipeZone.values().firstOrNull {
+        it.name == prefs.getString(name, null)
+    } ?: if (enabled) SwipeZone.Anywhere else SwipeZone.Disabled
 
     fun choose(left: Boolean, value: PanelMode) {
         if (left || linked) history = value
@@ -98,15 +130,21 @@ internal class PanelOptions(context: android.content.Context) {
         prefs.edit().putString("history", history.name).putString("core", core.name).apply()
     }
 
-    fun focus(left: Boolean, value: PanelFocus) {
+    fun update(target: FocusTarget, value: PanelFocus, bits: Int) {
         val editor = prefs.edit()
-        fun save(prefix: String) {
-            editor.putInt(prefix+"Radius", value.radius).putInt(prefix+"Dim", value.dim)
-                .putInt(prefix+"Tint", value.tint).putInt(prefix+"Preset", value.preset)
+        fun save(id: FocusTarget) {
+            val prefix = key(id)
+            specs[id] = value
+            masks[id] = bits
+            editor.putBoolean(prefix+"Migrated", true).putInt(prefix+"Preset", value.preset)
                 .putInt(prefix+"Width", value.width)
+            listOf(value.radius, value.dim, value.tint).forEachIndexed { i, v ->
+                if (bits and (1 shl i) != 0) editor.putInt(prefix + fields[i], v)
+                else editor.remove(prefix + fields[i])
+            }
         }
-        if (left || linked) { leftFocus = value; save("history") }
-        if (!left || linked) { rightFocus = value; save("core") }
+        save(target)
+        if (linked && target == FocusTarget.History) save(FocusTarget.Core)
         editor.apply()
     }
 
@@ -121,8 +159,9 @@ internal class PanelOptions(context: android.content.Context) {
             4 -> .80f
             else -> if (left) .92f else .86f
         }, when (index) { 4 -> .9f; 3 -> 0f; else -> if (left) 0f else .3f })
-        focus(left, PanelFocus(if (index == 6) 16 else 0, if (index == 5) 15 else 35,
-            preset = index, width = if (index == 3) 76 else if (left) 82 else 86))
+        update(if (left) FocusTarget.History else FocusTarget.Core,
+            PanelFocus(if (index == 6) 16 else 0, if (index == 5) 15 else 35,
+            preset = index, width = if (index == 3) 76 else if (left) 82 else 86), 7)
     }
 
     var navigation by mutableIntStateOf(prefs.getInt("navigation", 0).coerceIn(0, 4))
@@ -149,9 +188,9 @@ internal class PanelOptions(context: android.content.Context) {
         prefs.edit().putBoolean("companionShortcut", value).apply()
     }
 
-    fun gesture(value: Boolean) {
-        swipe = value
-        prefs.edit().putBoolean("swipe", value).apply()
+    fun gesture(left: Boolean, value: SwipeZone) {
+        if (left) historyZone = value else coreZone = value
+        prefs.edit().putString(if (left) "historyZone" else "coreZone", value.name).apply()
     }
 }
 

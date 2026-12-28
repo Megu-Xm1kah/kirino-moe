@@ -1,5 +1,7 @@
 package ai.antigem.ui.components
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
+import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
 import ai.antigem.theme.SurfaceKind
 import ai.antigem.theme.surfaceAmbient
 import ai.antigem.theme.terminalWallpaper
@@ -47,7 +49,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
+import ai.antigem.ui.drawer.FocusDialog as Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.PopupProperties
 import ai.antigem.data.local.ExtraKeySpec

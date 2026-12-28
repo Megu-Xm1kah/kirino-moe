@@ -1,5 +1,6 @@
 package ai.antigem.ui.components
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background

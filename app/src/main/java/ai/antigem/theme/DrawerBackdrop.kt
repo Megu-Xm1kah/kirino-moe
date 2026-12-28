@@ -133,7 +133,7 @@ internal fun Modifier.appearanceTintBehind(color: Color?, shape: Shape): Modifie
     }
 }
 
-/** Keep one layer and one effect across drags. Only the layer observes peek transitions. */
+/** A supplied focus radius (including zero) takes precedence over the legacy glass fallback. */
 @androidx.compose.runtime.Composable
 internal fun Modifier.drawerContentBackdrop(
     material: SurfaceMaterialSpec,
@@ -141,14 +141,19 @@ internal fun Modifier.drawerContentBackdrop(
     drawerVisible: androidx.compose.runtime.State<Boolean>,
     materialBlurDisabled: Boolean = false,
     sdkInt: Int = Build.VERSION.SDK_INT,
-    focusDp: Int = 0,
+    focusDp: Int? = null,
     coreOpen: Boolean = false
 ): Modifier {
-    if (focusDp > 0 && DrawerBackdrop.contentBlurAllowed(materialBlurDisabled, sdkInt)) {
+    if (focusDp != null) {
+        if (focusDp <= 0 || !DrawerBackdrop.contentBlurAllowed(materialBlurDisabled, sdkInt)) return this
         val radius = with(androidx.compose.ui.platform.LocalDensity.current) { focusDp.dp.toPx() }
-        val focus = androidx.compose.runtime.remember(radius) { BlurEffect(radius, radius, TileMode.Clamp) }
+        val amount = androidx.compose.animation.core.animateFloatAsState(
+            if (coreOpen || drawerVisible.value) radius else 0f,
+            animationSpec = androidx.compose.animation.core.tween(220), label = "Drawer focus"
+        )
         return graphicsLayer {
-            renderEffect = if (coreOpen || drawerVisible.value) focus else null
+            val px = amount.value
+            renderEffect = if (px >= .5f) BlurEffect(px, px, TileMode.Clamp) else null
         }
     }
     if (!DrawerBackdrop.usesContentBlur(hasSidebarWallpaper, material) ||

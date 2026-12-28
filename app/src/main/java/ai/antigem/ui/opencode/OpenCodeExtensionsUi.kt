@@ -1,5 +1,6 @@
 package ai.antigem.ui.opencode
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import ai.antigem.data.agent.opencode.OpenCodeBridgeClient.FeatureResponse
 import ai.antigem.data.agent.opencode.OpenCodeBridgeClient.OpenCodeNamedItem
 import ai.antigem.data.agent.opencode.OpenCodeChatBackend

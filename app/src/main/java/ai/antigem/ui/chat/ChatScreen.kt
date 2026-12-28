@@ -1,5 +1,8 @@
 package ai.antigem.ui.chat
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
+import ai.antigem.ui.drawer.FocusSheet as ModalBottomSheet
+import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
 import ai.antigem.theme.themeWallpaper
 import ai.antigem.ui.components.ChatToast
 import ai.antigem.ui.components.ChatToastType
@@ -6462,7 +6465,7 @@ private fun ChatDrawerHost(
     val materialBlurDisabled = rememberMaterialBlurDisabled() || panels.eco
     val focus = if (coreOpen) panels.rightFocus else panels.leftFocus
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val canSwipe = panels.swipe && hidden && !coreOpen && !LocalTalkBackOn.current && !showThemePanel && !showPcSheet
+    val canSwipe = hidden && !coreOpen && !LocalTalkBackOn.current && !showThemePanel && !showPcSheet
     val sheetWidth = remember(drawerState) { mutableIntStateOf(0) }
     val drawerVisible = remember(drawerState) {
         derivedStateOf(structuralEqualityPolicy()) {
@@ -6473,12 +6476,9 @@ private fun ChatDrawerHost(
         drawerState = drawerState,
         scrimColor = panels.leftFocus.scrim(DrawerBackdrop.contentBlurAllowed(materialBlurDisabled)),
         // Keep TalkBack and D-pad focus on the visible page.
-        modifier = Modifier.hiddenWhileOffscreen(hidden).coreEdgeSwipe(
-            enabled = canSwipe && !drawerState.isOpen && drawerState.targetValue == DrawerValue.Closed,
-            rtl = rtl,
-            pull = corePull,
-            onOpen = openCore
-        ),
+        modifier = Modifier.hiddenWhileOffscreen(hidden),
+        gesturesEnabled = drawerState.isOpen || (canSwipe &&
+            panels.historyZone != ai.antigem.ui.drawer.SwipeZone.Disabled),
         drawerContent = {
             ai.antigem.ui.drawer.AppDrawerContent(
                 vm = viewModel,
@@ -6553,6 +6553,10 @@ private fun ChatDrawerHost(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .coreEdgeSwipe(
+                    enabled = canSwipe && !drawerState.isOpen && drawerState.targetValue == DrawerValue.Closed,
+                    rtl = rtl, pull = corePull, onOpen = openCore
+                )
                 .drawerContentBackdrop(
                     material = sidebarMaterial,
                     hasSidebarWallpaper = hasSidebarWallpaper,

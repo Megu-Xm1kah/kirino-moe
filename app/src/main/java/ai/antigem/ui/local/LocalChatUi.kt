@@ -1,5 +1,6 @@
 package ai.antigem.ui.local
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -194,7 +195,7 @@ fun LocalControlsStrip(backend: LocalChatBackend) {
         }
     }
     if (confirmCompact) {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { confirmCompact = false },
             icon = { androidx.compose.material3.Icon(Icons.Outlined.Compress, null, tint = LocalAccent) },
             title = { Text(L.local.chatUi.compactThisChat) },

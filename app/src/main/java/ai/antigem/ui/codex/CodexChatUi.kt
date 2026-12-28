@@ -40,13 +40,13 @@ import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
+import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import ai.antigem.ui.drawer.FocusSheet as ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -399,7 +399,7 @@ fun CodexProviderSwitchDialog(backend: CodexChatBackend) {
         }
     }
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-    androidx.compose.material3.AlertDialog(
+    AlertDialog(
         onDismissRequest = { backend.cancelProviderSwitch() },
         title = { Text(L.codex.providers.switchProviderInThisChat, fontWeight = FontWeight.Bold) },
         text = {
@@ -539,7 +539,7 @@ private fun CodexReviewDialog(backend: CodexChatBackend, onClose: () -> Unit) {
             else -> emptyList()
         }
     }
-    androidx.compose.material3.AlertDialog(
+    AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Review changes") },
         text = {

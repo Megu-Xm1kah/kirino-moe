@@ -1,5 +1,6 @@
 package ai.antigem.ui.ide
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role

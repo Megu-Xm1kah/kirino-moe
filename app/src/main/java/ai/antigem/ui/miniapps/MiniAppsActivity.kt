@@ -1,5 +1,6 @@
 package ai.antigem.ui.miniapps
 
+import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -157,7 +158,7 @@ private fun MiniAppsScreen(activity: MiniAppsActivity, onBack: () -> Unit) {
                     }) { Icon(Icons.Outlined.Code, L.miniapps.activity.developerMode, tint = if (devMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
                     Box {
                         IconButton(onClick = { installMenu = true }) { Icon(Icons.Outlined.InstallMobile, L.miniapps.activity.installOrUpdateAnAppAgapp) }
-                        androidx.compose.material3.DropdownMenu(expanded = installMenu, onDismissRequest = { installMenu = false }) {
+                        DropdownMenu(expanded = installMenu, onDismissRequest = { installMenu = false }) {
                             androidx.compose.material3.DropdownMenuItem(text = { Text(L.miniapps.activity.installFromAFile) }, onClick = {
                                 installMenu = false
                                 activity.pickFile { uri -> if (uri != null) installing = InstallSource.FromUri(uri) }

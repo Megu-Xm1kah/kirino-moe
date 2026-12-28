@@ -105,6 +105,8 @@ internal fun CoreSidebar(
     var returning by remember { mutableStateOf(false) }
     LaunchedEffect(visible, pull.active, pull.release) {
         if (pull.active) return@LaunchedEffect
+        val velocity = if (pull.fraction > 0f) pull.velocity else 0f
+        val settle = androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 480f)
         if (pull.fraction > 0f) {
             returning = !visible
             slide.snapTo(pull.fraction)
@@ -113,9 +115,9 @@ internal fun CoreSidebar(
         if (visible) {
             returning = false
             shown = true
-            slide.animateTo(1f, tween(260))
+            slide.animateTo(1f, settle, initialVelocity = velocity)
         } else if (shown || returning) {
-            slide.animateTo(0f, tween(220))
+            slide.animateTo(0f, settle, initialVelocity = velocity)
             shown = false
             returning = false
         }

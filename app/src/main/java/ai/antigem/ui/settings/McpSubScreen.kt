@@ -1,5 +1,6 @@
 package ai.antigem.ui.settings
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import ai.antigem.ui.components.bouncyVerticalScroll
 import android.os.Build
 import android.os.Environment

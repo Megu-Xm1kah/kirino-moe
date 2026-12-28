@@ -1,5 +1,8 @@
 package ai.antigem.ui.drawer
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
+import ai.antigem.ui.drawer.FocusSheet as ModalBottomSheet
+import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
 import ai.antigem.theme.AppearanceEdge
 import ai.antigem.theme.ComponentStyles
 import ai.antigem.theme.DrawerBackdrop
@@ -112,7 +115,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
+import ai.antigem.ui.drawer.FocusDialog as Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest

@@ -236,7 +236,8 @@ internal fun Modifier.ambientPreview(
     val inspection = LocalInspectionMode.current
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val reducedMotion = rememberReducedMotion()
-    val pauseAmbientAnimations = rememberAmbientAnimationsPaused() || LocalWorkspacePaused.current
+    val pauseAmbientAnimations = rememberAmbientAnimationsPaused() || LocalWorkspacePaused.current ||
+        ai.antigem.ui.drawer.overlayPaused()
     val animate = shouldAnimateAmbient(
         inspection = inspection,
         platformReducedMotion = reducedMotion,

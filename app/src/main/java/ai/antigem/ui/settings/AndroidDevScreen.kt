@@ -1,5 +1,6 @@
 package ai.antigem.ui.settings
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import ai.antigem.data.clipboard.SafeClipboard
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable

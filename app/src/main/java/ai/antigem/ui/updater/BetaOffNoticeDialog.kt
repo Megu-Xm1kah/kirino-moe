@@ -1,7 +1,7 @@
 package ai.antigem.ui.updater
 
 import ai.antigem.theme.LocalWindowColors
-import androidx.compose.material3.AlertDialog
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text

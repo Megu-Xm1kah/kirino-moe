@@ -1,5 +1,6 @@
 package ai.antigem.ui.opencode
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -81,7 +82,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
+import ai.antigem.ui.drawer.FocusDialog as Dialog
 import androidx.compose.ui.window.DialogProperties
 import ai.antigem.data.agent.opencode.OpenCodeChatBackend
 import ai.antigem.data.agent.opencode.OpenCodeCustomModel
@@ -356,7 +357,7 @@ private fun OpenCodeTransferPanel(backend: OpenCodeChatBackend) {
     )
     if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = OpenCodeAccent, strokeWidth = 2.dp)
     pendingImport?.let { chat ->
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { pendingImport = null },
             title = { Text("Import OpenCode chat") },
             text = { Text(chat.o("info").str("title").orEmpty().ifBlank { "Untitled chat" }) },

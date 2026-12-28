@@ -1,5 +1,6 @@
 package ai.antigem.ui.privatespace
 
+import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.chatPartBackground
 import androidx.activity.compose.BackHandler

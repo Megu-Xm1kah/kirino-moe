@@ -44,8 +44,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
+import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,7 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
+import ai.antigem.ui.drawer.FocusDialog as Dialog
 import androidx.compose.ui.window.DialogProperties
 import ai.antigem.i18n.L
 import ai.antigem.theme.AppTheme
@@ -425,6 +425,12 @@ internal fun AppearanceEditorDialog(
                         ) {
                             when (category) {
                                 AppearanceCategory.EFFECTS -> {
+                                    if (surface == AppearanceSurface.GLOBAL) {
+                                        EditorCard {
+                                            Text(L.workspacePanel.focusNow, style = MaterialTheme.typography.labelMedium)
+                                            OverlaySettings()
+                                        }
+                                    }
                                     // Blur tri-state + strength.
                                     SearchableSetting(
                                         SettingsSection.THEMES,

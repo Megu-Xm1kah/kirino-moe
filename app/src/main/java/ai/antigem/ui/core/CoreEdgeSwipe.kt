@@ -18,6 +18,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import ai.antigem.ui.drawer.SwipeZone
+
+internal fun acceptsSwipe(zone: SwipeZone, distance: Float, width: Float, density: Float) = when (zone) {
+    SwipeZone.Edge -> distance <= 24f * density
+    SwipeZone.Wide -> distance <= 72f * density
+    SwipeZone.Half -> distance <= width / 2f
+    SwipeZone.Anywhere -> true
+    SwipeZone.Disabled -> false
+}
 
 internal enum class CoreIntent { Wait, Pull, Yield }
 
@@ -28,6 +37,7 @@ internal fun coreIntent(inward: Float, vertical: Float, slop: Float): CoreIntent
 }
 
 internal class CorePull {
+    var velocity = 0f
     var active by mutableStateOf(false)
     var fraction by mutableFloatStateOf(0f)
     var release by mutableStateOf(0)
@@ -42,7 +52,10 @@ internal fun Modifier.coreEdgeSwipe(enabled: Boolean, rtl: Boolean, pull: CorePu
     val open by rememberUpdatedState(onOpen)
     val density = LocalDensity.current
     val pixelsPerDp = density.density
-    val edge = with(density) { 72.dp.toPx() }
+    val options = ai.antigem.ui.drawer.panelOptions()
+    val core = options.coreZone
+    val history = options.historyZone
+    val edge = with(density) { (if (core == SwipeZone.Disabled) 0 else 24).dp.toPx() }
     val band = with(density) { 200.dp.toPx() }
     val classic = ai.antigem.ui.drawer.panelOptions().core == ai.antigem.ui.drawer.PanelMode.Classic
     val ratio = ai.antigem.ui.drawer.panelOptions().rightFocus.width / 100f
@@ -54,28 +67,44 @@ internal fun Modifier.coreEdgeSwipe(enabled: Boolean, rtl: Boolean, pull: CorePu
         val strip = minOf(edge, width / 4f)
         if (rtl) Rect(0f, top, strip, height - top)
         else Rect(width - strip, top, width, height - top)
-    }.pointerInput(rtl, edge, classic, ratio) {
-        val initial = PointerEventPass.Initial
+    }.pointerInput(rtl, core, history, classic, ratio) {
+        // Inside the Material drawer, Main runs after scrollable children and before History.
+        val pass = PointerEventPass.Main
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = initial)
+            val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
             val distance = if (rtl) down.position.x else size.width - down.position.x
-            if (distance > minOf(edge, size.width / 4f)) return@awaitEachGesture
+            val width = size.width.toFloat()
+            val allowCore = acceptsSwipe(core, distance, width, pixelsPerDp)
+            val allowHistory = acceptsSwipe(history, width - distance, width, pixelsPerDp)
+            var blockHistory = false
             var claimed = false
             val tracker = VelocityTracker().apply { addPointerInputChange(down) }
             val travel = minOf(420.dp.toPx(), size.width * ratio) +
                 (if (classic) 24.dp else 34.dp).toPx()
             try {
               while (true) {
-                val change = awaitPointerEvent(initial).changes.singleOrNull() ?: break
+                val change = awaitPointerEvent(pass).changes.singleOrNull() ?: break
                 if (change.id != down.id || change.isConsumed) break
                 tracker.addPointerInputChange(change)
                 val delta = change.position - down.position
                 val inward = if (rtl) delta.x else -delta.x
+                if (!claimed && !allowHistory && -inward > maxOf(abs(delta.y), viewConfiguration.touchSlop)) {
+                    blockHistory = true
+                }
+                if (blockHistory) {
+                    change.consume()
+                    if (!change.pressed) break
+                    continue
+                }
                 if (!claimed) {
                     when (coreIntent(inward, delta.y, viewConfiguration.touchSlop)) {
                         CoreIntent.Wait -> if (!change.pressed) break else continue
                         CoreIntent.Yield -> break
-                        CoreIntent.Pull -> claimed = true
+                        CoreIntent.Pull -> {
+                            if (!allowCore) break
+                            claimed = true
+                            pull.velocity = 0f
+                        }
                     }
                 }
                 pull.active = true
@@ -83,6 +112,7 @@ internal fun Modifier.coreEdgeSwipe(enabled: Boolean, rtl: Boolean, pull: CorePu
                 change.consume()
                 if (!change.pressed) {
                     val velocity = tracker.calculateVelocity().x * (if (rtl) 1f else -1f)
+                    pull.velocity = (velocity / travel).coerceIn(-5f, 5f)
                     if (releaseCore(inward / pixelsPerDp, velocity / pixelsPerDp)) open()
                     break
                 }

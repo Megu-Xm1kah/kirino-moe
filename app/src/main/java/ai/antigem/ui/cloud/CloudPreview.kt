@@ -1,5 +1,6 @@
 package ai.antigem.ui.cloud
 
+import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import ai.antigem.theme.LocalWindowColors
 import android.annotation.SuppressLint
 import android.net.Uri
@@ -52,7 +53,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
+import ai.antigem.ui.drawer.FocusDialog as Dialog
 import androidx.compose.ui.window.DialogProperties
 import ai.antigem.data.agent.agy.AgyCloud
 import ai.antigem.domain.model.ChatMessage
@@ -103,7 +104,7 @@ fun CloudPreviewChooser(
     val ports = remember(suggestedPorts) { (suggestedPorts + DEFAULT_PORTS).distinct().take(8) }
     var portText by remember { mutableStateOf(ports.first().toString()) }
     val port = portText.toIntOrNull()?.takeIf { it in 1..65535 }
-    androidx.compose.material3.AlertDialog(
+    AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.Cloud, null, tint = windowColors.info) },
         title = { Text(L.cloud.preview.previewTheCloudVm) },
