@@ -87,6 +87,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -533,10 +535,10 @@ private fun CompanionSheetContent(
                 }
             }
         } else {
-            val backdropAlpha = if (isOverlayMode) {
-                if (mascotSettings.blurOverlayBackground) 0.16f else 0.06f
-            } else {
-                0.48f
+            val backdropAlpha = mascotSettings.withFocus().focusDim
+            val bounds = if (isOverlayMode) null else LocalGlassBounds.current
+            androidx.compose.runtime.DisposableEffect(bounds) {
+                onDispose { bounds?.value = androidx.compose.ui.geometry.Rect.Zero }
             }
             Box(
                 modifier = Modifier
@@ -574,7 +576,8 @@ private fun CompanionSheetContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = (maxCardHeight - perchTopPadding).coerceAtLeast(120.dp))
-                            .companionFrostedScrim(cardScrimBlurDp, cardScrimColor)
+                            .onGloballyPositioned { bounds?.value = it.boundsInRoot() }
+                            .companionFrostedScrim(if (isOverlayMode) cardScrimBlurDp else 0f, cardScrimColor)
                             .clickable(
                                 interactionSource = cardInteraction,
                                 indication = null,
@@ -835,11 +838,24 @@ private fun CompanionSheetHeader(
                         }
                     )
                 }
+                val effectiveFocus = mascotSettings.withFocus()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(L.workspacePanel.overlayFocus + " · " + L.workspacePanel.base, Modifier.weight(1f))
+                    androidx.compose.material3.Switch(mascotSettings.inheritFocus, {
+                        onUpdateMascotSettings(mascotSettings.copy(inheritFocus = it,
+                            focusDim = effectiveFocus.focusDim, overlayBackgroundBlurDp = effectiveFocus.overlayBackgroundBlurDp,
+                            blurOverlayBackground = effectiveFocus.blurOverlayBackground))
+                    })
+                }
+                Text("${L.workspacePanel.dim} · ${(effectiveFocus.focusDim * 100).roundToInt()}%")
+                Slider(value = effectiveFocus.focusDim, valueRange = 0f..0.8f, onValueChange = {
+                    onUpdateMascotSettings(mascotSettings.copy(inheritFocus = false, focusDim = it))
+                })
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            onUpdateMascotSettings(mascotSettings.copy(blurOverlayBackground = !mascotSettings.blurOverlayBackground))
+                            onUpdateMascotSettings(mascotSettings.copy(inheritFocus = false, blurOverlayBackground = !effectiveFocus.blurOverlayBackground))
                         }
                         .padding(horizontal = 14.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -851,13 +867,13 @@ private fun CompanionSheetHeader(
                         modifier = Modifier.weight(1f)
                     )
                     Switch(
-                        checked = mascotSettings.blurOverlayBackground,
+                        checked = effectiveFocus.blurOverlayBackground,
                         onCheckedChange = {
-                            onUpdateMascotSettings(mascotSettings.copy(blurOverlayBackground = it))
+                            onUpdateMascotSettings(mascotSettings.copy(inheritFocus = false, blurOverlayBackground = it))
                         }
                     )
                 }
-                if (mascotSettings.blurOverlayBackground) {
+                if (effectiveFocus.blurOverlayBackground) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -872,17 +888,18 @@ private fun CompanionSheetHeader(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = "${mascotSettings.overlayBackgroundBlurDp.roundToInt()} dp",
+                                text = "${effectiveFocus.overlayBackgroundBlurDp.roundToInt()} dp",
                                 fontSize = 11.sp,
                                 color = windowColors.textSecondary
                             )
                         }
                         Slider(
-                            value = mascotSettings.overlayBackgroundBlurDp.coerceIn(0f, 32f),
+                            value = effectiveFocus.overlayBackgroundBlurDp.coerceIn(0f, 32f),
                             onValueChange = { raw ->
                                 val bounded = raw.roundToInt().toFloat().coerceIn(0f, 32f)
-                                if (bounded != mascotSettings.overlayBackgroundBlurDp) {
-                                    onUpdateMascotSettings(mascotSettings.copy(overlayBackgroundBlurDp = bounded))
+                                if (bounded != effectiveFocus.overlayBackgroundBlurDp) {
+                                    onUpdateMascotSettings(mascotSettings.copy(inheritFocus = false, blurOverlayBackground = true,
+                                        focusDim = effectiveFocus.focusDim, overlayBackgroundBlurDp = bounded))
                                 }
                             },
                             valueRange = 0f..32f,

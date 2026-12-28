@@ -1,4 +1,5 @@
 package ai.antigem.companion.overlay
+import ai.antigem.companion.chat.withFocus
 
 import android.content.Context
 import android.content.Intent
@@ -109,12 +110,13 @@ class CompanionOverlayActivity : ComponentActivity() {
                 else -> isSystemDark
             }
 
-            val cardBlurDp = MascotPreferences.current().cardBlurDp
+            val focus = MascotPreferences.current().withFocus()
+            val cardBlurDp = if (focus.blurOverlayBackground) focus.overlayBackgroundBlurDp else 0f
             val density = resources.displayMetrics.density
             LaunchedEffect(cardBlurDp) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     runCatching {
-                        val blurPx = (cardBlurDp.coerceIn(0f, 28f) * density).roundToInt()
+                        val blurPx = (cardBlurDp.coerceIn(0f, 32f) * density).roundToInt()
                         if (blurPx > 0) {
                             window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                             window.attributes = window.attributes.apply {

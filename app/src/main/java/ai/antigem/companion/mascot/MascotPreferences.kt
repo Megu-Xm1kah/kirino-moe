@@ -98,6 +98,8 @@ data class MascotSettings(
     val blurOverlayBackground: Boolean = false,
     /** Behind-window blur radius in dp when [blurOverlayBackground] is enabled, clamped to 0..32. */
     val overlayBackgroundBlurDp: Float = 16f,
+    val inheritFocus: Boolean = true,
+    val focusDim: Float = .45f,
 )
 
 /** Parses `#RRGGBB` into an opaque [Color]; null for blank or invalid input. */
@@ -187,6 +189,8 @@ object MascotPreferences {
             .putString(KEY_CARD_STYLE, clean.cardStyle.id)
             .putFloat(KEY_CARD_OPACITY, clean.cardOpacity)
             .putFloat(KEY_CARD_BLUR_DP, clean.cardBlurDp)
+            .putBoolean("inheritFocus", clean.inheritFocus)
+            .putFloat("focusDim", clean.focusDim)
             .putString(KEY_CARD_TINT_HEX, clean.cardTintHex)
             .putFloat(KEY_BUBBLE_OPACITY, clean.bubbleOpacity)
             .putString(KEY_AWARENESS_LEVEL, clean.awarenessLevel.id)
@@ -263,6 +267,7 @@ object MascotPreferences {
         },
         cardOpacity = value.cardOpacity.finiteOr(0.86f).coerceIn(0.45f, 1f),
         cardBlurDp = value.cardBlurDp.finiteOr(16f).coerceIn(0f, 28f),
+        focusDim = value.focusDim.finiteOr(.45f).coerceIn(0f, .8f),
         cardTintHex = parseCompanionTintColor(value.cardTintHex)
             ?.let { value.cardTintHex.trim().uppercase() }
             ?: "",
@@ -285,6 +290,8 @@ object MascotPreferences {
             cardStyle = CompanionCardStyle.fromId(prefs.getString(KEY_CARD_STYLE, null)),
             cardOpacity = prefs.getFloat(KEY_CARD_OPACITY, 0.86f),
             cardBlurDp = prefs.getFloat(KEY_CARD_BLUR_DP, 16f),
+            inheritFocus = prefs.getBoolean("inheritFocus", !prefs.contains(KEY_BLUR_OVERLAY_BACKGROUND)),
+            focusDim = prefs.getFloat("focusDim", .45f),
             cardTintHex = prefs.getString(KEY_CARD_TINT_HEX, "") ?: "",
             bubbleOpacity = prefs.getFloat(KEY_BUBBLE_OPACITY, 0.92f),
             awarenessLevel = CompanionAwarenessLevel.fromId(prefs.getString(KEY_AWARENESS_LEVEL, null)),

@@ -1,4 +1,5 @@
 package ai.antigem.companion.overlay
+import ai.antigem.companion.chat.withFocus
 
 import android.app.Application
 import android.content.Context
@@ -189,7 +190,7 @@ object CompanionOverlayCardWindow {
                     else -> isSystemDark
                 }
 
-                val mascotSettings = MascotPreferences.current()
+                val mascotSettings = MascotPreferences.current().withFocus()
                 LaunchedEffect(Unit) {
                     if (!AgyBridgeService.instance.systemConnectionState.value.isReady) {
                         withContext(Dispatchers.IO) {

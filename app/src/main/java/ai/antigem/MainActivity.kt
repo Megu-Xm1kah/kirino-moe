@@ -30,6 +30,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import ai.antigem.theme.GeminiTheme
 import ai.antigem.ui.drawer.inlineFocus
+import ai.antigem.companion.chat.companionGlass
 import ai.antigem.ui.chat.ChatScreen
 import ai.antigem.ui.browser.BrowserScreen
 import ai.antigem.ui.chat.ChatViewModel
@@ -496,6 +497,7 @@ class MainActivity : ComponentActivity() {
             // chat messages divide the app text size out again (Settings → Appearance; see AppFontScale)
             androidx.compose.runtime.CompositionLocalProvider(
                 ai.antigem.theme.LocalAmbientClocks provides ai.antigem.theme.rememberAmbientClocks(),
+                ai.antigem.companion.chat.LocalGlassBounds provides remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) },
                 ai.antigem.theme.LocalAppFontScale provides appFontScale,
                 ai.antigem.ui.components.LocalTalkBackOn provides talkBackOnRoot,
                 LocalOpenCompanion provides openCompanion
@@ -1103,7 +1105,7 @@ class MainActivity : ComponentActivity() {
                                 Column(
                                     (if (switcherDocked) Modifier.fillMaxSize().windowInsetsPadding(
                                         WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
-                                    ) else Modifier.fillMaxSize()).inlineFocus(switcherExpanded || showPageOverview)
+                                    ) else Modifier.fillMaxSize()).companionGlass().inlineFocus(switcherExpanded || showPageOverview)
                                 ) {
                                     if (switcherDocked) {
                                         ai.antigem.ui.components.DockedSwitcher(currentViewMode, floatingSwitcherItems) { id ->
