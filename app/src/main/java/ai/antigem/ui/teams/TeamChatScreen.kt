@@ -1,4 +1,5 @@
 package ai.antigem.ui.teams
+import ai.antigem.ui.drawer.inlineFocus
 
 import ai.antigem.theme.LocalWindowColors
 import androidx.compose.animation.animateContentSize
@@ -168,6 +169,7 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
     var showWorkspaces by remember { mutableStateOf(false) }
     ModalNavigationDrawer(
         drawerState = drawerState,
+        scrimColor = androidx.compose.ui.graphics.Color.Transparent,
         drawerContent = {
             AppDrawerContent(
                 vm = vm,
@@ -219,7 +221,8 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
             )
         }
     ) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+        Column(Modifier.fillMaxSize().inlineFocus(drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
+            ai.antigem.ui.drawer.FocusTarget.History).statusBarsPadding().imePadding()) {
             TeamsTopBar(title = chat.title, onBack = onBack,
                 faces = remember(chat, version) { chat.memberIds.mapNotNull { TeamCore.member(it) } },
                 leading = {

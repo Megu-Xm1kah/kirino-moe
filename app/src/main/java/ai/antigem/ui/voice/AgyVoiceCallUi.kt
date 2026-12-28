@@ -1,4 +1,5 @@
 package ai.antigem.ui.voice
+import ai.antigem.ui.drawer.inlineFocus
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -219,7 +220,8 @@ private fun CallContent(st: AgyVoiceCall.State, agentWorking: Boolean, onOpenAgy
             )
         }
         Column(
-            Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp)
+            Modifier.fillMaxSize().inlineFocus(showVoices || showLog, ai.antigem.ui.drawer.FocusTarget.Sheet)
+                .systemBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp)
                 // while the voice panel or the call log is open, TalkBack stays inside it
                 .then(if (showVoices || showLog) Modifier.clearAndSetSemantics { } else Modifier)
         ) {
@@ -310,7 +312,7 @@ private fun CallContent(st: AgyVoiceCall.State, agentWorking: Boolean, onOpenAgy
 
         // ---- voice & speed panel
         AnimatedVisibility(visible = showVoices, enter = fadeIn(), exit = fadeOut()) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).clearAndSetSemantics { }.clickable(
+            Box(Modifier.fillMaxSize().clearAndSetSemantics { }.clickable(
                 interactionSource = remember { MutableInteractionSource() }, indication = null
             ) { showVoices = false })
         }
@@ -330,7 +332,7 @@ private fun CallContent(st: AgyVoiceCall.State, agentWorking: Boolean, onOpenAgy
 
         // ---- call log
         AnimatedVisibility(visible = showLog, enter = fadeIn(), exit = fadeOut()) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).clearAndSetSemantics { }.clickable(
+            Box(Modifier.fillMaxSize().clearAndSetSemantics { }.clickable(
                 interactionSource = remember { MutableInteractionSource() }, indication = null
             ) { showLog = false })
         }

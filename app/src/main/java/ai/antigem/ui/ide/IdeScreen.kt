@@ -1,4 +1,5 @@
 package ai.antigem.ui.ide
+import ai.antigem.ui.drawer.inlineFocus
 
 import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
@@ -384,6 +385,7 @@ fun IdeScreen(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        scrimColor = androidx.compose.ui.graphics.Color.Transparent,
         // no swipe-to-open over the run panel or the HTML preview (the page gets its own swipes); the menu button still opens it
         gesturesEnabled = isVisible && (drawerState.isOpen || (runnerSession == null && !isHtmlPreview)),
         drawerContent = {
@@ -479,6 +481,7 @@ fun IdeScreen(
         }
     ) {
         Scaffold(
+            modifier = Modifier.inlineFocus(sidebarOpen || drawerState.isOpen, ai.antigem.ui.drawer.FocusTarget.History),
             topBar = {
                 TopAppBar(
                     navigationIcon = {

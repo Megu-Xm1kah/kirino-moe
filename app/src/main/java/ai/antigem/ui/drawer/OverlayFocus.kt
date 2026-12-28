@@ -86,7 +86,7 @@ private class Presenter(private val view: View) {
 }
 
 @Composable
-private fun Focus(target: FocusTarget) {
+internal fun Focus(target: FocusTarget) {
     val parent = LocalView.current
     val options = panelOptions()
     val spec = options.resolved(target)

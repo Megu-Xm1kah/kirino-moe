@@ -25,6 +25,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import ai.antigem.ui.core.coreEdgeSwipe
 import ai.antigem.ui.drawer.scrim
+import ai.antigem.ui.drawer.inlineFocus
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -2744,6 +2745,11 @@ fun ChatScreen(
                             messageAreaBottomInRoot = bottomY
                         }
                 ) {
+                    val slash = slashPicker.typed
+                    val panelOpen = slashPicker.search != null
+                    val isSlashActive = slash != null || panelOpen
+                    var fileSuggestions by remember { mutableStateOf<List<ai.antigem.data.files.ExplorerEntry>>(emptyList()) }
+                    Box(Modifier.fillMaxSize().inlineFocus(isSlashActive || fileSuggestions.isNotEmpty())) {
                     val sysStatus = systemConnectionState.status
                     val isServerInitializing = sysStatus == ai.antigem.data.remote.SystemStatus.STARTING || sysStatus == ai.antigem.data.remote.SystemStatus.ACQUIRING_CSRF || (sysStatus == ai.antigem.data.remote.SystemStatus.OFFLINE && isInitialGracePeriod)
                     val isServerStopped = sysStatus == ai.antigem.data.remote.SystemStatus.OFFLINE && !isInitialGracePeriod
@@ -3181,10 +3187,9 @@ fun ChatScreen(
                             .padding(bottom = 12.dp)
                     )
 
+                    }
+
                     // Floating Slash Commands & Skills Autocomplete Suggestions
-                    val slash = slashPicker.typed
-                    val panelOpen = slashPicker.search != null
-                    val isSlashActive = slash != null || panelOpen
                     val slashQuery = slashPicker.search?.trim()?.removePrefix("/") ?: slash?.query.orEmpty()
                     val slashAgent = when {
                         isCodexChat -> ai.antigem.domain.model.AgentKind.CODEX
@@ -3341,7 +3346,6 @@ fun ChatScreen(
                     // (by path when the text has a "/") once something is typed. A new keystroke (or removing the @,
                     // sending, leaving) cancels the running search.
                     val mentionProjectPath = activeChatProject?.path
-                    var fileSuggestions by remember { mutableStateOf<List<ai.antigem.data.files.ExplorerEntry>>(emptyList()) }
                     LaunchedEffect(isAtMentioning, atQuery, mentionProjectPath) {
                         if (!isAtMentioning || atQuery.isBlank() || mentionProjectPath.isNullOrBlank()) {
                             fileSuggestions = emptyList()

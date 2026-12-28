@@ -278,7 +278,6 @@ fun BrowserJsDialogCard(tab: BrowserTabSession, modifier: Modifier = Modifier) {
     Box(
         modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.35f))
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } },
         contentAlignment = Alignment.Center
     ) {

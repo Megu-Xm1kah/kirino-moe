@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import ai.antigem.theme.GeminiTheme
+import ai.antigem.ui.drawer.inlineFocus
 import ai.antigem.ui.chat.ChatScreen
 import ai.antigem.ui.browser.BrowserScreen
 import ai.antigem.ui.chat.ChatViewModel
@@ -1098,10 +1099,11 @@ class MainActivity : ComponentActivity() {
                                     chatDrawerVisibility,
                                     teamsDrawerVisibility
                                 )
+                                var switcherExpanded by remember { mutableStateOf(false) }
                                 Column(
-                                    if (switcherDocked) Modifier.fillMaxSize().windowInsetsPadding(
+                                    (if (switcherDocked) Modifier.fillMaxSize().windowInsetsPadding(
                                         WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
-                                    ) else Modifier.fillMaxSize()
+                                    ) else Modifier.fillMaxSize()).inlineFocus(switcherExpanded || showPageOverview)
                                 ) {
                                     if (switcherDocked) {
                                         ai.antigem.ui.components.DockedSwitcher(currentViewMode, floatingSwitcherItems) { id ->
@@ -1134,6 +1136,7 @@ class MainActivity : ComponentActivity() {
                                     (navigation == 3 && !switcherPrefs.getPageOverviewTwoFingerTapSync()) || talkBackOn
                                 if (!switcherDocked && !hideFloatingOverlays && keepSwitcher) {
                                     ai.antigem.ui.components.FloatingSwitcherWidget(
+                                        onExpandedChange = { switcherExpanded = it },
                                         currentViewMode = currentViewMode,
                                         orientation = floatingSwitcherOrientation,
                                         items = floatingSwitcherItems,

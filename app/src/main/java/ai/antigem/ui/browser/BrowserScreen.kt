@@ -1,4 +1,5 @@
 package ai.antigem.ui.browser
+import ai.antigem.ui.drawer.inlineFocus
 
 import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import ai.antigem.ui.drawer.FocusSheet as ModalBottomSheet
@@ -685,6 +686,7 @@ fun BrowserScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(bottom = footerOverlapDp)
+                            .inlineFocus(isActive && !isHomePage && isAddressFocused)
                             .graphicsLayer {
                                 alpha = if (isActive && !isHomePage) 1f else 0f
                                 translationX = if (isActive && !isHomePage) 0f else -20000f
@@ -743,7 +745,10 @@ fun BrowserScreen(
                             onRelease = { container ->
                                 container.removeAllViews()
                             },
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize().inlineFocus(
+                                isActive && tab.pendingDialog != null && !isAddressFocused,
+                                ai.antigem.ui.drawer.FocusTarget.Dialog
+                            )
                         )
 
                         // Browser MCP agent: cursor, clicks and a glowing frame drawn over the page
@@ -797,6 +802,7 @@ fun BrowserScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(bottom = paddingValues.calculateBottomPadding())
+                        .inlineFocus(isAddressFocused)
                         .hiddenWhileOffscreen(!isAddressFocused)
                 ) {
                     SpeedDialHomeView(
@@ -1310,7 +1316,6 @@ private fun SearchHistoryOverlay(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .background(Color.Black.copy(alpha = 0.5f))
                 .clickable(role = Role.Button) { onDismiss() }
                 .semantics {
                     contentDescription = L.common.dismiss

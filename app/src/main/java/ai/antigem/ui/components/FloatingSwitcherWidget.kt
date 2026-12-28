@@ -1,4 +1,5 @@
 package ai.antigem.ui.components
+import androidx.compose.foundation.clickable
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -152,6 +153,7 @@ fun FloatingSwitcherWidget(
     // Y (root px) where the shown screen's bottom input area starts (chat: its input bar and the jump-to-bottom
     // button above it), null = none. While the keyboard is open the widget stays above it, not just above the keyboard.
     bottomAreaTopPx: () -> Float? = { null },
+    onExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val windowColors = LocalWindowColors.current
@@ -167,6 +169,11 @@ fun FloatingSwitcherWidget(
     val haptic = LocalHapticFeedback.current
 
     var isExpanded by remember { mutableStateOf(false) }
+    val reportExpanded by rememberUpdatedState(onExpandedChange)
+    DisposableEffect(isExpanded) {
+        reportExpanded(isExpanded)
+        onDispose { if (isExpanded) reportExpanded(false) }
+    }
     var lastInteractionTimestamp by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isDragging by remember { mutableStateOf(false) }
     val hitState = remember { SwitcherHitState() }
@@ -387,6 +394,15 @@ fun FloatingSwitcherWidget(
                 }
                 isPositionInitialized = true
             }
+        }
+
+        if (isExpanded) {
+            androidx.activity.compose.BackHandler { collapse() }
+            Box(Modifier.fillMaxSize().clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClickLabel = L.components.floatingSwitcherWidget.collapseSwitcher
+            ) { collapse() })
         }
 
         // Auto-collapse timer

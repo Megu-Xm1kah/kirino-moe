@@ -82,6 +82,7 @@ fun MenuTipAnchor(enabled: Boolean, menuOpen: Boolean, content: @Composable () -
         if (shown) PulseRing()
         content()
         if (shown) {
+            ai.antigem.ui.drawer.Focus(ai.antigem.ui.drawer.FocusTarget.Menu)
             val y = with(LocalDensity.current) { 46.dp.roundToPx() }
             val x = with(LocalDensity.current) { 4.dp.roundToPx() }
             Popup(alignment = Alignment.TopStart, offset = IntOffset(x, y), properties = PopupProperties(focusable = false)) {
