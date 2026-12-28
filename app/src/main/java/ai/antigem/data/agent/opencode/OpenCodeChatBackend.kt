@@ -73,7 +73,12 @@ enum class OpenCodeState(private val labelText: () -> String) {
 }
 
 /** One agent of OpenCode (build, plan, or the user's own). */
-data class OpenCodeAgent(val id: String, val name: String, val description: String)
+data class OpenCodeAgent(
+    val id: String,
+    val name: String,
+    val description: String,
+    val denyRules: List<JsonObject> = emptyList(),
+)
 
 /** A provider OpenCode knows (built-in integration or a custom one). */
 data class OpenCodeProviderInfo(val id: String, val name: String)
@@ -812,7 +817,21 @@ class OpenCodeChatBackend(
                 val res = client.get("/agent").getOrElse { return@launch }
                 val list = res.obj().a("data").orEmpty().mapNotNull { it.obj() }
                     .filter { it.bool("hidden") != true && it.str("mode") != "subagent" }
-                    .map { OpenCodeAgent(it.str("id").orEmpty(), it.str("name") ?: it.str("id").orEmpty(), it.str("description").orEmpty()) }
+                    .map { agentObj ->
+                        val denyRules = agentObj.a("permissions").orEmpty().mapNotNull { rule ->
+                            val obj = rule.obj() ?: return@mapNotNull null
+                            if (obj.str("effect") != "deny") return@mapNotNull null
+                            val action = obj.str("action")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                            val resource = obj.str("resource")?.takeIf { it.isNotBlank() } ?: "*"
+                            buildJsonObject { put("action", action); put("resource", resource); put("effect", "deny") }
+                        }
+                        OpenCodeAgent(
+                            id = agentObj.str("id").orEmpty(),
+                            name = agentObj.str("name") ?: agentObj.str("id").orEmpty(),
+                            description = agentObj.str("description").orEmpty(),
+                            denyRules = denyRules,
+                        )
+                    }
                 if (list.isNotEmpty()) {
                     synchronized(this@OpenCodeChatBackend) {
                         if (isActive) _agents.value = list
@@ -2033,7 +2052,8 @@ class OpenCodeChatBackend(
     // ------------------------------------------------------------------ helpers
 
     private fun sessionRules(mode: String, agent: String): JsonArray? {
-        val base = rules(mode, agent)
+        val agentDeny = _agents.value.firstOrNull { it.id == agent }?.denyRules.orEmpty()
+        val base = rules(mode, agent, agentDeny)
         if (extraRules.isEmpty()) return base
         return JsonArray(base.orEmpty() + extraRules)
     }
@@ -2096,15 +2116,22 @@ class OpenCodeChatBackend(
 
         /**
          * Session permission rules for an approval mode. Session rules are checked after the agent's, so they win;
-         * the plan agent keeps its "no edits" rule.
+         * preserve the agent's own deny rules (such as `notools`'s `deny *`, `plan`'s `edit: deny`, or `build`'s
+         * `websearch: deny`) so Allow all / Ask first never re-enable tools the agent explicitly disabled.
          */
-        fun rules(mode: String, agent: String): JsonArray? {
+        fun rules(mode: String, agent: String, agentDenyRules: List<JsonObject> = emptyList()): JsonArray? {
             fun rule(action: String, effect: String, resource: String = "*") = buildJsonObject {
                 put("action", action); put("resource", resource); put("effect", effect)
             }
+            val preservedDenies = when {
+                agentDenyRules.isNotEmpty() -> agentDenyRules
+                agent == "notools" -> listOf(rule("*", "deny"))
+                agent == "plan" -> listOf(rule("edit", "deny"))
+                else -> emptyList()
+            }
             val plan = agent == "plan"
             return when (mode) {
-                OpenCodePreferences.MODE_AUTO -> JsonArray(listOfNotNull(rule("*", "allow"), if (plan) rule("edit", "deny") else null))
+                OpenCodePreferences.MODE_AUTO -> JsonArray(listOf(rule("*", "allow")) + preservedDenies)
                 OpenCodePreferences.MODE_ASK -> JsonArray(listOfNotNull(
                     rule("shell", "ask"),
                     if (plan) null else rule("edit", "ask"),
@@ -2115,7 +2142,7 @@ class OpenCodeChatBackend(
                     rule("external_directory", "allow", "*/.antigem/uploads/*"),
                     // Agent memory: memory files and past chats it reads when the app tells it about them
                     rule("external_directory", "allow", "*/.antigem/memory/*")
-                ))
+                ) + preservedDenies)
                 else -> null
             }
         }
