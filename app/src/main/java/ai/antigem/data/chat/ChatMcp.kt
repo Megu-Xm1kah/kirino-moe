@@ -1472,6 +1472,7 @@ object ChatMcp {
                     remote = remote
                 )
             }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
+            if (agent == AgentKind.CODEX && effort != null) vm.codexPrefs.setEffortOf(resolveId(chatId), effort)
             if (remote && agent == AgentKind.OPENCODE) vm.dshPrefs.addBoxOpenCodeId(chatId)
             if (remote && agent == AgentKind.CODEX) vm.dshPrefs.addBoxCodexId(chatId)
             // a chat started in viewer mode: its id may be temporary (Codex remaps it), and the mark moves with it

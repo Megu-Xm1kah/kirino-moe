@@ -1012,6 +1012,7 @@ class CodexChatBackend(
         if (conv.modelId.isNotBlank()) { _selectedModelId.value = conv.modelId; syncEfforts() }
         // the mode saved for this thread (chat_mode off-screen, or Codex's own app): it applies to its next turn
         _planMode.value = if (isIsolated) false else prefs.planModeOf(id) ?: false
+        savedEffort(id)?.let { _effort.value = it }
         wantedId = id
         // opened again: its newest turns only, as on a first open
         charsWanted.remove(id)
@@ -1116,11 +1117,11 @@ class CodexChatBackend(
         ai.antigem.ui.chat.ChatPerf.mark("history applied", "turns=${turns.size} pages=$pages merge=$merge", id)
         meta?.let { transcript.applyMeta(it) }
         if (restoreChoices) {
-            // the picker shows what the chat last ran on: its newest turn's model and effort (the thread's own setting
-            // can differ, e.g. changed elsewhere without a message)
+            // A local effort selection can be newer than the last recorded turn.
             val last = turns.firstNotNullOfOrNull { t -> t.str("id")?.let { meta?.get(it) }?.takeIf { it.model != null } }
             (last?.model ?: read.str("model"))?.takeIf { it.isNotBlank() }?.let { _selectedModelId.value = it }
-            (last?.effort ?: read.str("reasoningEffort"))?.takeIf { it.isNotBlank() }?.let { _effort.value = it }
+            (savedEffort(id) ?: last?.effort?.takeIf { it.isNotBlank() }
+                ?: read.str("reasoningEffort")?.takeIf { it.isNotBlank() })?.let { _effort.value = it }
             syncEfforts()
         }
         if (active) running.add(id) else running.remove(id)
@@ -1275,6 +1276,7 @@ class CodexChatBackend(
                 threadId = tid
                 remap(conv.id, tid, turnPlanMode)
             }
+            if (!isIsolated && turnEffort.isNotBlank()) prefs.setEffortOf(threadId, turnEffort)
             running.add(threadId)
             sentTo.add(threadId)
             publishConversations()
@@ -1363,6 +1365,7 @@ class CodexChatBackend(
         }
         // plan mode picked before the first message had only the temporary id: save it under the thread's
         if (planMode) prefs.setPlanModeOf(threadId, true)
+        moveEffort(tempId, threadId)
         // the app's context went with the first message, which the temporary id was marked for
         val gc = ai.antigem.data.context.GlobalContext
         if (gc.firstMessageBody() != null) {
@@ -1395,6 +1398,7 @@ class CodexChatBackend(
         if (wantedId == oldId) wantedId = newId
         if (!isIsolated) {
             // the saved mode moves with the thread; the old id is never used again
+            moveEffort(oldId, newId)
             val savedMode = prefs.planModeOf(oldId)
             if (savedMode != null) {
                 prefs.setPlanModeOf(newId, savedMode)
@@ -1491,7 +1495,10 @@ class CodexChatBackend(
                     return@launch
                 }
             }
-            if (!isIsolated) prefs.clearPlanModeOf(id)
+            if (!isIsolated) {
+                prefs.clearPlanModeOf(id)
+                prefs.clearEffortOf(id)
+            }
             backendScope.launch(worker) {
                 deleteGeneration.incrementAndGet()
                 localConversations.remove(id)
@@ -1617,9 +1624,23 @@ class CodexChatBackend(
     override suspend fun switchModelOf(threadId: String, modelId: String): Result<Unit> =
         client.rpc("thread/settings/update", buildJsonObject { put("threadId", threadId); put("model", modelId) }).map { }
 
+    private fun savedEffort(id: String): String? =
+        if (isIsolated) null else prefs.effortOf(id)?.takeIf { it.isNotBlank() }
+
+    private fun moveEffort(oldId: String, newId: String) {
+        if (oldId == newId) return
+        val effort = savedEffort(oldId) ?: return
+        prefs.setEffortOf(newId, effort)
+        prefs.clearEffortOf(oldId)
+    }
+
     override fun selectEffort(effort: String) {
         _effort.value = effort
         if (rememberChoices && !isIsolated) prefs.setEffort(effort)
+        if (!isIsolated) {
+            store.currentConversation.value?.id?.takeIf { it.isNotBlank() && !it.startsWith("codex-new-") }
+                ?.let { prefs.setEffortOf(it, effort) }
+        }
     }
 
     /** Reasoning efforts [modelId] supports (empty until the models are loaded). */

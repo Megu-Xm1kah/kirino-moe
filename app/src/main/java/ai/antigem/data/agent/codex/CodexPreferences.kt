@@ -57,11 +57,22 @@ class CodexPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_PLAN_PREFIX + threadId, on).apply()
     }
 
+    fun effortOf(threadId: String): String? = prefs.getString(KEY_EFFORT_PREFIX + threadId, null)
+
+    fun setEffortOf(threadId: String, effort: String) {
+        prefs.edit().putString(KEY_EFFORT_PREFIX + threadId, effort).apply()
+    }
+
+    fun clearEffortOf(threadId: String) {
+        prefs.edit().remove(KEY_EFFORT_PREFIX + threadId).apply()
+    }
+
     fun clearPlanModeOf(threadId: String) {
         prefs.edit().remove(KEY_PLAN_PREFIX + threadId).apply()
     }
 
     companion object {
+        private const val KEY_EFFORT_PREFIX = "effort_"
         private const val KEY_PLAN_PREFIX = "plan_mode_"
         private const val KEY_MODEL = "model"
         private const val KEY_EFFORT = "effort"
