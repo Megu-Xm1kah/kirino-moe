@@ -24,6 +24,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -265,6 +267,53 @@ class OpenCodeBridgeClient(
     suspend fun status(): Result<OpenCodeStatus> = runCatching {
         OpenCodeJson.decodeFromString<OpenCodeStatus>(execute(Request.Builder().url(url("/status")).get().build()))
     }
+
+    @Serializable
+    data class FeatureResponse(
+        val success: Boolean = false,
+        val error: String? = null,
+        val output: String = "",
+        val plugins: List<String> = emptyList(),
+        val machines: List<String> = emptyList(),
+        val links: List<String> = emptyList(),
+        val reloaded: Boolean = false,
+        val message: String? = null,
+        val source: String? = null,
+        val data: JsonElement? = null
+    )
+
+    private suspend fun feature(path: String, body: JsonObject? = null): Result<FeatureResponse> = runCatching {
+        val request = Request.Builder().url(url(path))
+        if (body != null) request.post(body.toString().toRequestBody(jsonType))
+        val response = OpenCodeJson.decodeFromString<FeatureResponse>(execute(request.build()))
+        if (!response.success) error(response.error ?: "OpenCode request failed ($path)")
+        response
+    }
+
+    suspend fun reload() = feature("/reload", buildJsonObject {})
+    suspend fun plugins() = feature("/plugins")
+    suspend fun addPlugin(pkg: String) = feature("/plugins/add", buildJsonObject { put("pkg", pkg) })
+    suspend fun checkPlugins() = feature("/plugins/check", buildJsonObject {})
+    suspend fun updatePlugins(pkg: String = "") = feature("/plugins/update", buildJsonObject { put("pkg", pkg) })
+    suspend fun removePlugin(pkg: String) = feature("/plugins/remove", buildJsonObject { put("pkg", pkg) })
+
+    suspend fun pair(remote: Boolean = false, externalUrl: String = "") = feature("/pair", buildJsonObject {
+        put("remote", remote)
+        put("url", externalUrl)
+    })
+
+    suspend fun stats(days: Int? = null, project: String? = null): Result<FeatureResponse> {
+        val params = listOfNotNull(
+            days?.takeIf { it > 0 }?.let { "days=$it" },
+            project?.let { "project=" + java.net.URLEncoder.encode(it, "UTF-8") }
+        )
+        return feature("/stats" + if (params.isEmpty()) "" else params.joinToString("&", "?"))
+    }
+
+    suspend fun machines() = feature("/machines")
+    suspend fun addMachine(name: String) = feature("/machines/add", buildJsonObject { put("name", name) })
+    suspend fun removeMachine(name: String) = feature("/machines/remove", buildJsonObject { put("name", name) })
+    suspend fun updateMachine(name: String = "") = feature("/machines/update", buildJsonObject { put("name", name) })
 
     suspend fun restart(): Result<Unit> = runCatching {
         val r = OpenCodeJson.decodeFromString<SimpleResponse>(execute(Request.Builder().url(url("/restart")).post("{}".toRequestBody(jsonType)).build()))

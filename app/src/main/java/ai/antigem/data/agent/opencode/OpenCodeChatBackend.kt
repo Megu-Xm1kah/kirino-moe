@@ -554,7 +554,7 @@ class OpenCodeChatBackend(
      * start-up grace) instead of showing OpenCode as unavailable. [showProgress]: a re-check the user asked for shows
      * "Checking…" meanwhile (the periodic one does not, so the state does not flicker).
      */
-    suspend fun refreshStatus(showProgress: Boolean = false) {
+    suspend fun refreshStatus(showProgress: Boolean = false, allowStartup: Boolean = true) {
         if (showProgress && _state.value != OpenCodeState.READY) _state.value = OpenCodeState.CHECKING
         var result = client.status()
         while (result.exceptionOrNull()?.isBridgeUnreachable() == true &&
@@ -572,7 +572,7 @@ class OpenCodeChatBackend(
                 _state.value = if (st.installed) OpenCodeState.READY else OpenCodeState.NOT_INSTALLED
                 // it just came back: load what the picker, the "/" menu and the effort/context chips read, as opening
                 // the model picker would (nothing does it on a plain offline -> ready transition otherwise)
-                if (!wasReady && _state.value == OpenCodeState.READY && !st.stopped_by_user) {
+                if (!wasReady && _state.value == OpenCodeState.READY && !st.stopped_by_user && (allowStartup || st.running)) {
                     refreshModels()
                     refreshAgents()
                     refreshSlashCommands()
@@ -642,6 +642,15 @@ class OpenCodeChatBackend(
     fun refreshCliJob() {
         // a successful answer without a job clears the cached one; a failed request leaves it
         backendScope.launch { client.cliJob().onSuccess { _cliJob.value = it } }
+    }
+
+    fun reloadServer(onResult: (reloaded: Boolean, message: String?, error: String?) -> Unit) {
+        backendScope.launch {
+            client.reload().fold(
+                { onResult(it.reloaded, it.message, null) },
+                { onResult(false, null, it.message ?: it.toString()) }
+            )
+        }
     }
 
     fun restartServer(onDone: (String?) -> Unit = {}) {
@@ -1103,20 +1112,24 @@ class OpenCodeChatBackend(
         }
     }
 
+    private var lastStatsProject: Pair<String, String>? = null
+
+    suspend fun usageStats(days: Int?, project: String?) = client.stats(days, project).mapCatching {
+        val data = it.data.obj() ?: error("OpenCode returned no statistics")
+        data.o("data") ?: data.o("stats") ?: data
+    }
+
     suspend fun sessionStats(days: Int, thisProject: Boolean): Result<JsonObject> {
         val id = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE }?.id
         val project = if (thisProject) {
-            id?.let { client.get("/session/$it").getOrNull().obj().o("data").str("projectID") }
+            lastStatsProject?.takeIf { it.first == id }?.second ?: id?.let { session ->
+                if (client.status().getOrNull()?.running != true) return@let null
+                client.get("/session/$session").getOrNull().obj().o("data").str("projectID")
+                    ?.also { lastStatsProject = session to it }
+            }
                 ?: return Result.failure(IllegalStateException("Open a saved OpenCode chat to filter by project"))
         } else null
-        val query = buildString {
-            append("?tools=detail")
-            if (days > 0) append("&from=${System.currentTimeMillis() - days * 86_400_000L}")
-            project?.let { append("&project=${java.net.URLEncoder.encode(it, "UTF-8")}") }
-        }
-        return client.get("/experimental/session/stats$query").mapCatching {
-            it.obj().o("data") ?: error("OpenCode returned no statistics")
-        }
+        return usageStats(days, project)
     }
 
     suspend fun exportCurrentSession(): Result<JsonObject> {

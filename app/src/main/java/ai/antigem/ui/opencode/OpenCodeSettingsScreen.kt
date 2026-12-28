@@ -175,6 +175,18 @@ private fun OpenCodeUsageReport(stats: JsonObject) {
     val cost = stats.str("cost")?.toBigDecimalOrNull()?.let {
         java.text.NumberFormat.getCurrencyInstance(java.util.Locale.US).apply { maximumFractionDigits = 6 }.format(it)
     }
+    if (stats.str("sessions") == null || stats.str("prompts") == null ||
+        tokens.str("input") == null || tokens.str("output") == null || cost == null ||
+        stats.a("models") == null || stats.o("tools").a("usage") == null
+    ) {
+        ClaudeCard(Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.extensions.raw, page = "USAGE", keywords = "cli stats")) {
+            Text(L.opencode.extensions.raw, style = MaterialTheme.typography.titleMedium)
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(org.json.JSONObject(stats.toString()).toString(2), fontFamily = FontFamily.Monospace)
+            }
+        }
+        if (tokens == null && stats.str("sessions") == null) return
+    }
     ClaudeCard(Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.usage.overview, page = "USAGE")) {
         Text(labels.overview, style = MaterialTheme.typography.titleMedium)
         UsageValueRow(labels.chats, number(stats, "sessions"))
@@ -381,6 +393,8 @@ enum class OpenCodeSettingsPage(private val titleText: () -> String, private val
     DEFAULTS({ L.common.permissions }, { L.opencode.settings.whatOpencodeAsksBeforeActingAnd }),
     PROVIDERS({ L.opencode.settings.customProviders }, { L.opencode.settings.signInOrAddAnApi }),
     MCP({ L.common.mcpServers }, { L.opencode.settings.toolsOpencodeCanCallPresetsAnd }),
+    PLUGINS({ L.opencode.extensions.plugins }, { L.opencode.extensions.pluginsHint }),
+    MACHINES({ L.opencode.extensions.machines }, { L.opencode.extensions.machinesHint }),
     USAGE({ L.opencode.usage.title }, { L.opencode.usage.subtitle }),
     TRANSFER({ L.opencode.settings.chatFiles }, { L.opencode.settings.chatFilesSubtitle }),
     DIAGNOSTICS({ L.opencode.settings.diagnostics }, { L.opencode.settings.diagnosticsSubtitle }),
@@ -401,7 +415,8 @@ fun OpenCodeSettingsGroup(backend: OpenCodeChatBackend, cardBg: Color, onOpen: (
     var endpoints by remember { mutableStateOf<Int?>(null) }
     var mcp by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(Unit) {
-        backend.refreshStatus()
+        backend.refreshStatus(allowStartup = false)
+        if (backend.status.value?.running != true) return@LaunchedEffect
         backend.refreshModels()
         backend.client.customProviders().onSuccess { endpoints = it.size }
         backend.client.mcpList().onSuccess { mcp = it.size }
@@ -437,6 +452,8 @@ fun OpenCodeSettingsGroup(backend: OpenCodeChatBackend, cardBg: Color, onOpen: (
                     row(OpenCodeSettingsPage.PROVIDERS, Icons.Outlined.Cloud,
                         (connected.size + (endpoints ?: 0)).takeIf { it > 0 }?.let { "$it connected" } ?: if (models.isNotEmpty()) L.opencode.settings.freeModels else null),
                     row(OpenCodeSettingsPage.MCP, Icons.Outlined.Hub, mcp?.takeIf { it > 0 }?.let { "$it servers" }),
+                    row(OpenCodeSettingsPage.PLUGINS, Icons.Outlined.Hub),
+                    row(OpenCodeSettingsPage.MACHINES, Icons.Outlined.Dns),
                     row(OpenCodeSettingsPage.SKILLS, Icons.Outlined.Psychology)
                 )
             ),
@@ -458,12 +475,16 @@ fun OpenCodeSettingsScreen(
     backend: OpenCodeChatBackend,
     page: OpenCodeSettingsPage = OpenCodeSettingsPage.SERVER
 ) {
-    if (page == OpenCodeSettingsPage.USAGE || page == OpenCodeSettingsPage.TRANSFER || page == OpenCodeSettingsPage.DIAGNOSTICS) {
+    if (page in setOf(OpenCodeSettingsPage.USAGE, OpenCodeSettingsPage.TRANSFER,
+            OpenCodeSettingsPage.DIAGNOSTICS, OpenCodeSettingsPage.PLUGINS, OpenCodeSettingsPage.MACHINES)
+    ) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             when (page) {
+                OpenCodeSettingsPage.PLUGINS, OpenCodeSettingsPage.MACHINES ->
+                    androidx.compose.runtime.key(page) { OpenCodeManagementPanel(backend, page) }
                 OpenCodeSettingsPage.USAGE -> OpenCodeUsagePanel(backend)
                 OpenCodeSettingsPage.TRANSFER -> OpenCodeTransferPanel(backend)
                 else -> OpenCodeDiagnosticsPanel(backend)
@@ -498,6 +519,10 @@ fun OpenCodeSettingsScreen(
     suspend fun reload() {
         loading = true
         backend.refreshStatus()
+        if (page == OpenCodeSettingsPage.SERVER && backend.status.value?.running != true) {
+            loading = false
+            return
+        }
         backend.client.get("/integration")
             .onSuccess { res ->
                 integrationsError = null
@@ -616,6 +641,21 @@ fun OpenCodeSettingsScreen(
             }
             if (state == OpenCodeState.READY) {
                 Spacer(Modifier.height(10.dp))
+                var reloading by remember { mutableStateOf(false) }
+                if (status?.running == true) {
+                    OutlinedButton(
+                        modifier = Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.extensions.reload, page = "SERVER", keywords = "hot reload plugins"),
+                        enabled = !restarting && !reloading,
+                        onClick = {
+                            reloading = true
+                            backend.reloadServer { loaded, message, error ->
+                                reloading = false
+                                toast(error ?: message ?: if (loaded) L.opencode.extensions.loaded else L.opencode.extensions.skipped,
+                                    ok = loaded && error == null)
+                            }
+                        }
+                    ) { Text(L.opencode.extensions.reload) }
+                }
                 OutlinedButton(
                     onClick = {
                         restarting = true
@@ -625,7 +665,7 @@ fun OpenCodeSettingsScreen(
                             scope.launch { reload() }
                         }
                     },
-                    enabled = !restarting,
+                    enabled = !restarting && !reloading,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.searchableSetting(
                         SettingsSection.OPENCODE_PAGE, L.opencode.settings.restartOpencode, hint = L.opencode.settings.runningRepliesStopWhenOpencodeRestarts,
@@ -644,6 +684,8 @@ fun OpenCodeSettingsScreen(
         }
 
         // ---- defaults
+        if (page == OpenCodeSettingsPage.SERVER) OpenCodePairingPanel(backend)
+
         if (page == OpenCodeSettingsPage.DEFAULTS) {
         SectionTitle(L.common.approvals)
         ClaudeCard(Modifier.searchableSetting(
