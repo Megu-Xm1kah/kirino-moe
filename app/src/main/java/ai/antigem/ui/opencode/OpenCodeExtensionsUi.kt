@@ -1,6 +1,7 @@
 package ai.antigem.ui.opencode
 
 import ai.antigem.data.agent.opencode.OpenCodeBridgeClient.FeatureResponse
+import ai.antigem.data.agent.opencode.OpenCodeBridgeClient.OpenCodeNamedItem
 import ai.antigem.data.agent.opencode.OpenCodeChatBackend
 import ai.antigem.i18n.L
 import ai.antigem.ui.claude.ClaudeCard
@@ -100,8 +101,8 @@ internal fun OpenCodeManagementPanel(backend: OpenCodeChatBackend, page: OpenCod
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     var input by remember { mutableStateOf("") }
-    var entries by remember { mutableStateOf<List<String>?>(null) }
-    var removal by remember { mutableStateOf<String?>(null) }
+    var entries by remember { mutableStateOf<List<OpenCodeNamedItem>?>(null) }
+    var removal by remember { mutableStateOf<OpenCodeNamedItem?>(null) }
     var busy by remember { mutableStateOf(true) }
     var output by remember { mutableStateOf("") }
     var join by remember { mutableStateOf(false) }
@@ -109,7 +110,7 @@ internal fun OpenCodeManagementPanel(backend: OpenCodeChatBackend, page: OpenCod
 
     suspend fun refresh() {
         val result = if (plugins) client.plugins() else client.machines()
-        result.onSuccess { entries = if (plugins) it.plugins else it.machines }
+        result.onSuccess { entries = it.items }
             .onFailure { failure = it.message ?: it.toString() }
     }
 
@@ -136,8 +137,8 @@ internal fun OpenCodeManagementPanel(backend: OpenCodeChatBackend, page: OpenCod
     }
 
     removal?.let { entry ->
-        ConfirmAction(labels.remove, entry, { removal = null }) {
-            runCommand { if (plugins) client.removePlugin(entry) else client.removeMachine(entry) }
+        ConfirmAction(labels.remove, entry.display, { removal = null }) {
+            runCommand { if (plugins) client.removePlugin(entry.id) else client.removeMachine(entry.id) }
         }
     }
 
@@ -199,7 +200,10 @@ internal fun OpenCodeManagementPanel(backend: OpenCodeChatBackend, page: OpenCod
         if (entries?.isEmpty() == true) Text(labels.empty)
         entries?.forEach { entry ->
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Text(entry)
+            Text(entry.display)
+            if (!plugins) TextButton(
+                enabled = !busy, onClick = { runCommand { client.updateMachine(entry.id) } }
+            ) { Text(labels.worker) }
             TextButton(
                 modifier = if (plugins)
                     Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.extensions.remove, page = "PLUGINS", keywords = "plugin remove")

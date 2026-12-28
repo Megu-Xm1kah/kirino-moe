@@ -161,6 +161,8 @@ func (m *Manager) featureAction(w http.ResponseWriter, r *http.Request, path str
 			}
 			if valid {
 				args = append(args, value)
+			} else if group == "machines" && action == "update" && value == "" {
+				args = append(args, "--all")
 			} else if action != "update" || value != "" {
 				featureError(w, 400, fmt.Errorf("invalid package or machine name"))
 				return
@@ -177,13 +179,36 @@ func (m *Manager) featureAction(w http.ResponseWriter, r *http.Request, path str
 	case group == "pair":
 		res["links"] = append([]string{}, pairLink.FindAllString(out, -1)...)
 	case action == "list":
-		lines := []string{}
-		for _, line := range strings.Split(out, "\n") {
-			if line = strings.TrimSpace(line); line != "" {
-				lines = append(lines, line)
+		pluginTable := false
+		ids := []string{}
+		items := []map[string]string{}
+		for _, line := range strings.Split(ansiEscape.ReplaceAllString(out, ""), "\n") {
+			display := strings.TrimSpace(line)
+			fields := strings.Fields(display)
+			if len(fields) == 0 {
+				continue
 			}
+			id := fields[0]
+			if group == "machines" {
+				if !machineName.MatchString(id) || len(fields) < 2 {
+					continue
+				}
+				switch fields[1] {
+				case "online", "offline", "unpaired", "incompatible":
+				default:
+					continue
+				}
+			} else if strings.EqualFold(strings.Join(fields, " "), "ID VERSION SOURCE") {
+				pluginTable = true
+				continue
+			} else if !pluginTable || !safeArgument(id) || len(fields) < 3 ||
+				!strings.HasPrefix(display[len(id):], "  ") {
+				continue
+			}
+			ids = append(ids, id)
+			items = append(items, map[string]string{"id": id, "display": display})
 		}
-		res[group] = lines
+		res[group], res["items"] = ids, items
 	case group == "plugins" && action != "check":
 		m.reloadQuietly(r.Context())
 	}
@@ -198,7 +223,9 @@ func (m *Manager) featureStats(w http.ResponseWriter, r *http.Request) {
 	}
 	params := url.Values{"tools": {"detail"}}
 	args := []string{"stats", "--json", "--full", "--standalone"}
-	if q.Has("days") {
+	if q.Get("days") == "" {
+		args = append(args, "--all")
+	} else {
 		days, e := strconv.ParseUint(q.Get("days"), 10, 63)
 		if e != nil || days > (1<<63-1)/86400000 {
 			featureError(w, 400, fmt.Errorf("invalid days"))
@@ -206,10 +233,7 @@ func (m *Manager) featureStats(w http.ResponseWriter, r *http.Request) {
 		}
 		args = append(args, "--days", q.Get("days"))
 		now := time.Now()
-		from := now.UnixMilli() - int64(days)*86400000
-		if days == 0 {
-			from = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
-		}
+		from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -int(days)).UnixMilli()
 		params.Set("from", strconv.FormatInt(from, 10))
 	}
 	if project := q.Get("project"); project != "" {

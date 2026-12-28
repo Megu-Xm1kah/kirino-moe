@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func featureRequest(t *testing.T, m *Manager, path, body string, status int) map[string]any {
@@ -35,7 +37,13 @@ func TestFeatureOffline(t *testing.T) {
 		if args[0] == "stats" {
 			return "{\"count\":7}", nil
 		}
-		return "one\n\n two", nil
+		switch strings.Join(args, " ") {
+		case "plugin list":
+			return "No plugins found\nID  VERSION  SOURCE\n---  ---  ---\n\x1b[32mone\x1b[0m  1.0  @org/one\n-  -  unknown\ntwo  local  /path", nil
+		case "machine list":
+			return "NAME  STATUS\n---  ---\none  online  linux/arm64  v2.6.7\n../bad  offline\ntwo  unpaired", nil
+		}
+		return "ok", nil
 	}}
 	if featureRequest(t, m, "reload", "", 200)["reloaded"] != false {
 		t.Fatal("unexpected reload")
@@ -49,10 +57,12 @@ func TestFeatureOffline(t *testing.T) {
 		{"machines", "GET", "machine list"},
 		{"machines/add", "{\"name\":\"lab-1\"}", "machine add lab-1"},
 		{"machines/remove", "{\"name\":\"lab-1\"}", "machine remove lab-1"},
-		{"machines/update", "", "machine update"},
+		{"machines/update", "", "machine update --all"},
 		{"machines/update", "{\"name\":\"lab\"}", "machine update lab"},
 		{"pair", "{\"remote\":true}", "pair --remote --yes"},
 		{"pair", "{\"url\":\"https://example.org\",\"remote\":true}", "pair --url https://example.org"},
+		{"stats", "GET", "stats --json --full --standalone --all"},
+		{"stats?days=7", "GET", "stats --json --full --standalone --days 7"},
 		{"stats?days=0&project=.", "GET", "stats --json --full --standalone --days 0 --project ."},
 	} {
 		got = ""
@@ -62,7 +72,13 @@ func TestFeatureOffline(t *testing.T) {
 		}
 		switch tc.path {
 		case "plugins", "machines":
-			if len(res[tc.path].([]any)) != 2 {
+			ids, items := res[tc.path].([]any), res["items"].([]any)
+			if len(ids) != 2 || ids[0] != "one" || ids[1] != "two" || len(items) != 2 {
+				t.Fatal(res)
+			}
+			first := items[0].(map[string]any)
+			want := map[string]string{"plugins": "one  1.0  @org/one", "machines": "one  online  linux/arm64  v2.6.7"}
+			if first["id"] != "one" || first["display"] != want[tc.path] {
 				t.Fatal(res)
 			}
 		}
@@ -96,7 +112,10 @@ func TestFeatureLive(t *testing.T) {
 			reloads.Add(1)
 		case "GET /api/experimental/session/stats":
 			q := r.URL.Query()
-			if q.Get("from") == "" || q.Get("project") != "a&b" {
+			now := time.Now()
+			days, err := strconv.Atoi(q.Get("project"))
+			want := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -days)
+			if err != nil || q.Get("from") != strconv.FormatInt(want.UnixMilli(), 10) {
 				t.Error(q)
 			}
 			w.Write([]byte("{\"count\":3}"))
@@ -127,7 +146,19 @@ func TestFeatureLive(t *testing.T) {
 	if len(featureRequest(t, m, "pair", "{}", 200)["links"].([]any)) != 2 {
 		t.Fatal("links")
 	}
-	if featureRequest(t, m, "stats?days=3&project=a%26b", "GET", 200)["source"] != "server" {
-		t.Fatal("source")
+	for _, days := range []string{"0", "7"} {
+		if featureRequest(t, m, "stats?days="+days+"&project="+days, "GET", 200)["source"] != "server" {
+			t.Fatal("source")
+		}
+	}
+}
+
+func TestEmptyFeatureLists(t *testing.T) {
+	for group, output := range map[string]string{"plugins": "No plugins found", "machines": "No machines added."} {
+		m := &Manager{featureCLI: func(context.Context, ...string) (string, error) { return output, nil }}
+		res := featureRequest(t, m, group, "GET", 200)
+		if len(res[group].([]any)) != 0 || len(res["items"].([]any)) != 0 {
+			t.Fatal(res)
+		}
 	}
 }

@@ -269,12 +269,16 @@ class OpenCodeBridgeClient(
     }
 
     @Serializable
+    data class OpenCodeNamedItem(val id: String, val display: String)
+
+    @Serializable
     data class FeatureResponse(
         val success: Boolean = false,
         val error: String? = null,
         val output: String = "",
         val plugins: List<String> = emptyList(),
         val machines: List<String> = emptyList(),
+        val items: List<OpenCodeNamedItem> = (plugins + machines).map { OpenCodeNamedItem(it, it) },
         val links: List<String> = emptyList(),
         val reloaded: Boolean = false,
         val message: String? = null,
