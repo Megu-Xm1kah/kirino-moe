@@ -70,15 +70,42 @@ internal class PanelOptions(context: android.content.Context) {
     private val masks = mutableStateMapOf<FocusTarget, Int>()
     private val fields = listOf("Radius", "Dim", "Tint")
     init {
+        val editor = prefs.edit()
+        var dirty = false
         for (target in FocusTarget.values()) {
             val prefix = key(target)
             val drawer = target == FocusTarget.History || target == FocusTarget.Core
-            specs[target] = if (target == FocusTarget.Global) global else read(prefix, target == FocusTarget.History)
-            masks[target] = fields.indices.sumOf { i ->
-                if (prefs.contains(prefix + fields[i]) || (drawer && i == 0 &&
-                    prefs.contains("blur") && !prefs.contains(prefix + "Migrated"))) 1 shl i else 0
+            val left = target == FocusTarget.History
+            val spec = if (target == FocusTarget.Global) global else read(prefix, left)
+            specs[target] = spec
+            val migrated = prefs.contains(prefix + "Migrated")
+            val mask = if (drawer) {
+                legacyDrawerMask(
+                    migrated = migrated,
+                    hasRadius = prefs.contains(prefix + "Radius"),
+                    radius = spec.radius,
+                    hasDim = prefs.contains(prefix + "Dim"),
+                    dim = spec.dim,
+                    hasTint = prefs.contains(prefix + "Tint"),
+                    tint = spec.tint,
+                    hasLegacyBlur = prefs.contains("blur"),
+                    legacyBlur = prefs.getInt("blur", 0).coerceIn(0, 32),
+                    left = left
+                )
+            } else {
+                fields.indices.sumOf { i -> if (prefs.contains(prefix + fields[i])) 1 shl i else 0 }
+            }
+            masks[target] = mask
+            if (drawer && !migrated) {
+                dirty = true
+                editor.putBoolean(prefix + "Migrated", true)
+                fields.forEachIndexed { i, field ->
+                    if (mask and (1 shl i) == 0) editor.remove(prefix + field)
+                    else if (i == 0 && !prefs.contains(prefix + field)) editor.putInt(prefix + field, spec.radius)
+                }
             }
         }
+        if (dirty) editor.apply()
     }
     val leftFocus get() = resolved(FocusTarget.History)
     val rightFocus get() = resolved(FocusTarget.Core)
@@ -159,9 +186,9 @@ internal class PanelOptions(context: android.content.Context) {
             4 -> .80f
             else -> if (left) .92f else .86f
         }, when (index) { 4 -> .9f; 3 -> 0f; else -> if (left) 0f else .3f })
-        update(if (left) FocusTarget.History else FocusTarget.Core,
-            PanelFocus(if (index == 6) 16 else 0, if (index == 5) 15 else 35,
-            preset = index, width = if (index == 3) 76 else if (left) 82 else 86), 7)
+        val target = if (left) FocusTarget.History else FocusTarget.Core
+        val (spec, bits) = presetFocusSpec(left, index, specs.getValue(FocusTarget.Global))
+        update(target, spec, bits)
     }
 
     var navigation by mutableIntStateOf(prefs.getInt("navigation", 0).coerceIn(0, 4))
@@ -195,6 +222,50 @@ internal class PanelOptions(context: android.content.Context) {
 }
 
 private var sharedOptions: PanelOptions? = null
+
+internal fun legacyDrawerMask(
+    migrated: Boolean,
+    hasRadius: Boolean,
+    radius: Int,
+    hasDim: Boolean,
+    dim: Int,
+    hasTint: Boolean,
+    tint: Int,
+    hasLegacyBlur: Boolean,
+    legacyBlur: Int,
+    left: Boolean
+): Int {
+    if (migrated) {
+        return (if (hasRadius) 1 else 0) or (if (hasDim) 2 else 0) or (if (hasTint) 4 else 0)
+    }
+    val effectiveRadius = if (hasRadius) radius else if (hasLegacyBlur) legacyBlur else 0
+    val radiusBit = if ((hasRadius || hasLegacyBlur) && effectiveRadius > 0) 1 else 0
+    val defaultDim = if (left) 32 else 50
+    val dimBit = if (hasDim && dim != 35 && dim != defaultDim) 2 else 0
+    val tintBit = if (hasTint && tint != 0) 4 else 0
+    return radiusBit or dimBit or tintBit
+}
+
+internal fun presetFocusSpec(
+    left: Boolean,
+    index: Int,
+    global: PanelFocus
+): Pair<PanelFocus, Int> {
+    val width = if (index == 3) 76 else if (left) 82 else 86
+    val bits = when (index) {
+        5 -> 2
+        6 -> if (global.radius > 0) 0 else 1
+        else -> 0
+    }
+    val focus = PanelFocus(
+        radius = if (index == 6 && global.radius <= 0) 16 else global.radius,
+        dim = if (index == 5) 15 else global.dim,
+        tint = global.tint,
+        preset = index,
+        width = width
+    )
+    return focus to bits
+}
 
 internal fun sharedPanels(context: android.content.Context): PanelOptions =
     sharedOptions ?: PanelOptions(context.applicationContext).also { sharedOptions = it }

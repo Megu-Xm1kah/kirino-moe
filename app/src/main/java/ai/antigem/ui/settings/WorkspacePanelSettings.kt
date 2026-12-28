@@ -115,6 +115,9 @@ private fun ZoneChoice(title: String, value: SwipeZone, modifier: Modifier, save
 internal fun OverlaySettings() {
     val options = panelOptions()
     var target by remember { mutableStateOf(FocusTarget.Global) }
+    LaunchedEffect(options.linked) {
+        if (options.linked && target == FocusTarget.Core) target = FocusTarget.History
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(L.workspacePanel.overlayFocus, Modifier.searchableSetting(SettingsSection.APPEARANCE,
             L.workspacePanel.overlayFocus, hint = L.workspacePanel.focusHint, keywords = "global blur dim background darken"),
@@ -123,6 +126,10 @@ internal fun OverlaySettings() {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(target == FocusTarget.Global, { target = FocusTarget.Global }, { Text(L.workspacePanel.base) },
                 Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.base))
+            FilterChip(target == FocusTarget.History, { target = FocusTarget.History }, { Text(L.workspacePanel.history) })
+            if (!options.linked) {
+                FilterChip(target == FocusTarget.Core, { target = FocusTarget.Core }, { Text(L.workspacePanel.layout) })
+            }
             FilterChip(target == FocusTarget.Sheet, { target = FocusTarget.Sheet }, { Text(L.workspacePanel.sheetFocus) },
                 Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.sheetFocus))
             FilterChip(target == FocusTarget.Dialog, { target = FocusTarget.Dialog }, { Text(L.workspacePanel.dialogFocus) },
