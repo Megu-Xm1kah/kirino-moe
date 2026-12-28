@@ -75,7 +75,7 @@ object McpToolRegistry {
             miniAppSensitive = true,
             readOnlyTools = setOf(
                 "browser_list_tabs", "browser_read_page", "browser_find", "browser_get_page_text",
-                "browser_get_console_logs", "browser_read_network",
+                "browser_get_console_logs", "browser_read_network", "browser_wait",
             ),
         ),
         McpEndpoint.TERMINAL to Descriptor(

@@ -8,6 +8,7 @@ import android.util.Base64
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import ai.antigem.ui.browser.BrowserIdentity
 import ai.antigem.ui.browser.BrowserSessionManager
 import ai.antigem.ui.browser.BrowserTabSession
 import kotlinx.coroutines.CancellationException
@@ -32,6 +33,16 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal fun waitConditions(args: Map<String, Any?>): Pair<List<String>, Long> {
+    val conditions = listOf("text", "text_gone", "selector", "url_contains").filter {
+        !(args[it] as? String).isNullOrBlank()
+    } + if (args["network_idle"] == true) listOf("network_idle") else emptyList()
+    require(conditions.isNotEmpty()) { "Supply text, text_gone, selector, url_contains or network_idle=true." }
+    val seconds = (args["timeout_seconds"] ?: 10).toString().toDoubleOrNull()
+    require(seconds != null && seconds in 1.0..30.0) { "timeout_seconds must be between 1 and 30." }
+    return conditions to (seconds * 1000).toLong()
+}
+
 /**
  * browser_mcp: drives the in-app browser like a person, modelled on Claude in Chrome.
  * Served by AndroidLocalBridgeServer at /browser.
@@ -47,7 +58,8 @@ import kotlin.math.roundToInt
 object BrowserMcp {
 
     const val INSTRUCTIONS = "Controls the app's built-in browser (Android WebView tabs) like a person would. Look, then act: " +
-        "open a page with browser_open_url, then get element refs (like ref_12) from browser_find (one element by description) or " +
+        "use browser_wait for conditions, browser_read_network with request_id for details, screenshot with ref or full_page for detail or overview, and browser_storage for site data. " +
+        "Open a page with browser_open_url, then get element refs (like ref_12) from browser_find (one element by description) or " +
         "browser_read_page (the page's structure), and act on refs with browser_computer (left_click, type, key, hover, scroll_to) " +
         "or browser_form_input (fill fields, pick options, tick boxes). Take a screenshot (browser_computer action=screenshot) when " +
         "you need to see the page; coordinates you pass are pixels in the latest screenshot of that tab. Read articles with " +
@@ -194,7 +206,8 @@ object BrowserMcp {
             listOf("action"), tabId,
             "action" to prop("string", "What to do", listOf("screenshot", "left_click", "right_click", "double_click", "triple_click", "hover",
                 "left_click_drag", "type", "key", "scroll", "scroll_to", "zoom", "wait")),
-            "ref" to prop("string", "Element ref, e.g. ref_12 (clicks, hover, scroll_to)"),
+            "ref" to prop("string", "Element ref, e.g. ref_12 (clicks, hover, scroll_to, screenshot)"),
+            "full_page" to prop("boolean", "Screenshot the entire page for overview (default false, ref takes precedence)"),
             "coordinate" to numberPair("[x, y] in pixels of the latest screenshot (clicks, hover, scroll; drag end point)"),
             "start_coordinate" to numberPair("[x, y] where left_click_drag starts"),
             "text" to prop("string", "Text to type (type), or keys to press (key)"),
@@ -233,10 +246,25 @@ object BrowserMcp {
             "limit" to prop("integer", "Return the newest N messages, listed oldest first (default 100, max 300)"),
             "clear" to prop("boolean", "Clear the messages after reading, so the next read shows only new ones"),
         ))
+        put(tool("browser_wait", "Wait for all supplied conditions, stopping on a page dialog.", emptyList(), tabId,
+            "text" to prop("string", "Visible text contains this substring, ignoring case"),
+            "text_gone" to prop("string", "Visible text no longer contains this substring, ignoring case"),
+            "selector" to prop("string", "CSS selector matching a visible element"),
+            "url_contains" to prop("string", "Substring of the tab URL"),
+            "network_idle" to prop("boolean", "No pending requests or page load for 500 ms"),
+            "timeout_seconds" to prop("number", "1 to 30 seconds, default 10"), summaryProp,
+        ))
+        put(tool("browser_storage", "Inspect or clear site data for the current URL.", emptyList(), tabId,
+            "action" to prop("string", "Default get", listOf("get", "clear")),
+            "kind" to prop("string", "Default all", listOf("all", "local_storage", "session_storage", "cookies")),
+            "key_pattern" to prop("string", "Case-insensitive substring of the key or cookie name"),
+            "include_values" to prop("boolean", "Show values up to 200 characters. Defaults to false for cookies and true for web storage."),
+        ))
         put(tool("browser_read_network",
             "List the tab's network requests (documents, XHR/fetch, scripts, images…) with method, status, type, size and time. " +
-                "Recording starts the first time the browser MCP uses the tab, so reload the page to see its initial requests.",
+                "Pass request_id for redacted headers and response body (up to 16000 characters).",
             emptyList(), tabId,
+            "request_id" to prop("string", "ID from the request list"),
             "url_pattern" to prop("string", "Only URLs containing this text (e.g. /api/)"),
             "only_failed" to prop("boolean", "Only failed requests and HTTP errors (status >= 400)"),
             "limit" to prop("integer", "Return the newest N requests, listed oldest first (default 100, max 500)"),
@@ -295,7 +323,7 @@ object BrowserMcp {
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject = run(context, name, args, null)
 
     /** Tools that work in one tab's page: the tab is locked (keyboard, zoom) for the call. */
-    private val pageTools = setOf("browser_read_page", "browser_find", "browser_get_page_text", "browser_computer", "browser_form_input",
+    private val pageTools = setOf("browser_wait", "browser_storage", "browser_read_page", "browser_find", "browser_get_page_text", "browser_computer", "browser_form_input",
         "browser_eval_js", "browser_upload_file")
 
     /** Tools that still work while a page dialog has the browser paused. */
@@ -315,6 +343,8 @@ object BrowserMcp {
             } else null
             when (name) {
                 "browser_list_tabs" -> out.text(withContext(Dispatchers.Main) { manager.listTabsJson() }.toString(2))
+                "browser_wait" -> waitFor(pageTab!!, args, out)
+                "browser_storage" -> storage(pageTab!!, args, out)
                 "browser_open_url" -> openUrl(context, args, out)
                 "browser_switch_tab" -> {
                     val id = args.optString("tab_id")
@@ -531,6 +561,125 @@ object BrowserMcp {
 
     // ======================= navigation & tabs =======================
 
+    private suspend fun waitFor(tab: BrowserTabSession, args: JSONObject, out: Out) {
+        val (conditions, timeout) = try {
+            waitConditions(args.keys().asSequence().associateWith { args.opt(it) })
+        } catch (e: IllegalArgumentException) { throw ToolError(e.message.orEmpty()) }
+        BrowserAgentIndicator.activity(tab.id, summary(args) ?: "Waiting for page")
+        val start = SystemClock.uptimeMillis()
+        var idleSince: Long? = null
+        var unmet = conditions
+        val dom = conditions.filter { it in listOf("text", "text_gone", "selector") }
+        fun quoted(key: String) = JSONObject.quote(args.optString(key))
+        val script = """
+            (() => {
+              const text = (document.body?.innerText || '').toLowerCase();
+              const selector = ${quoted("selector")};
+              try {
+                return {text: text.includes(${quoted("text")}.toLowerCase()),
+                  text_gone: !text.includes(${quoted("text_gone")}.toLowerCase()),
+                  selector: !selector || Array.from(document.querySelectorAll(selector)).some(el => {
+                    const r = el.getBoundingClientRect();
+                    return (r.width > 0 || r.height > 0) && getComputedStyle(el).visibility === 'visible';
+                  })};
+              } catch(e) { return {invalid:true}; }
+            })()
+        """.trimIndent()
+        val matched = pageWait(timeout) {
+            if ("network_idle" in conditions) BrowserCdp.session(tab)
+            do {
+                dialogGuard()
+                val result = if (dom.isEmpty()) null else manager.evaluateJs(tab.id, script).getOrNull()?.let {
+                    runCatching { JSONObject(it) }.getOrNull()
+                }
+                if (result?.optBoolean("invalid") == true) throw ToolError("Invalid CSS selector.")
+                val now = SystemClock.uptimeMillis()
+                unmet = conditions.filterNot { key ->
+                    when (key) {
+                        "url_contains" -> tab.url.contains(args.getString(key))
+                        "network_idle" -> {
+                            if (tab.isLoading || (BrowserCdp.network(tab.id)?.inFlightCount() ?: 0) > 0) idleSince = null
+                            else if (idleSince == null) idleSince = now
+                            now - (idleSince ?: now) >= 500
+                        }
+                        else -> result?.optBoolean(key) == true
+                    }
+                }
+                if (unmet.isNotEmpty()) delay(200)
+            } while (unmet.isNotEmpty())
+            true
+        }
+        if (matched != true) throw ToolError("Timed out after $timeout ms. Still unmet: ${unmet.joinToString()}")
+        out.text("Matched ${conditions.joinToString()} in ${SystemClock.uptimeMillis() - start} ms. ${tab.url} — ${tab.title}")
+    }
+
+    private suspend fun storage(tab: BrowserTabSession, args: JSONObject, out: Out) = locked(tab) {
+        val url = tab.url
+        if (BrowserIdentity.isGoogleSignInUrl(url)) throw ToolError("Storage access is blocked on Google sign-in pages.")
+        if (url.isBlank() || url.startsWith("about:blank", true)) throw ToolError("Open a page before accessing storage.")
+        val action = args.optString("action", "get")
+        val kind = args.optString("kind", "all")
+        if (action !in listOf("get", "clear") || kind !in listOf("all", "cookies", "local_storage", "session_storage"))
+            throw ToolError("Invalid storage action or kind.")
+        val clear = action == "clear"
+        if (clear) ensureUnlocked(tab)
+        val pattern = args.optString("key_pattern")
+        if (kind != "cookies") {
+            val script = """
+                (() => {
+                  if (location.href !== new URL(${JSONObject.quote(url)}).href) return null;
+                  const result = {}, pattern = ${JSONObject.quote(pattern)}.toLowerCase();
+                  for (const [kind, name] of [['local_storage','localStorage'], ['session_storage','sessionStorage']]) {
+                    if ('${kind}' !== 'all' && '${kind}' !== kind) continue;
+                    try {
+                      const store = window[name], keys = [];
+                      for (let i=0; i<store.length; i++) {
+                        const key = store.key(i);
+                        if (key.toLowerCase().includes(pattern)) keys.push(key);
+                        if (!$clear && keys.length === 100) break;
+                      }
+                      if ($clear) {
+                        keys.forEach(k => store.removeItem(k));
+                        result[kind] = {cleared:keys.length};
+                      } else result[kind] = keys.map(key => ${args.optBoolean("include_values", true)}
+                        ? {key, value:(store.getItem(key)||'').slice(0,200)} : {key});
+                    } catch(e) { result[kind] = 'Storage unavailable'; }
+                  }
+                  return result;
+                })()
+            """.trimIndent()
+            val result = pageWait(5000) { manager.evaluateJs(tab.id, script) }?.getOrNull()
+            if (result == null || result == "null") throw ToolError("Storage unavailable or the page changed.")
+            out.text(result)
+        }
+        if (kind == "cookies" || kind == "all") withContext(Dispatchers.IO) {
+            if (tab.url != url) throw ToolError("The page changed.")
+            val jar = android.webkit.CookieManager.getInstance()
+            val cookies = jar.getCookie(url).orEmpty().split(';').map { it.trim() }
+                .filter { '=' in it && it.substringBefore('=').contains(pattern, ignoreCase = true) }
+            if (clear) {
+                val names = cookies.map { it.substringBefore('=') }.distinct()
+                val path = android.net.Uri.parse(url).encodedPath.orEmpty()
+                val paths = mutableSetOf("/", path)
+                path.forEachIndexed { i, c -> if (c == '/' && i > 0) {
+                    paths.add(path.take(i))
+                    paths.add(path.take(i + 1))
+                } }
+                for (name in names) for (scope in paths) {
+                    if (scope.startsWith('/') && ';' !in scope)
+                        jar.setCookie(url, "$name=; Max-Age=0; Path=$scope" + if (url.startsWith("https:")) "; Secure" else "")
+                }
+                jar.flush()
+                out.text("Requested expiration of ${names.size} cookie names. Domain cookies may remain.")
+            } else out.text("Cookies: " + cookies.joinToString("\n") {
+                val value = it.substringAfter('=')
+                val name = it.substringBefore('=')
+                if (args.optBoolean("include_values")) "$name=${value.take(200)}" else "$name (${value.length} chars)"
+            }.ifEmpty { "(none)" })
+        }
+        Unit
+    }
+
     private suspend fun openUrl(context: Context, args: JSONObject, out: Out) {
         val url = args.optString("url").trim()
         if (url.isEmpty()) throw ToolError("url is empty")
@@ -565,10 +714,24 @@ object BrowserMcp {
                 val id = args.optString("tab_id").trim().ifEmpty { null }
                 if (id != null && withContext(Dispatchers.Main) { manager.tabs.none { it.id == id } }) throw ToolError(noTab(id))
                 withContext(Dispatchers.Main) {
-                    // the page loads in a posted task: blocking set right after openUrl applies to it
-                    manager.openUrl(url, tabId = id, newTab = args.optBoolean("new_tab", false), desktopMode = desktop).also { t ->
-                        if (block != null) manager.setResourceBlocking(t, block)
+                    val target = BrowserSessionManager.formatUrl(url)
+                    val fresh = args.optBoolean("new_tab") || manager.tabs.isEmpty()
+                    if (BrowserIdentity.isGoogleSignInUrl(target)) {
+                        return@withContext manager.openUrl(url, id, fresh, desktop).also {
+                            if (block != null) manager.setResourceBlocking(it, block)
+                        }
                     }
+                    val t = if (fresh) manager.addNewTab(url = "about:blank", desktopMode = desktop)
+                        else manager.getTab(id) ?: throw ToolError("Tab closed.")
+                    if (t.webView == null) manager.ensureWebViewAttached(context, t, true)
+                    BrowserCdp.prepareForNavigation(t, target)
+                    if (t !in manager.tabs) throw ToolError("Tab closed.")
+                    if (block != null) manager.setResourceBlocking(t, block)
+                    if (fresh) {
+                        t.title = target
+                        manager.loadUrlInTab(t, target, context)
+                    } else manager.openUrl(url, t.id, false, desktop)
+                    t
                 }
             }
         }
@@ -631,7 +794,19 @@ object BrowserMcp {
         when (val action = args.optString("action")) {
             "screenshot" -> {
                 BrowserAgentIndicator.activity(tab.id, summary(args) ?: "Looking at the page")
-                screenshot(context, tab, args.optDouble("scale", 1.0), batch, out)
+                val ref = args.optString("ref").trim()
+                when {
+                    ref.isNotEmpty() -> elementScreenshot(context, tab, ref, out)
+                    args.optBoolean("full_page") -> {
+                        val bitmap = captureRaw(context, tab, fullPage = true).bitmap
+                        try {
+                            val (w, h) = fit(bitmap.width, bitmap.height)
+                            out.text("Full page overview. Take a viewport screenshot for click coordinates.")
+                            out.image(jpeg(bitmap, w, h))
+                        } finally { bitmap.recycle() }
+                    }
+                    else -> screenshot(context, tab, args.optDouble("scale", 1.0), batch, out)
+                }
             }
             "zoom" -> {
                 BrowserAgentIndicator.activity(tab.id, summary(args) ?: "Looking closer")
@@ -987,7 +1162,48 @@ object BrowserMcp {
 
     private class Raw(val bitmap: Bitmap, val vp: JSONObject)
 
-    private suspend fun captureRaw(context: Context, tab: BrowserTabSession): Raw {
+    private suspend fun elementScreenshot(context: Context, tab: BrowserTabSession, ref: String, out: Out) {
+        val resolved = agent(context, tab, "resolve", ref, true)
+        if (!resolved.optBoolean("ok")) throw ToolError(resolved.optString("error"))
+        val script = """
+            (() => {
+              const el = window.__antigemAgent._store.byRef.get(${JSONObject.quote(resolved.getString("ref"))})?.deref();
+              if (!el?.isConnected) return null;
+              const r = el.getBoundingClientRect();
+              let x = r.left - (visualViewport?.offsetLeft || 0), y = r.top - (visualViewport?.offsetTop || 0);
+              for (let frame = el.ownerDocument.defaultView.frameElement; frame; frame = frame.ownerDocument.defaultView.frameElement) {
+                const box = frame.getBoundingClientRect();
+                x += box.left + frame.clientLeft;
+                y += box.top + frame.clientTop;
+              }
+              return {x,y,w:r.width,h:r.height};
+            })()
+        """.trimIndent()
+        val rect = pageWait(5000) { manager.evaluateJs(tab.id, script) }?.getOrNull()?.let {
+            runCatching { JSONObject(it) }.getOrNull()
+        } ?: throw ToolError("Element disappeared. Refresh the ref.")
+        val raw = captureRaw(context, tab)
+        val bitmap = raw.bitmap
+        try {
+            val sx = bitmap.width / raw.vp.getDouble("w")
+            val sy = bitmap.height / raw.vp.getDouble("h")
+            fun x(v: Double, pad: Int) = ((v * sx).roundToInt() + pad).coerceIn(0, bitmap.width)
+            fun y(v: Double, pad: Int) = ((v * sy).roundToInt() + pad).coerceIn(0, bitmap.height)
+            val left = x(rect.getDouble("x"), -8)
+            val top = y(rect.getDouble("y"), -8)
+            val right = x(rect.getDouble("x") + rect.getDouble("w"), 8)
+            val bottom = y(rect.getDouble("y") + rect.getDouble("h"), 8)
+            if (right <= left || bottom <= top) throw ToolError("Element is outside the viewport.")
+            val crop = Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
+            try {
+                val (w, h) = fit(crop.width * 2, crop.height * 2)
+                out.text("Crop of $ref. Coordinates still refer to the full viewport frame. Refresh it after scrolling.")
+                out.image(jpeg(crop, w, h))
+            } finally { if (crop !== bitmap) crop.recycle() }
+        } finally { bitmap.recycle() }
+    }
+
+    private suspend fun captureRaw(context: Context, tab: BrowserTabSession, fullPage: Boolean = false): Raw {
         val vp = agent(context, tab, "viewport")
         var bmp: Bitmap? = null
         // DevTools draws exactly what is shown; off-screen tabs are drawn by the WebView itself
@@ -995,13 +1211,13 @@ object BrowserMcp {
             BrowserCdp.session(tab)?.let { cdp ->
                 bmp = runCatching {
                     val r = cdp.send("Page.captureScreenshot", JSONObject().put("format", "jpeg").put("quality", 90)
-                        .put("fromSurface", true).put("captureBeyondViewport", false), 6_000)
+                        .put("fromSurface", true).put("captureBeyondViewport", fullPage), 6_000)
                     val bytes = Base64.decode(r.getString("data"), Base64.DEFAULT)
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 }.getOrNull()
             }
         }
-        val bitmap = bmp ?: manager.captureScreenshot(tab.id, false, 90).getOrElse { throw ToolError("Could not capture the page: ${it.message}") }
+        val bitmap = bmp ?: manager.captureScreenshot(tab.id, fullPage, if (fullPage) 85 else 90).getOrElse { throw ToolError("Could not capture the page: ${it.message}") }
         return Raw(bitmap, vp)
     }
 
@@ -1170,6 +1386,16 @@ object BrowserMcp {
                 (errors.joinToString("\n") { "FAILED ${it.errorCode} ${it.url} — ${it.description}" }.ifEmpty { "(none)" }))
             return
         }
+        if (args.has("request_id")) {
+            val id = args.getString("request_id")
+            val e = log.find(id) ?: throw ToolError("No recorded request with ID $id.")
+            val body = BrowserCdp.getResponseBody(tab, id)?.first ?: "(body unavailable)"
+            out.text("[$id] ${e.method} ${e.url}\nStatus: ${e.error ?: e.status} MIME: ${e.mime} " +
+                "Duration: ${e.durationMs} ms Size: ${e.bytes} bytes\nRequest headers: ${redactHeaders(e.requestHeaders)}" +
+                "\nResponse headers: ${redactHeaders(e.responseHeaders)}\nBody:\n$body")
+            if (args.optBoolean("clear")) log.clear()
+            return
+        }
         val all = log.snapshot()
         val picked = all.filter { e ->
             (pattern.isEmpty() || e.url.contains(pattern)) && (!onlyFailed || e.error != null || e.status >= 400)
@@ -1179,9 +1405,9 @@ object BrowserMcp {
             val status = e.error?.let { "FAILED($it)" } ?: if (e.status == 0) "pending" else e.status.toString()
             val size = if (e.bytes >= 0) " ${if (e.bytes >= 1024) "${num(e.bytes / 1024.0)} KB" else "${e.bytes} B"}" else ""
             val time = if (e.durationMs >= 0) " ${e.durationMs} ms" else ""
-            "${e.method} $status ${e.type.lowercase()}${if (e.mime.isNotBlank()) " ${e.mime}" else ""}$size$time${if (e.fromCache) " (cache)" else ""} ${clip(e.url, 300)}"
+            "[${e.requestId}] ${e.method} $status ${e.type.lowercase()}${if (e.mime.isNotBlank()) " ${e.mime}" else ""}$size$time${if (e.fromCache) " (cache)" else ""} ${clip(e.url, 300)}"
         }
-        out.text(if (lines.isEmpty()) "No requests${if (pattern.isNotEmpty() || onlyFailed) " match" else " recorded yet"} (${all.size} in total). Recording started when the browser MCP first used this tab; reload to capture a page's own requests."
+        out.text(if (lines.isEmpty()) "No requests${if (pattern.isNotEmpty() || onlyFailed) " match" else " recorded yet"} (${all.size} in total)."
             else "${if (picked.size < all.size) "Newest ${picked.size} of ${all.size}" else "All ${all.size}"} requests, oldest first:\n" + lines.joinToString("\n"))
     }
 
@@ -1214,6 +1440,7 @@ object BrowserMcp {
     // ======================= batch =======================
 
     private val aliases = mapOf(
+        "wait_for" to "browser_wait",
         "computer" to "browser_computer", "navigate" to "browser_open_url", "javascript_tool" to "browser_eval_js",
         "tabs_context" to "browser_list_tabs", "tabs_context_mcp" to "browser_list_tabs", "read_console_messages" to "browser_get_console_logs",
         "read_network_requests" to "browser_read_network", "file_upload" to "browser_upload_file",
@@ -1297,10 +1524,13 @@ object BrowserMcp {
 
     // ======================= helpers =======================
 
-    private class PageState(val url: String, val tabIds: Set<String>, val loading: Boolean)
+    private class PageState(val url: String, val tabIds: Set<String>, val loading: Boolean,
+        val consoleErrorCount: Int, val failedNetCount: Int)
 
     private suspend fun pageState(tab: BrowserTabSession) = withContext(Dispatchers.Main) {
-        PageState(tab.webView?.url ?: tab.url, manager.tabs.map { it.id }.toSet(), tab.isLoading)
+        PageState(tab.webView?.url ?: tab.url, manager.tabs.map { it.id }.toSet(), tab.isLoading,
+            tab.consoleLogs.count { it.level == "ERROR" },
+            BrowserCdp.network(tab.id)?.snapshot()?.count { it.error != null || it.status >= 400 } ?: 0)
     }
 
     /** Waits until [tab] finished loading; false on timeout or when a page dialog pauses it. */
@@ -1333,6 +1563,9 @@ object BrowserMcp {
             manager.tabs.filter { it.id !in before.tabIds }.map { "${it.id} (${it.url.ifBlank { "loading" }}${if (it.agentLocked) ", locked like this one" else ""})" }
         }
         if (opened.isNotEmpty()) notes.append("\nThis opened a new tab: ${opened.joinToString()}. Pass its tab_id to work in it.")
+        val errors = (now.consoleErrorCount - before.consoleErrorCount).coerceAtLeast(0)
+        val failed = (now.failedNetCount - before.failedNetCount).coerceAtLeast(0)
+        if (errors + failed > 0) notes.append("\nDetected: $errors new console errors, $failed failed network requests (inspect with browser_get_console_logs / browser_read_network).")
         return notes.toString()
     }
 

@@ -280,8 +280,19 @@ class CdpSession private constructor(private val socket: LocalSocket, val target
 }
 
 /** Requests seen on one tab while the browser MCP is attached (newest kept, at most [MAX]). */
+private val sensitiveHeaders = setOf("authorization", "proxy-authorization", "cookie", "set-cookie",
+    "x-api-key", "x-auth-token", "x-csrf-token", "x-xsrf-token")
+
+internal fun redactHeaders(headers: Map<String, String>): Map<String, String> =
+    headers.mapValues { (name, value) -> if (name.lowercase() in sensitiveHeaders) "[redacted]" else value }
+
 class NetworkLog {
-    class Entry(val url: String, val method: String, val type: String, val startedAt: Long, val monoStart: Double) {
+    private fun JSONObject.headers() = optJSONObject("headers")?.let { h ->
+        h.keys().asSequence().associateWith { h.optString(it) }
+    }.orEmpty()
+    class Entry(val requestId: String, val requestHeaders: Map<String, String>, val url: String, val method: String, val type: String, val startedAt: Long, val monoStart: Double) {
+        @Volatile var responseHeaders: Map<String, String> = emptyMap()
+        @Volatile var finished = false
         @Volatile var status = 0
         @Volatile var mime = ""
         @Volatile var bytes = -1L
@@ -306,19 +317,25 @@ class NetworkLog {
                 p.optJSONObject("redirectResponse")?.let { r ->
                     entries.remove(id)?.let { old ->
                         old.status = r.optInt("status")
-                        entries["$id#r${++redirects}"] = old
+                        val redirectId = "$id#r${++redirects}"
+                        entries[redirectId] = Entry(redirectId, old.requestHeaders, old.url, old.method, old.type, old.startedAt, old.monoStart).apply {
+                            status = old.status
+                            responseHeaders = r.headers()
+                            finished = true
+                        }
                     }
                 }
-                entries[id] = Entry(url, req.optString("method", "GET"), p.optString("type", "Other"), System.currentTimeMillis(), p.optDouble("timestamp", 0.0))
-                while (entries.size > MAX) entries.remove(entries.keys.first())
+                record(Entry(id, req.headers(), url, req.optString("method", "GET"), p.optString("type", "Other"), System.currentTimeMillis(), p.optDouble("timestamp", 0.0)))
             }
             "Network.responseReceived" -> entries[p.optString("requestId")]?.let { e ->
                 val r = p.optJSONObject("response") ?: return
+                e.responseHeaders = r.headers()
                 e.status = r.optInt("status")
                 e.mime = r.optString("mimeType")
                 e.fromCache = r.optBoolean("fromDiskCache") || r.optBoolean("fromServiceWorker") || r.optBoolean("fromPrefetchCache")
             }
             "Network.loadingFinished" -> entries[p.optString("requestId")]?.let { e ->
+                e.finished = true
                 e.bytes = p.optDouble("encodedDataLength", -1.0).toLong()
                 if (e.monoStart > 0) e.durationMs = ((p.optDouble("timestamp", e.monoStart) - e.monoStart) * 1000).toLong()
             }
@@ -328,6 +345,16 @@ class NetworkLog {
             }
         }
     }
+
+    @Synchronized internal fun record(entry: Entry) {
+        entries[entry.requestId] = entry
+        while (entries.size > MAX) entries.remove(entries.keys.first())
+    }
+
+    @Synchronized fun find(requestId: String): Entry? = entries[requestId]
+
+    @Synchronized fun inFlightCount(nowMs: Long = System.currentTimeMillis()): Int =
+        entries.values.count { !it.finished && it.status == 0 && it.error == null && nowMs - it.startedAt <= 30_000L }
 
     @Synchronized fun snapshot(): List<Entry> = entries.values.toList()
     @Synchronized fun clear() = entries.clear()
@@ -353,16 +380,38 @@ object BrowserCdp {
 
     /** This tab's DevTools connection, opening one if needed; null when unavailable (then callers use the fallbacks). */
     suspend fun session(tab: BrowserTabSession): CdpSession? {
-        sessions[tab.id]?.let { if (!it.closed) return it else sessions.remove(tab.id, it) }
         if (BrowserIdentity.isGoogleSignInUrl(tab.url)) return null
+        sessions[tab.id]?.let { if (!it.closed) return it else sessions.remove(tab.id, it) }
         failedAt[tab.id]?.let { if (System.currentTimeMillis() - it < 15_000) return null }
         return locks.getOrPut(tab.id) { Mutex() }.withLock {
+            if (BrowserIdentity.isGoogleSignInUrl(tab.url)) return@withLock null
             sessions[tab.id]?.takeIf { !it.closed }?.let { return@withLock it }
             val opened = runCatching { connect(tab) }.onFailure { Log.w(TAG, "DevTools unavailable for tab ${tab.id}: ${it.message}") }.getOrNull()
             if (opened == null) failedAt[tab.id] = System.currentTimeMillis() else failedAt.remove(tab.id)
             if (opened == null && sessions.isEmpty()) ai.antigem.ui.browser.WebDebug.drop("cdp")
             opened
         }
+    }
+
+    suspend fun prepareForNavigation(tab: BrowserTabSession, targetUrl: String) {
+        if (!BrowserIdentity.isGoogleSignInUrl(targetUrl) && !BrowserIdentity.isGoogleSignInUrl(tab.url)) session(tab)
+    }
+
+    suspend fun getResponseBody(tab: BrowserTabSession, requestId: String, maxChars: Int = 16_000): Pair<String, Boolean>? {
+        val cdp = session(tab) ?: return null
+        val r = try {
+            cdp.send("Network.getResponseBody", JSONObject().put("requestId", requestId), 8_000)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) { return null }
+        val body = r.optString("body")
+        if (r.optBoolean("base64Encoded")) {
+            val bytes = body.length / 4 * 3 - body.takeLast(2).count { it == '=' }
+            val mime = network(tab.id)?.find(requestId)?.mime.orEmpty()
+            return "Binary/base64 body ($bytes bytes, $mime)" to true
+        }
+        if (body.length <= maxChars) return body to false
+        return (body.take((maxChars - 1).coerceAtLeast(0)).dropLastWhile { it.isHighSurrogate() } + "…").take(maxChars.coerceAtLeast(0)) to false
     }
 
     private suspend fun connect(tab: BrowserTabSession): CdpSession? {
