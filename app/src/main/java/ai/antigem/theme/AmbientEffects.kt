@@ -64,7 +64,8 @@ data class AmbientParams(
     val size: Float,
     val colorMode: String,
     val drift: Float = 0f,
-    val alpha: Float = 1f
+    val alpha: Float = 1f,
+    val layers: List<ParticleLayer>? = null
 )
 
 internal class AmbientScene(val effect: String, val motes: List<AmbientMote>)
@@ -150,7 +151,7 @@ object AmbientEffects {
             style.ambientSize ?: 1f,
             style.ambientColorMode ?: "theme",
             style.ambientDrift ?: 0f,
-            style.ambientAlpha ?: 1f
+            style.ambientAlpha ?: 1f, style.layers
         )
     }
 
@@ -183,6 +184,7 @@ object AmbientEffects {
             "matrix", "bubbles", "diamonds" -> 16
             "constellations", "embers", "confetti" -> 28
             "waves" -> 5
+            "procedural" -> 120
             else -> 0
         }
         val count = if (baseCount == 0) 0 else (baseCount * density).roundToInt().coerceIn(4, 120)
@@ -310,6 +312,62 @@ private fun DrawScope.drawAmbientScene(
     }
     clipRect {
         when (scene.effect) {
+            "procedural" -> {
+                var cursor = 0
+                for (layer in params.layers ?: ParticleLayer.defaults) {
+                    val dx = layer.dx
+                    val dy = layer.dy
+                    val custom = layer.argb?.let { Color(it) }
+                    val count = layer.particles(params.density)
+                    repeat(count) { j ->
+                        val mote = scene.motes[(cursor++ + layer.seed) % scene.motes.size]
+                        val t = phase * layer.cycles + mote.phase + layer.seed * .00037f
+                        val a = t * TAU
+                        val pulse = .6f + .4f * sin(a)
+                        var x = ((mote.x + layer.seed * .00137f) % 1f) * w + unit * 24f * params.drift * sin(a)
+                        var y = ((mote.y + layer.seed * .00271f) % 1f) * h
+                        when (layer.motion) {
+                            "flow" -> {
+                                val step = t - kotlin.math.floor(t)
+                                x = ((x + step * dx * w) % w + w) % w
+                                y = ((y + step * dy * h) % h + h) % h
+                            }
+                            "orbit" -> { x += unit * layer.length * kotlin.math.cos(a); y += unit * layer.length * sin(a) }
+                            "float" -> y += unit * layer.length * sin(a)
+                        }
+                        val center = Offset(x, y)
+                        val r = unit * layer.radius * (.55f + mote.size * .45f)
+                        if (r <= 0f) return@repeat
+                        val alpha = layer.alpha * when (layer.motion) {
+                            "pulse" -> pulse
+                            "flow" -> (1f - kotlin.math.cos(a)) * .5f
+                            else -> 1f
+                        }
+                        val color = custom?.copy(alpha = (alpha * params.intensity * params.alpha).coerceIn(0f, 1f))
+                            ?: paint(j, alpha, primary)
+                        if (layer.glow > 0f) drawCircle(color.copy(alpha = color.alpha * layer.glow * .25f), r * 2.6f, center)
+                        when (layer.shape) {
+                            "ring" -> drawCircle(color, r, center, style = androidx.compose.ui.graphics.drawscope.Stroke(unit))
+                            "streak" -> drawLine(color, center, center + Offset(dx, dy) * (unit * layer.length), r)
+                            "diamond" -> {
+                                val u = Offset(r, 0f)
+                                val v = Offset(0f, r)
+                                drawLine(color, center - u, center + v, unit)
+                                drawLine(color, center + v, center + u, unit)
+                                drawLine(color, center + u, center - v, unit)
+                                drawLine(color, center - v, center - u, unit)
+                            }
+                            "cross" -> {
+                                val u = Offset(r, 0f)
+                                val v = Offset(-u.y, u.x)
+                                drawLine(color, center - u, center + u, unit)
+                                drawLine(color, center - v, center + v, unit)
+                            }
+                            else -> drawCircle(color, r, center)
+                        }
+                    }
+                }
+            }
             AmbientEffects.GRID -> {
                 val gap = max(22.dp.toPx() / sqrt(params.density), sqrt(w * h / 1800f))
                 for (row in 0..(h / gap).toInt()) {

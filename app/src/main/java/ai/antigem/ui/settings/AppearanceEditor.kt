@@ -1568,6 +1568,7 @@ private fun effectLabel(effect: String?): String = when (effect) {
     "confetti" -> L.settings.studio.confetti
     "diamonds" -> L.settings.studio.diamonds
     "sonar" -> L.settings.studio.sonar
+    "procedural" -> L.workspacePanel.procedural
     "petals" -> L.settings.studio.petals
     "bokeh" -> L.settings.studio.bokeh
     "comets" -> L.settings.studio.comets
@@ -1590,7 +1591,7 @@ private fun AmbientCard(
     val cleared = style.copy(
         ambient = null, ambientEnabled = null, ambientIntensity = null, ambientDensity = null,
         ambientSpeed = null, ambientSize = null, ambientColorMode = null,
-        ambientAlpha = null, ambientDrift = null
+        ambientAlpha = null, ambientDrift = null, layers = null
     )
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1674,6 +1675,30 @@ private fun AmbientCard(
                 }
             }
             if (params == null) return@Column
+            if (params.effect == "procedural") {
+                val layers = params.layers ?: ai.antigem.theme.ParticleLayer.defaults
+                var recipe by remember(surface, layers) {
+                    mutableStateOf(org.json.JSONArray(layers.map { it.json() }).toString(2))
+                }
+                var failure by remember(surface, layers) { mutableStateOf<String?>(null) }
+                OutlinedTextField(recipe, { recipe = it; failure = null },
+                    modifier = Modifier.fillMaxWidth().searchableSetting(SettingsSection.THEMES, L.workspacePanel.layerJson),
+                    label = { Text(L.workspacePanel.layerJson) }, minLines = 3, maxLines = 8, isError = failure != null)
+                failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                FlowRow {
+                    Button({
+                        runCatching { ai.antigem.theme.ParticleLayer.parse(org.json.JSONArray(recipe)) }
+                            .onSuccess { parsed -> update(null) { it.copy(layers = parsed) } }
+                            .onFailure { failure = it.message ?: L.workspacePanel.failed }
+                    }, Modifier.searchableSetting(SettingsSection.THEMES, L.workspacePanel.applyLayers)) {
+                        Text(L.workspacePanel.applyLayers)
+                    }
+                    TextButton({ update(null) { it.copy(layers = null) } },
+                        Modifier.searchableSetting(SettingsSection.THEMES, L.workspacePanel.resetLayers)) {
+                        Text(L.workspacePanel.resetLayers)
+                    }
+                }
+            }
             SearchableSetting(SettingsSection.THEMES, L.settings.studio.alpha) {
                 AppearanceSlider(
                     title = L.settings.studio.alpha,

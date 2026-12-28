@@ -447,7 +447,7 @@ object ThemeBundle {
                 throw ThemeBundleException("Invalid bubbleStyle in theme.json")
             }
         }
-        for (surfaceKey in listOf(ThemeAppearance.KEY_CHAT, ThemeAppearance.KEY_SIDEBAR, ThemeAppearance.KEY_TERMINAL)) {
+        for (surfaceKey in listOf(ThemeAppearance.KEY_GLOBAL, ThemeAppearance.KEY_CHAT, ThemeAppearance.KEY_SIDEBAR, ThemeAppearance.KEY_TERMINAL)) {
             if (!appearance.has(surfaceKey) || appearance.isNull(surfaceKey)) continue
             val surface = appearance.optJSONObject(surfaceKey)
                 ?: throw ThemeBundleException("Invalid appearance.$surfaceKey in theme.json")
@@ -456,6 +456,10 @@ object ThemeBundle {
                 if (SurfaceStyle.normalizeWallpaper(raw) == null) {
                     throw ThemeBundleException("Invalid wallpaper \"$raw\" in theme.json appearance.$surfaceKey")
                 }
+            }
+            if (surface.has("layers") && !surface.isNull("layers")) {
+                try { ParticleLayer.parse(surface.getJSONArray("layers")) }
+                catch (invalid: Exception) { throw ThemeBundleException("Invalid layers for $surfaceKey: ${invalid.message}") }
             }
             if (surface.has("ambient") && !surface.isNull("ambient")) {
                 val raw = surface.optString("ambient").trim()

@@ -88,6 +88,7 @@ data class SurfaceStyle(
     val ambientColorMode: String? = null,
     val ambientDrift: Float? = null,
     val ambientAlpha: Float? = null,
+    val layers: List<ParticleLayer>? = null,
 ) {
     /** Whether every field is null (inherits the theme's normal look). */
     fun isEmpty(): Boolean =
@@ -97,7 +98,7 @@ data class SurfaceStyle(
             borderEndColor == null && borderOpacity == null && tintColor == null && tintOpacity == null && ambient == null &&
             ambientEnabled == null && ambientIntensity == null && ambientDensity == null &&
             ambientSpeed == null && ambientSize == null && ambientColorMode == null &&
-            ambientDrift == null && ambientAlpha == null
+            ambientDrift == null && ambientAlpha == null && layers == null
 
     /** This style with every numeric field inside its allowed range (non-finite numbers dropped) and a valid ambient. */
     fun bounded(): SurfaceStyle = copy(
@@ -165,6 +166,7 @@ data class SurfaceStyle(
             ambientSpeed = override.ambientSpeed ?: ambientSpeed,
             ambientSize = override.ambientSize ?: ambientSize,
             ambientDrift = override.ambientDrift ?: ambientDrift,
+            layers = override.layers ?: layers,
             ambientAlpha = override.ambientAlpha ?: ambientAlpha,
             ambientColorMode = override.ambientColorMode ?: ambientColorMode,
         )
@@ -200,6 +202,7 @@ data class SurfaceStyle(
         ambientSpeed?.let { put(KEY_AMBIENT_SPEED, it) }
         ambientSize?.let { put(KEY_AMBIENT_SIZE, it) }
         ambientDrift?.let { put(KEY_AMBIENT_DRIFT, it) }
+        layers?.let { put("layers", org.json.JSONArray(it.map { layer -> layer.json() })) }
         ambientAlpha?.let { put(KEY_AMBIENT_ALPHA, it) }
         ambientColorMode?.let { put(KEY_AMBIENT_COLOR_MODE, it) }
     }
@@ -251,7 +254,7 @@ data class SurfaceStyle(
         /** Every ambient effect a surface can choose; "none" explicitly turns it off. */
         const val AMBIENT_NONE = "none"
         val AMBIENTS = listOf(AMBIENT_NONE, "stars", "dust", "sparkles", "aurora", "fireflies", "rain", "grid", "snow", "petals", "bokeh", "comets",
-            "ripples", "bubbles", "embers", "matrix", "waves", "orbits", "constellations", "confetti", "diamonds", "sonar")
+            "ripples", "bubbles", "embers", "matrix", "waves", "orbits", "constellations", "confetti", "diamonds", "sonar", "procedural")
 
         const val FADE_MIN = 0f
         const val FADE_MAX = 1f
@@ -378,6 +381,7 @@ data class SurfaceStyle(
                 ambientSpeed = number(o, KEY_AMBIENT_SPEED),
                 ambientSize = number(o, KEY_AMBIENT_SIZE),
                 ambientDrift = number(o, KEY_AMBIENT_DRIFT),
+                layers = o.optJSONArray("layers")?.let { runCatching { ParticleLayer.parse(it) }.getOrNull() },
                 ambientAlpha = number(o, KEY_AMBIENT_ALPHA),
                 ambientColorMode = o.optString(KEY_AMBIENT_COLOR_MODE),
             ).bounded()
