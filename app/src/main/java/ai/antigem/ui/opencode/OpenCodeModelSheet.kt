@@ -121,6 +121,20 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     var editorTarget by remember { mutableStateOf<ConfigEditTarget?>(null) }
     var deleteTarget by remember { mutableStateOf<ConfigDeleteTarget?>(null) }
     var configBusy by remember { mutableStateOf(false) }
+    val anyBusy = configBusy || updatingPrivacyProvider != null
+
+    fun loadConfig(block: suspend () -> Unit) {
+        if (configBusy || updatingPrivacyProvider != null) return
+        configBusy = true
+        privacyError = null
+        scope.launch {
+            try {
+                block()
+            } finally {
+                configBusy = false
+            }
+        }
+    }
     var lastBackupName by remember { mutableStateOf<String?>(null) }
 
     suspend fun refreshEnvConfigState() {
@@ -169,7 +183,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!anyBusy) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.background,
         tonalElevation = 0.dp,
@@ -229,7 +243,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                             overflow = TextOverflow.Ellipsis
                         )
                         TextButton(
-                            enabled = !configBusy,
+                            enabled = !anyBusy,
                             onClick = {
                                 configBusy = true
                                 privacyError = null
@@ -304,12 +318,12 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                 } else null,
                                 headerAction = if (canSetPrivacy || canEditProvider) {
                                     {
-                                        ActionMenu(section.providerName) { dismiss ->
+                                        ActionMenu(section.providerName, anyBusy) { dismiss ->
                                             if (canSetPrivacy) {
                                                 PrivacyShieldPicker(
                                                     level = providerPrivacy,
                                                     dismiss = dismiss,
-                                                    busy = updatingPrivacyProvider == section.providerId,
+                                                    busy = anyBusy,
                                                     onSelect = { chosen ->
                                                         if (chosen == providerPrivacy || updatingPrivacyProvider != null || configBusy) return@PrivacyShieldPicker
                                                         updatingPrivacyProvider = section.providerId
@@ -338,11 +352,10 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                             if (canEditProvider) {
                                                 DropdownMenuItem(
                                                     text = { Text("Edit config") },
-                                                    enabled = !configBusy,
+                                                    enabled = !anyBusy,
                                                     onClick = {
                                                         dismiss()
-                                                        privacyError = null
-                                                        scope.launch {
+                                                        loadConfig {
                                                             val readResult = backend.client.readConfigBlock(section.providerId).let { r ->
                                                                 if (r.isFailure && !isCloud) OpenCodeConfigEditorStore.readProviderBlock(homeDir, section.providerId) else r
                                                             }
@@ -362,7 +375,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                                 )
                                                 DropdownMenuItem(
                                                     text = { Text("Delete provider", color = DeleteDangerColor) },
-                                                    enabled = !configBusy,
+                                                    enabled = !anyBusy,
                                                     onClick = {
                                                         dismiss()
                                                         deleteTarget = ConfigDeleteTarget.Provider(
@@ -406,10 +419,10 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                     badgeText = rowBadge,
                                     privacyLevel = rowPrivacy,
                                     quotaWindows = rowQuotaWindows,
+                                    busy = anyBusy,
                                     onEdit = if (canEditModel) {
                                         {
-                                            privacyError = null
-                                            scope.launch {
+                                            loadConfig {
                                                 val readResult = backend.client.readConfigBlock(rowProviderId, rowModelId).let { r ->
                                                     if (r.isFailure && !isCloud) OpenCodeConfigEditorStore.readModelBlock(homeDir, rowProviderId, rowModelId) else r
                                                 }
@@ -453,7 +466,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                 }
             }
             Spacer(Modifier.height(6.dp))
-            TextButton(onClick = { onDismiss(); onOpenSettings() }) {
+            TextButton(enabled = !anyBusy, onClick = { onDismiss(); onOpenSettings() }) {
                 Icon(Icons.Outlined.Settings, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(L.opencode.model.connectProvidersOrAddAnOpenai)
@@ -464,9 +477,10 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     editorTarget?.let { target ->
         JsonBlockEditorDialog(
             target = target,
-            saving = configBusy,
-            onDismiss = { if (!configBusy) editorTarget = null },
+            saving = anyBusy,
+            onDismiss = { if (!anyBusy) editorTarget = null },
             onSave = { editedJson, onValidationError ->
+                if (configBusy || updatingPrivacyProvider != null) return@JsonBlockEditorDialog
                 configBusy = true
                 privacyError = null
                 scope.launch {
@@ -504,9 +518,10 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     deleteTarget?.let { target ->
         DeleteBlockConfirmDialog(
             target = target,
-            deleting = configBusy,
-            onDismiss = { if (!configBusy) deleteTarget = null },
+            deleting = anyBusy,
+            onDismiss = { if (!anyBusy) deleteTarget = null },
             onConfirm = {
+                if (configBusy || updatingPrivacyProvider != null) return@DeleteBlockConfirmDialog
                 configBusy = true
                 privacyError = null
                 scope.launch {
@@ -596,13 +611,13 @@ private sealed interface ConfigDeleteTarget {
 }
 
 @Composable
-private fun ActionMenu(name: String, actions: @Composable (dismiss: () -> Unit) -> Unit) {
+private fun ActionMenu(name: String, busy: Boolean, actions: @Composable (dismiss: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.size(30.dp)) {
+        IconButton(enabled = !busy, onClick = { open = true }, modifier = Modifier.size(30.dp)) {
             Icon(Icons.Outlined.MoreVert, "More actions for $name", Modifier.size(18.dp))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(expanded = open, onDismissRequest = { if (!busy) open = false }) {
             actions { open = false }
         }
     }
@@ -808,6 +823,7 @@ private fun OpenCodeModelRow(
     badgeText: String? = null,
     privacyLevel: PrivacyLevel = PrivacyLevel.OFF,
     quotaWindows: List<QuotaWindowUi> = emptyList(),
+    busy: Boolean,
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onTogglePin: () -> Unit,
@@ -883,16 +899,18 @@ private fun OpenCodeModelRow(
                     Icon(Icons.Outlined.Psychology, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(15.dp))
                 }
                 if (onEdit != null || onDelete != null) {
-                    ActionMenu(m.displayName) { dismiss ->
+                    ActionMenu(m.displayName, busy) { dismiss ->
                         if (onEdit != null) {
                             DropdownMenuItem(
                                 text = { Text("Edit config") },
+                                enabled = !busy,
                                 onClick = { dismiss(); onEdit() }
                             )
                         }
                         if (onDelete != null) {
                             DropdownMenuItem(
                                 text = { Text("Delete model", color = DeleteDangerColor) },
+                                enabled = !busy,
                                 onClick = { dismiss(); onDelete() }
                             )
                         }
@@ -972,6 +990,7 @@ private fun PrivacyShieldPicker(
             val optionTint = privacyColor(option)
             val selectedOption = option == level
             DropdownMenuItem(
+                enabled = !busy,
                 leadingIcon = {
                     Icon(
                         imageVector = privacyIcon(option),

@@ -90,6 +90,8 @@ object OpenCodeProviderQuota {
     private val emptyJsonBody = "{}".toRequestBody("application/json".toMediaType())
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
             .callTimeout(8, TimeUnit.SECONDS)
@@ -211,7 +213,15 @@ object OpenCodeProviderQuota {
                 pathSpec == "~" -> homeDir
                 else -> File(pathSpec)
             }
-            return runCatching { file.readText().trim() }.getOrNull()
+            return runCatching {
+                val target = file.canonicalFile
+                val home = homeDir.canonicalFile
+                val bridge = File(homeDir, ".antigem_bridge").canonicalFile
+                if (!target.startsWith(home) || target.startsWith(bridge) || !target.isFile) {
+                    return@runCatching null
+                }
+                target.readText().trim()
+            }.getOrNull()
         }
         return raw
     }
@@ -300,7 +310,7 @@ object OpenCodeProviderQuota {
     }
 
     private fun fetchOne(ep: ProviderEndpoint, refresh: Boolean): OpenCodeProviderQuotaSnapshot? {
-        val host = ep.baseUrl.lowercase(Locale.US)
+        val host = runCatching { java.net.URI(ep.baseUrl).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
         val origin = originOf(ep.baseUrl)
         val v1Base = if (ep.baseUrl.endsWith("/v1")) ep.baseUrl else "${ep.baseUrl}/v1"
 
@@ -309,31 +319,31 @@ object OpenCodeProviderQuota {
                 val url = if (refresh) "$v1Base/quota?refresh=1" else "$v1Base/quota"
                 getJson(url, ep.apiKey, ep.bridgeHeaders)?.let { parseQuotaResponse(ep.providerId, it) }
             }
-            "sailresearch.com" in host -> {
+            host == "sailresearch.com" || host.endsWith(".sailresearch.com") -> {
                 getJson("$origin/v2/usage/summary?range=30d", ep.apiKey)
                     ?.let { parseBalanceResponse(ep.providerId, it, centsScale = true) }
             }
-            "coralbricks.ai" in host -> {
+            host == "coralbricks.ai" || host.endsWith(".coralbricks.ai") -> {
                 getJson("$v1Base/quota", ep.apiKey)
                     ?.let { parseBalanceResponse(ep.providerId, it) }
             }
-            "apinex." in host -> {
+            host.startsWith("apinex.") || ".apinex." in host -> {
                 getJson("$v1Base/balance", ep.apiKey)
                     ?.let { parseBalanceResponse(ep.providerId, it) }
             }
-            "voight." in host || "runcomputer." in host -> {
+            host.startsWith("voight.") || ".voight." in host || host.startsWith("runcomputer.") || ".runcomputer." in host -> {
                 getJson("$v1Base/credits", ep.apiKey)
                     ?.let { parseBalanceResponse(ep.providerId, it) }
             }
-            "openrouter.ai" in host -> {
+            host == "openrouter.ai" || host.endsWith(".openrouter.ai") -> {
                 getJson("$origin/api/v1/credits", ep.apiKey)
                     ?.let { parseBalanceResponse(ep.providerId, it) }
             }
-            "nano-gpt.com" in host -> {
+            host == "nano-gpt.com" || host.endsWith(".nano-gpt.com") -> {
                 postJson("$origin/api/check-balance", ep.apiKey, headerName = "x-api-key")
                     ?.let { parseBalanceResponse(ep.providerId, it) }
             }
-            "flyrouter." in host -> {
+            host.startsWith("flyrouter.") || ".flyrouter." in host -> {
                 getJson("$v1Base/dashboard/billing/subscription", ep.apiKey)
                     ?.let { parseBalanceResponse(ep.providerId, it) }
             }
@@ -348,8 +358,7 @@ object OpenCodeProviderQuota {
             .header("Authorization", "Bearer $apiKey")
             .get()
             .build()
-        val client = if (headers.isEmpty()) httpClient else httpClient.newBuilder().followRedirects(false).build()
-        client.newCall(req).execute().use { res ->
+        httpClient.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return null
             res.body?.string()
         }
@@ -370,17 +379,18 @@ object OpenCodeProviderQuota {
     /** Fetches quotas/balances for all supported providers in parallel (60s cache unless [refresh] is true). */
     suspend fun fetchAllProviderQuotas(homeDir: File, refresh: Boolean = false): Map<String, OpenCodeProviderQuotaSnapshot> {
         val now = System.currentTimeMillis()
-        if (!refresh && cachedSnapshots.isNotEmpty() && now - lastFetchMs.get() < CACHE_TTL_MS) {
-            return cachedSnapshots
-        }
         return withContext(Dispatchers.IO) {
             val endpoints = readAllEndpoints(homeDir)
-            if (endpoints.isEmpty()) return@withContext emptyMap()
+            val activeIds = endpoints.map { it.providerId }.toSet()
+            cachedSnapshots = cachedSnapshots.filterKeys { it in activeIds }
+            if (activeIds.isEmpty() || (!refresh && cachedSnapshots.isNotEmpty() && now - lastFetchMs.get() < CACHE_TTL_MS)) {
+                return@withContext cachedSnapshots
+            }
             val results = coroutineScope {
                 endpoints.map { ep -> async { fetchOne(ep, refresh) } }.awaitAll()
             }.filterNotNull().associateBy { it.providerId }
+            cachedSnapshots = cachedSnapshots.filterKeys { it in activeIds } + results
             if (results.isNotEmpty()) {
-                cachedSnapshots = cachedSnapshots + results
                 lastFetchMs.set(System.currentTimeMillis())
             }
             cachedSnapshots
