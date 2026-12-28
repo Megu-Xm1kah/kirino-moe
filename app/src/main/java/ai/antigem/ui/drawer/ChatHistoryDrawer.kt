@@ -1073,14 +1073,16 @@ fun ChatHistoryDrawer(
     val sidebarTint = DrawerBackdrop.tintColorOf(sidebarStyle)
     val materialBlurDisabled = rememberMaterialBlurDisabled()
     val sidebarCorner = DrawerBackdrop.cornerRadius(sidebarMaterial)
-    val mode = panelOptions().history
+    val panels = panelOptions()
+    val mode = panels.history
+    val floating = mode == PanelMode.Floating && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp > 480
     val detached = mode != PanelMode.Classic
     val sidebarShape = if (detached) RoundedCornerShape(sidebarMaterial.cornerDp ?: 24.dp)
         else DrawerBackdrop.sheetShape(sidebarCorner)
     val frame = if (detached) Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
         .padding(start = 8.dp, top = 8.dp, bottom = 8.dp)
-        .wrapContentHeight(Alignment.CenterVertically)
-        .fillMaxHeight(if (mode == PanelMode.Floating) .92f else 1f) else Modifier
+        .wrapContentHeight(androidx.compose.ui.BiasAlignment.Vertical(if (floating) panels.historyBias else 0f))
+        .fillMaxHeight(if (floating) panels.historyHeight else 1f) else Modifier
     val sidebarBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
     val sidebarBlur = (sidebarMaterial.blurDp ?: 0.dp) > 0.dp
     val contentBlur = DrawerBackdrop.usesContentBlur(showSidebarWallpaper, sidebarMaterial)

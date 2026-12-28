@@ -10,6 +10,27 @@ internal class PanelOptions(context: android.content.Context) {
     private fun mode(key: String) = PanelMode.values().firstOrNull { it.name == prefs.getString(key, null) }
         ?: PanelMode.Classic
 
+    var historyHeight by mutableFloatStateOf(prefs.getFloat("historyHeight", .92f).coerceIn(.72f, .96f))
+        private set
+    var coreHeight by mutableFloatStateOf(prefs.getFloat("coreHeight", .86f).coerceIn(.72f, .96f))
+        private set
+    var historyBias by mutableFloatStateOf(prefs.getFloat("historyBias", 0f).coerceIn(-1f, 1f))
+        private set
+    var coreBias by mutableFloatStateOf(prefs.getFloat("coreBias", .3f).coerceIn(-1f, 1f))
+        private set
+
+    fun position(historyPanel: Boolean, height: Float, bias: Float) {
+        if (historyPanel) {
+            historyHeight = height
+            historyBias = bias
+            prefs.edit().putFloat("historyHeight", height).putFloat("historyBias", bias).apply()
+        } else {
+            coreHeight = height
+            coreBias = bias
+            prefs.edit().putFloat("coreHeight", height).putFloat("coreBias", bias).apply()
+        }
+    }
+
     var history by mutableStateOf(mode("history"))
         private set
     var core by mutableStateOf(mode("core"))

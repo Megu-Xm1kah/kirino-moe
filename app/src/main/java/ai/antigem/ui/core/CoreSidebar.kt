@@ -128,7 +128,8 @@ fun CoreSidebar(
             }
 
             BoxWithConstraints(modifier.fillMaxSize()) {
-                val mode = panelOptions().core
+                val panels = panelOptions()
+                val mode = panels.core
                 val floating = mode == PanelMode.Floating
                 val detached = mode != PanelMode.Classic
                 val panelWidth = minOf(420.dp, maxWidth * (if (detached) .86f else .92f))
@@ -152,10 +153,10 @@ fun CoreSidebar(
 
                 Surface(
                     modifier = Modifier
-                        .align(BiasAlignment(1f, if (floating) .3f else 0f))
+                        .align(BiasAlignment(1f, if (floating) panels.coreBias else 0f))
                         .graphicsLayer { translationX = direction * ((1f - slide.value) * (size.width + 24.dp.toPx()) + swipeOffset) }
                         .then(frame)
-                        .fillMaxHeight(if (floating && maxHeight > 480.dp) .86f else 1f)
+                        .fillMaxHeight(if (floating && maxHeight > 480.dp) panels.coreHeight else 1f)
                         .width(panelWidth)
                         .appearanceBorder(
                             style, AppearanceEdge.COMPONENT, shape,

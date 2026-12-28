@@ -7,6 +7,13 @@
   "rtl": false,
   "strings": {
     "workspacePanel.history": "History drawer",
+    "workspacePanel.historyHeight": "History height",
+    "workspacePanel.historyPosition": "History vertical position",
+    "workspacePanel.coreHeight": "Core height",
+    "workspacePanel.corePosition": "Core vertical position",
+    "workspacePanel.center": "Center",
+    "workspacePanel.higher": "Higher",
+    "workspacePanel.lower": "Lower",
     "workspacePanel.core": "Core",
     "workspacePanel.layout": "Core drawer",
     "workspacePanel.classic": "Classic",
