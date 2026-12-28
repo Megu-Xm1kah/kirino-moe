@@ -455,8 +455,19 @@ private fun pageTitle(html: String): String? {
     }
     val end = html.indexOf('>', cursor)
     if (end < 0) return null
-    val close = html.indexOf("</title>", end + 1, ignoreCase = true)
-    if (close < 0) return null
+    var closeCursor = end + 1
+    var close = -1
+    while (true) {
+        val hit = html.indexOf("</title", closeCursor, ignoreCase = true)
+        if (hit < 0) return null
+        var after = hit + 7
+        while (after < html.length && html[after].isWhitespace()) after++
+        if (html.getOrNull(after) == '>') {
+            close = hit
+            break
+        }
+        closeCursor = hit + 7
+    }
     return android.text.Html.fromHtml(html.substring(end + 1, close), 0).toString().trim()
 }
 
