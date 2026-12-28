@@ -128,3 +128,9 @@
 # and the AAR ships no keep rules.
 -keep class com.google.ai.edge.litertlm.** { *; }
 -dontwarn com.google.ai.edge.litertlm.**
+
+# Android 15 rejected the optimized FileExplorer Compose entry point at startup
+# in build 162 (y46.c, dex PC 0x7d). Preserve its body and parameter masks.
+-keep class ai.antigem.ui.files.FileExplorerKt {
+    public static void FileExplorer(...);
+}
