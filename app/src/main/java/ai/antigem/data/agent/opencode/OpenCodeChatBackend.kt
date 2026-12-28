@@ -31,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -800,15 +801,22 @@ class OpenCodeChatBackend(
 
     private fun createdSnapshot(): Set<String> = synchronized(created) { created.toSet() }
 
+    private var refreshAgentsJob: Job? = null
+
+    @Synchronized
     fun refreshAgents() {
-        backendScope.launch {
+        refreshAgentsJob?.cancel()
+        refreshAgentsJob = backendScope.launch(start = CoroutineStart.LAZY) {
             repeat(2) { attempt ->
+                if (!isActive) return@launch
                 val res = client.get("/agent").getOrElse { return@launch }
                 val list = res.obj().a("data").orEmpty().mapNotNull { it.obj() }
                     .filter { it.bool("hidden") != true && it.str("mode") != "subagent" }
                     .map { OpenCodeAgent(it.str("id").orEmpty(), it.str("name") ?: it.str("id").orEmpty(), it.str("description").orEmpty()) }
                 if (list.isNotEmpty()) {
-                    _agents.value = list
+                    synchronized(this@OpenCodeChatBackend) {
+                        if (isActive) _agents.value = list
+                    }
                     return@launch
                 }
                 // OpenCode can return an empty list while loading config at startup.
@@ -816,6 +824,7 @@ class OpenCodeChatBackend(
                 delay(1_500L)
             }
         }
+        refreshAgentsJob?.start()
     }
 
     suspend fun refreshSessions() {
