@@ -17,32 +17,76 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import ai.antigem.theme.*
+import ai.antigem.ui.settings.search.SettingsSearchNav
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.Color
+
+@Composable
+internal fun AppearanceCard(cardBg: Color, cardBorder: BorderStroke, content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = RoundedCornerShape(16.dp), color = cardBg, border = cardBorder) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = content)
+    }
+}
+
+@Composable
+internal fun <T> PreviewChoices(selected: T, choices: List<Pair<T, String>>, choose: (T) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        choices.forEach { (value, label) ->
+            FilterChip(selected == value, { choose(value) }, { Text(label) })
+        }
+    }
+}
 
 @Composable
 internal fun WorkspacePanelSettings() {
+    val colors = MaterialTheme.colorScheme
+    val bg = colors.surfaceVariant.copy(alpha = .35f)
+    val border = BorderStroke(1.dp, colors.outlineVariant)
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        WorkspaceOverlaysSection(bg, border)
+        AppearanceCard(bg, border) { ChatPillPreferencesRows() }
+        AppearanceCard(bg, border) { FloatingNavigationRows() }
+    }
+}
+
+@Composable
+internal fun WorkspaceOverlaysSection(cardBg: Color, cardBorder: BorderStroke) {
     val options = panelOptions()
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .35f)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OverlaySettings()
-            HorizontalDivider()
-            PanelToggle(L.workspacePanel.linked, options.linked, Modifier.searchableSetting(
-                SettingsSection.APPEARANCE, L.workspacePanel.linked
-            ), options::link)
-            PanelChoice(L.workspacePanel.history, options.history, Modifier.searchableSetting(
-                SettingsSection.APPEARANCE, L.workspacePanel.history, keywords = "floating inset left sidebar"
-            )) { options.choose(true, it) }
-            if (options.history == PanelMode.Floating) {
-                PanelHeight(L.workspacePanel.historyHeight, options.historyHeight, Modifier.searchableSetting(
-                    SettingsSection.APPEARANCE, L.workspacePanel.historyHeight
-                )) { options.position(true, it, options.historyBias) }
-                PanelPosition(L.workspacePanel.historyPosition, options.historyBias, Modifier.searchableSetting(
-                    SettingsSection.APPEARANCE, L.workspacePanel.historyPosition
-                )) { options.position(true, options.historyHeight, it) }
-            }
-            PanelDetails(options, true, L.workspacePanel.historyPreset, L.workspacePanel.historyFocus,
-                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.historyPreset),
-                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.historyFocus))
-            if (!options.linked) {
+    var scene by remember { mutableStateOf(PreviewScene.SIDEBAR) }
+    AppearanceCard(cardBg, cardBorder) {
+        Text(L.settings.studio.overlaysPreviewTitle, style = MaterialTheme.typography.titleMedium)
+        val theme = ThemeManager.current
+        ThemeDraftPreview(theme, theme.appearance ?: ThemeAppearance(), scene,
+            Modifier.fillMaxWidth().height(220.dp), instantBlur = true, interactive = true)
+        PreviewChoices(scene, listOf(
+            PreviewScene.SIDEBAR to L.settings.studio.sceneHistory,
+            PreviewScene.CORE to L.settings.studio.sceneCore,
+            PreviewScene.SHEET to L.settings.studio.sceneSheet,
+            PreviewScene.DIALOG to L.settings.studio.sceneDialog
+        )) { scene = it }
+    }
+    AppearanceCard(cardBg, cardBorder) { OverlaySettings() }
+    AppearanceCard(cardBg, cardBorder) {
+        PanelToggle(L.workspacePanel.linked, options.linked, Modifier.searchableSetting(
+            SettingsSection.APPEARANCE, L.workspacePanel.linked
+        ), options::link)
+        PanelChoice(L.workspacePanel.history, options.history, Modifier.searchableSetting(
+            SettingsSection.APPEARANCE, L.workspacePanel.history, keywords = "floating inset left sidebar"
+        )) { options.choose(true, it) }
+        if (options.history == PanelMode.Floating) {
+            PanelHeight(L.workspacePanel.historyHeight, options.historyHeight, Modifier.searchableSetting(
+                SettingsSection.APPEARANCE, L.workspacePanel.historyHeight
+            )) { options.position(true, it, options.historyBias) }
+            PanelPosition(L.workspacePanel.historyPosition, options.historyBias, Modifier.searchableSetting(
+                SettingsSection.APPEARANCE, L.workspacePanel.historyPosition
+            )) { options.position(true, options.historyHeight, it) }
+        }
+        PanelDetails(options, true, L.workspacePanel.historyPreset, L.workspacePanel.historyFocus,
+            Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.historyPreset),
+            Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.historyFocus))
+        if (!options.linked) {
             HorizontalDivider()
             PanelChoice(L.workspacePanel.layout, options.core, Modifier.searchableSetting(
                 SettingsSection.APPEARANCE, L.workspacePanel.layout, keywords = "floating inset right sidebar"
@@ -58,40 +102,49 @@ internal fun WorkspacePanelSettings() {
             PanelDetails(options, false, L.workspacePanel.corePreset, L.workspacePanel.coreFocus,
                 Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.corePreset),
                 Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.coreFocus))
-            }
-            HorizontalDivider()
-            ZoneChoice(L.workspacePanel.historyZone, options.historyZone, Modifier.searchableSetting(
-                SettingsSection.APPEARANCE, L.workspacePanel.historyZone, keywords = "gesture left drawer anywhere"
-            )) { options.gesture(true, it) }
-            ZoneChoice(L.workspacePanel.coreZone, options.coreZone, Modifier.searchableSetting(
-                SettingsSection.APPEARANCE, L.workspacePanel.coreZone, keywords = "gesture right drawer anywhere"
-            )) { options.gesture(false, it) }
-            Text(L.workspacePanel.zoneHint, style = MaterialTheme.typography.bodySmall)
-            HorizontalDivider()
-            PanelToggle(L.workspacePanel.dense, options.dense, Modifier.searchableSetting(
-                SettingsSection.APPEARANCE, L.workspacePanel.dense
-            )) { options.chips(it, options.contextFirst) }
-            PanelToggle(L.workspacePanel.contextFirst, options.contextFirst, Modifier.searchableSetting(
-                SettingsSection.APPEARANCE, L.workspacePanel.contextFirst
-            )) { options.chips(options.dense, it) }
-            Column(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.nav,
-                hint = L.workspacePanel.navHint, keywords = "mascot gemini chan switcher gestures")) {
-                Text(L.workspacePanel.nav)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(L.workspacePanel.switcher, L.workspacePanel.mascot, L.workspacePanel.both,
-                        L.workspacePanel.gestures, L.workspacePanel.disabled).forEachIndexed { index, name ->
-                        FilterChip(options.navigation == index, { options.navigate(index) }, { Text(name) })
-                    }
-                }
-                Text(L.workspacePanel.navHint, style = MaterialTheme.typography.bodySmall)
-            }
-            Row(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.companion,
-                keywords = "gemini chan mascot floating window shortcut header"),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(L.workspacePanel.companion, Modifier.weight(1f))
-                Switch(options.companionShortcut, options::companion)
+        }
+    }
+    AppearanceCard(cardBg, cardBorder) {
+        ZoneChoice(L.workspacePanel.historyZone, options.historyZone, Modifier.searchableSetting(
+            SettingsSection.APPEARANCE, L.workspacePanel.historyZone, keywords = "gesture left drawer anywhere"
+        )) { options.gesture(true, it) }
+        ZoneChoice(L.workspacePanel.coreZone, options.coreZone, Modifier.searchableSetting(
+            SettingsSection.APPEARANCE, L.workspacePanel.coreZone, keywords = "gesture right drawer anywhere"
+        )) { options.gesture(false, it) }
+        Text(L.workspacePanel.zoneHint, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+internal fun ChatPillPreferencesRows() {
+    val options = panelOptions()
+    PanelToggle(L.workspacePanel.dense, options.dense, Modifier.searchableSetting(
+        SettingsSection.APPEARANCE, L.workspacePanel.dense
+    )) { options.chips(it, options.contextFirst) }
+    PanelToggle(L.workspacePanel.contextFirst, options.contextFirst, Modifier.searchableSetting(
+        SettingsSection.APPEARANCE, L.workspacePanel.contextFirst
+    )) { options.chips(options.dense, it) }
+}
+
+@Composable
+internal fun FloatingNavigationRows() {
+    val options = panelOptions()
+    Column(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.nav,
+        hint = L.workspacePanel.navHint, keywords = "mascot gemini chan switcher gestures")) {
+        Text(L.workspacePanel.nav)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(L.workspacePanel.switcher, L.workspacePanel.mascot, L.workspacePanel.both,
+                L.workspacePanel.gestures, L.workspacePanel.disabled).forEachIndexed { index, name ->
+                FilterChip(options.navigation == index, { options.navigate(index) }, { Text(name) })
             }
         }
+        Text(L.workspacePanel.navHint, style = MaterialTheme.typography.bodySmall)
+    }
+    Row(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.companion,
+        keywords = "gemini chan mascot floating window shortcut header"),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(L.workspacePanel.companion, Modifier.weight(1f))
+        Switch(options.companionShortcut, options::companion)
     }
 }
 
@@ -170,6 +223,13 @@ private fun PanelDetails(options: PanelOptions, left: Boolean, preset: String, f
         }
     }
     var expanded by remember { mutableStateOf(false) }
+    val search = SettingsSearchNav.target
+    LaunchedEffect(search?.token) {
+        if (search?.section == SettingsSection.APPEARANCE && search.title in listOf(
+                focus, L.workspacePanel.width, L.workspacePanel.radius, L.workspacePanel.dim,
+                L.workspacePanel.tint, L.workspacePanel.resetFocus, L.workspacePanel.restoreFocus
+            )) expanded = true
+    }
     Column(focusModifier) {
         TextButton({ expanded = !expanded }) {
             Text("$focus  ·  ${spec.radius} dp / ${spec.dim}%  " + if (expanded) "−" else "+")
