@@ -1942,60 +1942,25 @@ private fun ThemesSubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Theme Selector Header
-        Text(
-            text = L.settings.dialog.colorTheme,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-
-        // 3 Theme Options Cards
         Row(
-            modifier = Modifier.searchableSetting(
+            Modifier.searchableSetting(
                 SettingsSection.THEMES, L.settings.dialog.colorTheme, keywords = "dark light night mode system"
-            ).fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ).fillMaxWidth().clip(RoundedCornerShape(50)).background(cardBg).padding(4.dp)
         ) {
-            val themes = listOf(
-                Triple("SYSTEM", L.settings.dialog.autoSystem, Icons.Outlined.BrightnessAuto),
-                Triple("LIGHT", L.settings.dialog.light, Icons.Outlined.LightMode),
-                Triple("DARK", L.settings.dialog.dark, Icons.Outlined.DarkMode)
-            )
-
-            themes.forEach { (mode, label, icon) ->
-                val isSelected = themeMode.equals(mode, ignoreCase = true)
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSetThemeMode(mode) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isSelected) c.primary.copy(alpha = 0.12f) else cardBg,
-                    border = BorderStroke(
-                        1.5.dp,
-                        if (isSelected) c.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
-                    )
+            listOf(
+                "SYSTEM" to L.settings.dialog.autoSystem,
+                "LIGHT" to L.settings.dialog.light,
+                "DARK" to L.settings.dialog.dark
+            ).forEach { (mode, label) ->
+                val selected = themeMode.equals(mode, ignoreCase = true)
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(50))
+                        .background(if (selected) c.primary.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable { onSetThemeMode(mode) }.padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = label,
-                            tint = if (isSelected) c.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = label,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) c.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (selected) c.primary else MaterialTheme.colorScheme.onSurface)
                 }
             }
         }

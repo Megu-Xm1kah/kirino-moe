@@ -1,5 +1,12 @@
 package ai.antigem.ui.settings
 
+import ai.antigem.theme.PreviewScene
+import ai.antigem.theme.ChatPreviewScenario
+import ai.antigem.theme.ThemeDraftPreview
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,7 +70,11 @@ fun ThemeAppearanceSettings(
     theme: AppTheme,
     appearance: ThemeAppearance,
     dirty: Boolean,
-    onSave: (ThemeAppearance) -> Unit
+    onSave: (ThemeAppearance) -> Unit,
+    onSaveColors: ((Map<String, Long>) -> Unit)? = null,
+    onOpenFonts: (() -> Unit)? = null,
+    onDuplicate: (() -> Unit)? = null,
+    onOpenBundles: (() -> Unit)? = null
 ) {
     var open by remember { mutableStateOf(false) }
     SearchableSetting(
@@ -82,24 +93,23 @@ fun ThemeAppearanceSettings(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                ai.antigem.theme.ThemeDraftPreview(
-                    theme = theme,
-                    appearance = appearance,
-                    surface = ai.antigem.theme.SurfaceKind.CHAT,
-                    modifier = Modifier.fillMaxWidth().height(146.dp).clip(RoundedCornerShape(14.dp))
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                var scene by remember { mutableStateOf(PreviewScene.CHAT) }
+                var scenario by remember { mutableStateOf(ChatPreviewScenario.RICH) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(L.settings.studio.activeTheme(theme.name), Modifier.weight(1f), fontWeight = FontWeight.Bold)
                     Text(
-                        L.settings.themeAppearance.title,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        if (theme.builtIn) L.settings.studio.filterBuiltIn else L.settings.studio.custom,
+                        Modifier.background(MaterialTheme.colorScheme.secondaryContainer, CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall
                     )
-                    Text(
-                        L.settings.themeAppearance.hint,
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    )
+                }
+                Box(Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp))) {
+                    ThemeDraftPreview(theme, appearance, scene, Modifier.fillMaxSize(), fullScreen = false,
+                        scenario = scenario, interactive = true)
+                }
+                PreviewChoices(scene, scenario, { scene = it }, { scenario = it })
+                Column {
                     if (dirty) {
                         Text(
                             L.settings.themeAppearance.unsavedChanges,
@@ -121,7 +131,17 @@ fun ThemeAppearanceSettings(
                 ) {
                     Icon(Icons.Outlined.Tune, null, Modifier.size(19.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(L.settings.themeAppearance.openEditor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(L.settings.studio.openStudio, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (onDuplicate != null) FilledTonalButton(onDuplicate,
+                        Modifier.weight(1f).searchableSetting(SettingsSection.THEMES, L.settings.studio.duplicate),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)
+                    ) { Text(L.settings.studio.duplicate, fontSize = 12.sp) }
+                    if (onOpenBundles != null) FilledTonalButton(onOpenBundles,
+                        Modifier.weight(1f).searchableSetting(SettingsSection.THEMES, L.settings.studio.bundlesAction),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)
+                    ) { Text(L.settings.studio.bundlesAction, fontSize = 12.sp) }
                 }
             }
         }
@@ -132,11 +152,47 @@ fun ThemeAppearanceSettings(
             initialAppearance = appearance,
             galleryDirty = dirty,
             onDismiss = { open = false },
+            onSaveColors = onSaveColors,
+            onOpenFonts = onOpenFonts,
             onSave = { updated ->
                 open = false
                 onSave(updated)
             }
         )
+    }
+}
+
+@Composable
+internal fun PreviewChoices(
+    scene: PreviewScene,
+    scenario: ChatPreviewScenario,
+    onScene: (PreviewScene) -> Unit,
+    onScenario: (ChatPreviewScenario) -> Unit,
+    includeDialog: Boolean = false
+) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        listOf(
+            PreviewScene.CHAT to L.settings.studio.sceneChat,
+            PreviewScene.SIDEBAR to L.settings.studio.sceneHistory,
+            PreviewScene.CORE to L.settings.studio.sceneCore,
+            PreviewScene.SHEET to L.settings.studio.sceneSheet,
+            PreviewScene.SETTINGS to L.settings.studio.sceneSettings,
+            PreviewScene.TERMINAL to L.settings.studio.sceneTerminal,
+            PreviewScene.DIALOG to L.settings.studio.sceneDialog
+        ).forEach { (item, label) ->
+            if (includeDialog || item != PreviewScene.DIALOG) AppearanceChoice(label, scene == item) { onScene(item) }
+        }
+    }
+    if (scene in listOf(PreviewScene.CHAT, PreviewScene.SIDEBAR, PreviewScene.CORE, PreviewScene.SHEET)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            listOf(
+                ChatPreviewScenario.RICH to L.settings.studio.scenarioRich,
+                ChatPreviewScenario.THINKING to L.settings.studio.scenarioThinking,
+                ChatPreviewScenario.TOOLS to L.settings.studio.scenarioTools,
+                ChatPreviewScenario.CODE to L.settings.studio.scenarioCode,
+                ChatPreviewScenario.CONVERSATION to L.settings.studio.scenarioConversation
+            ).forEach { (item, label) -> AppearanceChoice(label, scenario == item) { onScenario(item) } }
+        }
     }
 }
 

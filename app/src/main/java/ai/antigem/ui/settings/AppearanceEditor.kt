@@ -87,6 +87,12 @@ import ai.antigem.theme.SurfaceStyle
 import ai.antigem.theme.SurfaceWallpaper
 import ai.antigem.theme.ThemeAppearance
 import ai.antigem.theme.ThemeDraftPreview
+import ai.antigem.theme.PreviewScene
+import ai.antigem.theme.ChatPreviewScenario
+import ai.antigem.theme.toPreviewScene
+import ai.antigem.theme.ThemeTypography
+import ai.antigem.theme.fontForRole
+import ai.antigem.theme.tuningForRole
 import ai.antigem.theme.componentOverride
 import ai.antigem.theme.WallpaperEffects
 import ai.antigem.theme.WallpaperImage
@@ -96,10 +102,13 @@ import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.settings.search.searchableSetting
 import kotlin.math.roundToInt
 
-private enum class AppearanceCategory { EFFECTS, WALLPAPER, SURFACE, COMPONENTS }
+private enum class AppearanceCategory { EFFECTS, WALLPAPER, SURFACE, COLORS, FOCUS, FONTS, COMPONENTS }
 
 private fun categoryLabel(category: AppearanceCategory): String = when (category) {
     AppearanceCategory.EFFECTS -> L.settings.studio.effectsTab
+    AppearanceCategory.COLORS -> L.settings.studio.paletteTab
+    AppearanceCategory.FOCUS -> L.settings.studio.focusTab
+    AppearanceCategory.FONTS -> L.settings.studio.fontsTab
     AppearanceCategory.WALLPAPER -> L.settings.themeAppearance.wallpaper
     AppearanceCategory.SURFACE -> L.settings.themeAppearance.surface
     AppearanceCategory.COMPONENTS -> L.settings.themeAppearance.componentTitle
@@ -125,7 +134,9 @@ internal fun AppearanceEditorDialog(
     initialAppearance: ThemeAppearance,
     galleryDirty: Boolean = false,
     onDismiss: () -> Unit,
-    onSave: (ThemeAppearance) -> Unit
+    onSave: (ThemeAppearance) -> Unit,
+    onSaveColors: ((Map<String, Long>) -> Unit)? = null,
+    onOpenFonts: (() -> Unit)? = null
 ) {
     val windowColors = LocalWindowColors.current
     val initial = remember(theme.id, initialAppearance) { initialAppearance.bounded() }
@@ -153,6 +164,14 @@ internal fun AppearanceEditorDialog(
     }
     var selectedComponent by remember(surface) { mutableStateOf<String?>(null) }
     var compareOriginal by remember { mutableStateOf(false) }
+    var previewScene by remember { mutableStateOf(PreviewScene.CHAT) }
+    var chatScenario by remember { mutableStateOf(ChatPreviewScenario.RICH) }
+    var editingFonts by remember { mutableStateOf(false) }
+    var workingColors by remember(theme.id, theme.colors) { mutableStateOf(theme.colors) }
+    val hasColorChanges = workingColors != theme.colors
+    val previewTheme = remember(theme, workingColors, compareOriginal) {
+        if (compareOriginal) theme else theme.copy(colors = workingColors)
+    }
     var confirmDiscard by remember { mutableStateOf(false) }
     var drawnMenu by remember { mutableStateOf(false) }
     val drawnWallpapers = remember { BuiltInThemes.all.filter { themeHasArt(it.id) } }
@@ -186,7 +205,20 @@ internal fun AppearanceEditorDialog(
     }
 
     fun requestClose() {
-        if (localDirty) confirmDiscard = true else onDismiss()
+        if (hasColorChanges) confirmDiscard = true
+        else if (localDirty) confirmDiscard = true else onDismiss()
+    }
+
+    if (editingFonts) {
+        FontEditorDialog(
+            initialAppearance = working,
+            galleryDirty = canSave,
+            onDismiss = { editingFonts = false },
+            onSave = { updated ->
+                commitAppearance(updated)
+                editingFonts = false
+            }
+        )
     }
 
     val style = working.surfaceStyle(surface)
@@ -217,6 +249,7 @@ internal fun AppearanceEditorDialog(
                 val gestureModifier = if (
                     !compareOriginal &&
                     category == AppearanceCategory.WALLPAPER &&
+                    previewScene.toSurfaceKind() == surfaceKind &&
                     previewAspect != null
                 ) {
                     Modifier.wallpaperCropGestures(
@@ -284,9 +317,12 @@ internal fun AppearanceEditorDialog(
                         )
                     }
                     Button(
-                        onClick = { onSave(working.bounded()) },
+                        onClick = {
+                            onSaveColors?.invoke(workingColors)
+                            onSave(working.bounded())
+                        },
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
-                        enabled = canSave,
+                        enabled = canSave || hasColorChanges,
                         modifier = Modifier.searchableSetting(
                             SettingsSection.THEMES,
                             L.settings.themeAppearance.save,
@@ -305,12 +341,22 @@ internal fun AppearanceEditorDialog(
 
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                     ThemeDraftPreview(
-                        theme = theme,
+                        theme = previewTheme,
                         appearance = previewAppearance,
-                        surface = surfaceKind,
+                        scene = previewScene,
                         modifier = Modifier.fillMaxSize().then(gestureModifier),
-                        fullScreen = true
+                        fullScreen = true,
+                        scenario = chatScenario,
+                        interactive = !compareOriginal && category != AppearanceCategory.WALLPAPER
                     )
+                    Column(
+                        Modifier.align(Alignment.BottomCenter).padding(6.dp).clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.93f)).padding(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        PreviewChoices(previewScene, chatScenario, { previewScene = it }, { chatScenario = it },
+                            includeDialog = true)
+                    }
                 }
 
                 val sheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
@@ -376,6 +422,7 @@ internal fun AppearanceEditorDialog(
                                 hasOverrides = scopeOverrides,
                                 onClick = {
                                     surface = scope
+                                    previewScene = scope.toSurfaceKind().toPreviewScene()
                                     selectedComponent = null
                                     if (scope == AppearanceSurface.GLOBAL && category == AppearanceCategory.COMPONENTS) {
                                         category = AppearanceCategory.EFFECTS
@@ -392,13 +439,10 @@ internal fun AppearanceEditorDialog(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val categories = if (surface == AppearanceSurface.GLOBAL) {
-                                listOf(
-                                    AppearanceCategory.EFFECTS,
-                                    AppearanceCategory.WALLPAPER,
-                                    AppearanceCategory.SURFACE
-                                )
-                            } else AppearanceCategory.values().toList()
+                            val categories = AppearanceCategory.values().filterNot {
+                                (surface == AppearanceSurface.GLOBAL && it == AppearanceCategory.COMPONENTS) ||
+                                    (onSaveColors == null && it == AppearanceCategory.COLORS)
+                            }
                             categories.forEach { item ->
                                 val active = category == item
                                 Text(
@@ -408,7 +452,15 @@ internal fun AppearanceEditorDialog(
                                     color = if (active) windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.clip(RoundedCornerShape(10.dp))
                                         .background(if (active) windowColors.primary.copy(alpha = .13f) else Color.Transparent)
-                                        .clickable { category = item }
+                                        .clickable {
+                                            category = item
+                                            if (item == AppearanceCategory.FOCUS && previewScene == PreviewScene.TERMINAL) {
+                                                previewScene = PreviewScene.SIDEBAR
+                                            }
+                                            if (item == AppearanceCategory.WALLPAPER) {
+                                                previewScene = surfaceKind.toPreviewScene()
+                                            }
+                                        }
                                         .padding(horizontal = 10.dp, vertical = 10.dp)
                                 )
                             }
@@ -424,6 +476,35 @@ internal fun AppearanceEditorDialog(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             when (category) {
+                                AppearanceCategory.COLORS -> AppearancePaletteEditor(
+                                    baseTheme = theme, workingColors = workingColors, onChange = { workingColors = it }
+                                )
+                                AppearanceCategory.FOCUS -> EditorCard {
+                                    Text(L.workspacePanel.focusNow, style = MaterialTheme.typography.labelMedium)
+                                    OverlaySettings()
+                                }
+                                AppearanceCategory.FONTS -> EditorCard {
+                                    listOf(
+                                        ThemeTypography.ROLE_UI to L.settings.themeFonts.roleUi,
+                                        ThemeTypography.ROLE_CHAT to L.settings.themeFonts.roleChat,
+                                        ThemeTypography.ROLE_CODE to L.settings.themeFonts.roleCode
+                                    ).forEach { (role, label) ->
+                                        val font = working.fontForRole(role) ?: L.settings.themeFonts.inherited
+                                        val tuning = working.tuningForRole(role)
+                                        Text("$label · $font", style = MaterialTheme.typography.labelLarge)
+                                        Text(listOfNotNull(
+                                            "${((tuning.scale ?: 1f) * 100).roundToInt()}%",
+                                            tuning.weight?.let { "${L.settings.themeFonts.weight} $it" },
+                                            L.settings.themeFonts.italic.takeIf { tuning.italic == true },
+                                            tuning.letterSpacingSp?.let { "$it sp" },
+                                            tuning.lineHeightScale?.let { "$it×" }
+                                        ).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Button(
+                                        onClick = { if (onOpenFonts == null) editingFonts = true else onOpenFonts() },
+                                        modifier = Modifier.searchableSetting(SettingsSection.THEMES, L.settings.themeFonts.openEditor)
+                                    ) { Text(L.settings.themeFonts.openEditor) }
+                                }
                                 AppearanceCategory.EFFECTS -> {
                                     if (surface == AppearanceSurface.GLOBAL) {
                                         EditorCard {
