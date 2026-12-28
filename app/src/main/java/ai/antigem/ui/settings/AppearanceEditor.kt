@@ -67,6 +67,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import ai.antigem.i18n.L
 import ai.antigem.theme.AppTheme
+import ai.antigem.theme.AmbientEffects
+import ai.antigem.theme.ThemeManager
+import ai.antigem.theme.ambientPreview
 import ai.antigem.theme.BuiltInThemes
 import ai.antigem.theme.ChatWallpaper
 import ai.antigem.theme.LocalWindowColors
@@ -477,48 +480,14 @@ internal fun AppearanceEditorDialog(
                                         }
                                     }
 
-                                    // Ambient tri-state + effect chips.
                                     SearchableSetting(
                                         SettingsSection.THEMES,
                                         L.settings.themeAppearance.ambient,
                                         hint = L.settings.themeAppearance.ambientHint,
-                                        keywords = "ambient stars dust sparkles aurora effect toggle enable disable"
+                                        keywords = "ambient stars dust sparkles aurora fireflies rain grid effect toggle enable disable"
                                     ) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(
-                                                L.settings.themeAppearance.ambient,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            TriStateChoices(
-                                                value = style.ambientEnabled,
-                                                inheritLabel = L.settings.themeAppearance.inherited
-                                            ) { enabled ->
-                                                updateStyle { it.copy(ambientEnabled = enabled) }
-                                            }
-                                            FlowRow(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                AppearanceChoice(L.settings.themeAppearance.inherited, style.ambient == null) {
-                                                    updateStyle { it.copy(ambient = null) }
-                                                }
-                                                SurfaceStyle.AMBIENTS.forEach { ambient ->
-                                                    val label = when (ambient) {
-                                                        "none" -> L.settings.themeAppearance.ambientNone
-                                                        "stars" -> L.settings.themeAppearance.ambientStars
-                                                        "dust" -> L.settings.themeAppearance.ambientDust
-                                                        "sparkles" -> L.settings.themeAppearance.ambientSparkles
-                                                        "aurora" -> L.settings.themeAppearance.ambientAurora
-                                                        else -> ambient
-                                                    }
-                                                    AppearanceChoice(label, style.ambient == ambient) {
-                                                        updateStyle { it.copy(ambient = ambient) }
-                                                    }
-                                                }
-                                            }
+                                        AmbientCard(theme, working, surface, style, ::updateStyle) {
+                                            history.endCoalescing()
                                         }
                                     }
 
@@ -1504,6 +1473,151 @@ internal fun imageToDraw(picture: WallpaperImage, style: SurfaceStyle?): ImageBi
 
 private fun aspectOf(image: ImageBitmap): Float? =
     if (image.width > 0 && image.height > 0) image.width.toFloat() / image.height.toFloat() else null
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AmbientCard(
+    theme: AppTheme,
+    working: ThemeAppearance,
+    surface: AppearanceSurface,
+    style: SurfaceStyle,
+    update: (String?, (SurfaceStyle) -> SurfaceStyle) -> Unit,
+    finish: () -> Unit
+) {
+    // Global edits must preview the global layer without chat overrides.
+    val appearance = if (surface == AppearanceSurface.GLOBAL) ThemeAppearance(global = style) else working
+    val params = AmbientEffects.paramsOf(theme.copy(appearance = appearance), surface.toSurfaceKind())
+    val scheme = remember(theme) { ThemeManager.schemeOf(theme) }
+    val cleared = style.copy(
+        ambient = null, ambientEnabled = null, ambientIntensity = null, ambientDensity = null,
+        ambientSpeed = null, ambientSize = null, ambientColorMode = null
+    )
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(L.settings.themeAppearance.ambient, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                if (style != cleared) {
+                    SearchableSetting(SettingsSection.THEMES, L.settings.themeAppearance.ambientReset) {
+                        TextButton(onClick = { update(null) { cleared } }) {
+                            Text(L.settings.themeAppearance.ambientReset)
+                        }
+                    }
+                }
+            }
+            TriStateChoices(value = style.ambientEnabled, inheritLabel = L.settings.themeAppearance.inherited) { enabled ->
+                update(null) { it.copy(ambientEnabled = enabled) }
+            }
+            val banner = Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(12.dp))
+                .background(scheme.background)
+            Box(
+                if (params == null) banner else banner.ambientPreview(
+                    params, scheme.background, scheme.primary, scheme.secondary, scheme.tertiary
+                )
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AppearanceChoice(L.settings.themeAppearance.inherited, style.ambient == null) {
+                    update(null) { it.copy(ambient = null) }
+                }
+                SurfaceStyle.AMBIENTS.forEach { effect ->
+                    val label = when (effect) {
+                        "none" -> L.settings.themeAppearance.ambientNone
+                        "stars" -> L.settings.themeAppearance.ambientStars
+                        "dust" -> L.settings.themeAppearance.ambientDust
+                        "sparkles" -> L.settings.themeAppearance.ambientSparkles
+                        "aurora" -> L.settings.themeAppearance.ambientAurora
+                        "fireflies" -> L.settings.themeAppearance.ambientFireflies
+                        "rain" -> L.settings.themeAppearance.ambientRain
+                        "grid" -> L.settings.themeAppearance.ambientGrid
+                        else -> effect
+                    }
+                    AppearanceChoice(label, style.ambient == effect) {
+                        update(null) { it.copy(ambient = effect) }
+                    }
+                }
+            }
+            if (params == null) return@Column
+            SearchableSetting(SettingsSection.THEMES, L.settings.themeAppearance.ambientIntensity) {
+                AppearanceSlider(
+                    title = L.settings.themeAppearance.ambientIntensity,
+                    value = style.ambientIntensity,
+                    inheritedValue = params.intensity,
+                    range = SurfaceStyle.AMBIENT_INTENSITY_MIN..SurfaceStyle.AMBIENT_INTENSITY_MAX,
+                    format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                    numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+                    onChange = { value -> update("slider:${surface.name}:ambientIntensity") { it.copy(ambientIntensity = value) } },
+                    onClear = { update(null) { it.copy(ambientIntensity = null) } },
+                    onChangeFinished = finish
+                )
+            }
+            SearchableSetting(SettingsSection.THEMES, L.settings.themeAppearance.ambientDensity) {
+                AppearanceSlider(
+                    title = L.settings.themeAppearance.ambientDensity,
+                    value = style.ambientDensity,
+                    inheritedValue = params.density,
+                    range = SurfaceStyle.AMBIENT_DENSITY_MIN..SurfaceStyle.AMBIENT_DENSITY_MAX,
+                    format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                    numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+                    onChange = { value -> update("slider:${surface.name}:ambientDensity") { it.copy(ambientDensity = value) } },
+                    onClear = { update(null) { it.copy(ambientDensity = null) } },
+                    onChangeFinished = finish
+                )
+            }
+            SearchableSetting(SettingsSection.THEMES, L.settings.themeAppearance.ambientSpeed) {
+                AppearanceSlider(
+                    title = L.settings.themeAppearance.ambientSpeed,
+                    value = style.ambientSpeed,
+                    inheritedValue = params.speed,
+                    range = SurfaceStyle.AMBIENT_SPEED_MIN..SurfaceStyle.AMBIENT_SPEED_MAX,
+                    format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                    numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+                    onChange = { value -> update("slider:${surface.name}:ambientSpeed") { it.copy(ambientSpeed = value) } },
+                    onClear = { update(null) { it.copy(ambientSpeed = null) } },
+                    onChangeFinished = finish
+                )
+            }
+            SearchableSetting(SettingsSection.THEMES, L.settings.themeAppearance.ambientSize) {
+                AppearanceSlider(
+                    title = L.settings.themeAppearance.ambientSize,
+                    value = style.ambientSize,
+                    inheritedValue = params.size,
+                    range = SurfaceStyle.AMBIENT_SIZE_MIN..SurfaceStyle.AMBIENT_SIZE_MAX,
+                    format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                    numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+                    onChange = { value -> update("slider:${surface.name}:ambientSize") { it.copy(ambientSize = value) } },
+                    onClear = { update(null) { it.copy(ambientSize = null) } },
+                    onChangeFinished = finish
+                )
+            }
+            SearchableSetting(SettingsSection.THEMES, L.settings.themeAppearance.ambientColorMode) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(L.settings.themeAppearance.ambientColorMode, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AppearanceChoice(L.settings.themeAppearance.inherited, style.ambientColorMode == null) {
+                            update(null) { it.copy(ambientColorMode = null) }
+                        }
+                        SurfaceStyle.AMBIENT_COLOR_MODES.forEach { mode ->
+                            val label = when (mode) {
+                                "accent" -> L.settings.themeAppearance.ambientAccent
+                                "mono" -> L.settings.themeAppearance.ambientMono
+                                else -> L.settings.themeAppearance.ambientTheme
+                            }
+                            AppearanceChoice(label, style.ambientColorMode == mode) {
+                                update(null) { it.copy(ambientColorMode = mode) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 private fun round1(value: Float): String = ((value * 10).roundToInt() / 10f).toString()
 private fun round2(value: Float): String {

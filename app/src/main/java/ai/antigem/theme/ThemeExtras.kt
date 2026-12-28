@@ -139,7 +139,9 @@ fun hasThemeWallpaper(): Boolean = hasSurfaceWallpaper(SurfaceKind.CHAT)
  * wallpaper is drawn behind the whole screen ([themeWallpaper]), else the theme's background.
  */
 @Composable
-fun chatPartBackground(): Color = if (hasThemeWallpaper()) Color.Transparent else LocalWindowColors.current.background
+fun chatPartBackground(): Color =
+    if (hasThemeWallpaper() || AmbientEffects.hasAmbient(SurfaceKind.CHAT)) Color.Transparent
+    else LocalWindowColors.current.background
 
 /**
  * The wallpaper behind the whole chat screen: the user's picture under its fade, or the theme's drawn art on its
@@ -549,9 +551,15 @@ internal fun sharedWallpaperVersion(): Int = PageWallpaperCache.version.intValue
  * faded 45 % more toward the background, like the terminal's. One picture for all of them ([sharedWallpaper]).
  */
 @Composable
-fun Modifier.pageWallpaper(dense: Boolean = false): Modifier =
-    if (!hasThemeWallpaper()) this
-    else sharedWallpaper(LocalWindowColors.current.background, if (dense) 0.55f else 1f, SurfaceKind.CHAT)
+fun Modifier.pageWallpaper(dense: Boolean = false): Modifier {
+    val base = LocalWindowColors.current.background
+    val backdrop = when {
+        hasThemeWallpaper() -> sharedWallpaper(base, if (dense) 0.55f else 1f, SurfaceKind.CHAT)
+        AmbientEffects.hasAmbient(SurfaceKind.CHAT) -> background(base)
+        else -> return this
+    }
+    return backdrop.surfaceAmbient(SurfaceKind.CHAT, base)
+}
 
 /**
  * The sidebar's wallpaper: follows [SurfaceKind.SIDEBAR]'s appearance (and falls back to the chat's shared wallpaper

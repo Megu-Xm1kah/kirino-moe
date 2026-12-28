@@ -80,7 +80,12 @@ data class SurfaceStyle(
      * Tri-state ambient effect switch: true allows the chosen ambient effect, false disables ambient effects for this
      * surface, null inherits the theme's default behavior.
      */
-    val ambientEnabled: Boolean? = null
+    val ambientEnabled: Boolean? = null,
+    val ambientIntensity: Float? = null,
+    val ambientDensity: Float? = null,
+    val ambientSpeed: Float? = null,
+    val ambientSize: Float? = null,
+    val ambientColorMode: String? = null,
 ) {
     /** Whether every field is null (inherits the theme's normal look). */
     fun isEmpty(): Boolean =
@@ -88,7 +93,8 @@ data class SurfaceStyle(
             opacity == null && blurDp == null && blurEnabled == null && wallpaperBlurDp == null && brightness == null &&
             saturation == null && dim == null && borderDp == null && cornerDp == null && borderMode == null && borderColor == null &&
             borderEndColor == null && borderOpacity == null && tintColor == null && tintOpacity == null && ambient == null &&
-            ambientEnabled == null
+            ambientEnabled == null && ambientIntensity == null && ambientDensity == null &&
+            ambientSpeed == null && ambientSize == null && ambientColorMode == null
 
     /** This style with every numeric field inside its allowed range (non-finite numbers dropped) and a valid ambient. */
     fun bounded(): SurfaceStyle = copy(
@@ -111,7 +117,12 @@ data class SurfaceStyle(
         borderOpacity = borderOpacity?.takeIf { it.isFinite() }?.coerceIn(BORDER_OPACITY_MIN, BORDER_OPACITY_MAX),
         tintColor = tintColor?.let { normalizeTintColor(it) },
         tintOpacity = tintOpacity?.takeIf { it.isFinite() }?.coerceIn(TINT_OPACITY_MIN, TINT_OPACITY_MAX),
-        ambient = ambient?.let { normalizeAmbient(it) }
+        ambient = ambient?.let { normalizeAmbient(it) },
+        ambientIntensity = ambientIntensity?.takeIf { it.isFinite() }?.coerceIn(AMBIENT_INTENSITY_MIN, AMBIENT_INTENSITY_MAX),
+        ambientDensity = ambientDensity?.takeIf { it.isFinite() }?.coerceIn(AMBIENT_DENSITY_MIN, AMBIENT_DENSITY_MAX),
+        ambientSpeed = ambientSpeed?.takeIf { it.isFinite() }?.coerceIn(AMBIENT_SPEED_MIN, AMBIENT_SPEED_MAX),
+        ambientSize = ambientSize?.takeIf { it.isFinite() }?.coerceIn(AMBIENT_SIZE_MIN, AMBIENT_SIZE_MAX),
+        ambientColorMode = ambientColorMode?.trim()?.lowercase()?.takeIf { it in AMBIENT_COLOR_MODES }
     )
 
     /**
@@ -143,7 +154,12 @@ data class SurfaceStyle(
             tintColor = override.tintColor ?: tintColor,
             tintOpacity = override.tintOpacity ?: tintOpacity,
             ambient = override.ambient ?: ambient,
-            ambientEnabled = override.ambientEnabled ?: ambientEnabled
+            ambientEnabled = override.ambientEnabled ?: ambientEnabled,
+            ambientIntensity = override.ambientIntensity ?: ambientIntensity,
+            ambientDensity = override.ambientDensity ?: ambientDensity,
+            ambientSpeed = override.ambientSpeed ?: ambientSpeed,
+            ambientSize = override.ambientSize ?: ambientSize,
+            ambientColorMode = override.ambientColorMode ?: ambientColorMode,
         )
     }
 
@@ -172,6 +188,11 @@ data class SurfaceStyle(
         tintOpacity?.let { put(KEY_TINT_OPACITY, it.toDouble()) }
         ambient?.let { put(KEY_AMBIENT, it) }
         ambientEnabled?.let { put(KEY_AMBIENT_ENABLED, it) }
+        ambientIntensity?.let { put(KEY_AMBIENT_INTENSITY, it) }
+        ambientDensity?.let { put(KEY_AMBIENT_DENSITY, it) }
+        ambientSpeed?.let { put(KEY_AMBIENT_SPEED, it) }
+        ambientSize?.let { put(KEY_AMBIENT_SIZE, it) }
+        ambientColorMode?.let { put(KEY_AMBIENT_COLOR_MODE, it) }
     }
 
     companion object {
@@ -198,13 +219,27 @@ data class SurfaceStyle(
         const val KEY_TINT_OPACITY = "tintOpacity"
         const val KEY_AMBIENT = "ambient"
         const val KEY_AMBIENT_ENABLED = "ambientEnabled"
+        const val KEY_AMBIENT_INTENSITY = "ambientIntensity"
+        const val KEY_AMBIENT_DENSITY = "ambientDensity"
+        const val KEY_AMBIENT_SPEED = "ambientSpeed"
+        const val KEY_AMBIENT_SIZE = "ambientSize"
+        const val KEY_AMBIENT_COLOR_MODE = "ambientColorMode"
+        const val AMBIENT_INTENSITY_MIN = 0.2f
+        const val AMBIENT_INTENSITY_MAX = 2.5f
+        const val AMBIENT_DENSITY_MIN = 0.3f
+        const val AMBIENT_DENSITY_MAX = 2.5f
+        const val AMBIENT_SPEED_MIN = 0.25f
+        const val AMBIENT_SPEED_MAX = 3f
+        const val AMBIENT_SIZE_MIN = 0.5f
+        const val AMBIENT_SIZE_MAX = 2.2f
+        val AMBIENT_COLOR_MODES = listOf("theme", "accent", "mono")
 
         /** Explicitly no wallpaper on this surface; null instead clears the override and inherits the theme's. */
         const val WALLPAPER_NONE = "none"
 
         /** Every ambient effect a surface can choose; "none" explicitly turns it off. */
         const val AMBIENT_NONE = "none"
-        val AMBIENTS = listOf(AMBIENT_NONE, "stars", "dust", "sparkles", "aurora")
+        val AMBIENTS = listOf(AMBIENT_NONE, "stars", "dust", "sparkles", "aurora", "fireflies", "rain", "grid")
 
         const val FADE_MIN = 0f
         const val FADE_MAX = 1f
@@ -325,7 +360,12 @@ data class SurfaceStyle(
                 tintColor = if (o.has(KEY_TINT_COLOR) && !o.isNull(KEY_TINT_COLOR)) normalizeTintColor(o.optString(KEY_TINT_COLOR)) else null,
                 tintOpacity = number(o, KEY_TINT_OPACITY),
                 ambient = if (o.has(KEY_AMBIENT) && !o.isNull(KEY_AMBIENT)) normalizeAmbient(o.optString(KEY_AMBIENT)) else null,
-                ambientEnabled = bool(o, KEY_AMBIENT_ENABLED)
+                ambientEnabled = bool(o, KEY_AMBIENT_ENABLED),
+                ambientIntensity = number(o, KEY_AMBIENT_INTENSITY),
+                ambientDensity = number(o, KEY_AMBIENT_DENSITY),
+                ambientSpeed = number(o, KEY_AMBIENT_SPEED),
+                ambientSize = number(o, KEY_AMBIENT_SIZE),
+                ambientColorMode = o.optString(KEY_AMBIENT_COLOR_MODE),
             ).bounded()
             return style.takeUnless { it.isEmpty() }
         }

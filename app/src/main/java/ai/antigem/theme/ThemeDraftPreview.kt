@@ -113,9 +113,9 @@ fun ThemeDraftPreview(
             val sidebarFooter = resolvePreviewComponent(draftAppearance, ComponentStyles.SIDEBAR_FOOTER, rawOnly = true)
             val terminal = resolvePreviewComponent(draftAppearance, ComponentStyles.TERMINAL)
             val bubbleMaterial = previewBubbleMaterial(draftTheme, bubbles.style)
-            val ambient = AmbientEffects.effectOf(draftTheme, surface)
+            val ambient = AmbientEffects.paramsOf(draftTheme, surface)
             val chatBackdropAmbient = if (fullScreen && surface == SurfaceKind.SIDEBAR) {
-                AmbientEffects.effectOf(draftTheme, SurfaceKind.CHAT)
+                AmbientEffects.paramsOf(draftTheme, SurfaceKind.CHAT)
             } else null
             val background = token(tokens, "background", scheme.background)
             val terminalBg = token(tokens, "terminal_bg", scheme.background)
@@ -198,7 +198,7 @@ fun ThemeDraftPreview(
                                 }
                                 if (chatBackdropAmbient != null) {
                                     drawAmbientStatic(
-                                        effect = chatBackdropAmbient,
+                                        params = chatBackdropAmbient,
                                         base = scheme.background,
                                         primary = scheme.primary,
                                         secondary = scheme.secondary,
@@ -226,7 +226,7 @@ fun ThemeDraftPreview(
                         }
                         if (ambient != null && !(fullScreen && surface == SurfaceKind.SIDEBAR)) {
                             drawAmbientStatic(
-                                effect = ambient,
+                                params = ambient,
                                 base = if (surface == SurfaceKind.TERMINAL) terminalBg else scheme.background,
                                 primary = scheme.primary,
                                 secondary = scheme.secondary,
@@ -284,7 +284,7 @@ fun ThemeDraftPreview(
                                 drawSidebarMaterial(sidebarShape, material, scheme, hasSidebarWallpaper)
                                 if (ambient != null) {
                                     drawAmbientStatic(
-                                        effect = ambient,
+                                params = ambient,
                                         base = background,
                                         primary = scheme.primary,
                                         secondary = scheme.secondary,
