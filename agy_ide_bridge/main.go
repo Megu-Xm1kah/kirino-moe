@@ -31,6 +31,7 @@ import (
 	"gemini-server/pkg/config"
 	"gemini-server/pkg/handlers"
 	"gemini-server/pkg/hub"
+	"gemini-server/pkg/geminiweb"
 	"gemini-server/pkg/localllm"
 	"gemini-server/pkg/memory"
 	"gemini-server/pkg/nativehost"
@@ -528,6 +529,8 @@ func main() {
 
 	// On-device models (LiteRT-LM, run by the app on the phone's GPU): the runtime and model downloads
 	mux.Handle("/api/localllm/", localllm.NewManager(cfg.HomeDir))
+	geminiWebMgr := geminiweb.NewManager(cfg.HomeDir)
+	mux.Handle("/api/gemini-web/", geminiWebMgr)
 
 	// REST Endpoints
 	mux.HandleFunc("/api/health", h.HealthHandler)
@@ -913,6 +916,7 @@ func main() {
 	defer cancel()
 	_ = server.Shutdown(ctx)
 	_ = server.Close()
+	geminiWebMgr.Stop()
 
 	fmt.Println("✅ antiGem Go server stopped.")
 	runLogFile.Close()
