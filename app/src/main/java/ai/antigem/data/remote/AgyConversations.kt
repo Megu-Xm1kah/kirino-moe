@@ -11,7 +11,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object AgyConversations {
-    data class Summary(val count: Int, val totalBytes: Long)
+    data class Conversation(
+        val id: String,
+        val title: String,
+        val sizeBytes: Long,
+        val modified: String,
+        val status: String
+    )
+
+    data class Summary(val conversations: List<Conversation>, val totalBytes: Long) {
+        val count get() = conversations.size
+    }
 
     private suspend fun request(path: String, body: JSONObject? = null) = withContext(Dispatchers.IO) {
         val base = AuthPreferences.currentBridgeHttpUrl.trimEnd('/')
@@ -28,15 +38,33 @@ object AgyConversations {
 
     suspend fun summary(): Result<Summary> = runCatching {
         val reply = request("")
-        Summary(reply.getJSONArray("conversations").length(), reply.getLong("totalBytes"))
+        val rows = reply.getJSONArray("conversations")
+        val conversations = List(rows.length()) { index ->
+            val row = rows.getJSONObject(index)
+            Conversation(
+                id = row.getString("id"),
+                title = row.optString("title"),
+                sizeBytes = row.getLong("sizeBytes"),
+                modified = row.optString("modified"),
+                status = row.optString("status")
+            )
+        }
+        Summary(conversations, reply.getLong("totalBytes"))
     }
 
-    suspend fun compact(dryRun: Boolean, undo: Boolean = false, deleteBackups: Boolean = false) = runCatching {
-        request("/compact", JSONObject().put("ids", JSONArray()).put("dryRun", dryRun)
+    suspend fun compact(
+        dryRun: Boolean,
+        undo: Boolean = false,
+        deleteBackups: Boolean = false,
+        ids: List<String> = emptyList()
+    ) = runCatching {
+        require(!undo || ids.isNotEmpty())
+        request("/compact", JSONObject().put("ids", JSONArray(ids)).put("dryRun", dryRun)
             .put("undo", undo).put("deleteBackups", deleteBackups)).getString("output")
     }
 
     suspend fun clean(dryRun: Boolean) = runCatching {
-        request("/clean", JSONObject().put("olderThan", "30d").put("dryRun", dryRun)).getString("output")
+        request("/clean", JSONObject().put("ids", JSONArray()).put("olderThan", "30d")
+            .put("dryRun", dryRun)).getString("output")
     }
 }

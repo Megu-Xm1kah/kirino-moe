@@ -6,13 +6,18 @@ import ai.antigem.i18n.L
 import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.search.searchableSetting
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -39,7 +44,7 @@ fun AgyStorageCard() {
     }
     LaunchedEffect(Unit) { refresh() }
 
-    fun run(action: StorageAction, preview: Boolean = false) {
+    fun run(action: StorageAction, preview: Boolean = false, selectedIds: List<String> = emptyList()) {
         if (busy) return
         busy = true
         output = ""
@@ -48,7 +53,7 @@ fun AgyStorageCard() {
             val result = when (action) {
                 StorageAction.CLEAN -> AgyConversations.clean(preview)
                 StorageAction.COMPACT -> AgyConversations.compact(preview)
-                StorageAction.UNDO -> AgyConversations.compact(false, undo = true)
+                StorageAction.UNDO -> AgyConversations.compact(false, undo = true, ids = selectedIds)
                 StorageAction.BACKUPS -> AgyConversations.compact(false, deleteBackups = true)
             }
             result.onSuccess {
@@ -73,8 +78,9 @@ fun AgyStorageCard() {
                 enabled = !busy, modifier = Modifier.searchableSetting(SettingsSection.AGY_CLI, L.agents.agyStorageCard.compact, keywords = "conversation storage")) {
                 Text(strings.compact)
             }
-            TextButton(onClick = { run(StorageAction.UNDO) },
-                enabled = !busy, modifier = Modifier.searchableSetting(SettingsSection.AGY_CLI, L.agents.agyStorageCard.undo, keywords = "conversation storage")) {
+            TextButton(onClick = { pending = StorageAction.UNDO },
+                enabled = !busy && !summary?.conversations.isNullOrEmpty(),
+                modifier = Modifier.searchableSetting(SettingsSection.AGY_CLI, L.agents.agyStorageCard.undo, keywords = "conversation storage")) {
                 Text(strings.undo)
             }
             TextButton(onClick = { output = strings.backupWarning; pending = StorageAction.BACKUPS },
@@ -89,6 +95,7 @@ fun AgyStorageCard() {
         }
     }
     pending?.let { action ->
+        var selectedIds by remember(action) { mutableStateOf(emptySet<String>()) }
         val label = when (action) {
             StorageAction.CLEAN -> strings.clean
             StorageAction.BACKUPS -> strings.backups
@@ -103,12 +110,34 @@ fun AgyStorageCard() {
             onDismissRequest = { dismiss() },
             title = { Text(label) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (action == StorageAction.UNDO) {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                        items(summary?.conversations.orEmpty()) { chat ->
+                            val checked = chat.id in selectedIds
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .toggleable(checked, role = Role.Checkbox) { enabled ->
+                                        selectedIds = if (enabled) selectedIds + chat.id else selectedIds - chat.id
+                                    },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = checked, onCheckedChange = null)
+                                Text(chat.title.ifBlank { chat.id }, Modifier.weight(1f).padding(horizontal = 8.dp))
+                                Text(Formatter.formatShortFileSize(LocalContext.current, chat.sizeBytes))
+                            }
+                        }
+                    }
+                } else Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (action == StorageAction.CLEAN) Text(strings.warning, color = MaterialTheme.colorScheme.error)
                     Text(output)
                 }
             },
-            confirmButton = { TextButton({ run(action) }) { Text(if (action == StorageAction.CLEAN) L.common.delete else label) } },
+            confirmButton = {
+                TextButton(
+                    onClick = { run(action, selectedIds = selectedIds.toList()) },
+                    enabled = action != StorageAction.UNDO || selectedIds.isNotEmpty()
+                ) { Text(if (action == StorageAction.CLEAN) L.common.delete else label) }
+            },
             dismissButton = { TextButton({ dismiss() }) { Text(L.common.cancel) } }
         )
     }
