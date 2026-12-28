@@ -833,6 +833,7 @@ internal fun SettingsDialog(
                         ai.antigem.ui.agents.AgyAccountsCard(deps.agyStatus, deps.agyAuth)
                         ai.antigem.ui.agents.AgyHubConnectionCard()
                         ai.antigem.ui.agents.AgyBrowserAccessCard()
+                        ai.antigem.ui.agents.AgyStorageCard()
                     }
                     SettingsSection.AGY_CLOUD -> Column(
                         Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp)

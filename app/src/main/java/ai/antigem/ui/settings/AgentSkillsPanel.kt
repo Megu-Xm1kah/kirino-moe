@@ -1,5 +1,7 @@
 package ai.antigem.ui.settings
 
+import ai.antigem.ui.settings.search.searchableSetting
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -403,7 +405,26 @@ fun AgentSkillsDialog(agent: AgentKind, accent: Color, title: String, onDismiss:
  */
 @Composable
 fun AgyGitHubPluginDialog(accent: Color, onInstalled: () -> Unit, onDismiss: () -> Unit) {
+    var target by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    fun runPluginAction(from: String? = null) {
+        working = true
+        report = null
+        scope.launch {
+            val result = if (from == null) AgentSkillsClient.validateAgyPlugin(target.trim())
+                else AgentSkillsClient.importAgyPlugins(from)
+            report = result.fold(
+                onSuccess = {
+                    if (from != null) onInstalled()
+                    it.ifBlank { if (from == null) L.settings.agentSkills.validPlugin else L.common.done }
+                },
+                onFailure = { it.message ?: it.toString() }
+            )
+            working = false
+        }
+    }
     var source by remember { mutableStateOf("") }
     var installing by remember { mutableStateOf(false) }
     var output by remember { mutableStateOf<String?>(null) }
@@ -431,14 +452,35 @@ fun AgyGitHubPluginDialog(accent: Color, onInstalled: () -> Unit, onDismiss: () 
         }
     }
     AlertDialog(
-        onDismissRequest = { if (!installing) onDismiss() },
+        onDismissRequest = { if (!installing && !working) onDismiss() },
         title = { Text(L.settings.agentSkills.installAPluginFromGithub) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                val ready = !installing && !working
+                Row {
+                    TextButton({ runPluginAction("claude") }, enabled = ready,
+                        modifier = Modifier.weight(1f).searchableSetting(SettingsSection.SKILLS_PLUGINS, L.settings.agentSkills.importClaude, keywords = "agy plugins")) {
+                        Text(L.settings.agentSkills.importClaude)
+                    }
+                    TextButton({ runPluginAction("gemini") }, enabled = ready,
+                        modifier = Modifier.weight(1f).searchableSetting(SettingsSection.SKILLS_PLUGINS, L.settings.agentSkills.importGemini, keywords = "agy plugins")) {
+                        Text(L.settings.agentSkills.importGemini)
+                    }
+                }
+                OutlinedTextField(target, { target = it }, singleLine = true, enabled = ready,
+                    label = { Text(L.settings.agentSkills.pluginTarget) },
+                    modifier = Modifier.fillMaxWidth().searchableSetting(SettingsSection.SKILLS_PLUGINS, L.settings.agentSkills.pluginTarget, keywords = "agy manifest"))
+                TextButton({ runPluginAction() }, enabled = ready && target.isNotBlank(),
+                    modifier = Modifier.searchableSetting(SettingsSection.SKILLS_PLUGINS, L.settings.agentSkills.validate, keywords = "agy plugin")) {
+                    Text(L.settings.agentSkills.validate)
+                }
+                if (working) CircularProgressIndicator(Modifier.size(16.dp))
+                report?.let { Text(it, fontSize = 12.sp) }
+                Spacer(Modifier.height(10.dp))
                 PanelHint("An Antigravity or Claude Code plugin (or a Claude Code marketplace, which installs all its plugins): owner/repo or a github.com link. agy's own installer adds it, the same as `agy plugin install`.")
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
-                    source, { source = it }, singleLine = true, enabled = !installing,
+                    source, { source = it }, singleLine = true, enabled = ready,
                     placeholder = { Text(L.settings.agentSkills.ownerRepoOrGithubComLink) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { install() }),
@@ -462,7 +504,7 @@ fun AgyGitHubPluginDialog(accent: Color, onInstalled: () -> Unit, onDismiss: () 
         },
         confirmButton = {
             if (output != null && !failed) TextButton(onClick = onDismiss) { Text(L.common.done) }
-            else Button(onClick = { install() }, enabled = source.isNotBlank() && !installing, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(L.common.install) }
+            else Button(onClick = { install() }, enabled = source.isNotBlank() && !installing && !working, colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text(L.common.install) }
         },
         dismissButton = { if (output == null || failed) TextButton(onClick = onDismiss, enabled = !installing) { Text(L.common.cancel) } }
     )

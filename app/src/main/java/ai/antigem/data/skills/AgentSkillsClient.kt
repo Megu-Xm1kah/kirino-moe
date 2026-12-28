@@ -79,7 +79,7 @@ data class AgentSkillsInstallResponse(
 )
 
 @Serializable
-private data class SimpleReply(val success: Boolean = false, val error: String? = null, val output: String? = null)
+private data class SimpleReply(val success: Boolean = false, val error: String? = null, val output: String? = null, val valid: Boolean? = null)
 
 @Serializable
 private data class AgyPluginStatesReply(val success: Boolean = false, val error: String? = null, val plugins: Map<String, Boolean> = emptyMap())
@@ -190,6 +190,22 @@ object AgentSkillsClient {
         val res: SimpleReply = post("/agy-plugin-toggle", buildJsonObject { put("id", name); put("enabled", enabled) }, slow = false)
         if (!res.success) error(listOfNotNull(res.error, res.output?.takeIf { it.isNotBlank() && res.error?.contains(it) != true }).joinToString("\n"))
         _changes.tryEmit(AgentKind.AGY)
+    }
+
+    suspend fun validateAgyPlugin(target: String, strict: Boolean = false): Result<String> = runCatching {
+        val res: SimpleReply = post("/agy-plugin-validate", buildJsonObject {
+            put("target", target)
+            put("strict", strict)
+        })
+        if (!res.success || res.valid != true) error(res.error ?: res.output?.takeIf { it.isNotBlank() }
+            ?: ai.antigem.i18n.L.settings.agentSkills.invalidPlugin)
+        res.output.orEmpty()
+    }
+
+    suspend fun importAgyPlugins(source: String): Result<String> = runCatching {
+        val res: SimpleReply = post("/agy-plugin-import", buildJsonObject { put("source", source) })
+        if (!res.success) error(res.error ?: ai.antigem.i18n.L.settings.agentSkills.importFailed)
+        res.output.orEmpty()
     }
 
     /** Downloads the repository and runs `agy plugin install <folder>`; returns agy's output. */

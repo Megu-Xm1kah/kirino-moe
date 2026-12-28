@@ -295,6 +295,11 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
         a.session?.takeIf { it.id.isNotBlank() } ?: error("AGY did not return the chat's id")
     }
 
+    suspend fun forkSession(id: String): Result<String> = runCatching {
+        val reply = checked(answer(post("/sessions/${enc(id)}/fork")), "AGY could not fork the chat")
+        reply.str("id")?.takeIf { it.isNotBlank() } ?: error("AGY returned no fork ID")
+    }
+
     suspend fun session(id: String): Result<Pair<AgyRemoteSessionStatus?, List<AgyRemotePermission>>> = runCatching {
         val a = DshJson.decodeFromString<StatusAnswer>(execute(get("/sessions/${enc(id)}")))
         if (!a.success) error(a.error ?: "AGY did not read the chat")
@@ -744,7 +749,7 @@ class RemoteAgyBackend(
         client.sessions()
             .onSuccess { sessions ->
                 val rows = sessions.filter { it.id !in _hiddenIds.value }.map { conversationOf(it) }
-                backendScope.launch(worker) {
+                kotlinx.coroutines.withContext(worker) {
                     val serverIds = rows.mapTo(HashSet()) { it.id }
                     localConversations.keys.removeAll(serverIds)
                     publishConversations(rows)
@@ -1147,7 +1152,14 @@ class RemoteAgyBackend(
     }
 
     override fun forkConversation(id: String) {
-        _conversationError.value = "AGY Cloud chats cannot be copied."
+        backendScope.launch(worker) {
+            client.forkSession(id)
+                .onSuccess { forkId ->
+                    refreshSessions()
+                    selectConversation(forkId)
+                }
+                .onFailure { _conversationError.value = it.message ?: "AGY could not fork the chat" }
+        }
     }
 
     /** AGY on the host has no rename endpoint: the title is kept here and shown over the bridge's. */
