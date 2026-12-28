@@ -14,6 +14,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -76,7 +77,10 @@ object OpenCodeProviderQuota {
     val WEB_QUOTA_PROVIDER_IDS = setOf(GEMINI_WEB_PROVIDER_ID, CHATGPT_WEB_PROVIDER_ID)
 
     data class EndpointConfig(val providerId: String, val quotaUrl: String, val apiKey: String?)
-    data class ProviderEndpoint(val providerId: String, val baseUrl: String, val apiKey: String)
+    data class ProviderEndpoint(
+        val providerId: String, val baseUrl: String, val apiKey: String,
+        val bridgeHeaders: Map<String, String> = emptyMap()
+    )
 
     private const val CACHE_TTL_MS = 60_000L
     private val lastFetchMs = AtomicLong(0L)
@@ -147,16 +151,44 @@ object OpenCodeProviderQuota {
         }.getOrNull() ?: return emptyList()
 
         val providers = root["providers"] as? JsonObject ?: return emptyList()
+        val originals by lazy {
+            runCatching {
+                val file = File(homeDir, ".config/privacy-gateway/originals.json")
+                json.parseToJsonElement(file.readText()).jsonObject
+            }.getOrNull()
+        }
         return providers.entries.mapNotNull { (pid, element) ->
             val entry = element as? JsonObject ?: return@mapNotNull null
             val settings = (entry["settings"] as? JsonObject) ?: (entry["options"] as? JsonObject) ?: return@mapNotNull null
-            val baseUrl = ((settings["baseURL"] ?: settings["baseUrl"] ?: settings["base_url"]) as? JsonPrimitive)
+            val configured = ((settings["baseURL"] ?: settings["baseUrl"] ?: settings["base_url"]) as? JsonPrimitive)
+                ?.contentOrNull?.trim() ?: return@mapNotNull null
+            val source = if (configured.startsWith("http://127.0.0.1:8787/") ||
+                configured.startsWith("http://localhost:8787/")) {
+                val slug = configured.substringAfter(":8787/").substringBefore('/').substringBefore('?')
+                (originals?.get(pid) as? JsonObject) ?: (originals?.get(slug) as? JsonObject) ?: settings
+            } else settings
+            val baseUrl = ((source["baseURL"] ?: source["baseUrl"] ?: source["base_url"]) as? JsonPrimitive)
                 ?.contentOrNull?.trim()?.trimEnd('/')
                 ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
                 ?: return@mapNotNull null
-            val rawKey = ((settings["apiKey"] ?: settings["api_key"]) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val rawKey = ((source["apiKey"] ?: source["api_key"]) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             val resolvedKey = resolveKeyValue(rawKey, homeDir)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            ProviderEndpoint(pid, baseUrl, resolvedKey)
+            val url = baseUrl.toHttpUrlOrNull() ?: return@mapNotNull null
+            val headers = mutableMapOf<String, String>()
+            if (url.host in setOf("127.0.0.1", "localhost", "::1") &&
+                (url.encodedPath == "/api/gemini-web" || url.encodedPath.startsWith("/api/gemini-web/"))) {
+                val token = runCatching {
+                    File(homeDir, ".antigem_bridge/csrf_token.txt").readText().trim()
+                }.getOrNull()?.takeIf { it.length == 12 }
+                (settings["headers"] as? JsonObject)?.forEach { (name, value) ->
+                    val framed = name.startsWith("x-ag", true) && name.endsWith("_9qx", true)
+                    if (!name.equals("Authorization", true) && (!framed || token == null)) {
+                        (value as? JsonPrimitive)?.contentOrNull?.let { headers[name] = it }
+                    }
+                }
+                if (token != null) headers["x-ag${token}_9qx"] = "1"
+            }
+            ProviderEndpoint(pid, baseUrl, resolvedKey, headers)
         }
     }
 
@@ -169,6 +201,9 @@ object OpenCodeProviderQuota {
 
     internal fun resolveKeyValue(raw: String, homeDir: File): String? {
         if (raw.isBlank()) return null
+        if (raw.startsWith("{env:") && raw.endsWith("}")) {
+            return System.getenv(raw.removePrefix("{env:").removeSuffix("}").trim())?.trim()
+        }
         if (raw.startsWith("{file:") && raw.endsWith("}")) {
             val pathSpec = raw.removePrefix("{file:").removeSuffix("}").trim()
             val file = when {
@@ -272,7 +307,7 @@ object OpenCodeProviderQuota {
         return when {
             ep.providerId in WEB_QUOTA_PROVIDER_IDS -> {
                 val url = if (refresh) "$v1Base/quota?refresh=1" else "$v1Base/quota"
-                getJson(url, ep.apiKey)?.let { parseQuotaResponse(ep.providerId, it) }
+                getJson(url, ep.apiKey, ep.bridgeHeaders)?.let { parseQuotaResponse(ep.providerId, it) }
             }
             "sailresearch.com" in host -> {
                 getJson("$origin/v2/usage/summary?range=30d", ep.apiKey)
@@ -306,13 +341,15 @@ object OpenCodeProviderQuota {
         }
     }
 
-    private fun getJson(url: String, apiKey: String): String? = runCatching {
+    private fun getJson(url: String, apiKey: String, headers: Map<String, String> = emptyMap()): String? = runCatching {
         val req = Request.Builder()
             .url(url)
+            .apply { headers.forEach { (name, value) -> header(name, value) } }
             .header("Authorization", "Bearer $apiKey")
             .get()
             .build()
-        httpClient.newCall(req).execute().use { res ->
+        val client = if (headers.isEmpty()) httpClient else httpClient.newBuilder().followRedirects(false).build()
+        client.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return null
             res.body?.string()
         }
