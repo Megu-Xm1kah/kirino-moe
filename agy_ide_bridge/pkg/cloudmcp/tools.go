@@ -141,7 +141,7 @@ func objectSchema(props map[string]interface{}, required []string) map[string]in
 func agentProp() map[string]interface{} {
 	return map[string]interface{}{
 		"type":        "string",
-		"enum":        []string{"opencode", "codex", "dsh", "agy", "claude", "fx"},
+		"enum":        []string{"opencode", "codex", "dsh", "agy", "claude"},
 		"description": "harness hosting the chat",
 	}
 }

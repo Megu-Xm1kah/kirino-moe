@@ -432,7 +432,7 @@ func callbackStatus(child ChatRecord, kind string) string {
 // callbackHarnesses are the sender tokens the phone's callback parser knows
 // (AgentPromptView.HARNESS_NAMES). Anything else renders as a plain message.
 var callbackHarnesses = map[string]bool{
-	"agy": true, "codex": true, "opencode": true, "claude": true, "dsh": true, "fx": true,
+	"agy": true, "codex": true, "opencode": true, "claude": true, "dsh": true,
 }
 
 // callbackAgent is the harness token of the sender tag: the child's recorded
@@ -457,8 +457,6 @@ func callbackAgent(child ChatRecord, chatID string) string {
 		return "claude"
 	case strings.HasPrefix(id, "dsh_"), strings.HasPrefix(id, "session-"):
 		return "dsh"
-	case strings.HasPrefix(id, "fxl_"):
-		return "fx"
 	case callbackUUID(id):
 		return "codex"
 	}

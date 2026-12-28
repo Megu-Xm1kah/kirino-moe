@@ -356,7 +356,7 @@ func TestCloudOrchRouteRequiresAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config{token: testToken, home: t.TempDir(), workspace: t.TempDir()}
-	h := newHandlerWithFx(cfg, nil, nil, nil, nil, nil, nil, cloudOrchStores{index: index, inbox: inbox})
+	h := newHandlerWithAgy(cfg, nil, nil, nil, nil, nil, cloudOrchStores{index: index, inbox: inbox})
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cloud-orch/snapshot", nil))
@@ -372,7 +372,7 @@ func TestCloudOrchRouteRequiresAuth(t *testing.T) {
 	}
 
 	// without the stores the route is not mounted at all
-	plain := newHandlerWithFx(cfg, nil, nil, nil, nil, nil, nil)
+	plain := newHandlerWithAgy(cfg, nil, nil, nil, nil, nil)
 	req = httptest.NewRequest(http.MethodGet, "/api/cloud-orch/snapshot", nil)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	rec = httptest.NewRecorder()

@@ -1421,7 +1421,7 @@ func TestAgentPropEnum(t *testing.T) {
 	if !ok {
 		t.Fatal("agent enum is not []string")
 	}
-	want := []string{"opencode", "codex", "dsh", "agy", "claude", "fx"}
+	want := []string{"opencode", "codex", "dsh", "agy", "claude"}
 	if len(enum) != len(want) {
 		t.Fatalf("enum = %v, want %v", enum, want)
 	}

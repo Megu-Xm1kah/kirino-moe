@@ -46,7 +46,6 @@ import (
 	"gemini-server/pkg/codex"
 	bridgecfg "gemini-server/pkg/config"
 	"gemini-server/pkg/dsh"
-	"gemini-server/pkg/fx"
 	"gemini-server/pkg/handlers"
 	"gemini-server/pkg/opencode"
 	"gemini-server/pkg/providers"
@@ -1035,15 +1034,9 @@ func newHandlerWithManagers(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.
 
 // newHandlerWithAgy is newHandlerWithManagers with the agy manager explicit, so
 // serve() can stop the exact process it mounted.
-func newHandlerWithAgy(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, agyMgr *agy.Manager, relay *mcpRelay) http.Handler {
-	return newHandlerWithFx(cfg, mgr, openCodeMgr, codexMgr, agyMgr, fx.NewManager(cfg.home, cfg.workspace), relay)
-}
-
-// newHandlerWithFx is newHandlerWithAgy with the fx manager explicit: fx runs
-// one process per WebSocket connection, so serve() stops the ones it mounted.
 // orch is optional: when given with its stores set, the app's cloud orchestration
 // sync (/api/cloud-orch/) is mounted too.
-func newHandlerWithFx(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, agyMgr *agy.Manager, fxMgr *fx.Manager, relay *mcpRelay, orch ...cloudOrchStores) http.Handler {
+func newHandlerWithAgy(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, agyMgr *agy.Manager, relay *mcpRelay, orch ...cloudOrchStores) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
 	authed := authMiddleware(cfg.token, rpcWorkspaceMiddleware(cfg.workspace, mgr))
@@ -1084,18 +1077,6 @@ func newHandlerWithFx(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manage
 	agyAuthed := authMiddleware(cfg.token, agyHandler)
 	mux.Handle("/api/agy", agyAuthed)
 	mux.Handle("/api/agy/", agyAuthed)
-	// fx: the fx-ds ACP agent, one process per WebSocket connection at /api/fx/acp
-	var fxHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "error": "fx is not available"})
-	})
-	if fxMgr != nil {
-		fxHandler = fxMgr
-	}
-	fxAuthed := authMiddleware(cfg.token, fxHandler)
-	mux.Handle("/api/fx", fxAuthed)
-	mux.Handle("/api/fx/", fxAuthed)
 	// unified provider registry and generic ACP harness loader: both read
 	// <home>/.antigem/*.json and never return a key or an env value
 	providerRegistry := providers.NewRegistry(cfg.home)
@@ -1267,14 +1248,13 @@ func serve(ctx context.Context, cfg config, mgr *dsh.Manager) error {
 // cloudHarnesses adapts the daemon's harness managers to the cloud MCP server:
 // an orchestrator on this host can drive every one of them.
 func cloudHarnesses(mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager,
-	agyMgr *agy.Manager, claudeMgr *claude.Manager, fxMgr *fx.Manager) []cloudmcp.Harness {
+	agyMgr *agy.Manager, claudeMgr *claude.Manager) []cloudmcp.Harness {
 	return []cloudmcp.Harness{
 		opencode.NewCloud(openCodeMgr),
 		codex.NewCloud(codexMgr),
 		dsh.NewCloud(mgr),
 		agy.NewOrchCloud(agyMgr),
 		claude.NewOrchCloud(claudeMgr),
-		fx.NewOrchCloud(fxMgr),
 	}
 }
 
@@ -1360,7 +1340,7 @@ func cloudOrchHandler(index cloudmcp.ChatIndex, inbox cloudmcp.MessageInbox) htt
 func newCloudMCPHandler(token string, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager) http.Handler {
 	return newCloudMCPHandlerWithOrch(
 		token,
-		cloudHarnesses(mgr, openCodeMgr, codexMgr, agy.NewManager("", "", ""), claude.NewManager("", "", ""), fx.NewManager("", "")),
+		cloudHarnesses(mgr, openCodeMgr, codexMgr, agy.NewManager("", "", ""), claude.NewManager("", "", "")),
 		nil, nil,
 	)
 }
@@ -1443,10 +1423,9 @@ func shutdownCloudMCP(srv *http.Server, cancel context.CancelFunc, grace time.Du
 func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager) error {
 	relay := newMCPRelay(cfg)
 	agyMgr := agy.NewManager(cfg.home, cfg.workspace, cfg.agyBin)
-	fxMgr := fx.NewManager(cfg.home, cfg.workspace)
 	claudeMgr := claude.NewManager(cfg.home, cfg.workspace, "")
 	// one set of harness adapters, shared by the MCP tools and the callback loops
-	harnesses := cloudHarnesses(mgr, openCodeMgr, codexMgr, agyMgr, claudeMgr, fxMgr)
+	harnesses := cloudHarnesses(mgr, openCodeMgr, codexMgr, agyMgr, claudeMgr)
 	harnessByName := make(map[string]cloudmcp.Harness, len(harnesses))
 	for _, h := range harnesses {
 		harnessByName[h.Name()] = h
@@ -1462,7 +1441,7 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 	defer orchCancel() // also on the early returns below; shutdown cancels it too (idempotent)
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port)),
-		Handler:           newHandlerWithFx(cfg, mgr, openCodeMgr, codexMgr, agyMgr, fxMgr, relay, orch),
+		Handler:           newHandlerWithAgy(cfg, mgr, openCodeMgr, codexMgr, agyMgr, relay, orch),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", srv.Addr)
@@ -1565,7 +1544,6 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 		if claudeMgr != nil {
 			claudeMgr.StopAll()
 		}
-		fxMgr.StopAll()
 		relay.Close()
 		if relaySrv != nil {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

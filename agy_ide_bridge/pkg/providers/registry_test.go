@@ -267,7 +267,6 @@ func TestMethodNotAllowed(t *testing.T) {
 func TestOtherHarnessConfigsUntouched(t *testing.T) {
 	r, home := newTestRegistry(t)
 	others := map[string]string{
-		filepath.Join(home, ".fx", "settings.json"):        `{"providers":{"fx":{"api_key":"fx-secret"}}}`,
 		filepath.Join(home, ".claude", "settings.json"):    `{"claude":true}`,
 		filepath.Join(home, ".codex", "config.toml"):       `model = "x"`,
 		filepath.Join(home, ".opencode", "providers.json"): `{"opencode":true}`,

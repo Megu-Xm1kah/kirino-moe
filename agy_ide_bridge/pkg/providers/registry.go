@@ -6,7 +6,7 @@
 // id, label, base_url, models and has_key; an api_key on disk (or the value of
 // api_key_env) is read and written but never serialized into a response or a
 // log line. It touches no other harness config: not OpenCode, Codex, DSH,
-// Claude, AGY or fx.
+// Claude or AGY.
 package providers
 
 import (

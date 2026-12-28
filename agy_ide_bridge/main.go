@@ -29,7 +29,6 @@ import (
 	"gemini-server/pkg/claude"
 	"gemini-server/pkg/codex"
 	"gemini-server/pkg/config"
-	"gemini-server/pkg/fx"
 	"gemini-server/pkg/handlers"
 	"gemini-server/pkg/hub"
 	"gemini-server/pkg/localllm"
@@ -460,11 +459,6 @@ func main() {
 		codexMgr = codex.NewManager(cfg.HomeDir, cfg.WorkspaceDir, customCodexBin)
 		mux.Handle("/api/codex/", codexMgr)
 	}
-
-	// fx: the fx-ds ACP agent, one process per WebSocket connection at /api/fx/acp
-	fxMgr := fx.NewManager(cfg.HomeDir, cfg.WorkspaceDir)
-	mux.Handle("/api/fx", fxMgr)
-	mux.Handle("/api/fx/", fxMgr)
 
 	// unified provider registry and generic ACP harness loader: config-file
 	// driven, and no key or env value ever leaves in a response
@@ -909,7 +903,6 @@ func main() {
 	if codexMgr != nil {
 		codexMgr.StopAll()
 	}
-	fxMgr.StopAll()
 	agyWeb.Close()
 	if hubMgr != nil {
 		hubMgr.Stop()
