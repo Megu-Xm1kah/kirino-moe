@@ -311,7 +311,7 @@ fun ChatHistoryDrawer(
         attention.mapValues { it.value.waiting }.filterValues { it.isNotEmpty() }
     }
     val runningChatCount = remember(conversations, jarvisConversations) {
-        (conversations + jarvisConversations).count { it.isRunning }
+        conversations.count { it.isRunning } + jarvisConversations.count { it.isRunning }
     }
     // a status filter that loses its last chat switches itself off, or the list stays filtered with no chip
     LaunchedEffect(pendingByChat.isEmpty()) { if (pendingByChat.isEmpty()) showNeedsYou = false }
@@ -376,8 +376,14 @@ fun ChatHistoryDrawer(
     }
     val jarvisIds = remember(jarvisConversations) { jarvisConversations.map { it.id }.toSet() }
     // archived chats, sub-agent chats included when a parent up the chain is archived (they move with it)
+    val allChatsById = remember(conversations, jarvisConversations) {
+        buildMap<String, Conversation>(conversations.size + jarvisConversations.size) {
+            conversations.associateByTo(this) { it.id }
+            jarvisConversations.associateByTo(this) { it.id }
+        }
+    }
     val archivedIds = remember(conversations, jarvisConversations, summonedLinks) {
-        val byId = (conversations + jarvisConversations).associateBy { it.id }
+        val byId = allChatsById
         fun isArchived(c: Conversation): Boolean {
             var cur: Conversation? = c
             var hops = 0
@@ -397,7 +403,7 @@ fun ChatHistoryDrawer(
     val trashedHiddenIds = remember(conversations, jarvisConversations, trashedIds, summonedLinks) {
         if (trashedIds.isEmpty()) emptySet()
         else {
-            val byId = (conversations + jarvisConversations).associateBy { it.id }
+            val byId = allChatsById
             fun isTrashed(c: Conversation): Boolean {
                 var cur: Conversation? = c
                 var hops = 0
@@ -438,7 +444,7 @@ fun ChatHistoryDrawer(
     // The parent a chat actually nests under: the agent's own parent when it resolves, else the
     // recorded cross-harness summon edge. Display only; Conversation itself is untouched.
     val effectiveParentById = remember(conversations, jarvisConversations, summonedLinks) {
-        val byId = (conversations + jarvisConversations).associateBy { it.id }
+        val byId = allChatsById
         buildMap {
             byId.forEach { (id, conv) ->
                 val parent = conv.parentConversationId?.takeIf { it != id && it in byId }
@@ -451,10 +457,6 @@ fun ChatHistoryDrawer(
     val childrenByParent = remember(effectiveParentById) {
         effectiveParentById.entries.groupBy({ it.value }, { it.key })
     }
-    val allChatsById = remember(conversations, jarvisConversations) {
-        (conversations + jarvisConversations).associateBy { it.id }
-    }
-
     // Every chat above a waiting one: a collapsed parent shows a dot, so a waiting child is never hidden.
     val pendingBelowIds = remember(pendingByChat, effectiveParentById) {
         val out = HashSet<String>()
@@ -485,7 +487,7 @@ fun ChatHistoryDrawer(
     // Chats that run on another harness than the chat they nest under (hidden ancestors included):
     // their row shows its own chat icon in its own colour.
     val crossHarnessIds = remember(effectiveParentById, conversations, jarvisConversations) {
-        val byId = (conversations + jarvisConversations).associateBy { it.id }
+        val byId = allChatsById
         effectiveParentById.filter { (child, parent) ->
             val childAgent = byId[child]?.agent
             val parentAgent = byId[parent]?.agent
@@ -1694,7 +1696,7 @@ fun ChatHistoryDrawer(
             ) { state ->
                 when (state) {
                     "trash" -> {
-                        val known = (conversations + jarvisConversations).map { it.id }.toSet()
+                        val known = allChatsById.keys
                         TrashDrawerContent(
                             entries = trashedEntries,
                             onRestore = { entry ->
@@ -2598,7 +2600,11 @@ private fun buildVisibleChatTree(
     for ((index, conv) in rootChats.withIndex()) {
         // newest first as the list comes, with cross-harness children kept above same-harness ones
         val allChildren = subagentsByParent[conv.id] ?: emptyList()
-        val children = allChildren.filter { it.agent != conv.agent } + allChildren.filter { it.agent == conv.agent }
+        val children = if (allChildren.size < 2 || allChildren.none { it.agent != conv.agent }) allChildren
+        else buildList(allChildren.size) {
+            allChildren.filterTo(this) { it.agent != conv.agent }
+            allChildren.filterTo(this) { it.agent == conv.agent }
+        }
         val isExpanded = expandedParentIds.contains(conv.id)
         val counts = descendantCounts(conv.id, subagentsByParent)
         result.add(
