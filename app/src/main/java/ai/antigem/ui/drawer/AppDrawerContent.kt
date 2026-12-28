@@ -47,12 +47,14 @@ fun AppDrawerContent(
     val currentId by remember(vm) {
         vm.currentConversation.map { it?.id }.distinctUntilChanged()
     }.collectAsState(initial = null)
-    val activeInstances by vm.activeInstances.collectAsState()
+    // Uptime ticks are useful only while a row can be seen. Re-enter with the latest StateFlow snapshot.
+    val activeInstances = if (isOpen || visible?.value == true) {
+        vm.activeInstances.collectAsState().value
+    } else emptyList()
     val isLoading by vm.isConversationsLoading.collectAsState()
     val hasReceivedInitialSync by vm.hasReceivedInitialSync.collectAsState()
     val systemConnectionState by vm.systemConnectionState.collectAsState()
     val errorMessage by vm.conversationError.collectAsState()
-    val isStreaming by vm.isCurrentChatActivelyRunning.collectAsState()
     val groupByWorkspace by vm.groupChatsByWorkspace.collectAsState()
     val showArchived by vm.showArchivedChats.collectAsState()
     val enabledAgents by vm.enabledAgents.collectAsState()
@@ -74,7 +76,6 @@ fun AppDrawerContent(
         hasReceivedInitialSync = hasReceivedInitialSync,
         systemConnectionState = systemConnectionState,
         errorMessage = errorMessage,
-        isStreaming = isStreaming,
         groupByWorkspace = groupByWorkspace,
         showArchived = showArchived,
         onToggleShowArchived = { vm.setShowArchivedChats(it) },

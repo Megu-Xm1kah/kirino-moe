@@ -205,7 +205,6 @@ fun ChatHistoryDrawer(
     hasReceivedInitialSync: Boolean = false,
     systemConnectionState: ai.antigem.data.remote.SystemConnectionState = ai.antigem.data.remote.SystemConnectionState.Offline,
     errorMessage: String? = null,
-    isStreaming: Boolean = false,
     authInfo: AgyHubClient.AgyAuthInfo = AgyHubClient.AgyAuthInfo(),
     isAuthBusy: Boolean = false,
     groupByWorkspace: Boolean = false,
@@ -309,6 +308,13 @@ fun ChatHistoryDrawer(
     val attention by ai.antigem.data.attention.AttentionHub.chats.collectAsState()
     val pendingByChat = remember(attention) {
         attention.mapValues { it.value.waiting }.filterValues { it.isNotEmpty() }
+    }
+    val activeByChat = remember(activeInstances) {
+        buildMap {
+            for (instance in activeInstances) {
+                if (instance.conversationId !in this) put(instance.conversationId, instance)
+            }
+        }
     }
     val runningChatCount = remember(conversations, jarvisConversations) {
         conversations.count { it.isRunning } + jarvisConversations.count { it.isRunning }
@@ -1850,7 +1856,7 @@ fun ChatHistoryDrawer(
                                     }
                                     val conv = item.conv
                                     val isSelected = conv.id == currentConversationId
-                                    val activeInst = activeInstances.find { it.conversationId == conv.id }
+                                    val activeInst = activeByChat[conv.id]
                                     val isActivelyRunning = conv.isRunning && (systemConnectionState.isHubOnline || conv.agent != ai.antigem.domain.model.AgentKind.AGY)
                                     val isScheduledOrBackground =
                                         systemConnectionState.isHubOnline && !isActivelyRunning && (conv.notFullyIdle || conv.hasActivity || activeInst != null)
@@ -2006,7 +2012,7 @@ fun ChatHistoryDrawer(
                                         }
                                         val conv = item.conv
                                         val isSelected = conv.id == currentConversationId
-                                        val activeInst = activeInstances.find { it.conversationId == conv.id }
+                                        val activeInst = activeByChat[conv.id]
                                         val isActivelyRunning = conv.isRunning && (systemConnectionState.isHubOnline || conv.agent != ai.antigem.domain.model.AgentKind.AGY)
                                         val isScheduledOrBackground =
                                             systemConnectionState.isHubOnline && !isActivelyRunning && (conv.notFullyIdle || conv.hasActivity || activeInst != null)
