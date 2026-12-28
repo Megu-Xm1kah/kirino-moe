@@ -227,6 +227,10 @@ class CodexChatBackend(
             val fixed = isolatedModelId
             fixed == null || (selected == fixed && models.any { it.id == fixed })
         }.stateIn(backendScope, SharingStarted.Eagerly, !isIsolated)
+    init {
+        if (!isIsolated) threadPrefs = prefs
+    }
+
     private val _efforts = MutableStateFlow<List<String>>(emptyList())
     /** Reasoning efforts the selected model supports. */
     val efforts: StateFlow<List<String>> = _efforts.asStateFlow()
@@ -859,9 +863,12 @@ class CodexChatBackend(
     /** The effort list of the selected model; an effort it does not support falls back to its default. */
     private fun syncEfforts() {
         val model = _selectedModelId.value
-        val list = modelEfforts[model].orEmpty()
+        val supported = modelEfforts[model]
+        val list = supported.orEmpty()
         _efforts.value = list
-        if (list.isNotEmpty() && _effort.value !in list) {
+        if (supported != null && list.isEmpty()) {
+            _effort.value = ""
+        } else if (list.isNotEmpty() && _effort.value !in list) {
             _effort.value = if (isIsolated) {
                 modelDefaultEffort[model]?.takeIf { it.isNotBlank() } ?: list.first()
             } else {
@@ -1009,10 +1016,11 @@ class CodexChatBackend(
         val conv = _conversations.value.find { it.id == id }
             ?: Conversation(id = id, title = L.agent.codexChatBackend.codexChat, sessionId = id, agent = AgentKind.CODEX)
         store.currentConversation.value = conv
-        if (conv.modelId.isNotBlank()) { _selectedModelId.value = conv.modelId; syncEfforts() }
+        if (conv.modelId.isNotBlank()) _selectedModelId.value = conv.modelId
         // the mode saved for this thread (chat_mode off-screen, or Codex's own app): it applies to its next turn
         _planMode.value = if (isIsolated) false else prefs.planModeOf(id) ?: false
         savedEffort(id)?.let { _effort.value = it }
+        syncEfforts()
         wantedId = id
         // opened again: its newest turns only, as on a first open
         charsWanted.remove(id)
@@ -1192,7 +1200,7 @@ class CodexChatBackend(
         }
         // the chat can be switched while the server answers: this turn keeps the mode, model and effort it started with
         val turnModel = _selectedModelId.value
-        val turnEffort = _effort.value
+        val turnEffort = if (modelEfforts[turnModel]?.isEmpty() == true) "" else _effort.value
         val turnPlanMode = _planMode.value
         backendScope.launch(worker) {
             if (attachedId != conv.id) switchTo(conv.id)
@@ -1276,7 +1284,9 @@ class CodexChatBackend(
                 threadId = tid
                 remap(conv.id, tid, turnPlanMode)
             }
-            if (!isIsolated && turnEffort.isNotBlank()) prefs.setEffortOf(threadId, turnEffort)
+            if (!isIsolated && turnEffort.isNotBlank() && prefs.effortOf(threadId).isNullOrBlank()) {
+                prefs.setEffortOf(threadId, turnEffort)
+            }
             running.add(threadId)
             sentTo.add(threadId)
             publishConversations()
@@ -1630,7 +1640,7 @@ class CodexChatBackend(
     private fun moveEffort(oldId: String, newId: String) {
         if (oldId == newId) return
         val effort = savedEffort(oldId) ?: return
-        prefs.setEffortOf(newId, effort)
+        if (prefs.effortOf(newId).isNullOrBlank()) prefs.setEffortOf(newId, effort)
         prefs.clearEffortOf(oldId)
     }
 
@@ -2585,6 +2595,8 @@ class CodexChatBackend(
     private fun workspacePath(conv: Conversation): String? = conv.workspaceUri.removePrefix("file://").takeIf { it.startsWith("/") }
 
     companion object {
+        @Volatile private var threadPrefs: CodexPreferences? = null
+
         /** About how many chars of whole turns a chat opens with, and how many more each [loadOlder] adds. */
         private const val PAGE_CHARS = 400_000
         /** Turns asked in the first `thread/turns/list` call of a load (then twice as many each call, up to [TURN_PAGE]). */
@@ -2620,7 +2632,13 @@ class CodexChatBackend(
             client.rpc("thread/settings/update", buildJsonObject {
                 put("threadId", threadId)
                 put("effort", JsonPrimitive(effort))
-            }).map { }
+            }).map {
+                threadPrefs?.let { prefs ->
+                    if (effort.isBlank()) prefs.clearEffortOf(threadId)
+                    else prefs.setEffortOf(threadId, effort)
+                }
+                Unit
+            }
 
         /** Codex's own commands in the "/" menu of a Codex chat. */
         val BUILTIN_COMMANDS get() = listOf(

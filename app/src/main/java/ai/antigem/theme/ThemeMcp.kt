@@ -64,6 +64,12 @@ object ThemeMcp {
         "The theme's own wallpaper picture: an absolute path on this phone (e.g. a file you saved in the home folder), an https link to a picture, or a data:image/...;base64,... URI. At most 20 MB; kept small (1280 px).")
     private val wallpaperFadeProp = "wallpaper_fade" to prop("number", "How much the theme's background covers its picture, 0 to 0.95 (default 0.5); the app raises it when the text needs more")
 
+    private fun nullableProp(type: String, description: String, enum: List<String>? = null) =
+        prop(type, description, enum).apply {
+            put("type", JSONArray().put(type).put("null"))
+            optJSONArray("enum")?.put(JSONObject.NULL)
+        }
+
     private fun surfaceStyleSchema(about: String): JSONObject = prop("object",
         "$about: {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, borderMode, borderColor, borderEndColor, borderOpacity, tintColor, tintOpacity, ambient}; null clears the whole surface"
     ).apply {
@@ -88,15 +94,15 @@ object ThemeMcp {
             put("borderOpacity", prop("number", "0 to 1: border opacity; null clears the override and inherits the theme's default; omitted on update keeps the previous choice"))
             put("tintColor", prop("string", "Tint color as #RRGGBB; null clears the override and inherits the theme's color; omitted on update keeps the previous choice"))
             put("tintOpacity", prop("number", "0 to 1: tint opacity; null clears the override and inherits the theme's default; omitted on update keeps the previous choice"))
-            put("ambient", prop("string", "Ambient background effect: \"none\" explicitly turns it off (persisted as \"none\"); null clears the override and inherits the theme's default; omitted on update keeps the previous choice", SurfaceStyle.AMBIENTS))
-            put("ambientEnabled", prop("boolean", "Enable the configured effect"))
-            put("ambientColorMode", prop("string", "Particle palette", SurfaceStyle.AMBIENT_COLOR_MODES))
-            put("ambientIntensity", prop("number", "0.2 to 2.5, null inherits"))
-            put("ambientSpeed", prop("number", "0.25 to 3, null inherits"))
-            put("ambientDensity", prop("number", "0.3 to 2.5, null inherits"))
-            put("ambientSize", prop("number", "0.5 to 2.2, null inherits"))
-            put("ambientAlpha", prop("number", "0 to 1, null inherits"))
-            put("ambientDrift", prop("number", "-1 to 1, null inherits"))
+            put("ambient", nullableProp("string", "Ambient background effect: \"none\" explicitly turns it off (persisted as \"none\"); null clears the override and inherits the theme's default; omitted on update keeps the previous choice", SurfaceStyle.AMBIENTS))
+            put("ambientEnabled", nullableProp("boolean", "Enable the configured effect"))
+            put("ambientColorMode", nullableProp("string", "Particle palette", SurfaceStyle.AMBIENT_COLOR_MODES))
+            put("ambientIntensity", nullableProp("number", "0.2 to 2.5, null inherits"))
+            put("ambientSpeed", nullableProp("number", "0.25 to 3, null inherits"))
+            put("ambientDensity", nullableProp("number", "0.3 to 2.5, null inherits"))
+            put("ambientSize", nullableProp("number", "0.5 to 2.2, null inherits"))
+            put("ambientAlpha", nullableProp("number", "0 to 1, null inherits"))
+            put("ambientDrift", nullableProp("number", "-1 to 1, null inherits"))
         })
     }
 
@@ -118,13 +124,14 @@ object ThemeMcp {
     }
 
     private val appearanceProp = "appearance" to prop("object",
-        "Appearance overrides under appearance: surfaces {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, borderMode, borderColor, borderEndColor, borderOpacity, tintColor, tintOpacity, ambient}, " +
+        "Appearance overrides under appearance: surfaces {global, chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, borderMode, borderColor, borderEndColor, borderOpacity, tintColor, tintOpacity, ambient}, " +
             "plus components {" + COMPONENT_KEYS.joinToString(", ") + "} for per-component material/tint overrides (example: {\"components\": {\"topBar\": {\"opacity\": 0.85, \"blurDp\": 12}, \"sidebarRow\": {\"borderDp\": 0, \"tintColor\": \"#FF4FD8\", \"tintOpacity\": 0.5}}}), " +
             "and root fields uiFont, monoFont, density and bubbleStyle. " +
             "Omitted fields keep their value on update (or inherit the theme's normal look on create); null clears a field, null for a surface or component clears that surface or component, " +
             "null for appearance clears all of it. A wallpaper or ambient of \"none\" is kept as \"none\" (explicitly off), not cleared; explicit 0 is kept too."
     ).apply {
         put("properties", JSONObject().apply {
+            put("global", surfaceStyleSchema("Default surface for all scopes"))
             put("chat", surfaceStyleSchema("Chat surface"))
             put("sidebar", surfaceStyleSchema("Sidebar surface"))
             put("terminal", surfaceStyleSchema("Terminal surface"))
