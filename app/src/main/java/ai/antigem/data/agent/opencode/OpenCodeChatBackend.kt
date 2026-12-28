@@ -978,16 +978,17 @@ class OpenCodeChatBackend(
         modelId?.takeIf { it.isNotBlank() }?.let { selectModel(it) }
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE }
             ?: error("Could not create the OpenCode chat")
+        val team = teamAgent
+        val sentRules = if (team == null) sessionRules(prefs.permissionMode.value, _agent.value) else null
         val body = buildJsonObject {
             put("id", conv.id)
             workspacePath(conv)?.let { dir -> put("location", buildJsonObject { put("directory", dir) }) }
             modelRefJson(_selectedModelId.value, _variant.value)?.let { put("model", it) }
-            val team = teamAgent
             if (team != null) {
                 put("agent", team)
             } else {
                 if (_agent.value.isNotBlank() && _agent.value != "build") put("agent", _agent.value)
-                sessionRules(prefs.permissionMode.value, _agent.value)?.let { put("permissions", it) }
+                sentRules?.let { put("permissions", it) }
             }
         }
         val r = client.post("/session", body)
@@ -995,6 +996,14 @@ class OpenCodeChatBackend(
             error("Could not create the OpenCode chat: ${r.exceptionOrNull()?.message ?: "unknown error"}")
         }
         synchronized(created) { created.add(conv.id) }
+        if (team == null) {
+            val currentRules = sessionRules(prefs.permissionMode.value, _agent.value)
+            if (currentRules != sentRules) {
+                client.api("PATCH", "/session/${conv.id}", buildJsonObject {
+                    put("permissions", currentRules ?: JsonArray(emptyList()))
+                })
+            }
+        }
         onRemoteChatCreated?.invoke(conv.id)
         backendScope.launch(worker) {
             localConversations[conv.id] = conv.copy(modelId = _selectedModelId.value)
@@ -1286,18 +1295,19 @@ class OpenCodeChatBackend(
                 localConversations[conv.id] = updated
                 running.add(conv.id)
                 publishConversations()
+                val team = teamAgent
+                val sentRules = if (team == null) sessionRules(prefs.permissionMode.value, _agent.value) else null
                 val body = buildJsonObject {
                     put("id", conv.id)
                     workspacePath(conv)?.let { dir -> put("location", buildJsonObject { put("directory", dir) }) }
                     modelRefJson(_selectedModelId.value, _variant.value)?.let { put("model", it) }
-                    val team = teamAgent
                     if (team != null) {
                         // a Teams member: its hidden agent holds the persona and the tool rules; session rules would
                         // override the agent's, so none are given
                         put("agent", team)
                     } else {
                         if (_agent.value.isNotBlank() && _agent.value != "build") put("agent", _agent.value)
-                        sessionRules(prefs.permissionMode.value, _agent.value)?.let { put("permissions", it) }
+                        sentRules?.let { put("permissions", it) }
                     }
                 }
                 val r = client.post("/session", body)
@@ -1306,6 +1316,14 @@ class OpenCodeChatBackend(
                     return@launch
                 }
                 synchronized(created) { created.add(conv.id) }
+                if (team == null) {
+                    val currentRules = sessionRules(prefs.permissionMode.value, _agent.value)
+                    if (currentRules != sentRules) {
+                        client.api("PATCH", "/session/${conv.id}", buildJsonObject {
+                            put("permissions", currentRules ?: JsonArray(emptyList()))
+                        })
+                    }
+                }
                 onRemoteChatCreated?.invoke(conv.id)
                 // a title asked for before the session existed now has somewhere to go
                 pendingTitles.remove(conv.id)?.let { saved ->
