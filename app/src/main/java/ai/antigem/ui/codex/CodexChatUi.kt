@@ -251,10 +251,10 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
             }
         }
         val contextFirst = ai.antigem.ui.drawer.panelOptions().contextFirst
+        val fraction = context?.fraction
+        val showContext = context != null && context.used > 0L && fraction != null
         val usageChip: @Composable () -> Unit = {
-            val fraction = context?.fraction
-            val showContext = context != null && context.used > 0L && fraction != null
-            if (showContext) ControlChip(
+            if (showContext && fraction != null) ControlChip(
                 text = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
                 icon = Icons.Outlined.DataUsage,
                 color = usageColor(fraction, windowColors),
