@@ -1128,7 +1128,7 @@ fun ChatHistoryDrawer(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .surfaceAmbient(SurfaceKind.SIDEBAR)
+                .then(if (isOpen) Modifier.surfaceAmbient(SurfaceKind.SIDEBAR) else Modifier)
                 // top 6dp (+2dp on the row, +18dp half the 36dp row) centers the header 26dp under the status bar,
                 // the same line as the chat's 52dp top bar title and icons
                 .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 6.dp)
@@ -2598,6 +2598,7 @@ private fun buildVisibleChatTree(
         val allChildren = subagentsByParent[conv.id] ?: emptyList()
         val children = allChildren.filter { it.agent != conv.agent } + allChildren.filter { it.agent == conv.agent }
         val isExpanded = expandedParentIds.contains(conv.id)
+        val counts = descendantCounts(conv.id, subagentsByParent)
         result.add(
             VisibleChatTreeItem(
                 conv = conv,
@@ -2605,8 +2606,8 @@ private fun buildVisibleChatTree(
                 subagents = children,
                 isExpanded = isExpanded,
                 hiddenAncestors = hiddenAncestorsById[conv.id] ?: 0,
-                descendantCount = descendantCountOf(conv.id, subagentsByParent),
-                runningDescendantCount = runningDescendantCountOf(conv.id, subagentsByParent),
+                descendantCount = counts.first,
+                runningDescendantCount = counts.second,
                 isCrossHarness = conv.id in crossHarnessIds,
                 guides = guides
             )
@@ -2692,22 +2693,21 @@ private fun guidesFor(continues: List<Boolean>): List<Boolean> {
     return guides
 }
 
-/** Every chat below [id], at any depth, counted once even if bad data makes a cycle. */
-private fun descendantCountOf(id: String, subagentsByParent: Map<String, List<Conversation>>): Int {
-    val seen = mutableSetOf<String>()
-    fun walk(parent: String): Int = (subagentsByParent[parent] ?: emptyList()).sumOf { child ->
-        if (seen.add(child.id)) 1 + walk(child.id) else 0
-    }
-    return walk(id)
-}
+private val noDescendants = 0 to 0
 
-/** Running chats below [id], at any depth, counted once even if bad data makes a cycle. */
-private fun runningDescendantCountOf(id: String, subagentsByParent: Map<String, List<Conversation>>): Int {
-    val seen = mutableSetOf<String>()
-    fun walk(parent: String): Int = (subagentsByParent[parent] ?: emptyList()).sumOf { child ->
-        if (!seen.add(child.id)) 0 else (if (child.isRunning) 1 else 0) + walk(child.id)
+/** Total and running descendants share a traversal. Malformed parent cycles never count the root. */
+internal fun descendantCounts(id: String, children: Map<String, List<Conversation>>): Pair<Int, Int> {
+    val first = children[id]?.takeIf { it.isNotEmpty() } ?: return noDescendants
+    val seen = hashSetOf(id)
+    val pending = ArrayDeque(first)
+    var running = 0
+    while (pending.isNotEmpty()) {
+        val child = pending.removeLast()
+        if (!seen.add(child.id)) continue
+        if (child.isRunning) running++
+        children[child.id]?.let { pending.addAll(it) }
     }
-    return walk(id)
+    return (seen.size - 1) to running
 }
 
 /** The "Show N more / Show fewer" line under a parent's worker list, on the same tree rail. */

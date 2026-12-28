@@ -14,6 +14,8 @@ import ai.antigem.data.jarvis.JarvisPreferences
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.i18n.L
 import ai.antigem.ui.chat.ChatViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * The app's sidebar content, shared by the chat screen and the Teams page: it reads the chat state
@@ -42,7 +44,9 @@ fun AppDrawerContent(
 ) {
     PublishDrawerVisibility(visible, isOpen)
     val conversations by vm.conversations.collectAsState()
-    val currentConv by vm.currentConversation.collectAsState()
+    val currentId by remember(vm) {
+        vm.currentConversation.map { it?.id }.distinctUntilChanged()
+    }.collectAsState(initial = vm.currentConversation.value?.id)
     val activeInstances by vm.activeInstances.collectAsState()
     val isLoading by vm.isConversationsLoading.collectAsState()
     val hasReceivedInitialSync by vm.hasReceivedInitialSync.collectAsState()
@@ -64,7 +68,7 @@ fun AppDrawerContent(
         onNewJarvisChat = onNewJarvisChat,
         onOpenTeams = onOpenTeams,
         enabledAgents = enabledAgents,
-        currentConversationId = currentConv?.id,
+        currentConversationId = currentId,
         activeInstances = activeInstances,
         isLoading = isLoading,
         hasReceivedInitialSync = hasReceivedInitialSync,
