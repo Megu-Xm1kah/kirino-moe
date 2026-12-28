@@ -167,6 +167,11 @@ object CoreCatalog {
         Spec("rules.configMap", "Config map", CoreGroup.RULES, CoreEntryKind.FILE, "~/helpers/CONFIG-MAP.md"),
 
         // Harness configs
+        Spec("rules.agy", "Antigravity instructions", CoreGroup.RULES, CoreEntryKind.FILE, "~/.agents/harness/agy.md", lab = null),
+        Spec("rules.codex", "Codex instructions", CoreGroup.RULES, CoreEntryKind.FILE, "~/.agents/harness/codex.md", lab = null),
+        Spec("rules.opencode", "OpenCode instructions", CoreGroup.RULES, CoreEntryKind.FILE, "~/.agents/harness/opencode.md", lab = null),
+        Spec("rules.dsh", "DSH instructions", CoreGroup.RULES, CoreEntryKind.FILE, "~/.agents/harness/dsh.md", lab = null),
+        Spec("config.agy", "Antigravity settings", CoreGroup.HARNESS_CONFIGS, CoreEntryKind.FILE, "~/.gemini/config/config.json", lab = null, badges = KEYS),
         Spec("config.opencode", "OpenCode config", CoreGroup.HARNESS_CONFIGS, CoreEntryKind.FILE, "~/.config/opencode/opencode.jsonc", badges = KEYS),
         Spec("config.opencodeBridge", "OpenCode bridge config", CoreGroup.HARNESS_CONFIGS, CoreEntryKind.FILE, "~/.antigem_bridge/opencode/opencode.json", lab = null, role = CoreRole.GENERATED, badges = KEYS),
         Spec("config.dsh", "DSH config", CoreGroup.HARNESS_CONFIGS, CoreEntryKind.FILE, "~/.local/share/dsh/config.json", role = CoreRole.COPY, labRole = CoreRole.LIVE, badges = KEYS),

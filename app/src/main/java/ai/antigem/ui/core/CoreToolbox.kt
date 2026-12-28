@@ -2,6 +2,12 @@ package ai.antigem.ui.core
 
 import ai.antigem.data.core.*
 import ai.antigem.i18n.L
+import ai.antigem.domain.model.AgentKind
+import ai.antigem.ui.agents.AgentMark
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -65,7 +71,9 @@ internal fun CoreToolbox(
                     CoreCatalog.isNeverListed(root.path, CoreScope.PHONE)) emptyList()
                 else buildList {
                     add(CorePin(root.path, root.name, CoreEntryKind.FOLDER, CoreScope.PHONE))
-                    for (name in listOf("AGENTS.md", "README.md", "INDEX.md", "MEMORY.md", "PLAN.md", "STATE.md", "CLAUDE.md", "GEMINI.md")) {
+                    for (name in listOf("AGENTS.md", "README.md", "INDEX.md", "MEMORY.md", "PLAN.md", "STATE.md", "CLAUDE.md", "GEMINI.md",
+                        "docs/INDEX.md", "docs/SPEC.md", "docs/MAP.md", "docs/STATE.md", "docs/GOTCHAS.md",
+                        "docs/PLAN-WORKSPACE-2026-12-28.md", "docs/CORE-TOOLBOX.md", "docs/DRAWER-FOCUS.md", "docs/COMPANION-AND-CHAT.md")) {
                         val file = File(root, name)
                         if (file.isFile && file.canonicalFile == file) {
                             add(CorePin(file.path, name, CoreEntryKind.FILE, CoreScope.PHONE))
@@ -93,6 +101,11 @@ internal fun CoreToolbox(
     }
     val folder = directory
     val source = machine
+    val metadata = remember(catalog, source) {
+        catalog.mapNotNull { item -> item.pathFor(source)?.let { it to item } }.toMap()
+    }
+    val pinnedPaths = remember(pins, source) { pins.filter { it.scope == source }.map { it.path }.toSet() }
+    val folded = remember(source, tab) { mutableStateMapOf<String, Boolean>() }
     val rows = remember(pins, catalog, tab, source, localProject) {
         buildList<CorePin> {
             if (tab == Tool.Files) {
@@ -131,6 +144,11 @@ internal fun CoreToolbox(
             }
         }
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            shape = RoundedCornerShape(18.dp),
+            leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            trailingIcon = if (query.isBlank()) null else ({
+                IconButton({ query = "" }) { Icon(Icons.Outlined.Close, L.common.close) }
+            }),
             singleLine = true, placeholder = { Text(if (folder == null && source == CoreScope.PHONE)
                 L.workspacePanel.filter else L.workspacePanel.search) })
         val data = if (folder == null) rows else listing
@@ -150,6 +168,18 @@ internal fun CoreToolbox(
         }
         val hits = if (source == CoreScope.PHONE && folder == null && term.isNotEmpty())
             shortcuts.filter { it.scope == CommandScope.PHONE && it.label.contains(term, true) } else emptyList()
+        val sections = remember(matches, metadata, pinnedPaths, folder, tab, term) {
+            matches.groupBy { row ->
+                val entry = metadata[row.path]
+                when {
+                    folder != null || term.isNotEmpty() -> ""
+                    row.path in pinnedPaths -> "pinned"
+                    entry == null -> "workspace"
+                    else -> listOf("agy", "opencode", "codex", "dsh", "claude")
+                        .firstOrNull { entry.id.substringAfter('.').contains(it, true) } ?: entry.group.name
+                }
+            }
+        }
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
             if (root != null && folder == null && tab == Tool.Files && source == CoreScope.PHONE && term.length >= 2) item {
                 TextButton({ scanError = false; deep = !deep }) {
@@ -167,10 +197,22 @@ internal fun CoreToolbox(
             }
             if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             else if (matches.isEmpty() && hits.isEmpty() && !deep) item { Text(if (failed) L.workspacePanel.failed else L.workspacePanel.empty) }
-            items(matches, key = { it.path }) { row ->
-                val pinned = pins.any { it.scope == source && it.path == row.path }
+            for ((section, entries) in sections) {
+            val closed = folded[section] ?: (section == "GENERATED" || section == "SYNC_TOOLING")
+            if (section.isNotEmpty()) item(key = "section:$section") {
+                CoreSection(section, entries.size, closed) { folded[section] = !closed }
+            }
+            if (closed) continue
+            items(entries, key = { it.path }) { row ->
+                val pinned = row.path in pinnedPaths
+                val entry = metadata[row.path]
                 val isFolder = row.kind == CoreEntryKind.FOLDER
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(when {
+                        entry?.hasKeys == true -> Icons.Outlined.Lock
+                        isFolder -> Icons.Outlined.Folder
+                        else -> Icons.Outlined.Description
+                    }, null, Modifier.padding(end = 10.dp).size(19.dp), tint = MaterialTheme.colorScheme.primary)
                     Column(Modifier.weight(1f).clickable {
                         if (isFolder) {
                             query = ""
@@ -179,15 +221,66 @@ internal fun CoreToolbox(
                     }.padding(vertical = 12.dp)) {
                         Text(row.label + if (isFolder) "  ›" else "", maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleSmall)
-                        Text(row.path, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        val role = when (entry?.roleFor(source)) {
+                            CoreRole.SOURCE -> L.workspacePanel.sourceRole
+                            CoreRole.GENERATED -> L.workspacePanel.generatedRole
+                            CoreRole.LIVE -> L.workspacePanel.liveRole
+                            CoreRole.COPY -> L.workspacePanel.copyRole
+                            null -> ""
+                        }
+                        if (entry != null) Text(if (entry.hasKeys) "$role · ${L.workspacePanel.sensitive}" else role,
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text(if (source == CoreScope.PHONE) row.path.replaceFirst(home.absolutePath, "~") else row.path,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    TextButton({
+                    IconButton({
                         if (pinned) CorePinnedStore.remove(row.path, source)
                         else CorePinnedStore.add(row.path, row.label, row.kind, source)
-                    }) { Text(if (pinned) L.workspacePanel.unpin else L.workspacePanel.pin) }
+                    }) { Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                        if (pinned) L.workspacePanel.unpin else L.workspacePanel.pin,
+                        Modifier.size(18.dp), tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline) }
+                }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CoreSection(id: String, count: Int, closed: Boolean, toggle: () -> Unit) {
+    val agent = when (id) {
+        "agy" -> AgentKind.AGY
+        "opencode" -> AgentKind.OPENCODE
+        "codex" -> AgentKind.CODEX
+        "dsh" -> AgentKind.DSH
+        "claude" -> AgentKind.CLAUDE
+        else -> null
+    }
+    val title = when (id) {
+        "agy" -> "Antigravity"
+        "opencode" -> "OpenCode"
+        "codex" -> "Codex"
+        "dsh" -> "DeepSeek Harness"
+        "claude" -> "Claude Code"
+        "pinned" -> L.workspacePanel.pinnedGroup
+        "workspace" -> L.workspacePanel.workspace
+        "RULES" -> L.workspacePanel.rulesGroup
+        "MEMORY" -> L.workspacePanel.memory
+        "SYNC_TOOLING" -> L.workspacePanel.syncGroup
+        "SKILLS_COMMANDS" -> L.workspacePanel.toolsGroup
+        "GENERATED" -> L.workspacePanel.copiesGroup
+        else -> L.workspacePanel.configGroup
+    }
+    Surface(onClick = toggle, shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (agent != null) AgentMark(agent, size = 20.dp)
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Text(count.toString(), color = MaterialTheme.colorScheme.primary)
+            Icon(if (closed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, null)
         }
     }
 }
