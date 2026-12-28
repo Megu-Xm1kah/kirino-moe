@@ -267,6 +267,7 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
         )
     }
     if (agentSheet) {
+        LaunchedEffect(Unit) { backend.refreshAgents() }
         val list = agents.ifEmpty {
             listOf(
                 ai.antigem.data.agent.opencode.OpenCodeAgent("build", "build", ""),

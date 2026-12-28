@@ -647,7 +647,14 @@ class OpenCodeChatBackend(
     fun reloadServer(onResult: (reloaded: Boolean, message: String?, error: String?) -> Unit) {
         backendScope.launch {
             client.reload().fold(
-                { onResult(it.reloaded, it.message, null) },
+                {
+                    if (it.reloaded) {
+                        refreshModels()
+                        refreshAgents()
+                        refreshSlashCommands()
+                    }
+                    onResult(it.reloaded, it.message, null)
+                },
                 { onResult(false, null, it.message ?: it.toString()) }
             )
         }
@@ -795,10 +802,18 @@ class OpenCodeChatBackend(
 
     fun refreshAgents() {
         backendScope.launch {
-            client.get("/agent").onSuccess { res ->
-                _agents.value = res.obj().a("data").orEmpty().mapNotNull { it.obj() }
+            repeat(2) { attempt ->
+                val res = client.get("/agent").getOrElse { return@launch }
+                val list = res.obj().a("data").orEmpty().mapNotNull { it.obj() }
                     .filter { it.bool("hidden") != true && it.str("mode") != "subagent" }
                     .map { OpenCodeAgent(it.str("id").orEmpty(), it.str("name") ?: it.str("id").orEmpty(), it.str("description").orEmpty()) }
+                if (list.isNotEmpty()) {
+                    _agents.value = list
+                    return@launch
+                }
+                // OpenCode can return an empty list while loading config at startup.
+                if (attempt > 0 || _agents.value.isNotEmpty()) return@launch
+                delay(1_500L)
             }
         }
     }
