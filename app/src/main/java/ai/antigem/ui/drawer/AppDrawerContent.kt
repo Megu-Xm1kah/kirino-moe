@@ -46,7 +46,7 @@ fun AppDrawerContent(
     val conversations by vm.conversations.collectAsState()
     val currentId by remember(vm) {
         vm.currentConversation.map { it?.id }.distinctUntilChanged()
-    }.collectAsState(initial = vm.currentConversation.value?.id)
+    }.collectAsState(initial = null)
     val activeInstances by vm.activeInstances.collectAsState()
     val isLoading by vm.isConversationsLoading.collectAsState()
     val hasReceivedInitialSync by vm.hasReceivedInitialSync.collectAsState()
