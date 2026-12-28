@@ -45,6 +45,7 @@ import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import ai.antigem.ui.settings.search.searchTarget
 import ai.antigem.ui.settings.search.SearchableSetting
+import ai.antigem.ui.settings.search.searchableSetting
 import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
 import kotlinx.coroutines.launch
@@ -142,9 +143,35 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
     val darkThemes = remember(all, favorites) { favoritesFirst(all.filter { it.dark }, favorites) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // what shows behind the chat: the theme's wallpaper, none, or the user's picture
-        ChatWallpaperCard(cardBg)
-        ThemePerformanceSettings()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                L.settings.studio.activeTheme(activeTheme.name),
+                modifier = Modifier.weight(1f),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            TextButton(
+                onClick = { duplicateTheme(activeTheme) },
+                modifier = Modifier.searchableSetting(SettingsSection.THEMES, L.settings.studio.duplicate)
+            ) { Text(L.settings.studio.duplicate) }
+        }
+        ThemeAppearanceSettings(
+            cardBg = cardBg,
+            theme = activeTheme,
+            appearance = appearanceDraft,
+            dirty = appearanceDirty,
+            onSave = { updated ->
+                val bounded = updated.bounded()
+                appearanceDraft = bounded
+                saveDraft(bounded)
+            }
+        )
+        ThemeBundleSettings(theme = activeTheme, cardBg = cardBg)
+
+        SearchableSetting(SettingsSection.THEMES, L.settings.studio.library) {
+            Text(L.settings.studio.library, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        }
         SearchableSetting(
             SettingsSection.THEMES, L.settings.themeGallery.lightTheme, hint = L.settings.themeGallery.usedInLightModeAndBy,
             keywords = "colors palette day"
@@ -183,6 +210,11 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
             onDuplicate = ::duplicateTheme,
             onDelete = { toDelete = it }
         )
+
+        SearchableSetting(SettingsSection.THEMES, L.settings.studio.details) {
+            Text(L.settings.studio.details, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        }
+        ChatWallpaperCard(cardBg)
         ThemeFontSettings(
             cardBg = cardBg,
             appearance = appearanceDraft,
@@ -193,20 +225,9 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
                 saveDraft(bounded)
             }
         )
-        ThemeAppearanceSettings(
-            cardBg = cardBg,
-            theme = activeTheme,
-            appearance = appearanceDraft,
-            dirty = appearanceDirty,
-            onSave = { updated ->
-                val bounded = updated.bounded()
-                appearanceDraft = bounded
-                saveDraft(bounded)
-            }
-        )
+        ThemePerformanceSettings()
         ThemeOverrideSettings(cardBg = cardBg)
         CompanionSettingsEntry(cardBg = cardBg)
-        ThemeBundleSettings(theme = activeTheme, cardBg = cardBg)
         Text(
             L.settings.themeGallery.makeYourOwnAddTheTheme,
             fontSize = 11.5.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)

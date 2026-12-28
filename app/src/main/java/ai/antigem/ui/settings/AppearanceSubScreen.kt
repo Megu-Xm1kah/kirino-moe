@@ -14,6 +14,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -90,10 +91,10 @@ internal fun AppearanceSubScreen(
         val appFontScale = ai.antigem.theme.LocalAppFontScale.current
         var pendingAppFontScale by remember(appFontScale) { mutableFloatStateOf(appFontScale) }
         // its shown title has the size in it: search knows it by the plain one
-        Column(Modifier.searchableSetting(
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(cardBg).searchableSetting(
             SettingsSection.APPEARANCE, L.settings.dialog.appTextSize, hint = L.settings.dialog.settingsListsMenusAndDialogsChat,
             keywords = "font zoom scale bigger smaller"
-        )) {
+        ).padding(16.dp)) {
             Text(
                 text = L.settings.dialog.appTextSizeValue((pendingAppFontScale * 100).roundToInt()),
                 fontSize = 14.sp,
@@ -225,14 +226,14 @@ internal fun AppearanceSubScreen(
 
                 val presets = listOf(0.85f to L.settings.dialog.small, 1.00f to L.settings.dialog.normal, 1.15f to L.settings.dialog.medium, 1.30f to L.settings.dialog.large, 1.50f to L.settings.dialog.huge)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     presets.forEach { (scale, label) ->
                         val isSelected = kotlin.math.abs(chatFontScale - scale) < 0.04f
                         Surface(
                             modifier = Modifier
-                                .weight(1f)
+                                .widthIn(min = 64.dp)
                                 .a11yMinTouchTarget(LocalTalkBackOn.current)
                                 .clip(RoundedCornerShape(8.dp))
                                 .selectable(selected = isSelected, role = Role.RadioButton) { onSetChatFontScale(scale) },
@@ -241,7 +242,7 @@ internal fun AppearanceSubScreen(
                             border = BorderStroke(1.dp, if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
                         ) {
                             Box(
-                                modifier = Modifier.padding(vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(

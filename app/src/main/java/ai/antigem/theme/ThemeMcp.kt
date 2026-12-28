@@ -21,7 +21,7 @@ object ThemeMcp {
         "A theme can also style the chat, the sidebar and the terminal separately with appearance: each surface takes wallpaper (a drawn id from " +
         "theme_wallpapers, art:<id>, image or none), fade 0 to 1, zoom 1 to 4, offsetX/offsetY -1 to 1 (normalized across the available crop, 0 centers), " +
         "vignette 0 to 1, material controls opacity 0 to 1, blurDp 0 to 32, borderDp 0 to 4 (0 disables the border), cornerDp 0 to 48, and ambient " +
-        "(none, stars, dust, sparkles or aurora); border style takes borderMode (none, separator, outline, inner_glow, gradient or adaptive; null means adaptive), " +
+        "(use the ambient enum in the surface schema), with ambientIntensity, ambientSpeed, ambientDensity, ambientSize, ambientAlpha, ambientDrift and ambientColorMode; border style takes borderMode (none, separator, outline, inner_glow, gradient or adaptive; null means adaptive), " +
         "borderColor and borderEndColor (#RRGGBB) and borderOpacity 0 to 1; wallpaper controls wallpaperBlurDp 0 to 32, brightness 0 to 2 (1 unchanged), " +
         "saturation 0 to 2 (1 unchanged) and dim 0 to 1. Alongside chat/sidebar/terminal, appearance takes uiFont, chatFont and monoFont (default, sans, serif, " +
         "monospace, or font:<safe local asset id>; never raw paths), density (compact, normal or cozy) and bubbleStyle (solid, glass, outlined or gradient). " +
@@ -89,6 +89,14 @@ object ThemeMcp {
             put("tintColor", prop("string", "Tint color as #RRGGBB; null clears the override and inherits the theme's color; omitted on update keeps the previous choice"))
             put("tintOpacity", prop("number", "0 to 1: tint opacity; null clears the override and inherits the theme's default; omitted on update keeps the previous choice"))
             put("ambient", prop("string", "Ambient background effect: \"none\" explicitly turns it off (persisted as \"none\"); null clears the override and inherits the theme's default; omitted on update keeps the previous choice", SurfaceStyle.AMBIENTS))
+            put("ambientEnabled", prop("boolean", "Enable the configured effect"))
+            put("ambientColorMode", prop("string", "Particle palette", SurfaceStyle.AMBIENT_COLOR_MODES))
+            put("ambientIntensity", prop("number", "0.2 to 2.5, null inherits"))
+            put("ambientSpeed", prop("number", "0.25 to 3, null inherits"))
+            put("ambientDensity", prop("number", "0.3 to 2.5, null inherits"))
+            put("ambientSize", prop("number", "0.5 to 2.2, null inherits"))
+            put("ambientAlpha", prop("number", "0 to 1, null inherits"))
+            put("ambientDrift", prop("number", "-1 to 1, null inherits"))
         })
     }
 
@@ -573,6 +581,18 @@ object ThemeMcp {
                     }
                 }
                 "ambientenabled", "ambient_enabled" -> style = style.copy(ambientEnabled = booleanAfter(o, raw, "$label.ambientEnabled", style.ambientEnabled, problems))
+                "ambientcolormode", "ambient_color_mode" -> {
+                    val mode = o.optString(raw).trim().lowercase()
+                    if (o.isNull(raw)) style = style.copy(ambientColorMode = null)
+                    else if (mode in SurfaceStyle.AMBIENT_COLOR_MODES) style = style.copy(ambientColorMode = mode)
+                    else problems += "$label.ambientColorMode is invalid"
+                }
+                "ambientintensity", "ambient_intensity" -> style = style.copy(ambientIntensity = boundedNumber(o, raw, "$label.ambientIntensity", 0.2f, 2.5f, style.ambientIntensity, problems))
+                "ambientspeed", "ambient_speed" -> style = style.copy(ambientSpeed = boundedNumber(o, raw, "$label.ambientSpeed", 0.25f, 3f, style.ambientSpeed, problems))
+                "ambientdensity", "ambient_density" -> style = style.copy(ambientDensity = boundedNumber(o, raw, "$label.ambientDensity", 0.3f, 2.5f, style.ambientDensity, problems))
+                "ambientsize", "ambient_size" -> style = style.copy(ambientSize = boundedNumber(o, raw, "$label.ambientSize", 0.5f, 2.2f, style.ambientSize, problems))
+                "ambientalpha", "ambient_alpha" -> style = style.copy(ambientAlpha = boundedNumber(o, raw, "$label.ambientAlpha", 0f, 1f, style.ambientAlpha, problems))
+                "ambientdrift", "ambient_drift" -> style = style.copy(ambientDrift = boundedNumber(o, raw, "$label.ambientDrift", -1f, 1f, style.ambientDrift, problems))
                 else -> problems += "unknown appearance field \"$raw\" for $surfaceKey"
             }
         }

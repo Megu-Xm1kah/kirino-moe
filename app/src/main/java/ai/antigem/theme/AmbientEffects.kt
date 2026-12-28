@@ -57,7 +57,9 @@ data class AmbientParams(
     val density: Float,
     val speed: Float,
     val size: Float,
-    val colorMode: String
+    val colorMode: String,
+    val drift: Float = 0f,
+    val alpha: Float = 1f
 )
 
 internal class AmbientScene(val effect: String, val motes: List<AmbientMote>)
@@ -72,7 +74,7 @@ object AmbientEffects {
     const val RAIN = "rain"
     const val GRID = "grid"
 
-    private val names = setOf(STARS, DUST, SPARKLES, AURORA, FIREFLIES, RAIN, GRID)
+    private val names = SurfaceStyle.AMBIENTS.toSet() - SurfaceStyle.AMBIENT_NONE
 
     /** The normalized effect name, or null when nothing should be drawn. */
     fun normalize(value: String?): String? {
@@ -94,7 +96,9 @@ object AmbientEffects {
             style.ambientDensity ?: 1f,
             style.ambientSpeed ?: 1f,
             style.ambientSize ?: 1f,
-            style.ambientColorMode ?: "theme"
+            style.ambientColorMode ?: "theme",
+            style.ambientDrift ?: 0f,
+            style.ambientAlpha ?: 1f
         )
     }
 
@@ -117,6 +121,14 @@ object AmbientEffects {
             SPARKLES -> 18
             FIREFLIES -> 15
             RAIN -> 48
+            "snow" -> 42
+            "petals" -> 21
+            "bokeh" -> 12
+            "comets" -> 10
+            "ripples", "orbits", "sonar" -> 8
+            "matrix", "bubbles", "diamonds" -> 16
+            "constellations", "embers", "confetti" -> 28
+            "waves" -> 5
             else -> 0
         }
         val count = if (baseCount == 0) 0 else (baseCount * density).roundToInt().coerceIn(4, 120)
@@ -214,6 +226,8 @@ private fun DrawScope.drawAmbientScene(
     fun paint(index: Int, alpha: Float, natural: Color = tint): Color {
         val color = when (params.colorMode) {
             "mono" -> if (dark) Color.White else Color.Black
+            "duo" -> if (index % 2 == 0) primary else secondary
+            "rainbow" -> Color.hsv((index * 137f) % 360f, 0.62f, if (dark) 1f else 0.7f)
             "accent" -> when (index % 3) {
                 0 -> primary
                 1 -> secondary
@@ -221,7 +235,7 @@ private fun DrawScope.drawAmbientScene(
             }
             else -> natural
         }
-        return color.copy(alpha = (alpha * params.intensity).coerceIn(0f, 0.85f))
+        return color.copy(alpha = (alpha * params.intensity).coerceIn(0f, 0.85f) * params.alpha)
     }
     fun glow(c: Offset, radius: Float, color: Color) {
         val brush = Brush.radialGradient(listOf(color, color.copy(alpha = 0f)), c, radius)
@@ -253,7 +267,7 @@ private fun DrawScope.drawAmbientScene(
             else -> scene.motes.forEachIndexed { i, m ->
                 val angle = TAU * (phase * m.cycle + m.phase)
                 val pulse = 0.5f + 0.5f * sin(angle * 2)
-                val c = Offset(m.x * w, m.y * h)
+                val c = Offset(m.x * w + params.drift * unit * 32f * sin(angle), m.y * h)
                 val natural = if (m.size > 0.72f) primary else tint
                 when (scene.effect) {
                     AmbientEffects.STARS -> {
@@ -281,11 +295,105 @@ private fun DrawScope.drawAmbientScene(
                         drawLine(color, c - Offset(len, 0f), c + Offset(len, 0f), unit)
                         drawLine(color, c - Offset(0f, len), c + Offset(0f, len), unit)
                     }
+                    "waves" -> {
+                        val mid = h * (i + 1f) / (scene.motes.size + 1)
+                        var prev = Offset(0f, mid + unit * 12f * sin(angle))
+                        for (j in 1..48) {
+                            val next = Offset(w * j / 48f, mid + unit * 12f *
+                                sin(angle + TAU * j / 48f * (1.5f + params.drift)))
+                            drawLine(paint(i, 0.16f, primary), prev, next, unit * 1.2f)
+                            prev = next
+                        }
+                    }
+                    "ripples", "sonar" -> {
+                        val t = (m.phase + phase * m.cycle) % 1f
+                        val r = unit * (2f + t * 42f)
+                        val color = paint(i, (1f - t) * 0.32f, secondary)
+                        drawCircle(color, r, c, style = androidx.compose.ui.graphics.drawscope.Stroke(unit))
+                        if (scene.effect == "sonar") {
+                            drawLine(color, c, c + Offset(sin(angle), sin(angle + TAU / 4f)) * r, unit)
+                            drawCircle(color, unit * 2f, c)
+                        }
+                    }
+                    "orbits" -> {
+                        val r = unit * (10f + 30f * m.size)
+                        drawCircle(paint(i, 0.09f), r, c, style = androidx.compose.ui.graphics.drawscope.Stroke(unit))
+                        drawCircle(paint(i, 0.5f, primary), unit * 2f, c + Offset(sin(angle), sin(angle + TAU / 4f)) * r)
+                        drawCircle(paint(i, 0.28f, secondary), unit * 3f, c)
+                    }
+                    "constellations" -> {
+                        drawCircle(paint(i, 0.2f + pulse * 0.5f), unit * 1.6f, c)
+                        if (i % 4 != 0) {
+                            val prev = scene.motes[i - 1]
+                            val x = prev.x * w + params.drift * unit * 32f * sin(TAU * (phase * prev.cycle + prev.phase))
+                            drawLine(paint(i, 0.13f, primary), c, Offset(x, prev.y * h), unit * 0.6f)
+                        }
+                    }
+                    "diamonds" -> {
+                        val dx = Offset(unit * (2f + pulse * 4f), 0f)
+                        val dy = Offset(0f, unit * 8f)
+                        val color = paint(i, 0.12f + pulse * 0.25f, tertiary)
+                        drawLine(color, c - dx, c - dy, unit)
+                        drawLine(color, c - dy, c + dx, unit)
+                        drawLine(color, c + dx, c + dy, unit)
+                        drawLine(color, c + dy, c - dx, unit)
+                    }
+                    "matrix", "bubbles", "embers", "confetti",
+                    "snow", "petals", "bokeh", "comets" -> {
+                        val travel = (m.y + phase * m.cycle) % 1f
+                        val rises = scene.effect == "bokeh" || scene.effect == "bubbles" || scene.effect == "embers"
+                        val y = (if (rises) 1f - travel else travel) * h
+                        val sway = sin(angle) * unit * 14f
+                        val slope = params.drift + if (scene.effect == "comets") -0.8f else 0f
+                        val x = ((m.x * w + slope * y + sway) % w + w) % w
+                        val point = Offset(x, y)
+                        val radius = unit * (1f + m.size * 2f)
+                        val fade = sin(TAU * 0.5f * travel).coerceAtLeast(0f)
+                        when (scene.effect) {
+                            "bubbles" -> {
+                                drawCircle(paint(i, fade * 0.25f, secondary), radius * 4f, point,
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(unit))
+                                drawCircle(paint(i, fade * 0.48f), unit, point - Offset(radius, radius * 2f))
+                            }
+                            "embers" -> {
+                                drawCircle(paint(i, fade * 0.13f, Color(0xFFFF6010)), radius * 2f, point)
+                                drawCircle(paint(i, fade * 0.7f, Color(0xFFFFB444)), radius * pulse, point)
+                            }
+                            "confetti" -> drawLine(paint(i, fade * 0.48f, if (i % 2 == 0) primary else tertiary),
+                                point, point + Offset(sin(angle), sin(angle + TAU / 4f)) * unit * 6f, unit * 3f)
+                            "matrix" -> for (j in 0..6) {
+                                val bit = point - Offset(0f, j * unit * 8f)
+                                val color = paint(i, fade * (7 - j) * 0.07f, Color(0xFF38D891))
+                                if ((i + j) % 3 == 0) {
+                                    drawCircle(color, unit * 2f, bit, style = androidx.compose.ui.graphics.drawscope.Stroke(unit))
+                                } else drawLine(color, bit, bit + Offset(0f, unit * 4f), unit)
+                            }
+                            "snow" -> drawCircle(paint(i, fade * 0.55f), radius, point)
+                            "petals" -> {
+                                val tip = point + Offset(radius * sin(angle) * 2f, radius)
+                                drawLine(paint(i, fade * 0.52f, secondary), point, tip, radius)
+                                drawCircle(paint(i, fade * 0.4f, primary), radius * 0.65f, point)
+                            }
+                            "bokeh" -> {
+                                drawCircle(paint(i, fade * 0.07f, primary), radius * 10f, point)
+                                drawCircle(paint(i, fade * 0.09f, secondary), radius * 8f, point)
+                            }
+                            else -> {
+                                val step = Offset(slope, 1f) * (unit * 6f)
+                                for (j in 0..5) {
+                                    drawLine(paint(i, fade * (6 - j) * 0.06f, primary),
+                                        point - step * j.toFloat(), point - step * (j + 1f), unit)
+                                }
+                                drawCircle(paint(i, fade * 0.8f), radius, point)
+                            }
+                        }
+                    }
                     AmbientEffects.RAIN -> {
                         val len = unit * (8f + 14f * m.size)
                         val y = ((m.y + phase * (6 + 3 * m.cycle)) % 1f) * (h + len) - len
-                        val x = ((m.x - y * 0.22f / w) % 1f + 1f) % 1f * w
-                        val delta = Offset(-len * 0.22f, len)
+                        val slope = 0.22f - params.drift
+                        val x = ((m.x - y * slope / w) % 1f + 1f) % 1f * w
+                        val delta = Offset(-len * slope, len)
                         val color = paint(i, 0.08f + 0.12f * m.size, natural)
                         val start = Offset(x, y)
                         drawLine(color, start, start + delta, unit * 0.65f)

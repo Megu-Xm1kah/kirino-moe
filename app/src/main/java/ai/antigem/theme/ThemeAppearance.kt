@@ -86,6 +86,8 @@ data class SurfaceStyle(
     val ambientSpeed: Float? = null,
     val ambientSize: Float? = null,
     val ambientColorMode: String? = null,
+    val ambientDrift: Float? = null,
+    val ambientAlpha: Float? = null,
 ) {
     /** Whether every field is null (inherits the theme's normal look). */
     fun isEmpty(): Boolean =
@@ -94,7 +96,8 @@ data class SurfaceStyle(
             saturation == null && dim == null && borderDp == null && cornerDp == null && borderMode == null && borderColor == null &&
             borderEndColor == null && borderOpacity == null && tintColor == null && tintOpacity == null && ambient == null &&
             ambientEnabled == null && ambientIntensity == null && ambientDensity == null &&
-            ambientSpeed == null && ambientSize == null && ambientColorMode == null
+            ambientSpeed == null && ambientSize == null && ambientColorMode == null &&
+            ambientDrift == null && ambientAlpha == null
 
     /** This style with every numeric field inside its allowed range (non-finite numbers dropped) and a valid ambient. */
     fun bounded(): SurfaceStyle = copy(
@@ -122,6 +125,8 @@ data class SurfaceStyle(
         ambientDensity = ambientDensity?.takeIf { it.isFinite() }?.coerceIn(AMBIENT_DENSITY_MIN, AMBIENT_DENSITY_MAX),
         ambientSpeed = ambientSpeed?.takeIf { it.isFinite() }?.coerceIn(AMBIENT_SPEED_MIN, AMBIENT_SPEED_MAX),
         ambientSize = ambientSize?.takeIf { it.isFinite() }?.coerceIn(AMBIENT_SIZE_MIN, AMBIENT_SIZE_MAX),
+        ambientDrift = ambientDrift?.takeIf { it.isFinite() }?.coerceIn(-1f, 1f),
+        ambientAlpha = ambientAlpha?.takeIf { it.isFinite() }?.coerceIn(0f, 1f),
         ambientColorMode = ambientColorMode?.trim()?.lowercase()?.takeIf { it in AMBIENT_COLOR_MODES }
     )
 
@@ -159,6 +164,8 @@ data class SurfaceStyle(
             ambientDensity = override.ambientDensity ?: ambientDensity,
             ambientSpeed = override.ambientSpeed ?: ambientSpeed,
             ambientSize = override.ambientSize ?: ambientSize,
+            ambientDrift = override.ambientDrift ?: ambientDrift,
+            ambientAlpha = override.ambientAlpha ?: ambientAlpha,
             ambientColorMode = override.ambientColorMode ?: ambientColorMode,
         )
     }
@@ -192,6 +199,8 @@ data class SurfaceStyle(
         ambientDensity?.let { put(KEY_AMBIENT_DENSITY, it) }
         ambientSpeed?.let { put(KEY_AMBIENT_SPEED, it) }
         ambientSize?.let { put(KEY_AMBIENT_SIZE, it) }
+        ambientDrift?.let { put(KEY_AMBIENT_DRIFT, it) }
+        ambientAlpha?.let { put(KEY_AMBIENT_ALPHA, it) }
         ambientColorMode?.let { put(KEY_AMBIENT_COLOR_MODE, it) }
     }
 
@@ -223,6 +232,8 @@ data class SurfaceStyle(
         const val KEY_AMBIENT_DENSITY = "ambientDensity"
         const val KEY_AMBIENT_SPEED = "ambientSpeed"
         const val KEY_AMBIENT_SIZE = "ambientSize"
+        const val KEY_AMBIENT_DRIFT = "ambientDrift"
+        const val KEY_AMBIENT_ALPHA = "ambientAlpha"
         const val KEY_AMBIENT_COLOR_MODE = "ambientColorMode"
         const val AMBIENT_INTENSITY_MIN = 0.2f
         const val AMBIENT_INTENSITY_MAX = 2.5f
@@ -232,14 +243,15 @@ data class SurfaceStyle(
         const val AMBIENT_SPEED_MAX = 3f
         const val AMBIENT_SIZE_MIN = 0.5f
         const val AMBIENT_SIZE_MAX = 2.2f
-        val AMBIENT_COLOR_MODES = listOf("theme", "accent", "mono")
+        val AMBIENT_COLOR_MODES = listOf("theme", "accent", "mono", "duo", "rainbow")
 
         /** Explicitly no wallpaper on this surface; null instead clears the override and inherits the theme's. */
         const val WALLPAPER_NONE = "none"
 
         /** Every ambient effect a surface can choose; "none" explicitly turns it off. */
         const val AMBIENT_NONE = "none"
-        val AMBIENTS = listOf(AMBIENT_NONE, "stars", "dust", "sparkles", "aurora", "fireflies", "rain", "grid")
+        val AMBIENTS = listOf(AMBIENT_NONE, "stars", "dust", "sparkles", "aurora", "fireflies", "rain", "grid", "snow", "petals", "bokeh", "comets",
+            "ripples", "bubbles", "embers", "matrix", "waves", "orbits", "constellations", "confetti", "diamonds", "sonar")
 
         const val FADE_MIN = 0f
         const val FADE_MAX = 1f
@@ -365,6 +377,8 @@ data class SurfaceStyle(
                 ambientDensity = number(o, KEY_AMBIENT_DENSITY),
                 ambientSpeed = number(o, KEY_AMBIENT_SPEED),
                 ambientSize = number(o, KEY_AMBIENT_SIZE),
+                ambientDrift = number(o, KEY_AMBIENT_DRIFT),
+                ambientAlpha = number(o, KEY_AMBIENT_ALPHA),
                 ambientColorMode = o.optString(KEY_AMBIENT_COLOR_MODE),
             ).bounded()
             return style.takeUnless { it.isEmpty() }

@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -224,7 +226,7 @@ fun ThemeDraftPreview(
                                 }
                             }
                         }
-                        if (ambient != null && !(fullScreen && surface == SurfaceKind.SIDEBAR)) {
+                        if (ambient != null && !fullScreen) {
                             drawAmbientStatic(
                                 params = ambient,
                                 base = if (surface == SurfaceKind.TERMINAL) terminalBg else scheme.background,
@@ -235,6 +237,12 @@ fun ThemeDraftPreview(
                         }
                     }
                     .then(sidebarOverlay)
+                    .then(
+                        if (fullScreen && ambient != null && surface != SurfaceKind.SIDEBAR) {
+                            Modifier.ambientPreview(ambient, if (surface == SurfaceKind.TERMINAL) terminalBg else scheme.background,
+                                scheme.primary, scheme.secondary, scheme.tertiary)
+                        } else Modifier
+                    )
             ) {
                 when (surface) {
                     SurfaceKind.CHAT -> if (fullScreen) {
@@ -282,16 +290,12 @@ fun ThemeDraftPreview(
                                     )
                                 }
                                 drawSidebarMaterial(sidebarShape, material, scheme, hasSidebarWallpaper)
-                                if (ambient != null) {
-                                    drawAmbientStatic(
-                                params = ambient,
-                                        base = background,
-                                        primary = scheme.primary,
-                                        secondary = scheme.secondary,
-                                        tertiary = scheme.tertiary
-                                    )
-                                }
                             }
+                            .then(
+                                if (ambient != null) Modifier.ambientPreview(
+                                    ambient, background, scheme.primary, scheme.secondary, scheme.tertiary
+                                ) else Modifier
+                            )
                             .appearanceTintBehind(sidebarTint, sidebarShape)
                             .appearanceBorder(
                                 style = sidebarStyle,
@@ -1092,6 +1096,7 @@ private fun FullScreenChatSample(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
@@ -1351,52 +1356,56 @@ private fun FullScreenSidebarSample(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.height(4.dp))
-        SidebarHeader(
-            text = L.drawer.chatHistoryDrawer.pinned,
-            accent = scheme.primary,
-            pin = true,
-            component = sidebarHeader,
-            shape = headerShape,
-            borderColor = borderColor,
-            fonts = fonts
-        )
-        chatRows.forEach { (title, time, selected) ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(rowShape)
-                    .previewAppearanceComponent(
-                        component = sidebarRow,
-                        shape = rowShape,
-                        fallbackFill = scheme.surface,
-                        borderFallbackColor = borderColor
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(rowGap)
+        ) {
+            Spacer(Modifier.height(4.dp))
+            SidebarHeader(
+                text = L.drawer.chatHistoryDrawer.pinned,
+                accent = scheme.primary,
+                pin = true,
+                component = sidebarHeader,
+                shape = headerShape,
+                borderColor = borderColor,
+                fonts = fonts
+            )
+            chatRows.forEach { (title, time, selected) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(rowShape)
+                        .previewAppearanceComponent(
+                            component = sidebarRow,
+                            shape = rowShape,
+                            fallbackFill = scheme.surface,
+                            borderFallbackColor = borderColor
+                        )
+                        .background(if (selected) scheme.secondaryContainer.copy(alpha = 0.45f) else Color.Transparent)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (selected) scheme.primary else scheme.tertiary.copy(alpha = 0.85f)))
+                    Text(
+                        text = title,
+                        modifier = Modifier.weight(1f),
+                        style = uiBody,
+                        fontSize = 14.sp,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    .background(if (selected) scheme.secondaryContainer.copy(alpha = 0.45f) else Color.Transparent)
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(if (selected) scheme.primary else scheme.tertiary.copy(alpha = 0.85f)))
-                Text(
-                    text = title,
-                    modifier = Modifier.weight(1f),
-                    style = uiBody,
-                    fontSize = 14.sp,
-                    color = scheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = time,
-                    style = uiLabel,
-                    fontSize = 11.sp,
-                    color = scheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    maxLines = 1
-                )
+                    Text(
+                        text = time,
+                        style = uiLabel,
+                        fontSize = 11.sp,
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        maxLines = 1
+                    )
+                }
             }
         }
-        Spacer(Modifier.weight(1f))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
