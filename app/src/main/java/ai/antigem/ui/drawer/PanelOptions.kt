@@ -161,16 +161,14 @@ internal class PanelOptions(context: android.content.Context) {
 
     init {
         if (linked) {
-            core = history
-            coreHeight = historyHeight
-            coreBias = historyBias
-            specs[FocusTarget.Core] = specs.getValue(FocusTarget.History)
-            masks[FocusTarget.Core] = mask(FocusTarget.History)
             if (needsLinkedMigration(linked, prefs.contains("linked"))) {
-                val focus = specs.getValue(FocusTarget.Core)
-                prefs.edit().putBoolean("linked", true).putString("core", core.name)
-                    .putFloat("coreHeight", coreHeight).putFloat("coreBias", coreBias)
-                    .putInt("coreWidth", focus.width).putInt("corePreset", focus.preset).apply()
+                link(true)
+            } else {
+                core = history
+                coreHeight = historyHeight
+                coreBias = historyBias
+                specs[FocusTarget.Core] = specs.getValue(FocusTarget.History)
+                masks[FocusTarget.Core] = mask(FocusTarget.History)
             }
         }
     }

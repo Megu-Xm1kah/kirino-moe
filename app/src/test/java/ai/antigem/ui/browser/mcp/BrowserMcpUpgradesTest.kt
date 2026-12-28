@@ -58,7 +58,8 @@ class BrowserMcpUpgradesTest {
     }
 
     @Test fun sensitiveHeadersAreMaskedWithoutChangingOtherValues() {
-        val names = listOf("Authorization", "PROXY-Authorization", "Cookie", "Set-Cookie",
+        val names = listOf("Authorization", "PROXY-Authorization", "X-Authorization", "X-Forwarded-Authorization",
+            "Cookie", "Set-Cookie", "X-Cookie",
             "Api-Key", "X-Goog-Api-Key", "X-Amz-Security-Token",
             "X-API-Key", "x-auth-token", "X-CSRF-Token", "X-XSRF-Token")
         val result = redactHeaders(names.associateWith { "secret" } + mapOf("Content-Type" to "text/plain", "Cache-Control" to "private"))

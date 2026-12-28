@@ -1075,7 +1075,8 @@ class BrowserSessionManager private constructor() {
     }
 
     fun loadUrlInTab(tab: BrowserTabSession, url: String, context: Context? = null) {
-        tab.navGeneration.incrementAndGet()
+        val expectedGen = tab.navGeneration.incrementAndGet()
+        val expectedWebView = tab.webView
         val ctx = context ?: appContext
         var effectiveUrl = url
         if (tab.isDesktopMode) {
@@ -1099,8 +1100,10 @@ class BrowserSessionManager private constructor() {
 
         val load: () -> Unit = load@{
             try {
+                if (tab.navGeneration.get() != expectedGen || tabs.none { it.id == tab.id }) return@load
                 val effectiveCtx = ctx ?: tab.webView?.context ?: return@load
                 var wv = tab.webView
+                if (expectedWebView != null && wv != null && wv !== expectedWebView) return@load
                 if (wv == null) {
                     wv = ensureWebViewAttached(effectiveCtx, tab, isDark = true)
                 }

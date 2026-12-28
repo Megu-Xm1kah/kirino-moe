@@ -282,7 +282,7 @@ class CdpSession private constructor(private val socket: LocalSocket, val target
 }
 
 private val sensitiveHeaders = setOf("authorization", "proxy-authorization", "cookie", "set-cookie", "api-key", "apikey")
-private val credentialSegments = listOf("api-key", "apikey", "auth-token", "access-token", "security-token",
+private val credentialSegments = listOf("authorization", "cookie", "api-key", "apikey", "auth-token", "access-token", "security-token",
     "session-token", "csrf", "xsrf", "secret", "x-api-", "x-auth-")
 
 internal fun redactHeaders(headers: Map<String, String>): Map<String, String> =
