@@ -6,6 +6,11 @@ import ai.antigem.ui.drawer.FocusSheet as ModalBottomSheet
 import ai.antigem.theme.LocalWindowColors
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import android.graphics.Bitmap
 import android.util.Log
 import android.view.ViewGroup
@@ -153,6 +158,8 @@ fun BrowserScreen(
     var shouldSelectAllOnNextValueChange by remember { mutableStateOf(false) }
     var showTabOverview by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var showBookmarks by remember { mutableStateOf(false) }
+    LaunchedEffect(isDarkTheme) { sessionManager.updateDarkTheme(isDarkTheme) }
     var showClearDataConfirm by remember { mutableStateOf(false) }
     var showCdpEndpoint by remember { mutableStateOf(false) }
     var isControlsVisible by remember { mutableStateOf(true) }
@@ -333,7 +340,7 @@ fun BrowserScreen(
             isDarkTheme = isDarkTheme,
             onSelectTab = { tabId ->
                 activeTabId = tabId
-                sessionManager.activeTabId = tabId
+                sessionManager.switchTab(tabId)
                 showTabOverview = false
             },
             onCloseTab = { tabId ->
@@ -357,6 +364,13 @@ fun BrowserScreen(
     val hasActivePage = activeTab != null && activeTab.url.isNotBlank() && activeTab.url != "about:blank"
     val subtleDivider = windowColors.border.copy(alpha = if (isDarkTheme) 0.35f else 0.7f)
 
+    var showFindBar by remember(activeTab?.id, activeTab?.url, isVisible) { mutableStateOf(false) }
+    if (showFindBar && activeTab != null && hasActivePage) {
+        DisposableEffect(activeTab.id) {
+            onDispose { sessionManager.clearFindInPage(activeTab.id) }
+        }
+        BackHandler { showFindBar = false }
+    }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = barBackgroundColor,
@@ -552,6 +566,37 @@ fun BrowserScreen(
                         }
                     }
 
+                    if (showFindBar && activeTab != null && hasActivePage) {
+                        val findFocus = remember { FocusRequester() }
+                        LaunchedEffect(Unit) { findFocus.requestFocus() }
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            BasicTextField(
+                                value = activeTab.findQuery,
+                                onValueChange = { sessionManager.findInPage(activeTab.id, it) },
+                                modifier = Modifier.weight(1f).focusRequester(findFocus),
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { sessionManager.findNextInPage(activeTab.id, true) }),
+                                decorationBox = { field ->
+                                    Box {
+                                        if (activeTab.findQuery.isEmpty()) Text(L.browser.screen.findPlaceholder, maxLines = 1)
+                                        field()
+                                    }
+                                }
+                            )
+                            Text(L.browser.screen.findMatches(activeTab.findActiveMatch, activeTab.findTotalMatches),
+                                style = MaterialTheme.typography.labelMedium)
+                            IconButton(onClick = { sessionManager.findNextInPage(activeTab.id, false) }) {
+                                Icon(Icons.Rounded.KeyboardArrowUp, L.browser.screen.previousMatch)
+                            }
+                            IconButton(onClick = { sessionManager.findNextInPage(activeTab.id, true) }) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, L.browser.screen.nextMatch)
+                            }
+                            IconButton(onClick = { showFindBar = false }) { Icon(Icons.Rounded.Close, L.common.close) }
+                        }
+                    }
                     HorizontalDivider(thickness = 0.5.dp, color = subtleDivider)
                 }
             }
@@ -675,6 +720,7 @@ fun BrowserScreen(
                 key(tab.id) {
                     val isActive = tab.id == activeTabId
                     val tabOnScreen = isActive && isVisible && !isHomePage
+                    if (!isActive && tab.webView == null) return@key
                     SideEffect {
                         tab.isOnScreen = tabOnScreen
                     }
@@ -807,6 +853,7 @@ fun BrowserScreen(
                 ) {
                     SpeedDialHomeView(
                         shortcuts = sessionManager.shortcuts,
+                        onBookmarks = if (sessionManager.bookmarks.isEmpty()) null else ({ showBookmarks = true }),
                         isDark = isDarkTheme,
                         onOpenShortcut = { shortcut ->
                             navigateToUrl(shortcut.url)
@@ -852,8 +899,55 @@ fun BrowserScreen(
         }
     }
 
+    if (isVisible) {
+        sessionManager.fullscreenCustomView?.let { custom ->
+            DisposableEffect(custom) { onDispose { sessionManager.exitFullscreen() } }
+            BackHandler { sessionManager.exitFullscreen() }
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                AndroidView(factory = {
+                    (custom.parent as? ViewGroup)?.removeView(custom)
+                    custom
+                }, modifier = Modifier.fillMaxSize())
+                IconButton(
+                    onClick = { sessionManager.exitFullscreen() },
+                    modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                ) { Icon(Icons.Rounded.Close, L.browser.screen.exitFullscreen, tint = Color.White) }
+            }
+        }
+    }
+
+    if (showBookmarks) {
+        ModalBottomSheet(
+            onDismissRequest = { showBookmarks = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Text(L.browser.screen.bookmarks, Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+            if (sessionManager.bookmarks.isEmpty()) Text(L.browser.screen.noBookmarks, Modifier.padding(20.dp))
+            LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                items(sessionManager.bookmarks, key = { it.id }) { item ->
+                    ListItem(
+                        headlineContent = { Text(item.title.ifBlank { item.url }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text(browserDisplayHost(item.url), maxLines = 1) },
+                        modifier = Modifier.clickable {
+                            showBookmarks = false
+                            navigateToUrl(item.url)
+                        },
+                        trailingContent = {
+                            IconButton(onClick = { sessionManager.removeBookmark(context, item.url) }) {
+                                Icon(Icons.Rounded.Delete, L.common.delete)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     if (showMoreMenu) {
         BrowserMenuSheet(
+            onBookmarks = { showBookmarks = true },
+            onFind = { showFindBar = true },
             activeTab = activeTab,
             hasActivePage = hasActivePage,
             onDismiss = { showMoreMenu = false },
@@ -981,6 +1075,8 @@ private fun BrowserBarIconButton(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BrowserMenuSheet(
+    onBookmarks: () -> Unit,
+    onFind: () -> Unit,
     activeTab: BrowserTab?,
     hasActivePage: Boolean,
     onDismiss: () -> Unit,
@@ -1004,6 +1100,14 @@ private fun BrowserMenuSheet(
         }
     }
 
+    val manager = BrowserSessionManager.instance
+    val context = LocalContext.current
+    val dark = ai.antigem.theme.isAppInDarkTheme()
+    fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    fun launchIntent(intent: Intent) {
+        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { toast(L.common.failed) }
+    }
     val groupColor = windowColors.fill
     val dividerColor = windowColors.border.copy(alpha = 0.5f)
 
@@ -1027,6 +1131,7 @@ private fun BrowserMenuSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
+                .verticalScroll(rememberScrollState())
                 .padding(bottom = 20.dp)
         ) {
             // Current page header
@@ -1104,6 +1209,23 @@ private fun BrowserMenuSheet(
                     modifier = Modifier.weight(1f),
                     onClick = { closeThen(onToggleDesktop) }
                 )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val saved = manager.isBookmarked(url)
+                BrowserMenuTile(
+                    icon = if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                    label = if (saved) L.browser.screen.bookmarked else L.browser.screen.bookmarkPage,
+                    active = saved,
+                    enabled = hasActivePage,
+                    modifier = Modifier.weight(1f),
+                    onClick = { closeThen {
+                        val added = manager.toggleBookmark(context, activeTab?.title.orEmpty(), url)
+                        toast(if (added) L.browser.screen.bookmarkAdded else L.browser.screen.bookmarkRemoved)
+                    } }
+                )
+                BrowserMenuTile(Icons.Rounded.Search, L.browser.screen.findInPage, { closeThen(onFind) },
+                    modifier = Modifier.weight(1f), enabled = hasActivePage)
                 BrowserMenuTile(
                     icon = Icons.Rounded.Code,
                     label = "DevTools",
@@ -1123,6 +1245,25 @@ private fun BrowserMenuSheet(
             ) {
                 Column {
                     if (hasActivePage) {
+                        BrowserMenuRow(Icons.Rounded.ContentCopy, L.browser.screen.copyUrl, {
+                            closeThen {
+                                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(null, url))
+                                toast(L.browser.screen.linkCopied)
+                            }
+                        })
+                        BrowserMenuRow(Icons.Rounded.Share, L.browser.screen.sharePage, {
+                            closeThen {
+                                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url)
+                                launchIntent(Intent.createChooser(send, L.browser.screen.sharePage))
+                            }
+                        })
+                        BrowserMenuRow(Icons.Rounded.OpenInNew, L.browser.screen.openExternal, {
+                            closeThen {
+                                val uri = Uri.parse(url)
+                                if (uri.scheme in listOf("http", "https")) launchIntent(Intent(Intent.ACTION_VIEW, uri))
+                                else toast(L.common.failed)
+                            }
+                        })
                         // an icon on the home screen that opens this page in AntiGem's browser
                         val homeContext = androidx.compose.ui.platform.LocalContext.current
                         BrowserMenuRow(
@@ -1140,6 +1281,14 @@ private fun BrowserMenuSheet(
                             color = dividerColor
                         )
                     }
+                    BrowserMenuRow(Icons.Rounded.Bookmarks, L.browser.screen.bookmarks, { closeThen(onBookmarks) },
+                        subtitle = manager.bookmarks.size.toString())
+                    BrowserMenuRow(Icons.Rounded.Shield, L.browser.screen.blockTrackers,
+                        { manager.setBlockTrackers(context, !manager.blockTrackersEnabled) },
+                        subtitle = L.browser.screen.blockTrackersHint, checked = manager.blockTrackersEnabled)
+                    BrowserMenuRow(Icons.Rounded.DarkMode, L.browser.screen.darkWebPages,
+                        { manager.setDarkWebPages(context, !manager.darkWebPagesEnabled, dark) },
+                        subtitle = L.browser.screen.darkWebPagesHint, checked = manager.darkWebPagesEnabled)
                     val endpoint by ai.antigem.ui.browser.mcp.CdpEndpoint.state.collectAsState()
                     BrowserMenuRow(
                         icon = Icons.Rounded.Hub,
@@ -1250,13 +1399,15 @@ private fun BrowserMenuRow(
     title: String,
     onClick: () -> Unit,
     subtitle: String? = null,
-    tint: Color? = null
+    tint: Color? = null,
+    checked: Boolean? = null
 ) {
     val color = tint ?: MaterialTheme.colorScheme.onSurface
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
+            .then(if (checked == null) Modifier.clickable(role = Role.Button, onClick = onClick)
+                else Modifier.toggleable(checked, role = Role.Switch) { onClick() })
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1282,6 +1433,7 @@ private fun BrowserMenuRow(
                 )
             }
         }
+        if (checked != null) Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -1504,6 +1656,7 @@ private fun SearchHistoryOverlay(
  */
 @Composable
 private fun SpeedDialHomeView(
+    onBookmarks: (() -> Unit)?,
     shortcuts: List<BrowserSessionManager.SpeedDialShortcut>,
     isDark: Boolean,
     onOpenShortcut: (BrowserSessionManager.SpeedDialShortcut) -> Unit,
@@ -1521,6 +1674,14 @@ private fun SpeedDialHomeView(
             .padding(horizontal = 12.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        if (onBookmarks != null) {
+            FilledTonalButton(onClick = onBookmarks) {
+                Icon(Icons.Rounded.Bookmarks, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(L.browser.screen.bookmarks)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
         val itemsList = shortcuts
         val totalCount = itemsList.size + 1 // shortcuts + 1 add button
         val columns = 5

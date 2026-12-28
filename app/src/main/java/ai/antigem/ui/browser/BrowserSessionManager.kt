@@ -2,6 +2,12 @@ package ai.antigem.ui.browser
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DownloadManager
+import android.os.Environment
+import android.widget.Toast
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.MutableContextWrapper
@@ -123,6 +129,9 @@ class BrowserTabSession(
     initialUrl: String = "",
     initialTitle: String = "New Tab"
 ) {
+    var findQuery by mutableStateOf("")
+    var findActiveMatch by mutableIntStateOf(0)
+    var findTotalMatches by mutableIntStateOf(0)
     var url by mutableStateOf(initialUrl)
     var title by mutableStateOf(initialTitle)
     var isLoading by mutableStateOf(false)
@@ -590,9 +599,7 @@ class BrowserSessionManager private constructor() {
 
     private val automationInputStates = mutableMapOf<String, AutomationInputState>()
 
-    val tabs = mutableStateListOf<BrowserTabSession>().apply {
-        add(BrowserTabSession(initialUrl = "", initialTitle = "New Tab"))
-    }
+    val tabs = mutableStateListOf<BrowserTabSession>()
 
     var activeTabId by mutableStateOf<String?>(tabs.firstOrNull()?.id)
 
@@ -609,8 +616,191 @@ class BrowserSessionManager private constructor() {
     @Volatile
     private var pendingChooser: PendingChooser? = null
 
+    val bookmarks = mutableStateListOf<BrowserBookmark>()
+    var blockTrackersEnabled by mutableStateOf(false)
+        private set
+    var darkWebPagesEnabled by mutableStateOf(false)
+        private set
+    var fullscreenCustomView by mutableStateOf<View?>(null)
+        private set
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var fullscreenTab: String? = null
+
+    fun exitFullscreen() {
+        val callback = fullscreenCallback
+        fullscreenCallback = null
+        fullscreenTab = null
+        fullscreenCustomView = null
+        callback?.onCustomViewHidden()
+    }
+
+    private fun persistTabs() {
+        val store = BrowserBookmarksStore(appContext ?: return)
+        store.state = PersistedTabState(tabs.map {
+            PersistedBrowserTab(it.id, it.url, it.title, it.isDesktopMode)
+        }, activeTabId)
+    }
+
+    fun isBookmarked(url: String) = bookmarks.any { normalizeBookmarkUrl(it.url) == normalizeBookmarkUrl(url) }
+
+    fun removeBookmark(context: Context, url: String) {
+        bookmarks.removeAll { normalizeBookmarkUrl(it.url) == normalizeBookmarkUrl(url) }
+        BrowserBookmarksStore(context).bookmarks = bookmarks
+    }
+
+    fun toggleBookmark(context: Context, title: String, url: String): Boolean {
+        if (isBookmarked(url)) {
+            removeBookmark(context, url)
+            return false
+        }
+        val updated = upsertBookmark(bookmarks, title, url)
+        bookmarks.clear()
+        bookmarks.addAll(updated)
+        BrowserBookmarksStore(context).bookmarks = updated
+        return true
+    }
+
+    fun setBlockTrackers(context: Context, enabled: Boolean) {
+        blockTrackersEnabled = enabled
+        BrowserBookmarksStore(context).blockTrackers = enabled
+    }
+
+    fun setDarkWebPages(context: Context, enabled: Boolean, isAppDark: Boolean) {
+        darkWebPagesEnabled = enabled
+        BrowserBookmarksStore(context).darkWebPages = enabled
+        updateDarkTheme(isAppDark)
+    }
+
+    private var currentDarkTheme: Boolean? = null
+
+    internal fun updateDarkTheme(isAppDark: Boolean) {
+        currentDarkTheme = isAppDark
+        tabs.forEach { tab -> tab.webView?.let { applyDarkWebSetting(it.settings, isAppDark) } }
+    }
+
+    private fun applyDarkWebSetting(settings: WebSettings, isAppDark: Boolean) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, darkWebPagesEnabled && isAppDark)
+        }
+    }
+
+    fun findInPage(tabId: String, query: String) {
+        val tab = getTab(tabId) ?: return
+        tab.findQuery = query
+        tab.findActiveMatch = 0
+        tab.findTotalMatches = 0
+        if (query.isBlank()) tab.webView?.clearMatches() else tab.webView?.findAllAsync(query)
+    }
+
+    fun findNextInPage(tabId: String, forward: Boolean) {
+        getTab(tabId)?.webView?.findNext(forward)
+    }
+
+    fun clearFindInPage(tabId: String) = findInPage(tabId, "")
+
+    private fun configureDownloads(wv: WebView) {
+        val context = wv.context.applicationContext
+        val limit = 10 * 1024 * 1024
+        fun notifyResult(name: String?) {
+            mainHandler.post {
+                val message = if (name == null) L.browser.screen.downloadFailed else L.browser.screen.downloadStarted(name)
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        fun saveData(data: String, name: String) {
+            confirmScope.launch(Dispatchers.IO) {
+                val result = runCatching {
+                    require(data.startsWith("data:") && data.length <= limit * 3 + 1024)
+                    val comma = data.indexOf(',')
+                    require(comma in 5..1024)
+                    val payload = Uri.decode(data.substring(comma + 1))
+                    val bytes = if (data.substring(5, comma).endsWith(";base64", true)) {
+                        Base64.decode(payload, Base64.DEFAULT)
+                    } else payload.toByteArray()
+                    require(bytes.size <= limit)
+                    @Suppress("DEPRECATION")
+                    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    dir.mkdirs()
+                    val file = File(dir, name)
+                    require(file.canonicalFile.parentFile == dir.canonicalFile && file.createNewFile())
+                    try {
+                        file.writeBytes(bytes)
+                    } catch (e: Exception) {
+                        file.delete()
+                        throw e
+                    }
+                    name
+                }
+                notifyResult(result.getOrNull())
+            }
+        }
+
+        // Only a pending native download can authorize one write. Ignore page-supplied names.
+        val pending = ConcurrentHashMap<String, String>()
+        wv.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun saveDataDownload(dataUrl: String?, fileName: String?, mimeType: String?, token: String?) {
+                val name = pending.remove(token ?: return) ?: return
+                if (dataUrl == null) notifyResult(null) else saveData(dataUrl, name)
+            }
+        }, "KirinoDownload")
+        wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            runCatching {
+                val name = inferDownloadFileName(url, contentDisposition, mimeType ?: url.take(128).substringAfter("data:", "").substringBefore(';').substringBefore(','))
+                when {
+                    url.startsWith("https://", true) || url.startsWith("http://", true) -> {
+                        val request = DownloadManager.Request(Uri.parse(url)).apply {
+                            CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { addRequestHeader("Cookie", it) }
+                            if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
+                            if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
+                            setTitle(name)
+                            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+                        }
+                        context.getSystemService(DownloadManager::class.java)!!.enqueue(request)
+                        notifyResult(name)
+                    }
+                    url.startsWith("data:") -> saveData(url, name)
+                    url.startsWith("blob:") -> {
+                        val token = java.util.UUID.randomUUID().toString()
+                        pending[token] = name
+                        mainHandler.postDelayed({ if (pending.remove(token) != null) notifyResult(null) }, 30000)
+                        wv.evaluateJavascript("""
+                            (() => {
+                              const finish = data => KirinoDownload.saveDataDownload(data, null, null, '$token');
+                              fetch(${JSONObject.quote(url)}).then(r => r.blob()).then(blob => {
+                                if (blob.size > $limit) return finish(null);
+                                const reader = new FileReader();
+                                reader.onload = () => finish(reader.result);
+                                reader.onerror = () => finish(null);
+                                reader.readAsDataURL(blob);
+                              }).catch(() => finish(null));
+                            })()
+                        """.trimIndent(), null)
+                    }
+                    else -> notifyResult(null)
+                }
+            }.onFailure { notifyResult(null) }
+        }
+    }
+
     fun init(context: Context) {
         appContext = context.applicationContext
+        val store = BrowserBookmarksStore(context)
+        bookmarks.clear()
+        bookmarks.addAll(store.bookmarks)
+        blockTrackersEnabled = store.blockTrackers
+        darkWebPagesEnabled = store.darkWebPages
+        if (tabs.isEmpty()) {
+            val saved = store.state
+            if (saved.tabs.isNotEmpty()) {
+                tabs.addAll(saved.tabs.map {
+                    BrowserTabSession(it.id, it.url, it.title).apply { isDesktopMode = it.desktopMode }
+                })
+                activeTabId = saved.activeTabId
+            } else addNewTab()
+        }
         // DevTools stays off until something needs it: WebDebug turns it on for its holders only, never on sign-in pages
         loadShortcutsIfNeeded(context)
         // the Automation endpoint listens again if the user left it on (off the main thread; once)
@@ -650,21 +840,26 @@ class BrowserSessionManager private constructor() {
         }
         tabs.add(newTab)
         if (activate || activeTabId == null) {
+            exitFullscreen()
             activeTabId = newTab.id
         }
         if (formatted.isNotBlank()) {
             loadUrlInTab(newTab, formatted)
         }
+        persistTabs()
         return newTab
     }
 
     fun switchTab(tabId: String): Boolean {
         val tab = tabs.find { it.id == tabId } ?: return false
+        if (activeTabId != tab.id) exitFullscreen()
         activeTabId = tab.id
+        persistTabs()
         return true
     }
 
     fun closeAllTabs() {
+        exitFullscreen()
         // tabs is cleared below, before this post runs: work on a copy
         val closing = tabs.toList()
         mainHandler.post {
@@ -686,12 +881,14 @@ class BrowserSessionManager private constructor() {
         }
         tabs.clear()
         activeTabId = null
+        persistTabs()
     }
 
     fun closeTab(tabId: String): Boolean {
         val index = tabs.indexOfFirst { it.id == tabId }
         if (index == -1) return false
         val tabToRemove = tabs[index]
+        if (fullscreenTab == tabId) exitFullscreen()
         setAutomationInput(tabToRemove, false)
         tabToRemove.pendingDialog?.answer(false)
         tabToRemove.pendingDialog = null
@@ -719,6 +916,7 @@ class BrowserSessionManager private constructor() {
             val nextIndex = (index - 1).coerceAtLeast(0)
             activeTabId = tabs[nextIndex].id
         }
+        persistTabs()
         return true
     }
 
@@ -729,6 +927,7 @@ class BrowserSessionManager private constructor() {
      */
     fun clearAllBrowsingData(context: Context, onDone: () -> Unit = {}) {
         mainHandler.post {
+            exitFullscreen()
             val ctx = context.applicationContext
             tabs.forEach { restoreAutomationInput(it.id) }
             // HTTP cache is shared by all WebViews, but clearing it needs an instance
@@ -750,6 +949,8 @@ class BrowserSessionManager private constructor() {
                 tab.webView = null
             }
             tabs.clear()
+            activeTabId = null
+            BrowserBookmarksStore(ctx).state = PersistedTabState(emptyList(), null)
             WebStorage.getInstance().deleteAllData()
             GeolocationPermissions.getInstance().clearAll()
             WebViewDatabase.getInstance(ctx).clearHttpAuthUsernamePassword()
@@ -904,6 +1105,7 @@ class BrowserSessionManager private constructor() {
 
     fun setDesktopMode(tab: BrowserTabSession, enable: Boolean, context: Context? = null) {
         tab.isDesktopMode = enable
+        persistTabs()
         mainHandler.post {
             val effectiveCtx = context ?: appContext
             val wv = tab.webView ?: run {
@@ -1054,9 +1256,9 @@ class BrowserSessionManager private constructor() {
                 // an agent's browser_open_url block=["images"] (popups inherit it from their opener)
                 blockNetworkImage = tab.blockMask and ResourceBlocker.IMAGES != 0
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    isAlgorithmicDarkeningAllowed = false
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                applyDarkWebSetting(this, currentDarkTheme ?: isDark)
+                if (Build.VERSION.SDK_INT in Build.VERSION_CODES.Q until Build.VERSION_CODES.TIRAMISU &&
+                    !WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
                     @Suppress("DEPRECATION")
                     forceDark = WebSettings.FORCE_DARK_OFF
                 }
@@ -1080,6 +1282,7 @@ class BrowserSessionManager private constructor() {
                     }
                     tab.canGoBack = view?.canGoBack() == true
                     tab.canGoForward = view?.canGoForward() == true
+                    if (tab.findQuery.isNotEmpty()) clearFindInPage(tab.id)
                     if (tab.isDesktopMode) {
                         injectDesktopSpoofing(view, url)
                     }
@@ -1107,6 +1310,7 @@ class BrowserSessionManager private constructor() {
                     if (tab.isDesktopMode) {
                         injectDesktopSpoofing(view, url)
                     }
+                    persistTabs()
                     if (tab.isDevToolsEnabled && view != null && !BrowserIdentity.isGoogleSignInUrl(url)) {
                         ErudaHelper.inject(view, showImmediately = false)
                     }
@@ -1261,9 +1465,9 @@ class BrowserSessionManager private constructor() {
 
                 // Resources an agent asked this tab not to load (browser_open_url block=…): one field read while it blocks nothing
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                    val mask = tab.blockMask
-                    if (mask == 0 || request == null) return null
-                    return ResourceBlocker.check(mask, request)?.also { tab.blockedCount.incrementAndGet() }
+                    val effectiveMask = tab.blockMask or (if (blockTrackersEnabled) ResourceBlocker.TRACKERS else 0)
+                    if (effectiveMask == 0 || request == null) return null
+                    return ResourceBlocker.check(effectiveMask, request)?.also { tab.blockedCount.incrementAndGet() }
                 }
 
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -1331,6 +1535,20 @@ class BrowserSessionManager private constructor() {
             }
 
             webChromeClient = object : WebChromeClient() {
+                override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
+                    if (fullscreenCustomView != null || tab.id != activeTabId || !tab.isOnScreen) {
+                        callback.onCustomViewHidden()
+                        return
+                    }
+                    fullscreenTab = tab.id
+                    fullscreenCallback = callback
+                    fullscreenCustomView = view
+                }
+
+                override fun onHideCustomView() {
+                    if (fullscreenTab == tab.id) exitFullscreen()
+                }
+
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                     tab.progress = newProgress
                     tab.isLoading = newProgress < 100
@@ -1358,7 +1576,7 @@ class BrowserSessionManager private constructor() {
                     BrowserAgentLock.inherit(popupTab, tab)
                     tabs.add(popupTab)
                     // Leave AI-driven tabs in front so automation keeps the tab it is working on
-                    if (!tab.aiBusy) activeTabId = popupTab.id
+                    if (!tab.aiBusy) switchTab(popupTab.id)
                     resultMsg.sendToTarget()
                     return true
                 }
@@ -1430,6 +1648,13 @@ class BrowserSessionManager private constructor() {
             }
         }
 
+        configureDownloads(wv)
+        wv.setFindListener { ordinal, count, _ ->
+            if (tab.findQuery.isNotBlank()) {
+                tab.findActiveMatch = if (count > 0) ordinal + 1 else 0
+                tab.findTotalMatches = count
+            }
+        }
         tab.webView = wv
         // Measure and layout offscreen so dimensions are valid even without UI attachment
         wv.measure(
