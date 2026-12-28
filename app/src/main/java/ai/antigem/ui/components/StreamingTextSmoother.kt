@@ -32,8 +32,10 @@ fun rememberSmoothedStreamingText(target: String, isStreaming: Boolean): Streami
     if (!isStreaming || rememberReducedMotion()) return StreamingRevealState(target, target.length, 1f)
     val latest by rememberUpdatedState(target)
     var shown by remember { mutableStateOf(StreamingRevealState("", 0, 1f)) }
-    if (!target.startsWith(shown.text)) {
-        shown = StreamingRevealState(target, target.length, 1f)
+    val effective = if (target.startsWith(shown.text)) shown else {
+        val replacement = StreamingRevealState(target, target.length, 1f)
+        SideEffect { shown = replacement }
+        replacement
     }
     LaunchedEffect(isStreaming) {
         while (true) {
@@ -66,5 +68,5 @@ fun rememberSmoothedStreamingText(target: String, isStreaming: Boolean): Streami
             }
         }
     }
-    return shown
+    return effective
 }

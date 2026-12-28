@@ -1427,16 +1427,16 @@ class ClaudeTranscript {
 
         private fun parseTime(ts: String?): Long? = ts?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
 
-        /** Claude reports cache reads separately; the token pill shows prompt (uncached) + cached + output. */
+        /** Claude reports uncached input, cache writes and cache reads separately. */
         private fun ClaudeUsage.toTokenUsage(durationMs: Long = 0, costUsd: Double? = null): TokenUsage? {
-            val prompt = input_tokens + cache_creation_input_tokens
-            if (prompt + cache_read_input_tokens + output_tokens == 0) return null
+            val total = input_tokens + cache_creation_input_tokens + cache_read_input_tokens + output_tokens
+            if (total == 0) return null
             return TokenUsage(
-                promptTokens = prompt,
+                promptTokens = input_tokens,
                 outputTokens = output_tokens,
                 cachedTokens = cache_read_input_tokens,
                 cacheCreationTokens = cache_creation_input_tokens,
-                totalTokens = prompt + cache_read_input_tokens + output_tokens,
+                totalTokens = total,
                 durationMs = durationMs,
                 costUsd = costUsd
             )

@@ -2127,7 +2127,9 @@ fun ChatScreen(
         if (before >= 0 && feedItems.isNotEmpty() &&
             rowMessages.count { it.role == ai.antigem.domain.model.MessageRole.USER } > before) {
             promptsAtSend = -1
-            scrollToBottom()
+            if (shouldAutoScroll && !isUserDragging && !listState.isScrollInProgress) {
+                scrollToBottom()
+            }
         }
     }
 
