@@ -22,7 +22,7 @@ func (m *Manager) runCLICommand(ctx context.Context, args ...string) ([]byte, er
 	return cmd.Output()
 }
 
-var featureName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]*$`)
+var featureName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]*(\.[a-zA-Z0-9_][a-zA-Z0-9_-]*)*$`)
 
 type cliFeature struct {
 	Name    string `json:"name"`

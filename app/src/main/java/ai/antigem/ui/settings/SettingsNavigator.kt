@@ -181,25 +181,26 @@ internal class SettingsNavigator(
                 )
             },
             restore = { saved ->
+                fun sectionOrNull(name: String) = SettingsSection.entries.firstOrNull { it.name == name }
                 val from = (saved[10] as String).takeIf { it.isNotEmpty() }?.split(",") ?: emptyList()
                 SettingsNavigator(
-                    initialSection = SettingsSection.valueOf(saved[0] as String),
-                    initialBack = (saved[1] as String).takeIf { it.isNotEmpty() }?.split(",")?.map { SettingsSection.valueOf(it) } ?: emptyList(),
+                    initialSection = sectionOrNull(saved[0] as String) ?: SettingsSection.MAIN,
+                    initialBack = (saved[1] as String).takeIf { it.isNotEmpty() }?.split(",")?.mapNotNull(::sectionOrNull) ?: emptyList(),
                     initialChrootManagePath = (saved[2] as String).ifEmpty { null },
-                    initialClaudePage = ai.antigem.ui.claude.ClaudeSettingsPage.valueOf(saved[3] as String),
+                    initialClaudePage = ai.antigem.ui.claude.ClaudeSettingsPage.entries.firstOrNull { it.name == saved[3] as String } ?: ai.antigem.ui.claude.ClaudeSettingsPage.entries.first(),
                     initialLanguageTextsId = saved[4] as String,
-                    initialOpenCodePage = ai.antigem.ui.opencode.OpenCodeSettingsPage.valueOf(saved[5] as String),
-                    initialCodexPage = ai.antigem.ui.codex.CodexSettingsPage.valueOf(saved[6] as String),
-                    initialDshPage = ai.antigem.ui.dsh.DshSettingsPage.valueOf(saved[7] as String),
+                    initialOpenCodePage = ai.antigem.ui.opencode.OpenCodeSettingsPage.entries.firstOrNull { it.name == saved[5] as String } ?: ai.antigem.ui.opencode.OpenCodeSettingsPage.entries.first(),
+                    initialCodexPage = ai.antigem.ui.codex.CodexSettingsPage.entries.firstOrNull { it.name == saved[6] as String } ?: ai.antigem.ui.codex.CodexSettingsPage.entries.first(),
+                    initialDshPage = ai.antigem.ui.dsh.DshSettingsPage.entries.firstOrNull { it.name == saved[7] as String } ?: ai.antigem.ui.dsh.DshSettingsPage.entries.first(),
                     initialDevSectionExpanded = saved[8] as Boolean,
                     initialSearchOpen = saved[9] as Boolean,
-                    initialSearchReturn = if (from.isEmpty()) null else SearchReturn(
-                        page = from[0].takeIf { it.isNotEmpty() }?.let { SettingsSection.valueOf(it) },
-                        from = SettingsSection.valueOf(from[1]),
-                        claudePage = ai.antigem.ui.claude.ClaudeSettingsPage.valueOf(from[2]),
-                        openCodePage = ai.antigem.ui.opencode.OpenCodeSettingsPage.valueOf(from[3]),
-                        codexPage = ai.antigem.ui.codex.CodexSettingsPage.valueOf(from[4]),
-                        dshPage = ai.antigem.ui.dsh.DshSettingsPage.valueOf(from[5]),
+                    initialSearchReturn = if (from.size < 6) null else SearchReturn(
+                        page = from[0].takeIf { it.isNotEmpty() }?.let(::sectionOrNull),
+                        from = sectionOrNull(from[1]) ?: SettingsSection.MAIN,
+                        claudePage = ai.antigem.ui.claude.ClaudeSettingsPage.entries.firstOrNull { it.name == from[2] } ?: ai.antigem.ui.claude.ClaudeSettingsPage.entries.first(),
+                        openCodePage = ai.antigem.ui.opencode.OpenCodeSettingsPage.entries.firstOrNull { it.name == from[3] } ?: ai.antigem.ui.opencode.OpenCodeSettingsPage.entries.first(),
+                        codexPage = ai.antigem.ui.codex.CodexSettingsPage.entries.firstOrNull { it.name == from[4] } ?: ai.antigem.ui.codex.CodexSettingsPage.entries.first(),
+                        dshPage = ai.antigem.ui.dsh.DshSettingsPage.entries.firstOrNull { it.name == from[5] } ?: ai.antigem.ui.dsh.DshSettingsPage.entries.first(),
                     ),
                 )
             },
