@@ -441,7 +441,7 @@ private fun CompanionSheetContent(
         CompanionCardStyle.SOLID -> cardTint?.copy(alpha = 0.55f) ?: windowColors.border
         CompanionCardStyle.MINIMAL -> (cardTint ?: windowColors.border).copy(alpha = 0.4f)
     }
-    val cardScrimBlurDp = mascotSettings.cardBlurDp
+    val cardScrimBlurDp = mascotSettings.featherDp
     val cardScrimColor = windowColors.background
     val cardElevation = when (cardLook) {
         CompanionCardStyle.GLASS -> 16.dp
@@ -457,7 +457,7 @@ private fun CompanionSheetContent(
         } else {
             entrance.animateTo(
                 1f,
-                spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
+                spring(dampingRatio = .82f, stiffness = 420f)
             )
         }
     }
@@ -577,7 +577,7 @@ private fun CompanionSheetContent(
                             .fillMaxWidth()
                             .heightIn(max = (maxCardHeight - perchTopPadding).coerceAtLeast(120.dp))
                             .onGloballyPositioned { bounds?.value = it.boundsInRoot() }
-                            .companionFrostedScrim(if (isOverlayMode) cardScrimBlurDp else 0f, cardScrimColor)
+                            .companionFrostedScrim(cardScrimBlurDp, cardScrimColor)
                             .clickable(
                                 interactionSource = cardInteraction,
                                 indication = null,
@@ -839,6 +839,27 @@ private fun CompanionSheetHeader(
                     )
                 }
                 val effectiveFocus = mascotSettings.withFocus()
+                val manual = if (!mascotSettings.inheritFocus) mascotSettings else mascotSettings.copy(
+                    inheritFocus = false, blurOverlayBackground = effectiveFocus.blurOverlayBackground,
+                    overlayBackgroundBlurDp = effectiveFocus.overlayBackgroundBlurDp, focusDim = effectiveFocus.focusDim)
+                val choices = listOf(
+                    L.workspacePanel.clearCard to manual.copy(blurOverlayBackground = false, cardBlurDp = 0f, focusDim = 0f, featherDp = 0f),
+                    L.workspacePanel.frostCard to manual.copy(blurOverlayBackground = false, cardBlurDp = 24f,
+                        focusDim = .12f, cardOpacity = .64f, cardStyle = CompanionCardStyle.GLASS),
+                    L.workspacePanel.spotCard to manual.copy(blurOverlayBackground = false, cardBlurDp = 0f, focusDim = .62f),
+                    L.workspacePanel.deepCard to manual.copy(blurOverlayBackground = true, overlayBackgroundBlurDp = 30f,
+                        focusDim = .62f, cardOpacity = .94f),
+                    L.workspacePanel.glass to manual.copy(blurOverlayBackground = true, overlayBackgroundBlurDp = 12f,
+                        cardBlurDp = 28f, focusDim = .25f, cardOpacity = .55f, cardStyle = CompanionCardStyle.GLASS),
+                    L.workspacePanel.customCard to manual
+                )
+                choices.chunked(3).forEach { group ->
+                    Row(Modifier.fillMaxWidth()) {
+                        for ((label, next) in group) TextButton({ onUpdateMascotSettings(next) }, Modifier.weight(1f)) {
+                            Text(label, fontSize = 11.sp)
+                        }
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(L.workspacePanel.overlayFocus + " · " + L.workspacePanel.base, Modifier.weight(1f))
                     androidx.compose.material3.Switch(mascotSettings.inheritFocus, {
@@ -849,13 +870,13 @@ private fun CompanionSheetHeader(
                 }
                 Text("${L.workspacePanel.dim} · ${(effectiveFocus.focusDim * 100).roundToInt()}%")
                 Slider(value = effectiveFocus.focusDim, valueRange = 0f..0.8f, onValueChange = {
-                    onUpdateMascotSettings(mascotSettings.copy(inheritFocus = false, focusDim = it))
+                    onUpdateMascotSettings(manual.copy(focusDim = it))
                 })
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            onUpdateMascotSettings(mascotSettings.copy(inheritFocus = false, blurOverlayBackground = !effectiveFocus.blurOverlayBackground))
+                            onUpdateMascotSettings(manual.copy(blurOverlayBackground = !effectiveFocus.blurOverlayBackground))
                         }
                         .padding(horizontal = 14.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -869,7 +890,7 @@ private fun CompanionSheetHeader(
                     Switch(
                         checked = effectiveFocus.blurOverlayBackground,
                         onCheckedChange = {
-                            onUpdateMascotSettings(mascotSettings.copy(inheritFocus = false, blurOverlayBackground = it))
+                            onUpdateMascotSettings(manual.copy(blurOverlayBackground = it))
                         }
                     )
                 }
@@ -991,11 +1012,15 @@ private fun CompanionSheetHeader(
                         )
                     }
 
+                    Text("${L.workspacePanel.cardFeather} · ${mascotSettings.featherDp.roundToInt()} dp")
+                    Slider(value = mascotSettings.featherDp, valueRange = 0f..28f, onValueChange = {
+                        onUpdateMascotSettings(mascotSettings.copy(featherDp = it))
+                    })
                     // Live Blur slider (0 - 28 dp)
                     Column {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Blur",
+                                text = L.workspacePanel.cardFrost,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = windowColors.textSecondary,
