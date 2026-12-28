@@ -397,6 +397,41 @@ func fakeAgyCLI(t *testing.T, answers map[string]fakeCLIAnswer) *int {
 	return &calls
 }
 
+func TestForkAndArgs(t *testing.T) {
+	m, _ := newTestManager(t)
+	ctx := context.Background()
+	s, err := m.New(ctx, cloudmcp.NewParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := m.Fork(ctx, s.ID)
+	if err != nil || id == s.ID || m.session(id) == nil || !m.liveProc().isLoaded(id) {
+		t.Fatal(id, err)
+	}
+	w := httptest.NewRecorder()
+	m.ServeHTTP(w, httptest.NewRequest("POST", "/api/agy/sessions/"+id+"/fork", nil))
+	if !strings.Contains(w.Body.String(), `"success":true`) {
+		t.Fatal(w.Body.String())
+	}
+	var real Manager
+	if strings.Join(real.acpArgs(), " ") != "acp --process-per-session" {
+		t.Fatal(real.acpArgs())
+	}
+	real.DisableProcessPerSession = true
+	if strings.Join(real.acpArgs(), " ") != "acp" {
+		t.Fatal(real.acpArgs())
+	}
+}
+
+func TestUsageJSON(t *testing.T) {
+	m, _ := newTestManager(t)
+	calls := fakeAgyCLI(t, map[string]fakeCLIAnswer{"usage --json": {out: `{"account":"me","usage":[{"group":"Models","limit":"Weekly","remaining_percentage":43}]}`}})
+	r := m.Usage(context.Background())
+	if !r.Success || r.Account != "me" || *calls != 1 || len(r.Groups) != 1 || r.Groups[0].Weekly == nil || r.Groups[0].Weekly.RemainingPercent != 43 {
+		t.Fatal(r)
+	}
+}
+
 func TestUsageParsesTheCLI(t *testing.T) {
 	m, _ := newTestManager(t)
 	fakeAgyCLI(t, map[string]fakeCLIAnswer{
@@ -469,15 +504,15 @@ func TestUsageCachesASuccess(t *testing.T) {
 			t.Fatalf("Usage() = %+v", res)
 		}
 	}
-	if *calls != 2 {
-		t.Fatalf("ran %d CLI commands, want 2 (login and usage once)", *calls)
+	if *calls != 3 {
+		t.Fatalf("ran %d CLI commands, want 3 (JSON probe, login and text usage)", *calls)
 	}
 	usageTTL = 0
 	if res := m.Usage(context.Background()); !res.Success {
 		t.Fatalf("Usage() after expiry = %+v", res)
 	}
-	if *calls != 4 {
-		t.Fatalf("ran %d CLI commands after expiry, want 4", *calls)
+	if *calls != 6 {
+		t.Fatalf("ran %d CLI commands after expiry, want 6", *calls)
 	}
 }
 

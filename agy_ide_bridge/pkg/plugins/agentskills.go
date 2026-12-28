@@ -146,6 +146,8 @@ func (a *AgentSkills) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Agent   string   `json:"agent"`
+		Target  string   `json:"target"`
+		Strict  bool     `json:"strict"`
 		Source  string   `json:"source"`
 		Paths   []string `json:"paths"`
 		Replace bool     `json:"replace"`
@@ -196,6 +198,42 @@ func (a *AgentSkills) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	case "/agy-plugin-validate", "/agy-plugin-import":
+		args, err := pluginCommand(route, body.Target, body.Source, body.Strict)
+		if err != nil {
+			replyErr(w, err)
+			return
+		}
+		if a.agyBin == nil {
+			replyErr(w, errors.New("agy unavailable"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, a.agyBin(), args...)
+		cmd.Dir = a.home
+		out, err := cmd.Output()
+		output := strings.TrimSpace(string(out))
+		res := map[string]any{"success": true, "output": output}
+		if route == "/agy-plugin-validate" {
+			var result any
+			if json.Unmarshal(out, &result) != nil {
+				result = output
+			}
+			res["valid"] = err == nil
+			res["result"] = result
+			if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 && output != "" && ctx.Err() == nil {
+				err = nil
+			}
+		}
+		if err != nil {
+			if exit, ok := err.(*exec.ExitError); ok && len(exit.Stderr) > 0 {
+				err = fmt.Errorf("%w: %s", err, lastLines(string(exit.Stderr), 6))
+			}
+			replyErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
 	case "/agy-plugin-toggle":
 		out, err := a.setAgyPluginEnabled(body.ID, body.Enabled)
 		if err != nil {
@@ -213,6 +251,31 @@ func (a *AgentSkills) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]interface{}{"success": false, "error": "unknown agent-skills endpoint"})
 	}
+}
+
+func pluginCommand(route, target, source string, strict bool) ([]string, error) {
+	if route == "/agy-plugin-import" {
+		args := []string{"plugin", "import"}
+		switch source {
+		case "":
+			return args, nil
+		case "claude", "gemini":
+			return append(args, source), nil
+		}
+		return nil, errors.New("invalid import source")
+	}
+	args := []string{"plugin", "validate"}
+	if target != "" {
+		target = strings.TrimSpace(target)
+		if target == "" || strings.HasPrefix(target, "-") || strings.ContainsAny(target, "\x00\r\n") {
+			return nil, errors.New("invalid plugin target")
+		}
+		args = append(args, target)
+	}
+	if strict {
+		args = append(args, "--strict")
+	}
+	return append(args, "--json"), nil
 }
 
 func replyErr(w http.ResponseWriter, err error) {

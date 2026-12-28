@@ -15,6 +15,17 @@ import (
 	"testing"
 )
 
+func TestPluginCommands(t *testing.T) {
+	for _, tc := range []struct{ action, arg, want string }{
+		{"validate", "dir name", "plugin validate dir name --strict --json"}, {"validate", "--help", ""}, {"import", "--force", ""}, {"import", "claude", "plugin import claude"}, {"import", "gemini", "plugin import gemini"}, {"import", "", "plugin import"},
+	} {
+		args, err := pluginCommand("/agy-plugin-"+tc.action, tc.arg, tc.arg, true)
+		if (err != nil) != (tc.want == "") || strings.Join(args, " ") != tc.want {
+			t.Fatal(tc, args, err)
+		}
+	}
+}
+
 // memSnapshot is a repository held in memory.
 type memSnapshot map[string]string
 

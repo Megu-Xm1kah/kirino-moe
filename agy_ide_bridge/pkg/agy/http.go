@@ -147,19 +147,70 @@ func (m *Manager) fetchUsage(ctx context.Context) usageResponse {
 	if err != nil {
 		return usageResponse{Error: err.Error()}
 	}
+	var account string
+	var groups []usageGroup
+	if out, e := runAgyCLI(ctx, bin, "usage", "--json"); e == nil {
+		account, groups = parseUsageJSON([]byte(out))
+	}
+	if len(groups) > 0 && account != "" {
+		return usageResponse{Success: true, Account: account, Groups: groups}
+	}
 	loginOut, err := runAgyCLI(ctx, bin, "login", "--status")
 	if err != nil {
 		return usageResponse{Error: "agy login --status: " + err.Error()}
+	}
+	if len(groups) > 0 {
+		return usageResponse{Success: true, Account: parseAgyAccount(loginOut), Groups: groups}
 	}
 	usageOut, err := runAgyCLI(ctx, bin, "usage")
 	if err != nil {
 		return usageResponse{Error: "agy usage: " + err.Error()}
 	}
-	groups, err := parseAgyUsage(usageOut)
+	groups, err = parseAgyUsage(usageOut)
 	if err != nil {
 		return usageResponse{Error: err.Error()}
 	}
 	return usageResponse{Success: true, Account: parseAgyAccount(loginOut), Groups: groups}
+}
+
+func parseUsageJSON(data []byte) (string, []usageGroup) {
+	var payload struct {
+		Account string
+		Groups  []usageGroup
+		Usage   json.RawMessage
+	}
+	if json.Unmarshal(data, &payload) == nil {
+		if len(payload.Groups) > 0 {
+			for _, g := range payload.Groups {
+				if g.Title == "" || g.Weekly == nil && g.FiveHour == nil && len(g.Limits) == 0 {
+					return "", nil
+				}
+			}
+			return payload.Account, payload.Groups
+		}
+		data = payload.Usage
+	}
+	var rows []struct {
+		Group, Limit string
+		Remaining    *int   `json:"remaining_percentage"`
+		Reset        string `json:"reset_time"`
+	}
+	if json.Unmarshal(data, &rows) != nil {
+		return "", nil
+	}
+	var groups []usageGroup
+	index := make(map[string]int)
+	for _, row := range rows {
+		if row.Group == "" || row.Limit == "" || row.Remaining == nil {
+			return "", nil
+		}
+		w := usageWindow{RemainingPercent: *row.Remaining}
+		if row.Reset != "" {
+			w.ResetsAt = &row.Reset
+		}
+		groups = addUsageWindow(groups, index, row.Group, row.Limit, w)
+	}
+	return payload.Account, groups
 }
 
 // runAgyCLI runs one agy CLI command, bounded by ctx; a variable so tests can
@@ -225,29 +276,34 @@ func parseAgyUsage(out string) ([]usageGroup, error) {
 				window.ResetsAt = &reset
 			}
 		}
-		gi, ok := index[groupTitle]
-		if !ok {
-			gi = len(groups)
-			index[groupTitle] = gi
-			groups = append(groups, usageGroup{Title: groupTitle})
-		}
-		g := &groups[gi]
-		switch normalizeLimit(limitTitle) {
-		case "fiveHour":
-			g.FiveHour = &window
-		case "weekly":
-			g.Weekly = &window
-		default:
-			if g.Limits == nil {
-				g.Limits = map[string]usageWindow{}
-			}
-			g.Limits[limitTitle] = window
-		}
+		groups = addUsageWindow(groups, index, groupTitle, limitTitle, window)
 	}
 	if len(groups) == 0 {
 		return nil, errors.New("agy usage listed no quota windows")
 	}
 	return groups, nil
+}
+
+func addUsageWindow(groups []usageGroup, index map[string]int, groupTitle, limitTitle string, window usageWindow) []usageGroup {
+	gi, ok := index[groupTitle]
+	if !ok {
+		gi = len(groups)
+		index[groupTitle] = gi
+		groups = append(groups, usageGroup{Title: groupTitle})
+	}
+	g := &groups[gi]
+	switch normalizeLimit(limitTitle) {
+	case "fiveHour":
+		g.FiveHour = &window
+	case "weekly":
+		g.Weekly = &window
+	default:
+		if g.Limits == nil {
+			g.Limits = map[string]usageWindow{}
+		}
+		g.Limits[limitTitle] = window
+	}
+	return groups
 }
 
 // normalizeLimit maps agy's limit titles to the contract's fields; anything
@@ -316,6 +372,13 @@ func (m *Manager) handleSession(w http.ResponseWriter, r *http.Request, rest str
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "status": st, "permissions": m.PendingPermissions(id)})
+	case action == "fork" && r.Method == http.MethodPost:
+		fork, err := m.Fork(ctx, id)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"success": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"success": true, "id": fork})
 	case action == "prompt" && r.Method == http.MethodPost:
 		var body struct {
 			Text string `json:"text"`

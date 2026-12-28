@@ -540,6 +540,58 @@ func (m *Manager) List(ctx context.Context) ([]cloudmcp.Session, error) {
 	return out, nil
 }
 
+func (m *Manager) acpArgs() []string {
+	if len(m.Args) > 0 {
+		return m.Args
+	}
+	args := []string{acpSubcommand}
+	if !m.DisableProcessPerSession {
+		args = append(args, "--process-per-session")
+	}
+	return args
+}
+
+// Fork creates a loaded copy in the source session's workspace.
+func (m *Manager) Fork(ctx context.Context, sessionID string) (string, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return "", errors.New("session id is required")
+	}
+	proc, err := m.Ensure(ctx)
+	if err != nil {
+		return "", err
+	}
+	cwd := m.WorkspaceDir
+	if src := m.session(sessionID); src != nil {
+		src.mu.Lock()
+		if src.info.Directory != "" {
+			cwd = src.info.Directory
+		}
+		src.mu.Unlock()
+	}
+	if cwd == "" {
+		cwd = m.HomeDir
+	}
+	raw, err := m.call(ctx, proc, "session/fork", map[string]any{"sessionId": sessionID, "cwd": cwd, "mcpServers": []any{}})
+	if err != nil {
+		return "", err
+	}
+	var res sessionResult
+	if err = json.Unmarshal(raw, &res); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(res.SessionID) == "" || res.SessionID == sessionID {
+		return "", errors.New("agy: fork returned no new session id")
+	}
+	s := m.sessionFor(res.SessionID)
+	s.mu.Lock()
+	s.gen = proc.gen
+	s.info = cloudmcp.Session{ID: res.SessionID, Agent: agentName, Directory: cwd, UpdatedAt: time.Now().UnixMilli()}
+	s.applyOptionsLocked(res)
+	s.mu.Unlock()
+	proc.markLoaded(res.SessionID)
+	return res.SessionID, nil
+}
+
 // New creates an ACP session, in p.Workspace (the manager's workspace when
 // empty), and applies the requested model and effort.
 func (m *Manager) New(ctx context.Context, p cloudmcp.NewParams) (cloudmcp.Session, error) {

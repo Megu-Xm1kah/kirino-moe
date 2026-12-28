@@ -140,9 +140,10 @@ type Manager struct {
 	// BinPath is the --agy-bin flag: an existing agy executable instead of
 	// auto-discovery (PATH, then ~/.local/bin/agy).
 	BinPath string
-	// Args overrides the arguments the binary starts with; nil means "acp".
+	// Nonempty Args override the default ACP arguments.
 	// Tests run a fake ACP server through it.
-	Args []string
+	Args                     []string
+	DisableProcessPerSession bool
 	// IdleTimeout stops the process after it has been idle this long; <= 0
 	// keeps it until Stop.
 	IdleTimeout time.Duration
@@ -377,11 +378,7 @@ func (m *Manager) start() (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := m.Args
-	if args == nil {
-		args = []string{acpSubcommand}
-	}
-	cmd := exec.Command(bin, args...)
+	cmd := exec.Command(bin, m.acpArgs()...)
 	dir := m.WorkspaceDir
 	if fi, err := os.Stat(dir); dir == "" || err != nil || !fi.IsDir() {
 		dir = m.HomeDir

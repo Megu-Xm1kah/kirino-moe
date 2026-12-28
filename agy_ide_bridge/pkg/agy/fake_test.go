@@ -172,7 +172,7 @@ func (s *fakeACP) handle(line []byte) {
 				},
 			},
 		})
-	case "session/new":
+	case "session/new", "session/fork":
 		if os.Getenv("AGY_FAKE_AUTH_ERR") == "1" {
 			s.replyErr(id, -32000, "Authentication required")
 			return
