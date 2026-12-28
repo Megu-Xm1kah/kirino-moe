@@ -818,12 +818,20 @@ class OpenCodeChatBackend(
                 val list = res.obj().a("data").orEmpty().mapNotNull { it.obj() }
                     .filter { it.bool("hidden") != true && it.str("mode") != "subagent" }
                     .map { agentObj ->
+                        val deniedActions = mutableSetOf<String>()
                         val denyRules = agentObj.a("permissions").orEmpty().mapNotNull { rule ->
                             val obj = rule.obj() ?: return@mapNotNull null
-                            if (obj.str("effect") != "deny") return@mapNotNull null
+                            val effect = obj.str("effect") ?: return@mapNotNull null
                             val action = obj.str("action")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                             val resource = obj.str("resource")?.takeIf { it.isNotBlank() } ?: "*"
-                            buildJsonObject { put("action", action); put("resource", resource); put("effect", "deny") }
+                            when (effect) {
+                                "deny" -> deniedActions.add(action)
+                                "allow" -> if (resource == "*" || (action !in deniedActions && "*" !in deniedActions)) {
+                                    return@mapNotNull null
+                                }
+                                else -> return@mapNotNull null
+                            }
+                            buildJsonObject { put("action", action); put("resource", resource); put("effect", effect) }
                         }
                         OpenCodeAgent(
                             id = agentObj.str("id").orEmpty(),
@@ -834,7 +842,20 @@ class OpenCodeChatBackend(
                     }
                 if (list.isNotEmpty()) {
                     synchronized(this@OpenCodeChatBackend) {
-                        if (isActive) _agents.value = list
+                        if (!isActive) return@launch
+                        _agents.value = list
+                    }
+                    // A session created before /agent loaded may be missing its agent's restrictions.
+                    val sid = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE }?.id
+                    val mode = prefs.permissionMode.value
+                    val activeAgent = _agent.value
+                    if (sid != null && sid in createdSnapshot() && teamAgent == null &&
+                        mode != OpenCodePreferences.MODE_DEFAULT &&
+                        list.any { it.id == activeAgent && it.denyRules.isNotEmpty() }
+                    ) {
+                        client.api("PATCH", "/session/$sid", buildJsonObject {
+                            put("permissions", sessionRules(mode, activeAgent) ?: JsonArray(emptyList()))
+                        })
                     }
                     return@launch
                 }

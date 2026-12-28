@@ -176,7 +176,7 @@ fun AgyControlsStrip(
         model?.groupKey?.takeIf { it.isNotBlank() }?.let { g -> models.filter { it.groupKey == g }.sortedBy(::levelRank) }.orEmpty()
     }
     val preset = if (isCloud) null else security?.let(::presetOf)
-    val usage = context?.usage?.takeIf { it.max_context_tokens > 0 }
+    val usage = context?.usage
     // the chosen model's own limit: switching models changes it at once (the hub's reading follows with the next reply)
     val maxTokens = model?.contextLimit?.takeIf { it > 0 } ?: usage?.max_context_tokens ?: 0
     // an agy older than AntiGem needs: asks to update it (Settings → Account & CLI), before the strip may leave early
@@ -322,7 +322,7 @@ fun AgyContextDialog(
         title = { Text(L.claude.chatControls.contextWindow, fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (usage == null || usage.max_context_tokens <= 0) {
+                if (usage == null || (modelLimit <= 0 && usage.max_context_tokens <= 0)) {
                     Text(L.claude.chatControls.contextUsageShowsOnceThisChat, fontSize = 13.sp)
                 } else {
                     val max = modelLimit.takeIf { it > 0 } ?: usage.max_context_tokens

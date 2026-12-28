@@ -230,7 +230,7 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
     val plan by backend.planMode.collectAsState()
     val lastPlan by backend.lastPlan.collectAsState()
     val running by backend.isStreaming.collectAsState()
-    val context by backend.contextReading.collectAsState()
+    val context = backend.contextReading.collectAsState().value
     val currentChat by backend.currentConversation.collectAsState()
     val messages by backend.messages.collectAsState()
     val canChangeHistory = !running && messages.isNotEmpty()
@@ -279,8 +279,9 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                 highlighted = effort == "high" || effort == "xhigh" || effort == "max" || effort == "ultra",
                 onClick = { effortSheet = true }
             )
-            val fraction = context?.takeIf { it.used > 0L }?.fraction
-            if (fraction != null) ControlChip(
+            val fraction = context?.fraction
+            val showContext = context != null && context.used > 0L && fraction != null
+            if (showContext) ControlChip(
                 text = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
                 icon = Icons.Outlined.DataUsage,
                 color = usageColor(fraction, windowColors),
@@ -310,6 +311,11 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                             showMore = false
                             currentChat?.id?.let(backend::forkConversation)
                         }
+                    )
+                    if (!showContext) DropdownMenuItem(
+                        text = { Text(L.chat.agyChatControls.compactNow) },
+                        enabled = canChangeHistory,
+                        onClick = { showMore = false; confirmCompact = true }
                     )
                 }
             }
