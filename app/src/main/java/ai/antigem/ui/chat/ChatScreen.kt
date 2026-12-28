@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import ai.antigem.ui.core.coreEdgeSwipe
+import ai.antigem.ui.drawer.scrim
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -6462,8 +6463,9 @@ private fun ChatDrawerHost(
 ) {
     val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
     val hasSidebarWallpaper = hasSurfaceWallpaper(SurfaceKind.SIDEBAR)
-    val materialBlurDisabled = rememberMaterialBlurDisabled()
     val panels = ai.antigem.ui.drawer.panelOptions()
+    val materialBlurDisabled = rememberMaterialBlurDisabled() || panels.eco
+    val focus = if (coreOpen) panels.rightFocus else panels.leftFocus
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val canSwipe = panels.swipe && hidden && !coreOpen && !LocalTalkBackOn.current && !showThemePanel && !showPcSheet
     val sheetWidth = remember(drawerState) { mutableIntStateOf(0) }
@@ -6474,6 +6476,7 @@ private fun ChatDrawerHost(
     }
     ModalNavigationDrawer(
         drawerState = drawerState,
+        scrimColor = panels.leftFocus.scrim(DrawerBackdrop.contentBlurAllowed(materialBlurDisabled)),
         // Keep TalkBack and D-pad focus on the visible page.
         modifier = Modifier.hiddenWhileOffscreen(hidden).coreEdgeSwipe(
             enabled = canSwipe && !drawerState.isOpen && drawerState.targetValue == DrawerValue.Closed,
@@ -6560,11 +6563,12 @@ private fun ChatDrawerHost(
                     hasSidebarWallpaper = hasSidebarWallpaper,
                     drawerVisible = drawerVisible,
                     materialBlurDisabled = materialBlurDisabled,
-                    focusDp = panels.blur,
+                    focusDp = focus.radius,
                     coreOpen = coreOpen
                 )
         ) {
-            content()
+            CompositionLocalProvider(LocalWorkspacePaused provides
+                ((panels.pause || panels.eco) && (coreOpen || drawerVisible.value))) { content() }
         }
     }
 }

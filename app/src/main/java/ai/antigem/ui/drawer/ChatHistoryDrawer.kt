@@ -1107,7 +1107,7 @@ fun ChatHistoryDrawer(
     } else Modifier
     ModalDrawerSheet(
         modifier = modifier
-            .fillMaxWidth(0.82f)
+            .fillMaxWidth(panels.leftFocus.width / 100f)
             .then(frame)
             .clip(sidebarShape)
             .then(if (showSidebarWallpaper) Modifier.sidebarWallpaper() else Modifier)
@@ -1120,11 +1120,11 @@ fun ChatHistoryDrawer(
                 edge = AppearanceEdge.DRAWER,
                 shape = sidebarShape,
                 fallbackColor = if (detached) MaterialTheme.colorScheme.primary.copy(alpha = .4f) else sidebarBorderColor,
-                fallbackWidth = if (detached) 1.dp else 0.dp
+                fallbackWidth = if (detached && panels.leftFocus.preset != 5) 1.dp else 0.dp
             ),
         drawerShape = sidebarShape,
         drawerContainerColor = if (showSidebarWallpaper || sidebarMaterial.customized || sidebarTint != null) Color.Transparent
-            else MaterialTheme.colorScheme.surface,
+            else MaterialTheme.colorScheme.surface.copy(alpha = if (panels.leftFocus.preset == 6) .86f else 1f),
         drawerTonalElevation = 0.dp
     ) {
         Column(

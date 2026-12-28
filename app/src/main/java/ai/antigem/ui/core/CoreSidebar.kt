@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import ai.antigem.ui.drawer.PanelMode
 import ai.antigem.ui.drawer.panelOptions
+import ai.antigem.ui.drawer.scrim
 import ai.antigem.theme.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
@@ -129,7 +130,10 @@ internal fun CoreSidebar(
                 val mode = panels.core
                 val floating = mode == PanelMode.Floating
                 val detached = mode != PanelMode.Classic
-                val panelWidth = minOf(420.dp, maxWidth * (if (detached) .86f else .92f))
+                val focus = panels.rightFocus
+                val panelWidth = minOf(420.dp, maxWidth * (focus.width / 100f))
+                val scrim = focus.scrim(DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco))
+                val glass = focus.preset == 6
                 val style = SurfaceWallpaper.styleOf(LocalWindowTheme.current, SurfaceKind.SIDEBAR)
                 val shape = RoundedCornerShape(if (detached) style?.cornerDp?.coerceIn(0f, 48f)?.dp ?: 28.dp else 0.dp)
                 val frame = if (detached) Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
@@ -142,9 +146,9 @@ internal fun CoreSidebar(
                         .graphicsLayer {
                             val progress = if (pull.active || pull.fraction > 0f) pull.fraction else slide.value
                             alpha = (progress - swipeOffset / panelWidth.toPx()).coerceIn(0f, 1f) *
-                                (if (detached) .35f else .5f)
+                                scrim.alpha
                         }
-                        .background(Color.Black)
+                        .background(scrim.copy(alpha = 1f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -164,7 +168,8 @@ internal fun CoreSidebar(
                         .width(panelWidth)
                         .appearanceBorder(
                             style, AppearanceEdge.COMPONENT, shape,
-                            MaterialTheme.colorScheme.primary.copy(alpha = if (detached) .4f else .14f), 1.dp
+                            MaterialTheme.colorScheme.primary.copy(alpha = if (detached) .4f else .14f),
+                            if (focus.preset == 5) 0.dp else 1.dp
                         )
                         .draggable(
                             state = swipeDrag,
@@ -182,7 +187,7 @@ internal fun CoreSidebar(
                                 }
                             }
                         ),
-                    color = MaterialTheme.colorScheme.surface,
+                    color = if (glass) Color.Transparent else MaterialTheme.colorScheme.surface,
                     shape = shape,
                     shadowElevation = 16.dp
                 ) {
@@ -192,7 +197,7 @@ internal fun CoreSidebar(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(LocalWindowColors.current.background)
+                            .background(LocalWindowColors.current.background.copy(alpha = if (glass) .86f else 1f))
                             .statusBarsPadding()
                             .navigationBarsPadding()
                     ) {

@@ -45,6 +45,7 @@ internal fun Modifier.coreEdgeSwipe(enabled: Boolean, rtl: Boolean, pull: CorePu
     val edge = with(density) { 72.dp.toPx() }
     val band = with(density) { 200.dp.toPx() }
     val classic = ai.antigem.ui.drawer.panelOptions().core == ai.antigem.ui.drawer.PanelMode.Classic
+    val ratio = ai.antigem.ui.drawer.panelOptions().rightFocus.width / 100f
     return systemGestureExclusion { coords ->
         // Leave the upper and lower stretches of the edge available for system Back.
         val width = coords.size.width.toFloat()
@@ -53,7 +54,7 @@ internal fun Modifier.coreEdgeSwipe(enabled: Boolean, rtl: Boolean, pull: CorePu
         val strip = minOf(edge, width / 4f)
         if (rtl) Rect(0f, top, strip, height - top)
         else Rect(width - strip, top, width, height - top)
-    }.pointerInput(rtl, edge, classic) {
+    }.pointerInput(rtl, edge, classic, ratio) {
         val initial = PointerEventPass.Initial
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = initial)
@@ -61,7 +62,7 @@ internal fun Modifier.coreEdgeSwipe(enabled: Boolean, rtl: Boolean, pull: CorePu
             if (distance > minOf(edge, size.width / 4f)) return@awaitEachGesture
             var claimed = false
             val tracker = VelocityTracker().apply { addPointerInputChange(down) }
-            val travel = minOf(420.dp.toPx(), size.width * (if (classic) .92f else .86f)) +
+            val travel = minOf(420.dp.toPx(), size.width * ratio) +
                 (if (classic) 24.dp else 34.dp).toPx()
             try {
               while (true) {

@@ -63,6 +63,7 @@ data class AmbientParams(
 )
 
 internal class AmbientScene(val effect: String, val motes: List<AmbientMote>)
+internal val LocalWorkspacePaused = androidx.compose.runtime.compositionLocalOf { false }
 
 object AmbientEffects {
     const val NONE = "none"
@@ -174,7 +175,7 @@ internal fun Modifier.ambientPreview(
     val inspection = LocalInspectionMode.current
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val reducedMotion = rememberReducedMotion()
-    val pauseAmbientAnimations = rememberAmbientAnimationsPaused()
+    val pauseAmbientAnimations = rememberAmbientAnimationsPaused() || LocalWorkspacePaused.current
     val animate = shouldAnimateAmbient(
         inspection = inspection,
         platformReducedMotion = reducedMotion,

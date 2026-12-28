@@ -2,6 +2,7 @@ package ai.antigem.ui.settings
 
 import ai.antigem.i18n.L
 import ai.antigem.ui.drawer.PanelMode
+import ai.antigem.ui.drawer.PanelOptions
 import ai.antigem.ui.drawer.panelOptions
 import ai.antigem.ui.settings.search.searchableSetting
 import androidx.compose.foundation.horizontalScroll
@@ -53,17 +54,75 @@ internal fun WorkspacePanelSettings() {
                 Text(L.workspacePanel.companion, Modifier.weight(1f))
                 Switch(options.companionShortcut, options::companion)
             }
-            Column(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.blur,
-                keywords = "focus blur drawer sidebar")) {
-                Text(L.workspacePanel.blur)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (dp in listOf(0, 8, 12, 16, 24)) {
-                        FilterChip(options.blur == dp, { options.focus(dp) }, { Text("$dp dp") })
-                    }
+            PanelToggle(L.workspacePanel.linked, options.linked, Modifier.searchableSetting(
+                SettingsSection.APPEARANCE, L.workspacePanel.linked
+            ), options::link)
+            PanelToggle(L.workspacePanel.eco, options.eco, Modifier.searchableSetting(
+                SettingsSection.APPEARANCE, L.workspacePanel.eco
+            )) { options.performance(it, options.pause) }
+            PanelToggle(L.workspacePanel.pause, options.pause, Modifier.searchableSetting(
+                SettingsSection.APPEARANCE, L.workspacePanel.pause
+            )) { options.performance(options.eco, it) }
+            PanelDetails(options, true, L.workspacePanel.historyPreset, L.workspacePanel.historyFocus,
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.historyPreset),
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.historyFocus))
+            if (!options.linked) PanelDetails(options, false, L.workspacePanel.corePreset, L.workspacePanel.coreFocus,
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.corePreset),
+                Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.coreFocus))
+        }
+    }
+}
+
+@Composable
+private fun PanelToggle(title: String, checked: Boolean, modifier: Modifier, change: (Boolean) -> Unit) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f))
+        Switch(checked, change)
+    }
+}
+
+@Composable
+private fun PanelDetails(options: PanelOptions, left: Boolean, preset: String, focus: String,
+    presetModifier: Modifier, focusModifier: Modifier) {
+    val spec = if (left) options.leftFocus else options.rightFocus
+    Column(presetModifier) {
+        Text(preset)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(L.workspacePanel.classic, L.workspacePanel.soft, L.workspacePanel.island,
+                L.workspacePanel.compact, L.workspacePanel.reach, L.workspacePanel.minimal,
+                L.workspacePanel.glass).forEachIndexed { index, name ->
+                AssistChip({ options.preset(left, index) }, { Text(name) })
+            }
+        }
+    }
+    var expanded by remember { mutableStateOf(false) }
+    Column(focusModifier) {
+        TextButton({ expanded = !expanded }) {
+            Text("$focus  ·  ${spec.radius} dp / ${spec.dim}%  " + if (expanded) "−" else "+")
+        }
+        if (expanded) {
+            PanelScale(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.width),
+                L.workspacePanel.width, spec.width, 68, 92, "%") { options.focus(left, spec.copy(width = it)) }
+            PanelScale(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.radius),
+                L.workspacePanel.radius, spec.radius, 0, 32, " dp") { options.focus(left, spec.copy(radius = it)) }
+            PanelScale(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.dim),
+                L.workspacePanel.dim, spec.dim, 0, 80, "%") { options.focus(left, spec.copy(dim = it)) }
+            Text(L.workspacePanel.tint, Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.tint))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(L.workspacePanel.black, L.workspacePanel.accent, L.workspacePanel.neutral).forEachIndexed { i, name ->
+                    FilterChip(spec.tint == i, { options.focus(left, spec.copy(tint = i)) }, { Text(name) })
                 }
             }
         }
     }
+}
+
+@Composable
+private fun PanelScale(modifier: Modifier, title: String, value: Int, min: Int, max: Int, suffix: String, save: (Int) -> Unit) {
+    var pending by remember(value) { mutableFloatStateOf(value.toFloat()) }
+    Text("$title  ·  ${pending.roundToInt()}$suffix", modifier)
+    Slider(pending, { pending = it }, valueRange = min.toFloat()..max.toFloat(),
+        onValueChangeFinished = { save(pending.roundToInt()) })
 }
 
 @Composable
