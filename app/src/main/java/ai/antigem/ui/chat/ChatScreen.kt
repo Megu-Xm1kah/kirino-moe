@@ -20,8 +20,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import ai.antigem.ui.core.coreEdgeSwipe
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -6472,33 +6471,11 @@ private fun ChatDrawerHost(
     ModalNavigationDrawer(
         drawerState = drawerState,
         // Keep TalkBack and D-pad focus on the visible page.
-        modifier = Modifier.hiddenWhileOffscreen(hidden).pointerInput(canSwipe, rtl, drawerState) {
-            if (!canSwipe) return@pointerInput
-            val initial = androidx.compose.ui.input.pointer.PointerEventPass.Initial
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false, pass = initial)
-                val distance = if (rtl) down.position.x else size.width - down.position.x
-                if (distance > 36.dp.toPx() || drawerVisible.value ||
-                    drawerState.targetValue != DrawerValue.Closed) return@awaitEachGesture
-                var claimed = false
-                while (true) {
-                    val event = awaitPointerEvent(initial)
-                    val change = event.changes.singleOrNull() ?: break
-                    if (change.id != down.id || change.isConsumed) break
-                    val delta = change.position - down.position
-                    val inward = if (rtl) delta.x else -delta.x
-                    if (!claimed) {
-                        if (kotlin.math.abs(delta.y) > viewConfiguration.touchSlop || inward < 0f) break
-                        if (inward > viewConfiguration.touchSlop) claimed = true
-                    }
-                    if (claimed) change.consume()
-                    if (!change.pressed) {
-                        if (claimed && inward >= 56.dp.toPx() && !drawerVisible.value) openCore()
-                        break
-                    }
-                }
-            }
-        },
+        modifier = Modifier.hiddenWhileOffscreen(hidden).coreEdgeSwipe(
+            enabled = canSwipe && !drawerState.isOpen && drawerState.targetValue == DrawerValue.Closed,
+            rtl = rtl,
+            onOpen = openCore
+        ),
         drawerContent = {
             ai.antigem.ui.drawer.AppDrawerContent(
                 vm = viewModel,
