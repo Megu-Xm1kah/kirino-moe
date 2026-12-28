@@ -47,7 +47,8 @@ data class IdeExecutionRequest(
     val id: String = UUID.randomUUID().toString(),
     val profileName: String,
     val command: String,
-    val workingDir: String? = null
+    val workingDir: String? = null,
+    val phoneOnly: Boolean = false
 )
 
 private enum class IdeKeyModifierState { OFF, ONE_SHOT, LOCKED }
@@ -77,45 +78,64 @@ fun IdeExecutionRunnerSheet(
 
     // Remote mode: the command runs on the server, in its own tmux session reached over SSH (a PC in use only when it
     // allows a shell for this phone; otherwise here)
-    val remoteRun = ai.antigem.data.preferences.AuthPreferences.remoteShell
+    val remoteRun = remember(request.id) {
+        !request.phoneOnly && ai.antigem.data.preferences.AuthPreferences.remoteShell
+    }
     val runSessionName = remember(sessionKey) { "antigem-run-" + UUID.randomUUID().toString().take(8) }
 
     // The session is made off the main thread (DataStore reads, the shell setup files and the process itself):
     // composing the run sheet must never block a frame. A loading state shows until it exists.
     val builtSession by produceState<LocalPtySession?>(initialValue = null, sessionKey) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val displayCmd = request.command
-            val escapedCmd = displayCmd.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
-            val wrappedCmd = "echo -e \"\\033[1;32m▶ $escapedCmd\\033[0m\"; $displayCmd"
-            if (remoteRun) {
-                val prefs = ai.antigem.data.preferences.AuthPreferences(context)
-                val (host, port, user, pass) = listOf(
-                    prefs.termuxSshHost.first(), prefs.termuxSshPort.first().toString(),
-                    prefs.termuxSshUser.first(), prefs.termuxSshPass.first()
-                )
-                val dir = request.workingDir?.takeIf { it.isNotBlank() }
-                val cdPart = if (dir != null) "cd '" + dir.replace("'", "'\\''") + "' 2>/dev/null; " else ""
-                LocalPtySession(
-                    id = "ide_run_${UUID.randomUUID()}",
-                    initialTitle = request.profileName,
-                    context = context,
-                    isSsh = true,
-                    sshHost = host,
-                    sshPort = port.toIntOrNull() ?: 22,
-                    sshUser = user,
-                    sshPass = pass,
-                    tmuxSessionName = runSessionName,
-                    initialCommand = cdPart + wrappedCmd
-                )
-            } else {
-                LocalPtySession(
-                    id = "ide_run_${UUID.randomUUID()}",
-                    initialTitle = request.profileName,
-                    context = context,
-                    forceShell = "bash",
-                    initialWorkingDir = request.workingDir,
-                    initialCommand = wrappedCmd
-                )
+        var created: LocalPtySession? = null
+        try {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val displayCmd = request.command
+                val escapedCmd = displayCmd.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
+                val wrappedCmd = "echo -e \"\\033[1;32m▶ $escapedCmd\\033[0m\"; $displayCmd"
+                val session = if (remoteRun) {
+                    val prefs = ai.antigem.data.preferences.AuthPreferences(context)
+                    val (host, port, user, pass) = listOf(
+                        prefs.termuxSshHost.first(), prefs.termuxSshPort.first().toString(),
+                        prefs.termuxSshUser.first(), prefs.termuxSshPass.first()
+                    )
+                    val dir = request.workingDir?.takeIf { it.isNotBlank() }
+                    val cdPart = if (dir != null) "cd '" + dir.replace("'", "'\\''") + "' 2>/dev/null; " else ""
+                    LocalPtySession(
+                        id = "ide_run_${UUID.randomUUID()}",
+                        initialTitle = request.profileName,
+                        context = context,
+                        isSsh = true,
+                        sshHost = host,
+                        sshPort = port.toIntOrNull() ?: 22,
+                        sshUser = user,
+                        sshPass = pass,
+                        tmuxSessionName = runSessionName,
+                        initialCommand = cdPart + wrappedCmd
+                    )
+                } else {
+                    LocalPtySession(
+                        id = "ide_run_${UUID.randomUUID()}",
+                        initialTitle = request.profileName,
+                        context = context,
+                        forceShell = "bash",
+                        initialWorkingDir = request.workingDir,
+                        // Personal scripts must run once, without expanding their text in a shell banner.
+                        initialCommand = if (request.phoneOnly) displayCmd else wrappedCmd,
+                        execShellAfterCommand = !request.phoneOnly
+                    )
+                }
+                created = session
+                session
+            }
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            created?.let { session ->
+                if (remoteRun) {
+                    session.close()
+                    ai.antigem.data.remote.RemoteServerManager.killTmuxSession(runSessionName)
+                } else {
+                    closeWithChildren(session)
+                }
             }
         }
     }
@@ -126,17 +146,6 @@ fun IdeExecutionRunnerSheet(
     }
 
     val isExited by ptySession.isExited.collectAsState()
-
-    DisposableEffect(ptySession) {
-        onDispose {
-            if (remoteRun) {
-                ptySession.close()
-                ai.antigem.data.remote.RemoteServerManager.killTmuxSession(runSessionName)
-            } else {
-                closeWithChildren(ptySession)
-            }
-        }
-    }
 
     // The session is its own TerminalSessionClient, so the view only repaints when told to
     DisposableEffect(ptySession, currentTerminalView) {

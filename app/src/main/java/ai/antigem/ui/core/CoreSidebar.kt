@@ -213,11 +213,12 @@ fun CoreSidebar(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
 
                         // ------------------------------------------------------------ body
-                        // Clean-slate canvas: new Core content goes here.
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
+                        CoreToolbox(
+                            project = projectPath ?: ciProjectPath,
+                            agents = { onClose(); onOpenAgentsMenu(null) },
+                            logs = { onClose(); onOpenLogs() },
+                            open = { path, source, folder -> onClose(); onOpenFile(path, source, folder) },
+                            commands = { CoreCommands() }
                         )
                     }
                 }
