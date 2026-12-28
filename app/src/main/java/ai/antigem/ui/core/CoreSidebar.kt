@@ -1,6 +1,14 @@
 package ai.antigem.ui.core
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import ai.antigem.ui.drawer.PanelMode
+import ai.antigem.ui.drawer.panelOptions
+import ai.antigem.theme.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -60,17 +68,10 @@ import ai.antigem.ui.agents.AgentStatusEntry
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.settings.SettingsSection
 
-/**
- * The Core panel: a clean-slate right-edge drawer shell over the chat.
- *
- * Only the drawer mechanics live here (slide-in, scrim, swipe-to-close, Back, minimal header). The body is an
- * empty canvas ready for new content; the callback parameters are kept for call-site compatibility.
- */
+/** End-edge workspace. Only mount the toolbox while the panel is on screen. */
 @Composable
 fun CoreSidebar(
     visible: Boolean,
-    /** While a swipe from the chat is in progress: 0 = closed, 1 = fully open - the panel follows it. */
-    dragOpen: Float? = null,
     onClose: () -> Unit,
     entries: List<AgentStatusEntry>,
     modifier: Modifier = Modifier,
@@ -89,25 +90,26 @@ fun CoreSidebar(
     onEditScript: (String) -> Unit = {}
 ) {
     // Swipe right to close: the panel follows the finger, then closes or snaps back. 0 at rest.
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     var swipeOffset by remember { mutableFloatStateOf(0f) }
     val swipeDrag = rememberDraggableState { delta ->
-        swipeOffset = (swipeOffset + delta).coerceAtLeast(0f)
+        swipeOffset = (swipeOffset + delta * direction).coerceAtLeast(0f)
     }
     val swipeClosePx = with(LocalDensity.current) { 64.dp.toPx() }
     LaunchedEffect(visible) { if (visible) swipeOffset = 0f }
 
-    // 0 = closed, 1 = fully open. A swipe from the chat drives it while the finger is down (dragOpen);
-    // a tap on the Core icon animates it. The panel follows the finger exactly like the left drawer.
-    val slide = remember { Animatable(if (visible) 1f else 0f) }
+    val slide = remember { Animatable(0f) }
     var shown by remember { mutableStateOf(visible) }
-    LaunchedEffect(visible, dragOpen) {
-        when {
-            dragOpen != null -> { shown = true; slide.snapTo(dragOpen.coerceIn(0f, 1f)) }
-            visible -> { shown = true; slide.animateTo(1f, tween(260)) }
-            shown -> { slide.animateTo(0f, tween(220)); shown = false }
+    LaunchedEffect(visible) {
+        if (visible) {
+            shown = true
+            slide.animateTo(1f, tween(260))
+        } else if (shown) {
+            slide.animateTo(0f, tween(220))
+            shown = false
         }
     }
-    // The panel is its own window while it is open, so an app-level floating overlay (the app switcher pill
+    // The panel is its own window while it is open.
     // on the right edge) can never draw over it. It stays up through the slide-out, then leaves composition.
     if (shown) {
         Dialog(
@@ -126,14 +128,20 @@ fun CoreSidebar(
             }
 
             BoxWithConstraints(modifier.fillMaxSize()) {
-                // min(400.dp, 92%) in portrait, capped at 420.dp on wide windows.
-                val panelWidth = if (maxWidth >= 600.dp) 420.dp else minOf(400.dp, maxWidth * 0.92f)
+                val mode = panelOptions().core
+                val floating = mode == PanelMode.Floating
+                val detached = mode != PanelMode.Classic
+                val panelWidth = minOf(420.dp, maxWidth * (if (detached) .86f else .92f))
+                val style = SurfaceWallpaper.styleOf(LocalWindowTheme.current, SurfaceKind.SIDEBAR)
+                val shape = RoundedCornerShape(if (detached) style?.cornerDp?.coerceIn(0f, 48f)?.dp ?: 28.dp else 0.dp)
+                val frame = if (detached) Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(end = 10.dp, top = 8.dp, bottom = 8.dp) else Modifier
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         // the dim follows the slide without recomposing the panel per frame
-                        .graphicsLayer { alpha = slide.value * 0.5f }
+                        .graphicsLayer { alpha = slide.value * (if (detached) .35f else .5f) }
                         .background(Color.Black)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -144,18 +152,21 @@ fun CoreSidebar(
 
                 Surface(
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
+                        .align(BiasAlignment(1f, if (floating) .3f else 0f))
+                        .graphicsLayer { translationX = direction * ((1f - slide.value) * (size.width + 24.dp.toPx()) + swipeOffset) }
+                        .then(frame)
+                        .fillMaxHeight(if (floating && maxHeight > 480.dp) .86f else 1f)
                         .width(panelWidth)
-                        // the open swipe from the chat and the close swipe both drive it: the panel
-                        // follows the finger, then settles open or closed
-                        .graphicsLayer { translationX = (1f - slide.value) * size.width + swipeOffset }
+                        .appearanceBorder(
+                            style, AppearanceEdge.COMPONENT, shape,
+                            MaterialTheme.colorScheme.primary.copy(alpha = if (detached) .4f else .14f), 1.dp
+                        )
                         .draggable(
                             state = swipeDrag,
                             orientation = Orientation.Horizontal,
                             enabled = visible,
                             onDragStopped = { velocity ->
-                                if (swipeOffset > swipeClosePx || velocity > 900f) {
+                                if (swipeOffset > swipeClosePx || velocity * direction > 900f) {
                                     onClose()
                                 } else {
                                     animate(
@@ -167,7 +178,7 @@ fun CoreSidebar(
                             }
                         ),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)),
+                    shape = shape,
                     shadowElevation = 16.dp
                 ) {
                     // Back inside the panel wins over the chat's own Back handlers (it composes after them).
@@ -188,7 +199,7 @@ fun CoreSidebar(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Core",
+                                text = L.workspacePanel.core,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,

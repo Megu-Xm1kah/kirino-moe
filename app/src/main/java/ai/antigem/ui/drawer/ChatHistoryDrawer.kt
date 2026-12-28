@@ -1073,7 +1073,14 @@ fun ChatHistoryDrawer(
     val sidebarTint = DrawerBackdrop.tintColorOf(sidebarStyle)
     val materialBlurDisabled = rememberMaterialBlurDisabled()
     val sidebarCorner = DrawerBackdrop.cornerRadius(sidebarMaterial)
-    val sidebarShape = DrawerBackdrop.sheetShape(sidebarCorner)
+    val mode = panelOptions().history
+    val detached = mode != PanelMode.Classic
+    val sidebarShape = if (detached) RoundedCornerShape(sidebarMaterial.cornerDp ?: 24.dp)
+        else DrawerBackdrop.sheetShape(sidebarCorner)
+    val frame = if (detached) Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+        .padding(start = 8.dp, top = 8.dp, bottom = 8.dp)
+        .wrapContentHeight(Alignment.CenterVertically)
+        .fillMaxHeight(if (mode == PanelMode.Floating) .92f else 1f) else Modifier
     val sidebarBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
     val sidebarBlur = (sidebarMaterial.blurDp ?: 0.dp) > 0.dp
     val contentBlur = DrawerBackdrop.usesContentBlur(showSidebarWallpaper, sidebarMaterial)
@@ -1099,16 +1106,19 @@ fun ChatHistoryDrawer(
     ModalDrawerSheet(
         modifier = modifier
             .fillMaxWidth(0.82f)
+            .then(frame)
             .clip(sidebarShape)
             .then(if (showSidebarWallpaper) Modifier.sidebarWallpaper() else Modifier)
             .then(sidebarMaterialModifier)
             .appearanceTintBehind(sidebarTint, sidebarShape)
             .appearanceBorder(
-                style = sidebarStyle,
+                style = if (detached && sidebarStyle?.borderMode == null)
+                    (sidebarStyle ?: ai.antigem.theme.SurfaceStyle()).copy(borderMode = "outline")
+                    else sidebarStyle,
                 edge = AppearanceEdge.DRAWER,
                 shape = sidebarShape,
-                fallbackColor = sidebarBorderColor,
-                fallbackWidth = 0.dp
+                fallbackColor = if (detached) MaterialTheme.colorScheme.primary.copy(alpha = .4f) else sidebarBorderColor,
+                fallbackWidth = if (detached) 1.dp else 0.dp
             ),
         drawerShape = sidebarShape,
         drawerContainerColor = if (showSidebarWallpaper || sidebarMaterial.customized || sidebarTint != null) Color.Transparent

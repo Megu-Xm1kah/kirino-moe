@@ -750,9 +750,6 @@ fun ChatScreen(
     val chatHeaderLabels by viewModel.chatHeaderLabels.collectAsStateWithLifecycle()
     // the right-edge Core panel, and the agents menu it can open (both live above the chat)
     var coreOpen by remember { mutableStateOf(false) }
-    // Follows the finger while a swipe opens Core (0 = closed, 1 = open); null when not dragging.
-    var coreDragFraction by remember { mutableFloatStateOf(0f) }
-    var coreDragging by remember { mutableStateOf(false) }
     var statusMenuOpen by remember { mutableStateOf(false) }
     // A harness tile names one agent: its row opens instead of dropping the choice into the full menu.
     var focusedStatusAgent by remember { mutableStateOf<ai.antigem.domain.model.AgentKind?>(null) }
@@ -2469,6 +2466,8 @@ fun ChatScreen(
                 viewModel = viewModel,
                 drawerState = drawerState,
                 scope = scope,
+                coreOpen = coreOpen,
+                openCore = { coreOpen = true },
                 hidden = !showSettingsDialog && !showArtifactsDrawer && !(showLocalTerminalDialog && isInFloatingWindow),
                 conversationBackStack = conversationBackStack,
                 pcConnectEnabled = pcConnectEnabled,
@@ -3790,7 +3789,6 @@ fun ChatScreen(
         context = context,
         coreOpen = coreOpen,
         onCoreOpenChange = { coreOpen = it },
-        coreDragOpen = if (coreDragging) coreDragFraction else null,
         agentEntries = agentEntries,
         conversations = conversations,
         currentConv = currentConv,
@@ -5684,7 +5682,7 @@ private fun ChatTopBar(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Dashboard,
-                            contentDescription = chatHeaderLabels["core"] ?: "Core",
+                            contentDescription = chatHeaderLabels["core"] ?: L.workspacePanel.core,
                             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                             modifier = Modifier.size(19.dp)
                         )
@@ -6434,6 +6432,8 @@ private fun ChatDrawerHost(
     drawerState: androidx.compose.material3.DrawerState,
     scope: kotlinx.coroutines.CoroutineScope,
     hidden: Boolean,
+    coreOpen: Boolean,
+    openCore: () -> Unit,
     conversationBackStack: androidx.compose.runtime.snapshots.SnapshotStateList<String>,
     pcConnectEnabled: Boolean,
     agyEntry: ai.antigem.ui.agents.AgentStatusEntry?,
@@ -6456,6 +6456,9 @@ private fun ChatDrawerHost(
     val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
     val hasSidebarWallpaper = hasSurfaceWallpaper(SurfaceKind.SIDEBAR)
     val materialBlurDisabled = rememberMaterialBlurDisabled()
+    val panels = ai.antigem.ui.drawer.panelOptions()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val canSwipe = panels.swipe && hidden && !coreOpen && !LocalTalkBackOn.current && !showThemePanel && !showPcSheet
     val sheetWidth = remember(drawerState) { mutableIntStateOf(0) }
     val drawerVisible = remember(drawerState) {
         derivedStateOf(structuralEqualityPolicy()) {
@@ -6465,7 +6468,33 @@ private fun ChatDrawerHost(
     ModalNavigationDrawer(
         drawerState = drawerState,
         // Keep TalkBack and D-pad focus on the visible page.
-        modifier = Modifier.hiddenWhileOffscreen(hidden),
+        modifier = Modifier.hiddenWhileOffscreen(hidden).pointerInput(canSwipe, rtl, drawerState) {
+            if (!canSwipe) return@pointerInput
+            val initial = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = initial)
+                val distance = if (rtl) down.position.x else size.width - down.position.x
+                if (distance > 36.dp.toPx() || drawerVisible.value ||
+                    drawerState.targetValue != DrawerValue.Closed) return@awaitEachGesture
+                var claimed = false
+                while (true) {
+                    val event = awaitPointerEvent(initial)
+                    val change = event.changes.singleOrNull() ?: break
+                    if (change.id != down.id || change.isConsumed) break
+                    val delta = change.position - down.position
+                    val inward = if (rtl) delta.x else -delta.x
+                    if (!claimed) {
+                        if (kotlin.math.abs(delta.y) > viewConfiguration.touchSlop || inward < 0f) break
+                        if (inward > viewConfiguration.touchSlop) claimed = true
+                    }
+                    if (claimed) change.consume()
+                    if (!change.pressed) {
+                        if (claimed && inward >= 56.dp.toPx() && !drawerVisible.value) openCore()
+                        break
+                    }
+                }
+            }
+        },
         drawerContent = {
             ai.antigem.ui.drawer.AppDrawerContent(
                 vm = viewModel,
@@ -6544,7 +6573,9 @@ private fun ChatDrawerHost(
                     material = sidebarMaterial,
                     hasSidebarWallpaper = hasSidebarWallpaper,
                     drawerVisible = drawerVisible,
-                    materialBlurDisabled = materialBlurDisabled
+                    materialBlurDisabled = materialBlurDisabled,
+                    focusDp = panels.blur,
+                    coreOpen = coreOpen
                 )
         ) {
             content()
@@ -6562,7 +6593,6 @@ private fun ChatCorePanel(
     context: android.content.Context,
     coreOpen: Boolean,
     onCoreOpenChange: (Boolean) -> Unit,
-    coreDragOpen: Float? = null,
     agentEntries: List<ai.antigem.ui.agents.AgentStatusEntry>,
     conversations: List<ai.antigem.domain.model.Conversation>,
     currentConv: ai.antigem.domain.model.Conversation?,
@@ -6587,7 +6617,6 @@ private fun ChatCorePanel(
     }
     CoreSidebar(
         visible = coreOpen,
-        dragOpen = coreDragOpen,
         onClose = { onCoreOpenChange(false) },
         entries = agentEntries,
         viewModel = viewModel,

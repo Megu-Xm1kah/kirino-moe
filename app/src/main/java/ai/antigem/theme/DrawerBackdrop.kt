@@ -140,8 +140,17 @@ internal fun Modifier.drawerContentBackdrop(
     hasSidebarWallpaper: Boolean,
     drawerVisible: androidx.compose.runtime.State<Boolean>,
     materialBlurDisabled: Boolean = false,
-    sdkInt: Int = Build.VERSION.SDK_INT
+    sdkInt: Int = Build.VERSION.SDK_INT,
+    focusDp: Int = 0,
+    coreOpen: Boolean = false
 ): Modifier {
+    if (focusDp > 0 && DrawerBackdrop.contentBlurAllowed(materialBlurDisabled, sdkInt)) {
+        val radius = with(androidx.compose.ui.platform.LocalDensity.current) { focusDp.dp.toPx() }
+        val focus = androidx.compose.runtime.remember(radius) { BlurEffect(radius, radius, TileMode.Clamp) }
+        return graphicsLayer {
+            renderEffect = if (coreOpen || drawerVisible.value) focus else null
+        }
+    }
     if (!DrawerBackdrop.usesContentBlur(hasSidebarWallpaper, material) ||
         !DrawerBackdrop.contentBlurAllowed(materialBlurDisabled, sdkInt)) {
         return this

@@ -86,6 +86,7 @@ internal fun AppearanceSubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        WorkspacePanelSettings()
         // App text size: the app's own screens, menus, lists and dialogs (not chat messages). The slider only moves the
         // sample line; Apply saves it and restarts the screen, so every popup window takes it too (see AppFontScale)
         val appFontScale = ai.antigem.theme.LocalAppFontScale.current
@@ -1181,8 +1182,7 @@ private fun ChatHeaderIconsCard(
         "files" -> L.settings.dialog.filesFileExplorer
         "run" -> L.settings.dialog.runBuildRunCommands
         "more" -> L.settings.dialog.chatMenuHeaderItem
-        // The panel's own name: no L text yet (the card's search tag carries "core panel" as a keyword).
-        "core" -> "Core panel"
+        "core" -> L.workspacePanel.core
         else -> itemId
     }
     var renaming by remember { mutableStateOf<String?>(null) }
