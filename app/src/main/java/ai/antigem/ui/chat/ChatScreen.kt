@@ -749,6 +749,7 @@ fun ChatScreen(
     val chatHeaderLabels by viewModel.chatHeaderLabels.collectAsStateWithLifecycle()
     // the right-edge Core panel, and the agents menu it can open (both live above the chat)
     var coreOpen by remember { mutableStateOf(false) }
+    val corePull = remember { ai.antigem.ui.core.CorePull() }
     var statusMenuOpen by remember { mutableStateOf(false) }
     // A harness tile names one agent: its row opens instead of dropping the choice into the full menu.
     var focusedStatusAgent by remember { mutableStateOf<ai.antigem.domain.model.AgentKind?>(null) }
@@ -2467,6 +2468,7 @@ fun ChatScreen(
                 scope = scope,
                 coreOpen = coreOpen,
                 openCore = { coreOpen = true },
+                corePull = corePull,
                 hidden = !showSettingsDialog && !showArtifactsDrawer && !(showLocalTerminalDialog && isInFloatingWindow),
                 conversationBackStack = conversationBackStack,
                 pcConnectEnabled = pcConnectEnabled,
@@ -3787,6 +3789,7 @@ fun ChatScreen(
         viewModel = viewModel,
         context = context,
         coreOpen = coreOpen,
+        corePull = corePull,
         onCoreOpenChange = { coreOpen = it },
         agentEntries = agentEntries,
         conversations = conversations,
@@ -6437,6 +6440,7 @@ private fun ChatDrawerHost(
     hidden: Boolean,
     coreOpen: Boolean,
     openCore: () -> Unit,
+    corePull: ai.antigem.ui.core.CorePull,
     conversationBackStack: androidx.compose.runtime.snapshots.SnapshotStateList<String>,
     pcConnectEnabled: Boolean,
     agyEntry: ai.antigem.ui.agents.AgentStatusEntry?,
@@ -6474,6 +6478,7 @@ private fun ChatDrawerHost(
         modifier = Modifier.hiddenWhileOffscreen(hidden).coreEdgeSwipe(
             enabled = canSwipe && !drawerState.isOpen && drawerState.targetValue == DrawerValue.Closed,
             rtl = rtl,
+            pull = corePull,
             onOpen = openCore
         ),
         drawerContent = {
@@ -6573,6 +6578,7 @@ private fun ChatCorePanel(
     viewModel: ChatViewModel,
     context: android.content.Context,
     coreOpen: Boolean,
+    corePull: ai.antigem.ui.core.CorePull,
     onCoreOpenChange: (Boolean) -> Unit,
     agentEntries: List<ai.antigem.ui.agents.AgentStatusEntry>,
     conversations: List<ai.antigem.domain.model.Conversation>,
@@ -6598,6 +6604,7 @@ private fun ChatCorePanel(
     }
     CoreSidebar(
         visible = coreOpen,
+        pull = corePull,
         onClose = { onCoreOpenChange(false) },
         entries = agentEntries,
         viewModel = viewModel,

@@ -70,8 +70,9 @@ import ai.antigem.ui.settings.SettingsSection
 
 /** End-edge workspace. Only mount the toolbox while the panel is on screen. */
 @Composable
-fun CoreSidebar(
+internal fun CoreSidebar(
     visible: Boolean,
+    pull: CorePull,
     onClose: () -> Unit,
     entries: List<AgentStatusEntry>,
     modifier: Modifier = Modifier,
@@ -100,33 +101,29 @@ fun CoreSidebar(
 
     val slide = remember { Animatable(0f) }
     var shown by remember { mutableStateOf(visible) }
-    LaunchedEffect(visible) {
+    var returning by remember { mutableStateOf(false) }
+    LaunchedEffect(visible, pull.active, pull.release) {
+        if (pull.active) return@LaunchedEffect
+        if (pull.fraction > 0f) {
+            returning = !visible
+            slide.snapTo(pull.fraction)
+            pull.fraction = 0f
+        }
         if (visible) {
+            returning = false
             shown = true
             slide.animateTo(1f, tween(260))
-        } else if (shown) {
+        } else if (shown || returning) {
             slide.animateTo(0f, tween(220))
             shown = false
+            returning = false
         }
     }
-    // The panel is its own window while it is open.
-    // on the right edge) can never draw over it. It stays up through the slide-out, then leaves composition.
-    if (shown) {
-        Dialog(
-            onDismissRequest = onClose,
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false,
-                dismissOnClickOutside = false
-            )
-        ) {
-            // the scrim below is the dim: the window itself stays clear
-            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-            DisposableEffect(window) {
-                window?.setDimAmount(0f)
-                onDispose { }
-            }
-
+    // Keep the original window under the pointer until release. Opening a dialog mid-drag
+    // can cancel Android's touch stream before the user lifts their finger.
+    val tracking = pull.active || pull.fraction > 0f || returning
+    if (shown || tracking || visible) {
+        CoreWindow(inlinePreview = tracking, onClose = onClose) {
             BoxWithConstraints(modifier.fillMaxSize()) {
                 val panels = panelOptions()
                 val mode = panels.core
@@ -142,7 +139,11 @@ fun CoreSidebar(
                     modifier = Modifier
                         .fillMaxSize()
                         // the dim follows the slide without recomposing the panel per frame
-                        .graphicsLayer { alpha = slide.value * (if (detached) .35f else .5f) }
+                        .graphicsLayer {
+                            val progress = if (pull.active || pull.fraction > 0f) pull.fraction else slide.value
+                            alpha = (progress - swipeOffset / panelWidth.toPx()).coerceIn(0f, 1f) *
+                                (if (detached) .35f else .5f)
+                        }
                         .background(Color.Black)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -154,7 +155,10 @@ fun CoreSidebar(
                 Surface(
                     modifier = Modifier
                         .align(BiasAlignment(1f, if (floating) panels.coreBias else 0f))
-                        .graphicsLayer { translationX = direction * ((1f - slide.value) * (size.width + 24.dp.toPx()) + swipeOffset) }
+                        .graphicsLayer {
+                            val progress = if (pull.active || pull.fraction > 0f) pull.fraction else slide.value
+                            translationX = direction * ((1f - progress) * (size.width + 24.dp.toPx()) + swipeOffset)
+                        }
                         .then(frame)
                         .fillMaxHeight(if (floating && maxHeight > 480.dp) panels.coreHeight else 1f)
                         .width(panelWidth)
@@ -214,7 +218,7 @@ fun CoreSidebar(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
 
                         // ------------------------------------------------------------ body
-                        CoreToolbox(
+                        if (!tracking) CoreToolbox(
                             project = projectPath ?: ciProjectPath,
                             agents = { onClose(); onOpenAgentsMenu(null) },
                             logs = { onClose(); onOpenLogs() },
@@ -225,5 +229,28 @@ fun CoreSidebar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CoreWindow(inlinePreview: Boolean, onClose: () -> Unit, content: @Composable () -> Unit) {
+    if (inlinePreview) {
+        content()
+        return
+    }
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false
+        )
+    ) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(window) {
+            window?.setDimAmount(0f)
+            onDispose { }
+        }
+        content()
     }
 }

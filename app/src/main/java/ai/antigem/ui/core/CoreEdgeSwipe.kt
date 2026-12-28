@@ -5,6 +5,11 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -22,13 +27,24 @@ internal fun coreIntent(inward: Float, vertical: Float, slop: Float): CoreIntent
     else -> CoreIntent.Yield
 }
 
+internal class CorePull {
+    var active by mutableStateOf(false)
+    var fraction by mutableFloatStateOf(0f)
+    var release by mutableStateOf(0)
+}
+
+internal fun releaseCore(distanceDp: Float, velocityDp: Float): Boolean =
+    velocityDp > -600f && (distanceDp >= 40f || (distanceDp >= 16f && velocityDp >= 700f))
+
 @Composable
-internal fun Modifier.coreEdgeSwipe(enabled: Boolean, rtl: Boolean, onOpen: () -> Unit): Modifier {
+internal fun Modifier.coreEdgeSwipe(enabled: Boolean, rtl: Boolean, pull: CorePull, onOpen: () -> Unit): Modifier {
     if (!enabled) return this
     val open by rememberUpdatedState(onOpen)
     val density = LocalDensity.current
+    val pixelsPerDp = density.density
     val edge = with(density) { 72.dp.toPx() }
     val band = with(density) { 200.dp.toPx() }
+    val classic = ai.antigem.ui.drawer.panelOptions().core == ai.antigem.ui.drawer.PanelMode.Classic
     return systemGestureExclusion { coords ->
         // Leave the upper and lower stretches of the edge available for system Back.
         val width = coords.size.width.toFloat()
@@ -37,17 +53,21 @@ internal fun Modifier.coreEdgeSwipe(enabled: Boolean, rtl: Boolean, onOpen: () -
         val strip = minOf(edge, width / 4f)
         if (rtl) Rect(0f, top, strip, height - top)
         else Rect(width - strip, top, width, height - top)
-    }.pointerInput(rtl, edge) {
+    }.pointerInput(rtl, edge, classic) {
         val initial = PointerEventPass.Initial
-        val threshold = 40.dp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = initial)
             val distance = if (rtl) down.position.x else size.width - down.position.x
             if (distance > minOf(edge, size.width / 4f)) return@awaitEachGesture
             var claimed = false
-            while (true) {
+            val tracker = VelocityTracker().apply { addPointerInputChange(down) }
+            val travel = minOf(420.dp.toPx(), size.width * (if (classic) .92f else .86f)) +
+                (if (classic) 24.dp else 34.dp).toPx()
+            try {
+              while (true) {
                 val change = awaitPointerEvent(initial).changes.singleOrNull() ?: break
                 if (change.id != down.id || change.isConsumed) break
+                tracker.addPointerInputChange(change)
                 val delta = change.position - down.position
                 val inward = if (rtl) delta.x else -delta.x
                 if (!claimed) {
@@ -57,10 +77,19 @@ internal fun Modifier.coreEdgeSwipe(enabled: Boolean, rtl: Boolean, onOpen: () -
                         CoreIntent.Pull -> claimed = true
                     }
                 }
+                pull.active = true
+                pull.fraction = (inward / travel).coerceIn(0f, 1f)
                 change.consume()
                 if (!change.pressed) {
-                    if (inward >= threshold) open()
+                    val velocity = tracker.calculateVelocity().x * (if (rtl) 1f else -1f)
+                    if (releaseCore(inward / pixelsPerDp, velocity / pixelsPerDp)) open()
                     break
+                }
+              }
+            } finally {
+                if (claimed) {
+                    pull.active = false
+                    pull.release++
                 }
             }
         }
