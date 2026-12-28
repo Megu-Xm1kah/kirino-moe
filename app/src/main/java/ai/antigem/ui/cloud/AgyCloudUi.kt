@@ -145,14 +145,18 @@ fun AgyCloudSettingsCard(modifier: Modifier = Modifier) {
     val projects by AgyCloud.projects.collectAsState()
     val loading by AgyCloud.loading.collectAsState()
     val cloudError by AgyCloud.error.collectAsState()
-    var github by remember { mutableStateOf<AgyCloud.CloudPlugin?>(null) }
-    var githubChecked by remember { mutableStateOf(false) }
+    val browser = LocalUriHandler.current
+    var browserError by remember { mutableStateOf<String?>(null) }
+    var connections by remember { mutableStateOf<List<AgyCloud.CloudPlugin>?>(null) }
+    var checked by remember { mutableStateOf(false) }
+    val github = connections?.firstOrNull { it.id.equals("github", ignoreCase = true) }
+    val apps = AgyCloud.appsPlugin(connections.orEmpty())
     /** The projects dialog on screen: its tab (0 projects, 1 connections), or null. */
     var dialogTab by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(enabled) {
         if (!enabled) {
-            github = null
-            githubChecked = false
+            connections = null
+            checked = false
         }
     }
     // on open, after switching on, and after the dialog closes (something may have changed there)
@@ -162,8 +166,8 @@ fun AgyCloudSettingsCard(modifier: Modifier = Modifier) {
                 val projectsDeferred = async { AgyCloud.refreshProjects() }
                 val pluginsDeferred = async { AgyCloud.plugins() }
                 projectsDeferred.await()
-                github = pluginsDeferred.await().getOrNull()?.firstOrNull { it.id == "github" }
-                githubChecked = true
+                connections = pluginsDeferred.await().getOrNull()
+                checked = true
             }
         }
     }
@@ -225,15 +229,37 @@ fun AgyCloudSettingsCard(modifier: Modifier = Modifier) {
                             icon = Icons.Outlined.Link,
                             title = L.cloud.agyCloudUi.connectionsGithubDrive,
                             value = when {
-                                !githubChecked -> "…"
-                                github == null -> ""
-                                github!!.connected -> L.cloud.agyCloudUi.githubConnected
-                                github!!.expired -> L.cloud.agyCloudUi.githubExpired
+                                !checked -> "…"
+                                github == null -> L.cloud.agyCloudUi.unavailable
+                                github.connected -> L.cloud.agyCloudUi.githubConnected
+                                github.expired -> L.cloud.agyCloudUi.githubExpired
                                 else -> L.cloud.agyCloudUi.githubNotConnected
                             },
                             onClick = { dialogTab = 1 }
                         )
                     }
+                    SearchableSetting(SettingsSection.AGY_CLOUD, L.cloud.agyCloudUi.appsConnection, keywords = "gcp cloud.run deploy plugins reconnect") {
+                        CloudSettingsRow(
+                            icon = Icons.Outlined.Cloud,
+                            title = L.cloud.agyCloudUi.appsConnection,
+                            value = when {
+                                !checked -> "…"
+                                apps == null -> L.cloud.agyCloudUi.unavailable
+                                apps.connected -> L.cloud.agyCloudUi.connected
+                                apps.expired -> L.cloud.agyCloudUi.expiredConnectAgain
+                                else -> L.cloud.agyCloudUi.notConnected
+                            },
+                            onClick = { dialogTab = 1 }
+                        )
+                    }
+                    SearchableSetting(SettingsSection.AGY_CLOUD, L.cloud.agyCloudUi.webConsole, keywords = "apps console manage cloud.run") {
+                        CloudSettingsRow(Icons.Outlined.OpenInBrowser, L.cloud.agyCloudUi.webConsole, "") {
+                            browserError = null
+                            runCatching { browser.openUri(AgyCloud.webAccountUrl()) }
+                                .onFailure { browserError = L.chat.screen.couldntOpenTheBrowserMessage(it.message.orEmpty()) }
+                        }
+                    }
+                    browserError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             }
             cloudError?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
@@ -250,10 +276,9 @@ private fun CloudSettingsRow(icon: androidx.compose.ui.graphics.vector.ImageVect
     ) {
         Icon(icon, null, tint = windowColors.info, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(14.dp))
-        Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (value.isNotBlank()) {
-            Spacer(Modifier.width(8.dp))
-            Text(value, fontSize = 12.5.sp, color = subtle(), maxLines = 1)
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+            if (value.isNotBlank()) Text(value, fontSize = 12.5.sp, color = subtle())
         }
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
@@ -753,7 +778,10 @@ private fun ConnectionsTab(modifier: Modifier) {
 
 /** Above the message box of a cloud chat: its project, web preview, run a command. */
 @Composable
-fun CloudChatStrip(projectName: String?, onProject: () -> Unit, onPreview: () -> Unit, onRunCommand: () -> Unit, modifier: Modifier = Modifier) {
+fun CloudChatStrip(
+    projectName: String?, onProject: () -> Unit, onPreview: () -> Unit, onRunCommand: () -> Unit,
+    modifier: Modifier = Modifier, onDeployApp: (() -> Unit)? = null
+) {
     val windowColors = LocalWindowColors.current
     Row(
         modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -770,6 +798,7 @@ fun CloudChatStrip(projectName: String?, onProject: () -> Unit, onPreview: () ->
         }
         StripChip(Icons.Outlined.Visibility, L.common.preview, onPreview)
         StripChip(Icons.Outlined.Terminal, L.common.run, onRunCommand)
+        onDeployApp?.let { StripChip(Icons.Outlined.Cloud, L.cloud.agyCloudUi.apps, it) }
     }
 }
 
@@ -822,6 +851,46 @@ fun CloudRunCommandDialog(onRun: (String) -> Unit, onDismiss: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(L.common.cancel) } }
     )
+}
+
+@Composable
+fun CloudDeployAppDialog(onSend: (String) -> Unit, onDismiss: () -> Unit) {
+    var description by remember { mutableStateOf("") }
+    var domain by remember { mutableStateOf("") }
+    val label = domain.trim().lowercase()
+    val valid = label.isEmpty() || label.matches(Regex("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(L.cloud.agyCloudUi.deployManage) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    description, { description = it }, label = { Text(L.cloud.agyCloudUi.appRequest) },
+                    maxLines = 4, modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    domain, { domain = it }, label = { Text(L.cloud.agyCloudUi.appDomain) },
+                    suffix = { Text(".cloud.run") }, singleLine = true, isError = !valid,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!valid) Text(L.cloud.agyCloudUi.invalidDomain, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid && description.isNotBlank(), onClick = {
+                onSend(cloudDeployAppPrompt(description, label))
+                onDismiss()
+            }) { Text(L.cloud.agyCloudUi.sendRequest) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(L.common.cancel) } }
+    )
+}
+
+fun cloudDeployAppPrompt(description: String, subdomain: String): String = buildString {
+    append("Use Google Cloud: Antigravity Apps for this request. ")
+    if (subdomain.isNotBlank()) append("Target ${subdomain.trim()}.cloud.run. ")
+    append("Report the result and the live URL if available.\n")
+    append(description.trim())
 }
 
 /** The message that asks the cloud agent to run [command] as is. */

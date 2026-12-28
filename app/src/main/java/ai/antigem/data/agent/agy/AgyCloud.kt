@@ -62,6 +62,17 @@ object AgyCloud {
         val account: String
     )
 
+    fun appsPlugin(plugins: List<CloudPlugin>): CloudPlugin? {
+        val separators = Regex("[^a-z0-9]+")
+        fun matches(value: String): Boolean {
+            val label = value.lowercase().replace(separators, " ").trim()
+            return label == "cloud" || "gcp" in label.split(' ') ||
+                label.contains("google cloud") || label.contains("antigravity apps") ||
+                label == "googlecloud" || label == "antigravityapps"
+        }
+        return plugins.firstOrNull { matches(it.id) || matches(it.name) }
+    }
+
     /** GitHub is not connected to the account's cloud agents yet (the repo list needs it). */
     class GitHubNotConnected : Exception("GitHub is not connected to your Antigravity cloud agents yet.")
 

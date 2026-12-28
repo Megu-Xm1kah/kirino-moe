@@ -903,6 +903,7 @@ fun ChatScreen(
     /** The in-app preview on screen: (cloud chat, port). */
     var cloudPreviewInApp by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var showCloudRunCommand by remember { mutableStateOf(false) }
+    var showCloudDeployApp by remember { mutableStateOf(false) }
 
     // Antigravity voice call (a live spoken call with the agent about the chat on screen)
     val voiceCall by ai.antigem.data.voice.AgyVoiceCall.state.collectAsStateWithLifecycle()
@@ -3737,7 +3738,8 @@ fun ChatScreen(
                                     L.chat.screen.sendTheCloudAgentAMessage, ai.antigem.ui.components.ChatToastType.INFO
                                 ) else showCloudPreview = true
                             },
-                            onRunCommand = { showCloudRunCommand = true }
+                            onRunCommand = { showCloudRunCommand = true },
+                            onDeployApp = { showCloudDeployApp = true }
                         )
                     }
                 }
@@ -3889,6 +3891,15 @@ fun ChatScreen(
             suggestedPorts = previewPorts,
             initialPort = port,
             onDismiss = { cloudPreviewInApp = null }
+        )
+    }
+    if (showCloudDeployApp) {
+        ai.antigem.ui.cloud.CloudDeployAppDialog(
+            onSend = { prompt ->
+                viewModel.sendMessage(prompt)
+                userSentMessageTrigger++
+            },
+            onDismiss = { showCloudDeployApp = false }
         )
     }
     if (showCloudRunCommand) {
