@@ -19,7 +19,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Icon
@@ -131,50 +134,65 @@ fun ModelPickerTabRow(
         ModelPickerTab.ALL to allCount,
         ModelPickerTab.CUSTOM to customCount
     )
-    Row(
+    Surface(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     ) {
-        ModelPickerTab.entries.forEach { tab ->
-            val isOn = tab == selected
-            val count = counts[tab] ?: 0
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (isOn) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    1.dp,
-                    if (isOn) accent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Tab) { onSelect(tab) }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+        Row(Modifier.padding(3.dp)) {
+            ModelPickerTab.entries.forEach { tab ->
+                val isOn = tab == selected
+                val count = counts[tab] ?: 0
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isOn) accent.copy(alpha = 0.14f) else Color.Transparent,
+                    border = if (isOn) BorderStroke(1.dp, accent.copy(alpha = 0.55f)) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(role = Role.Tab) { onSelect(tab) }
                 ) {
-                    Text(
-                        tab.label,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isOn) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (count > 0) {
-                        Spacer(Modifier.width(5.dp))
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            count.toString(),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (isOn) accent.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                            tab.label,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (isOn) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        if (count > 0) {
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                count.toString(),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isOn) accent.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun NestedModelItem(nested: Boolean, active: Boolean, accent: Color, content: @Composable () -> Unit) {
+    if (!nested) {
+        content()
+        return
+    }
+    val rail = if (active) accent.copy(alpha = 0.35f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+    Box(Modifier.drawBehind {
+        val x = 4.dp.toPx()
+        drawLine(rail, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+    }.padding(start = 10.dp)) {
+        content()
     }
 }
 
@@ -191,6 +209,7 @@ fun ProviderAccordionHeader(
     quotaWindows: List<QuotaWindowUi> = emptyList(),
     balanceBadge: String? = null,
     headerAction: (@Composable () -> Unit)? = null,
+    subtitleBadge: (@Composable () -> Unit)? = null,
     onToggle: () -> Unit
 ) {
     Surface(
@@ -208,28 +227,36 @@ fun ProviderAccordionHeader(
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (hasSelected) {
-                    Box(
-                        Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(accent)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(
-                    name,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (hasSelected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (headerAction != null) {
-                    Spacer(Modifier.width(6.dp))
-                    headerAction()
-                    Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (hasSelected) {
+                            Box(
+                                Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            name,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (hasSelected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        val models = if (count == 1) "1 model" else "$count models"
+                        Text(
+                            if (pinnedCount > 0) "$models · ★ $pinnedCount" else models,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                        subtitleBadge?.invoke()
+                    }
                 }
                 if (!balanceBadge.isNullOrBlank()) {
                     Surface(
@@ -238,7 +265,7 @@ fun ProviderAccordionHeader(
                     ) {
                         Text(
                             balanceBadge,
-                            fontSize = 10.5.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = accent,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -246,33 +273,13 @@ fun ProviderAccordionHeader(
                     }
                     Spacer(Modifier.width(8.dp))
                 }
-                if (pinnedCount > 0) {
-                    Icon(
-                        Icons.Filled.Star,
-                        contentDescription = null,
-                        tint = accent.copy(alpha = 0.85f),
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(Modifier.width(2.dp))
-                    Text(
-                        pinnedCount.toString(),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = accent.copy(alpha = 0.85f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(
-                    count.toString(),
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                )
-                Spacer(Modifier.width(4.dp))
+                headerAction?.invoke()
+                val rotation = animateFloatAsState(if (expanded) 180f else 0f, label = "provider")
                 Icon(
-                    if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    Icons.Outlined.ExpandMore,
                     contentDescription = if (expanded) "Collapse" else "Expand",
                     tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(18.dp).rotate(rotation.value)
                 )
             }
             if (quotaWindows.isNotEmpty()) {

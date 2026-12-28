@@ -29,7 +29,8 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.MoreVert
+import ai.antigem.ui.models.NestedModelItem
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
@@ -298,15 +299,16 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                 accent = OpenCodeAccent,
                                 quotaWindows = quotaWindows,
                                 balanceBadge = quota?.balanceText,
+                                subtitleBadge = if (providerPrivacy != PrivacyLevel.OFF) {
+                                    { PrivacyShieldBadge(providerPrivacy) }
+                                } else null,
                                 headerAction = if (canSetPrivacy || canEditProvider) {
                                     {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
+                                        ActionMenu(section.providerName) { dismiss ->
                                             if (canSetPrivacy) {
                                                 PrivacyShieldPicker(
                                                     level = providerPrivacy,
+                                                    dismiss = dismiss,
                                                     busy = updatingPrivacyProvider == section.providerId,
                                                     onSelect = { chosen ->
                                                         if (chosen == providerPrivacy || updatingPrivacyProvider != null || configBusy) return@PrivacyShieldPicker
@@ -334,12 +336,11 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                                 )
                                             }
                                             if (canEditProvider) {
-                                                CompactRowActionIcon(
-                                                    icon = Icons.Outlined.Edit,
-                                                    contentDescription = "Edit ${section.providerName} config",
-                                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                                DropdownMenuItem(
+                                                    text = { Text("Edit config") },
                                                     enabled = !configBusy,
                                                     onClick = {
+                                                        dismiss()
                                                         privacyError = null
                                                         scope.launch {
                                                             val readResult = backend.client.readConfigBlock(section.providerId).let { r ->
@@ -359,12 +360,11 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                                         }
                                                     }
                                                 )
-                                                CompactRowActionIcon(
-                                                    icon = Icons.Outlined.Delete,
-                                                    contentDescription = "Delete ${section.providerName}",
-                                                    tint = DeleteDangerColor,
+                                                DropdownMenuItem(
+                                                    text = { Text("Delete provider", color = DeleteDangerColor) },
                                                     enabled = !configBusy,
                                                     onClick = {
+                                                        dismiss()
                                                         deleteTarget = ConfigDeleteTarget.Provider(
                                                             providerId = section.providerId,
                                                             displayName = section.providerName,
@@ -397,55 +397,57 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                             val rowBadge = if (rowQuotaWindows.isEmpty()) rowQuota?.balanceText else null
                             val rowPrivacy = privacyLevels[rowProviderId] ?: PrivacyLevel.OFF
                             val canEditModel = rowModelId.isNotEmpty() && m.id in editableIndex.modelKeys
-                            OpenCodeModelRow(
-                                m = m,
-                                isOn = m.id == selected,
-                                isPinned = m.id in pinnedIds,
-                                showProviderPrefix = isFlatPinned,
-                                badgeText = rowBadge,
-                                privacyLevel = rowPrivacy,
-                                quotaWindows = rowQuotaWindows,
-                                onEdit = if (canEditModel) {
-                                    {
-                                        privacyError = null
-                                        scope.launch {
-                                            val readResult = backend.client.readConfigBlock(rowProviderId, rowModelId).let { r ->
-                                                if (r.isFailure && !isCloud) OpenCodeConfigEditorStore.readModelBlock(homeDir, rowProviderId, rowModelId) else r
+                            NestedModelItem(!isFlatPinned, m.id == selected, OpenCodeAccent) {
+                                OpenCodeModelRow(
+                                    m = m,
+                                    isOn = m.id == selected,
+                                    isPinned = m.id in pinnedIds,
+                                    showProviderPrefix = isFlatPinned,
+                                    badgeText = rowBadge,
+                                    privacyLevel = rowPrivacy,
+                                    quotaWindows = rowQuotaWindows,
+                                    onEdit = if (canEditModel) {
+                                        {
+                                            privacyError = null
+                                            scope.launch {
+                                                val readResult = backend.client.readConfigBlock(rowProviderId, rowModelId).let { r ->
+                                                    if (r.isFailure && !isCloud) OpenCodeConfigEditorStore.readModelBlock(homeDir, rowProviderId, rowModelId) else r
+                                                }
+                                                readResult
+                                                    .onSuccess { json ->
+                                                        editorTarget = ConfigEditTarget.Model(
+                                                            providerId = rowProviderId,
+                                                            modelId = rowModelId,
+                                                            displayName = m.displayName,
+                                                            initialJson = json
+                                                        )
+                                                    }
+                                                    .onFailure { err ->
+                                                        privacyError = err.message ?: "Failed to load model block"
+                                                    }
                                             }
-                                            readResult
-                                                .onSuccess { json ->
-                                                    editorTarget = ConfigEditTarget.Model(
-                                                        providerId = rowProviderId,
-                                                        modelId = rowModelId,
-                                                        displayName = m.displayName,
-                                                        initialJson = json
-                                                    )
-                                                }
-                                                .onFailure { err ->
-                                                    privacyError = err.message ?: "Failed to load model block"
-                                                }
                                         }
+                                    } else {
+                                        null
+                                    },
+                                    onDelete = if (canEditModel) {
+                                        {
+                                            deleteTarget = ConfigDeleteTarget.Model(
+                                                providerId = rowProviderId,
+                                                modelId = rowModelId,
+                                                displayName = m.displayName
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
+                                    onPick = {
+                                        backend.selectModel(m.id)
+                                        onDismiss()
                                     }
-                                } else {
-                                    null
-                                },
-                                onDelete = if (canEditModel) {
-                                    {
-                                        deleteTarget = ConfigDeleteTarget.Model(
-                                            providerId = rowProviderId,
-                                            modelId = rowModelId,
-                                            displayName = m.displayName
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                                onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
-                                onPick = {
-                                    backend.selectModel(m.id)
-                                    onDismiss()
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
@@ -594,26 +596,15 @@ private sealed interface ConfigDeleteTarget {
 }
 
 @Composable
-private fun CompactRowActionIcon(
-    icon: ImageVector,
-    contentDescription: String,
-    tint: Color,
-    enabled: Boolean = true,
-    onClick: () -> Unit
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(26.dp)
-            .clip(RoundedCornerShape(7.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (enabled) tint else tint.copy(alpha = 0.35f),
-            modifier = Modifier.size(15.dp)
-        )
+private fun ActionMenu(name: String, actions: @Composable (dismiss: () -> Unit) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Outlined.MoreVert, "More actions for $name", Modifier.size(18.dp))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            actions { open = false }
+        }
     }
 }
 
@@ -879,7 +870,7 @@ private fun OpenCodeModelRow(
                         )
                     }
                 }
-                if (privacyLevel != PrivacyLevel.OFF) {
+                if (showProviderPrefix && privacyLevel != PrivacyLevel.OFF) {
                     Spacer(Modifier.width(4.dp))
                     PrivacyShieldBadge(level = privacyLevel)
                 }
@@ -891,22 +882,21 @@ private fun OpenCodeModelRow(
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Outlined.Psychology, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(15.dp))
                 }
-                if (onEdit != null) {
-                    Spacer(Modifier.width(2.dp))
-                    CompactRowActionIcon(
-                        icon = Icons.Outlined.Edit,
-                        contentDescription = "Edit ${m.displayName} config",
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
-                        onClick = onEdit
-                    )
-                }
-                if (onDelete != null) {
-                    CompactRowActionIcon(
-                        icon = Icons.Outlined.Delete,
-                        contentDescription = "Delete ${m.displayName}",
-                        tint = DeleteDangerColor,
-                        onClick = onDelete
-                    )
+                if (onEdit != null || onDelete != null) {
+                    ActionMenu(m.displayName) { dismiss ->
+                        if (onEdit != null) {
+                            DropdownMenuItem(
+                                text = { Text("Edit config") },
+                                onClick = { dismiss(); onEdit() }
+                            )
+                        }
+                        if (onDelete != null) {
+                            DropdownMenuItem(
+                                text = { Text("Delete model", color = DeleteDangerColor) },
+                                onClick = { dismiss(); onDelete() }
+                            )
+                        }
+                    }
                 }
                 ModelPinButton(pinned = isPinned, accent = OpenCodeAccent, onToggle = onTogglePin)
                 if (isOn) {
@@ -951,118 +941,77 @@ private fun PrivacyShieldBadge(level: PrivacyLevel) {
         color = tint.copy(alpha = 0.14f),
         border = BorderStroke(0.75.dp, tint.copy(alpha = 0.4f))
     ) {
-        Icon(
-            imageVector = privacyIcon(level),
-            contentDescription = "Privacy: ${level.label}",
-            tint = tint,
-            modifier = Modifier
-                .padding(horizontal = 4.dp, vertical = 2.dp)
-                .size(13.dp)
+        Text(
+            "Shield · ${level.label}",
+            fontSize = 11.sp,
+            color = tint,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
         )
     }
 }
 
 @Composable
 private fun PrivacyShieldPicker(
+    dismiss: () -> Unit,
     level: PrivacyLevel,
     busy: Boolean,
     onSelect: (PrivacyLevel) -> Unit
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
-    val tint = privacyColor(level)
-    val isActive = level != PrivacyLevel.OFF
-
-    Box {
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = if (isActive) tint.copy(alpha = 0.15f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
-            border = BorderStroke(
-                0.75.dp,
-                if (isActive) tint.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-            ),
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = !busy) { menuOpen = true }
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = if (isActive) 7.dp else 5.dp, vertical = 3.dp)
-            ) {
-                if (busy) {
-                    CircularProgressIndicator(
-                        strokeWidth = 1.5.dp,
-                        color = tint,
-                        modifier = Modifier.size(12.dp)
-                    )
-                } else {
+    var expanded by remember { mutableStateOf(false) }
+    DropdownMenuItem(
+        text = { Text("Privacy Shield (${level.label})") },
+        enabled = !busy,
+        trailingIcon = {
+            if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        },
+        onClick = { expanded = !expanded }
+    )
+    if (expanded) {
+        PrivacyLevel.entries.forEach { option ->
+            val optionTint = privacyColor(option)
+            val selectedOption = option == level
+            DropdownMenuItem(
+                leadingIcon = {
                     Icon(
-                        imageVector = privacyIcon(level),
-                        contentDescription = "Privacy: ${level.label}",
-                        tint = tint,
-                        modifier = Modifier.size(13.dp)
+                        imageVector = privacyIcon(option),
+                        contentDescription = null,
+                        tint = optionTint,
+                        modifier = Modifier.size(18.dp)
                     )
-                }
-                if (isActive) {
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        level.label,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = tint
-                    )
-                }
-            }
-        }
-
-        DropdownMenu(
-            expanded = menuOpen,
-            onDismissRequest = { menuOpen = false }
-        ) {
-            PrivacyLevel.entries.forEach { option ->
-                val optionTint = privacyColor(option)
-                val selectedOption = option == level
-                DropdownMenuItem(
-                    leadingIcon = {
+                },
+                text = {
+                    Column {
+                        Text(
+                            option.label,
+                            fontSize = 13.sp,
+                            fontWeight = if (selectedOption) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selectedOption) optionTint else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            option.description,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+                        )
+                    }
+                },
+                trailingIcon = if (selectedOption) {
+                    {
                         Icon(
-                            imageVector = privacyIcon(option),
+                            Icons.Outlined.Check,
                             contentDescription = null,
                             tint = optionTint,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                    },
-                    text = {
-                        Column {
-                            Text(
-                                option.label,
-                                fontSize = 13.sp,
-                                fontWeight = if (selectedOption) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selectedOption) optionTint else MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                option.description,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
-                            )
-                        }
-                    },
-                    trailingIcon = if (selectedOption) {
-                        {
-                            Icon(
-                                Icons.Outlined.Check,
-                                contentDescription = null,
-                                tint = optionTint,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        menuOpen = false
-                        onSelect(option)
                     }
-                )
-            }
+                } else {
+                    null
+                },
+                onClick = {
+                    dismiss()
+                    onSelect(option)
+                }
+            )
         }
     }
 }

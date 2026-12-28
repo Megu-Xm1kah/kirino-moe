@@ -663,14 +663,16 @@ fun DshModelSheet(backend: DshChatBackend, onOpenSettings: () -> Unit, onDismiss
                     }
                     if (isExpanded) {
                         items(section.models, key = { "${tab.key}:${it.id}" }) { m ->
-                            DshModelRow(
-                                m = m,
-                                isOn = m.id == selected,
-                                isPinned = m.id in pinnedIds,
-                                showProviderPrefix = isFlatPinned,
-                                onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
-                                onPick = { backend.selectModel(m.id); onDismiss() }
-                            )
+                            ai.antigem.ui.models.NestedModelItem(!isFlatPinned, m.id == selected, DshAccent) {
+                                DshModelRow(
+                                    m = m,
+                                    isOn = m.id == selected,
+                                    isPinned = m.id in pinnedIds,
+                                    showProviderPrefix = isFlatPinned,
+                                    onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
+                                    onPick = { backend.selectModel(m.id); onDismiss() }
+                                )
+                            }
                         }
                     }
                 }
@@ -698,7 +700,7 @@ private fun DshModelRow(
         shape = RoundedCornerShape(14.dp),
         color = if (isOn) DshAccent.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, if (isOn) DshAccent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).selectable(selected = isOn, role = Role.RadioButton, onClick = onPick)
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.5.dp).clip(RoundedCornerShape(14.dp)).selectable(selected = isOn, role = Role.RadioButton, onClick = onPick)
     ) {
         Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

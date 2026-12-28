@@ -4,6 +4,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -91,7 +101,19 @@ fun ModelSelectorBottomSheet(
     var editing by remember { mutableStateOf(false) }
 
     val groups = remember(quotaSummary) { AgyQuotaGroups.groups(quotaSummary) }
-    val families = remember(availableModels) { groupModelsByBaseName(availableModels) }
+    var query by remember(availableModels.size >= 8) { mutableStateOf("") }
+    val allFamilies = remember(availableModels) { groupModelsByBaseName(availableModels) }
+    val families = remember(allFamilies, query) {
+        val term = query.trim()
+        if (term.isEmpty()) allFamilies else allFamilies.filter { family ->
+            family.baseName.contains(term, ignoreCase = true) || family.variants.any { variant ->
+                val model = variant.model
+                model.displayName.contains(term, ignoreCase = true) ||
+                    model.id.contains(term, ignoreCase = true) ||
+                    model.description.contains(term, ignoreCase = true)
+            }
+        }
+    }
     // the open chat's thinking level ("high"): picking another model keeps it when that model has it
     val currentLevel = remember(availableModels, selectedModelId) {
         availableModels.firstOrNull { it.id == selectedModelId }?.let { m -> m.levelKey.ifBlank { m.tier.orEmpty() } }.orEmpty()
@@ -150,8 +172,38 @@ fun ModelSelectorBottomSheet(
                     PillWindowRow(pillWindow, AgyAccent) { ModelGroupPrefs.setPillWindow(QuotaAgent.AGY, it) }
             }
 
+            if (availableModels.size >= 8) {
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(AgyAccent),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    decorationBox = { input ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Outlined.Search, "Search models", Modifier.size(18.dp))
+                            Box(Modifier.weight(1f)) {
+                                if (query.isEmpty()) Text("Search models", style = MaterialTheme.typography.bodyMedium)
+                                input()
+                            }
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { query = "" }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Outlined.Close, "Clear search", Modifier.size(16.dp))
+                                }
+                            } else {
+                                Spacer(Modifier.size(30.dp))
+                            }
+                        }
+                    }
+                )
+            }
             if (availableModels.isEmpty()) {
                 NoModelsCard()
+            } else if (families.isEmpty()) {
+                Text("No matching models", modifier = Modifier.padding(vertical = 16.dp))
             } else {
                 // the list takes the room left under the header, so the sheet only grows to its cap and then scrolls
                 LazyColumn(
@@ -266,7 +318,7 @@ private fun AgyModelCard(
         // TalkBack: "Selected" / "Not selected"
         modifier = modifier.fillMaxWidth().semantics { this.selected = isActive }
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -295,13 +347,27 @@ private fun AgyModelCard(
             }
             if (variants.size > 1) {
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    L.models.modelSelectorBottom.thinkingLevelsLevels(variants.joinToString(" · ") { levelName(it) }),
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    variants.forEach { variant ->
+                        val selectedLevel = variant == active
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (selectedLevel) accent.copy(alpha = 0.14f)
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+                        ) {
+                            Text(
+                                levelName(variant),
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
+                                color = if (selectedLevel) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
             }
             if (groupControl != null) {
                 Spacer(Modifier.height(10.dp))
