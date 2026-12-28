@@ -168,7 +168,6 @@ fun AgyControlsStrip(
     var presetSheet by remember { mutableStateOf(false) }
     var levelSheet by remember { mutableStateOf(false) }
     var contextDialog by remember { mutableStateOf(false) }
-    var compactFromMenu by remember { mutableStateOf(false) }
     var browserDialog by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
 
@@ -208,25 +207,22 @@ fun AgyControlsStrip(
                 onClick = { levelSheet = true }
             )
         }
-        val fraction = usage?.let { it.estimated_tokens_used.toDouble() / maxTokens }
-        ControlChip(
-            text = fraction?.let { L.chat.agyChatControls.contextPercent((it * 100).toInt()) }
-                ?: L.common.context,
-            icon = Icons.Outlined.DataUsage,
-            color = fraction?.let { usageColor(it, windowColors) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
-            onClick = { compactFromMenu = false; contextDialog = true }
-        )
+        if (usage != null && usage.estimated_tokens_used > 0 && maxTokens > 0) {
+            val fraction = usage.estimated_tokens_used.toDouble() / maxTokens
+            ControlChip(
+                text = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
+                icon = Icons.Outlined.DataUsage,
+                color = usageColor(fraction, windowColors),
+                onClick = { contextDialog = true }
+            )
+        }
         PromptsChip()
-        if (browserChip || onCompact != null) Box {
+        if (browserChip) Box {
             ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
             DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                if (browserChip) DropdownMenuItem(
+                DropdownMenuItem(
                     text = { Text(L.chat.agyChatControls.browser) },
                     onClick = { showMore = false; browserDialog = true }
-                )
-                if (onCompact != null) DropdownMenuItem(
-                    text = { Text(L.chat.agyChatControls.compactNow) },
-                    onClick = { showMore = false; compactFromMenu = true; contextDialog = true }
                 )
             }
         }
@@ -277,7 +273,7 @@ fun AgyControlsStrip(
         }
     }
 
-    if (contextDialog) AgyContextDialog(usage, maxTokens, onCompact, compactFromMenu) { contextDialog = false }
+    if (contextDialog) AgyContextDialog(usage, maxTokens, onCompact) { contextDialog = false }
 
     if (browserDialog) {
         // a chat the hub knows (one with messages) opens at /c/<id>; a new one at the web page's home
@@ -308,9 +304,9 @@ private fun LevelBars(filled: Int, total: Int, color: Color) {
 @Composable
 fun AgyContextDialog(
     usage: ContextWindowUsage?, modelLimit: Int, onCompact: (() -> Unit)?,
-    startInCompactConfirmation: Boolean = false, onDismiss: () -> Unit
+    onDismiss: () -> Unit
 ) {
-    var confirmCompact by remember { mutableStateOf(startInCompactConfirmation) }
+    var confirmCompact by remember { mutableStateOf(false) }
     if (confirmCompact && onCompact != null) {
         AlertDialog(
             onDismissRequest = { confirmCompact = false },

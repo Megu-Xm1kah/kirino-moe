@@ -35,7 +35,7 @@ import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -177,7 +177,7 @@ fun ClaudeControlsStrip(
         if (levels.isNotEmpty()) {
             ControlChip(
                 // "Default" shows the level the process really runs when the CLI reported it
-                text = "Effort · ${effortLabel(effort)}" + if (effort == null && appliedEffort != null) " (${effortLabel(appliedEffort)})" else "",
+                text = L.claude.chatControls.effortLabel(effortLabel(effort)) + if (effort == null && appliedEffort != null) " (${effortLabel(appliedEffort)})" else "",
                 icon = Icons.Outlined.Speed,
                 color = if (effort != null) ClaudeAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                 highlighted = effort != null,
@@ -189,7 +189,7 @@ fun ClaudeControlsStrip(
         if (subagents.isNotEmpty()) SubagentsChip(subagents, onOpenSubagent)
 
         // thinking
-        ControlChip(
+        if (!custom) ControlChip(
             text = if (thinking) L.common.thinking else L.claude.chatControls.noThinking,
             icon = Icons.Outlined.Lightbulb,
             color = if (thinking) ClaudeAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
@@ -203,7 +203,7 @@ fun ClaudeControlsStrip(
             val warm = !c.compacted && c.ttlMs > 0 && left > 0
             ControlChip(
                 text = if (warm) L.claude.chatControls.cacheValueM(((left + 59_999) / 60_000)) else L.claude.chatControls.cacheCold,
-                icon = Icons.Outlined.Timer,
+                icon = Icons.Outlined.Schedule,
                 color = if (warm) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                 onClick = { showCache = true }
             )
@@ -214,7 +214,7 @@ fun ClaudeControlsStrip(
         context?.let { ctx ->
             val pct = ctx.percentage
             ControlChip(
-                text = "Context ${pct.toInt()}%",
+                text = L.claude.chatControls.contextPercent(pct.toInt()),
                 icon = Icons.Outlined.DataUsage,
                 color = usageColor(pct / 100.0, windowColors),
                 onClick = { showContext = true }
@@ -223,7 +223,7 @@ fun ClaudeControlsStrip(
 
         // plan usage (live), only for Claude's own models
         limits["five_hour"]?.takeIf { !custom }?.let { w ->
-            ControlChip(text = "5h ${(w.utilization * 100).toInt()}%", icon = Icons.Outlined.Bolt, color = usageColor(w.utilization, windowColors))
+            ControlChip(text = L.claude.chatControls.fiveHourPercent((w.utilization * 100).toInt()), icon = Icons.Outlined.Bolt, color = usageColor(w.utilization, windowColors))
         }
 
         // the user's prompts (last: rarely used): tap for the list, long press for the arrows

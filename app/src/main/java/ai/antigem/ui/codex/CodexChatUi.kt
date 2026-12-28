@@ -265,13 +265,6 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                 highlighted = plan,
                 onClick = { backend.setPlanMode(!plan) }
             )
-            if (efforts.isNotEmpty()) ControlChip(
-                text = L.codex.chatUi.reasoningCodexeffortlabel(codexEffortLabel(effort)),
-                icon = Icons.Outlined.Psychology,
-                color = CodexAccent,
-                highlighted = effort == "high" || effort == "xhigh" || effort == "max" || effort == "ultra",
-                onClick = { effortSheet = true }
-            )
             ControlChip(
                 text = codexModeLabel(mode),
                 icon = codexModeIcon(mode),
@@ -279,12 +272,18 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                 color = if (mode == CodexPreferences.MODE_FULL) codexModeColor(mode) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                 onClick = { modeSheet = true }
             )
-            val fraction = context?.fraction
-            ControlChip(
-                text = fraction?.let { L.chat.agyChatControls.contextPercent((it * 100).toInt()) }
-                    ?: L.common.context,
+            if (efforts.isNotEmpty()) ControlChip(
+                text = L.codex.chatUi.reasoningCodexeffortlabel(codexEffortLabel(effort)),
+                icon = Icons.Outlined.Psychology,
+                color = CodexAccent,
+                highlighted = effort == "high" || effort == "xhigh" || effort == "max" || effort == "ultra",
+                onClick = { effortSheet = true }
+            )
+            val fraction = context?.takeIf { it.used > 0L }?.fraction
+            if (fraction != null) ControlChip(
+                text = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
                 icon = Icons.Outlined.DataUsage,
-                color = fraction?.let { usageColor(it, windowColors) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                color = usageColor(fraction, windowColors),
                 onClick = { contextDialog = true }
             )
             ControlChip(
@@ -294,7 +293,7 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                 onClick = { limitsDialog = true }
             )
             if (!running) ControlChip(
-                text = "Review",
+                text = L.codex.chatUi.review,
                 icon = Icons.Outlined.Search,
                 color = CodexAccent,
                 highlighted = false,
@@ -311,11 +310,6 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                             showMore = false
                             currentChat?.id?.let(backend::forkConversation)
                         }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(L.chat.agyChatControls.compactNow) },
-                        enabled = canChangeHistory,
-                        onClick = { showMore = false; confirmCompact = true }
                     )
                 }
             }

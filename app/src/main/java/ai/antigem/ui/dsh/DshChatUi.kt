@@ -93,6 +93,7 @@ import ai.antigem.ui.agents.AgentSheetHeader
 import ai.antigem.ui.agents.ApprovalChoice
 import ai.antigem.ui.agents.ApprovalItem
 import ai.antigem.ui.claude.ControlChip
+import ai.antigem.ui.claude.usageColor
 import ai.antigem.ui.components.DshAccent
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
@@ -261,12 +262,12 @@ fun DshControlsStrip(backend: DshChatBackend) {
                 val share = if (window > 0 && used > 0) (used * 100 / window).toInt() else -1
                 ControlChip(
                     text = when {
-                        share >= 0 -> "Context ${share}%"
+                        share >= 0 -> L.dsh.chatUi.contextPercent(share)
                         used > 0 -> L.dsh.chatUi.contextTokens(tokens(used))
                         else -> L.dsh.chatUi.context
                     },
                     icon = Icons.Outlined.DataUsage,
-                    color = if (share >= 80) windowColors.warning else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                    color = if (share >= 0) usageColor(share / 100.0, windowColors) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                     highlighted = share >= 80,
                     onClick = { contextSheet = true }
                 )
@@ -296,7 +297,8 @@ fun DshControlsStrip(backend: DshChatBackend) {
                     title = dshEffortLabel(e),
                     description = when (e) {
                         "" -> L.dsh.chatUi.theModelsOwnDefault
-                        "off", "minimal", "low" -> L.dsh.chatUi.fastAnswersForSimpleTasks
+                        "off" -> L.dsh.chatUi.thinkingOffDescription
+                        "minimal", "low" -> L.dsh.chatUi.fastAnswersForSimpleTasks
                         "medium" -> L.dsh.chatUi.balancedTheUsualChoice
                         "high" -> L.dsh.chatUi.thinksLongerOnHardProblemsMore
                         else -> L.dsh.chatUi.longestThinkingUsesTheMostTokens

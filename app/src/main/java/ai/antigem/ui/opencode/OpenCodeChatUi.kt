@@ -170,7 +170,6 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
     val variantsByModel by backend.modelVariants.collectAsState()
     val variant by backend.variant.collectAsState()
     val contextUsage by backend.contextUsage.collectAsState()
-    val androidContext = androidx.compose.ui.platform.LocalContext.current
     var agentSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
     var effortSheet by remember { mutableStateOf(false) }
@@ -199,7 +198,7 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                     text = name.replaceFirstChar { it.uppercase() },
                     icon = openCodeAgentIcon(agent),
                     color = OpenCodeAccent,
-                    highlighted = agent == "plan",
+                    highlighted = agent != "build",
                     onClick = { agentSheet = true }
                 )
             }
@@ -213,31 +212,20 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
             if (levels.isNotEmpty()) {
                 val level = variant?.takeIf { it != "none" }
                 ControlChip(
-                    text = "Effort · ${ai.antigem.ui.claude.effortLabel(level)}",
+                    text = L.opencode.chatUi.effortLabel(ai.antigem.ui.claude.effortLabel(level)),
                     icon = Icons.Outlined.Speed,
                     color = if (level != null) OpenCodeAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                     highlighted = level != null,
                     onClick = { effortSheet = true }
                 )
             }
-            if (variants.isNotEmpty() || model?.supportsThinking == true) {
+            if (canTurnOff) {
                 ControlChip(
                     text = if (thinkingOff) L.opencode.chatUi.noThinking else L.common.thinking,
                     icon = Icons.Outlined.Lightbulb,
                     color = if (thinkingOff) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) else OpenCodeAccent,
                     highlighted = !thinkingOff,
-                    onClick = {
-                        when {
-                            // back on: the model's default level
-                            thinkingOff -> backend.setVariant(null)
-                            canTurnOff -> backend.setVariant("none")
-                            else -> android.widget.Toast.makeText(
-                                androidContext,
-                                L.opencode.chatUi.valueAlwaysThinksItCantBe(model?.displayName ?: L.opencode.chatUi.thisModel),
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
+                    onClick = { backend.setVariant(if (thinkingOff) null else "none") }
                 )
             }
             contextUsage?.takeIf { it.limit > 0 }?.let { usage ->
@@ -249,7 +237,7 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                 )
             }
             ControlChip(
-                text = "Side question", icon = Icons.Outlined.Info, color = OpenCodeAccent,
+                text = L.opencode.chatUi.sideQuestion, icon = Icons.Outlined.Info, color = OpenCodeAccent,
                 onClick = { sideQuestion = true }
             )
             ai.antigem.ui.chat.PromptsChip()
