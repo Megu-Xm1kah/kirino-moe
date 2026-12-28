@@ -15,40 +15,54 @@ class BrowserMcpUpgradesTest {
         fun request(id: String) = NetworkLog.Entry(id, mapOf("Accept" to "text/plain"),
             "https://example.org", "GET", "Fetch", 1000L, 1.0).also(log::record)
         val first = request("12.3")
-        val second = request("12.4")
+        request("12.4")
         assertEquals(2, log.inFlightCount(31_000))
-        assertEquals(0, log.inFlightCount(31_001))
+        assertEquals(2, log.inFlightCount(31_001))
         assertNull(log.find("missing"))
         first.responseHeaders = mapOf("Content-Type" to "text/plain")
         val found = requireNotNull(log.find("12.3"))
         assertEquals("12.3", found.requestId)
         assertEquals("text/plain", found.requestHeaders["Accept"])
         assertEquals("text/plain", found.responseHeaders["Content-Type"])
-        first.status = 200
-        assertEquals(1, log.inFlightCount(2000))
-        first.status = 0
-        first.finished = true
-        assertEquals(1, log.inFlightCount(2000))
-        second.error = "canceled"
-        assertEquals(0, log.inFlightCount(2000))
+        val start = log.lastActivityAtMs
+        log.activity("Network.loadingFailed", "12.4", now = start + 1)
+        assertEquals(start + 1, log.lastActivityAtMs)
+        log.activity("Network.responseReceived", "12.3", 200, start + 2)
+        assertEquals(start + 2, log.lastActivityAtMs)
+        assertEquals(200, first.status)
+        assertEquals(1, log.inFlightCount())
+        log.activity("Network.loadingFinished", "12.3", now = start + 3)
+        assertEquals(start + 3, log.lastActivityAtMs)
+        assertTrue(first.finished)
+        assertEquals(0, log.inFlightCount())
+        for (type in listOf("WebSocket", "EventSource")) {
+            log.record(NetworkLog.Entry(type, emptyMap(), "https://example.org", "GET", type, 0, 0.0))
+        }
+        assertEquals(0, log.inFlightCount())
+        request("failed")
+        log.activity("Network.responseReceived", "failed", 503)
+        log.activity("Network.loadingFailed", "failed")
         log.clear()
+        assertEquals(2L, log.failedRequestSeq.get())
         assertNull(log.find("12.3"))
     }
 
     @Test fun cdpEventsPopulateNetworkRecords() {
         // Android's JSONObject is a stub on the local JVM. Check the adapter separately.
         val src = source("ui/browser/mcp/WebViewCdp")
-        fun event(name: String) = src.substringAfter("\"Network.$name\" ->", "").substringBefore("\"Network.")
+        fun event(name: String) = src.substringAfter("val entry = active[requestId]").substringAfterLast("when (method) {").substringAfter("\"Network.$name\" ->", "").substringBefore("\"Network.")
         assertTrue(event("requestWillBeSent").contains("record(Entry(id, req.headers()"))
         assertTrue(event("responseReceived").contains("e.responseHeaders = r.headers()"))
-        assertTrue(event("loadingFinished").contains("e.finished = true"))
+        assertTrue(src.contains("\"Network.loadingFinished\", \"Network.loadingFailed\" -> activity(method, requestId)"))
         assertTrue(event("loadingFailed").contains("e.error ="))
     }
 
     @Test fun sensitiveHeadersAreMaskedWithoutChangingOtherValues() {
         val names = listOf("Authorization", "PROXY-Authorization", "Cookie", "Set-Cookie",
+            "Api-Key", "X-Goog-Api-Key", "X-Amz-Security-Token",
             "X-API-Key", "x-auth-token", "X-CSRF-Token", "X-XSRF-Token")
-        val result = redactHeaders(names.associateWith { "secret" } + ("Content-Type" to "text/plain"))
+        val result = redactHeaders(names.associateWith { "secret" } + mapOf("Content-Type" to "text/plain", "Cache-Control" to "private"))
+        assertEquals("private", result["Cache-Control"])
         names.forEach { assertEquals("[redacted]", result[it]) }
         assertEquals("text/plain", result["Content-Type"])
     }

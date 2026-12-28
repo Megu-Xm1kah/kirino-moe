@@ -52,7 +52,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ConcurrentLinkedDeque
 import kotlin.coroutines.resume
 import ai.antigem.i18n.L
@@ -238,7 +238,11 @@ class BrowserTabSession(
         }
     }
 
+    val navGeneration = AtomicLong(0)
+    val consoleErrorSeq = AtomicLong(0)
+
     fun addConsoleLog(msg: BrowserConsoleMessage) {
+        if (msg.level == "ERROR") consoleErrorSeq.incrementAndGet()
         if (consoleLogs.size >= 300) consoleLogs.pollFirst()
         consoleLogs.addLast(msg)
     }
@@ -698,7 +702,7 @@ class BrowserSessionManager private constructor() {
 
     fun clearFindInPage(tabId: String) = findInPage(tabId, "")
 
-    private fun configureDownloads(wv: WebView) {
+    private fun configureDownloads(wv: WebView, tab: BrowserTabSession) {
         val context = wv.context.applicationContext
         val limit = 10 * 1024 * 1024
         fun notifyResult(name: String?) {
@@ -719,32 +723,49 @@ class BrowserSessionManager private constructor() {
                         Base64.decode(payload, Base64.DEFAULT)
                     } else payload.toByteArray()
                     require(bytes.size <= limit)
-                    @Suppress("DEPRECATION")
-                    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                    dir.mkdirs()
-                    val file = File(dir, name)
-                    require(file.canonicalFile.parentFile == dir.canonicalFile && file.createNewFile())
-                    try {
-                        file.writeBytes(bytes)
-                    } catch (e: Exception) {
-                        file.delete()
-                        throw e
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val resolver = context.contentResolver
+                        val safeMime = data.substring(5, comma).substringBefore(';')
+                            .takeIf { it.matches(Regex("[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+")) }
+                            ?: "application/octet-stream"
+                        val values = android.content.ContentValues().apply {
+                            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, safeMime)
+                            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                        }
+                        val uri = checkNotNull(resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+                        try {
+                            checkNotNull(resolver.openOutputStream(uri)).use { it.write(bytes) }
+                            values.clear()
+                            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                            check(resolver.update(uri, values, null, null) == 1)
+                            name
+                        } catch (e: Exception) {
+                            resolver.delete(uri, null, null)
+                            throw e
+                        }
+                    } else {
+                        @Suppress("DEPRECATION")
+                        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                        dir.mkdirs()
+                        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+                        val file = (0..99).asSequence().map { i ->
+                            File(dir, if (i == 0) name else name.take(dot) + " ($i)" + name.drop(dot))
+                        }.first { it.canonicalFile.parentFile == dir.canonicalFile && it.createNewFile() }
+                        try {
+                            file.writeBytes(bytes)
+                        } catch (e: Exception) {
+                            file.delete()
+                            throw e
+                        }
+                        file.name
                     }
-                    name
                 }
                 notifyResult(result.getOrNull())
             }
         }
 
-        // Only a pending native download can authorize one write. Ignore page-supplied names.
-        val pending = ConcurrentHashMap<String, String>()
-        wv.addJavascriptInterface(object {
-            @JavascriptInterface
-            fun saveDataDownload(dataUrl: String?, fileName: String?, mimeType: String?, token: String?) {
-                val name = pending.remove(token ?: return) ?: return
-                if (dataUrl == null) notifyResult(null) else saveData(dataUrl, name)
-            }
-        }, "KirinoDownload")
         wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             runCatching {
                 val name = inferDownloadFileName(url, contentDisposition, mimeType ?: url.take(128).substringAfter("data:", "").substringBefore(';').substringBefore(','))
@@ -763,12 +784,19 @@ class BrowserSessionManager private constructor() {
                     }
                     url.startsWith("data:") -> saveData(url, name)
                     url.startsWith("blob:") -> {
-                        val token = java.util.UUID.randomUUID().toString()
-                        pending[token] = name
-                        mainHandler.postDelayed({ if (pending.remove(token) != null) notifyResult(null) }, 30000)
+                        if (BrowserIdentity.isGoogleSignInUrl(wv.url)) {
+                            notifyResult(null)
+                            return@setDownloadListener
+                        }
+                        val generation = tab.navGeneration.get()
+                        val key = "__kirinoDl_" + java.util.UUID.randomUUID().toString().replace("-", "")
+                        fun safe() = tab.webView === wv && tab.navGeneration.get() == generation &&
+                            !BrowserIdentity.isGoogleSignInUrl(wv.url) && !BrowserIdentity.isGoogleSignInUrl(tab.url)
+                        if (!safe()) return@setDownloadListener notifyResult(null)
                         wv.evaluateJavascript("""
                             (() => {
-                              const finish = data => KirinoDownload.saveDataDownload(data, null, null, '$token');
+                              window.$key = null;
+                              const finish = data => { if (window.$key === null) window.$key = data || false; };
                               fetch(${JSONObject.quote(url)}).then(r => r.blob()).then(blob => {
                                 if (blob.size > $limit) return finish(null);
                                 const reader = new FileReader();
@@ -778,6 +806,30 @@ class BrowserSessionManager private constructor() {
                               }).catch(() => finish(null));
                             })()
                         """.trimIndent(), null)
+                        confirmScope.launch {
+                            val data = runCatching {
+                                kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                                    var result: String? = null
+                                    while (safe()) {
+                                        kotlinx.coroutines.delay(100)
+                                        if (!safe()) break
+                                        val raw = suspendCancellableCoroutine<String?> { cont ->
+                                            wv.evaluateJavascript("(() => { const v = window.$key; if (v !== null) delete window.$key; return v; })()") {
+                                                if (cont.isActive) cont.resume(it)
+                                            }
+                                        }
+                                        if (raw == "null") continue
+                                        if (safe() && raw != null) result = org.json.JSONTokener(raw).nextValue() as? String
+                                        break
+                                    }
+                                    result
+                                }
+                            }.getOrNull()
+                            if (data == null) {
+                                if (safe()) wv.evaluateJavascript("delete window.$key", null)
+                                notifyResult(null)
+                            } else saveData(data, name)
+                        }
                     }
                     else -> notifyResult(null)
                 }
@@ -1023,6 +1075,7 @@ class BrowserSessionManager private constructor() {
     }
 
     fun loadUrlInTab(tab: BrowserTabSession, url: String, context: Context? = null) {
+        tab.navGeneration.incrementAndGet()
         val ctx = context ?: appContext
         var effectiveUrl = url
         if (tab.isDesktopMode) {
@@ -1271,6 +1324,7 @@ class BrowserSessionManager private constructor() {
 
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    tab.navGeneration.incrementAndGet()
                     tab.clearError()
                     tab.isLoading = true
                     tab.startLoadingWatchdog(mainHandler)
@@ -1648,7 +1702,7 @@ class BrowserSessionManager private constructor() {
             }
         }
 
-        configureDownloads(wv)
+        configureDownloads(wv, tab)
         wv.setFindListener { ordinal, count, _ ->
             if (tab.findQuery.isNotBlank()) {
                 tab.findActiveMatch = if (count > 0) ordinal + 1 else 0
@@ -1724,7 +1778,8 @@ class BrowserSessionManager private constructor() {
     suspend fun captureScreenshot(
         tabId: String? = null,
         fullPage: Boolean = false,
-        quality: Int = 80
+        quality: Int = 80,
+        onTruncated: (() -> Unit)? = null
     ): Result<Bitmap> = withContext(Dispatchers.Main) {
         val tab = getTab(tabId) ?: return@withContext Result.failure(Exception("Tab not found"))
         val wv = tab.webView ?: return@withContext Result.failure(Exception("WebView not initialized"))
@@ -1742,8 +1797,9 @@ class BrowserSessionManager private constructor() {
             }
 
             val bitmap = if (fullPage) {
-                val scale = wv.scale.coerceAtLeast(1f)
-                val contentHeight = (wv.contentHeight * scale).toInt().coerceIn(height, 8000)
+                val pixels = (wv.contentHeight * wv.scale).toInt()
+                if (pixels > 8000) onTruncated?.invoke()
+                val contentHeight = pixels.coerceAtLeast(height).coerceAtMost(8000)
                 val bmp = Bitmap.createBitmap(width, contentHeight, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bmp)
                 wv.draw(canvas)

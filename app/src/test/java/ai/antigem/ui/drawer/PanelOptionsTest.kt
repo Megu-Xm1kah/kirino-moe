@@ -4,6 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PanelOptionsTest {
+    @Test fun linkedMigrationOnlyRunsForImplicitDefault() {
+        assertEquals(true, needsLinkedMigration(true, false))
+        assertEquals(false, needsLinkedMigration(true, true))
+        assertEquals(false, needsLinkedMigration(false, true))
+    }
+
     @Test
     fun legacyDrawerPresetDefaultsInheritGlobalFocusOnMigration() {
         // Pre-unification Island/Floating preset wrote radius=0, dim=35, tint=0 without Migrated flag.

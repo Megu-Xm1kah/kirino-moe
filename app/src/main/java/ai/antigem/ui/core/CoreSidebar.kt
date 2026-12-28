@@ -134,14 +134,15 @@ internal fun CoreSidebar(
             BoxWithConstraints(modifier.fillMaxSize()) {
                 val panels = panelOptions()
                 val mode = panels.core
-                val floating = mode == PanelMode.Floating
                 val detached = mode != PanelMode.Classic
                 val focus = panels.rightFocus
                 val panelWidth = minOf(MAX_DRAWER_WIDTH_DP.dp, maxWidth * (focus.width / 100f))
                 val scrim = focus.scrim(DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco))
                 val glass = focus.preset == 6
                 val style = SurfaceWallpaper.styleOf(LocalWindowTheme.current, SurfaceKind.SIDEBAR)
-                val shape = RoundedCornerShape(if (detached) style?.cornerDp?.coerceIn(0f, 48f)?.dp ?: DETACHED_DRAWER_CORNER_DP.dp else 0.dp)
+                val corner = DrawerBackdrop.cornerRadius(DrawerBackdrop.materialOf(style))
+                val shape = if (detached) RoundedCornerShape(style?.cornerDp?.coerceIn(0f, 48f)?.dp ?: DETACHED_DRAWER_CORNER_DP.dp)
+                    else RoundedCornerShape(topStart = corner, bottomStart = corner)
 
                 Box(
                     modifier = Modifier

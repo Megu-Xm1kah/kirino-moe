@@ -22,7 +22,6 @@ import ai.antigem.ui.drawer.PanelFocus
 import ai.antigem.ui.drawer.PanelMode
 import ai.antigem.ui.drawer.drawerFrame
 import ai.antigem.ui.drawer.DETACHED_DRAWER_CORNER_DP
-import androidx.compose.ui.graphics.RectangleShape
 
 @Composable
 private fun SearchSample(label: String) {
@@ -48,7 +47,9 @@ internal fun BoxScope.FullScreenCoreSample(focus: PanelFocus, style: SurfaceStyl
     val c = MaterialTheme.colorScheme
     val detached = panels.core != PanelMode.Classic
     val glass = focus.preset == 6
-    val shape = if (detached) RoundedCornerShape(style?.cornerDp?.coerceIn(0f, 48f)?.dp ?: DETACHED_DRAWER_CORNER_DP.dp) else RectangleShape
+    val corner = DrawerBackdrop.cornerRadius(DrawerBackdrop.materialOf(style))
+    val shape = if (detached) RoundedCornerShape(style?.cornerDp?.coerceIn(0f, 48f)?.dp ?: DETACHED_DRAWER_CORNER_DP.dp)
+        else RoundedCornerShape(topStart = corner, bottomStart = corner)
     val fill = if (glass) .68f else DrawerBackdrop.materialOf(style).opacity ?: 1f
     Column(Modifier.align(Alignment.CenterEnd)
         .drawerFrame(false, panels.core, focus.width, panels.coreHeight, panels.coreBias)

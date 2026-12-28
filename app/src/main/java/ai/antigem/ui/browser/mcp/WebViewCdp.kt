@@ -28,6 +28,8 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import android.webkit.WebView
 import kotlin.concurrent.thread
 
 class CdpException(message: String) : Exception(message)
@@ -279,20 +281,43 @@ class CdpSession private constructor(private val socket: LocalSocket, val target
     }
 }
 
-/** Requests seen on one tab while the browser MCP is attached (newest kept, at most [MAX]). */
-private val sensitiveHeaders = setOf("authorization", "proxy-authorization", "cookie", "set-cookie",
-    "x-api-key", "x-auth-token", "x-csrf-token", "x-xsrf-token")
+private val sensitiveHeaders = setOf("authorization", "proxy-authorization", "cookie", "set-cookie", "api-key", "apikey")
+private val credentialSegments = listOf("api-key", "apikey", "auth-token", "access-token", "security-token",
+    "session-token", "csrf", "xsrf", "secret", "x-api-", "x-auth-")
 
 internal fun redactHeaders(headers: Map<String, String>): Map<String, String> =
-    headers.mapValues { (name, value) -> if (name.lowercase() in sensitiveHeaders) "[redacted]" else value }
+    headers.mapValues { (name, value) ->
+        val key = name.lowercase()
+        if (key in sensitiveHeaders || credentialSegments.any { key.contains(it) }) "[redacted]" else value
+    }
 
 class NetworkLog {
+    val failedRequestSeq = AtomicLong(0)
+    @Volatile var lastActivityAtMs: Long = System.currentTimeMillis()
+        private set
+    private val active = mutableMapOf<String, Entry>()
+
+    @Synchronized internal fun activity(method: String, id: String, status: Int = 0, now: Long = System.currentTimeMillis()) {
+        lastActivityAtMs = now
+        val e = active[id] ?: return
+        if (method == "Network.responseReceived") e.status = status
+        if (method == "Network.loadingFinished" || method == "Network.loadingFailed") {
+            e.finished = true
+            active.remove(id)
+        }
+        if (!e.countedFailure && (e.status >= 400 || method == "Network.loadingFailed")) {
+            e.countedFailure = true
+            failedRequestSeq.incrementAndGet()
+        }
+    }
+
     private fun JSONObject.headers() = optJSONObject("headers")?.let { h ->
         h.keys().asSequence().associateWith { h.optString(it) }
     }.orEmpty()
     class Entry(val requestId: String, val requestHeaders: Map<String, String>, val url: String, val method: String, val type: String, val startedAt: Long, val monoStart: Double) {
         @Volatile var responseHeaders: Map<String, String> = emptyMap()
         @Volatile var finished = false
+        @Volatile var countedFailure = false
         @Volatile var status = 0
         @Volatile var mime = ""
         @Volatile var bytes = -1L
@@ -308,6 +333,12 @@ class NetworkLog {
 
     @Synchronized
     fun onEvent(method: String, p: JSONObject) {
+        val requestId = p.optString("requestId")
+        val entry = active[requestId]
+        when (method) {
+            "Network.requestWillBeSent", "Network.loadingFinished", "Network.loadingFailed" -> activity(method, requestId)
+            "Network.responseReceived" -> activity(method, requestId, p.optJSONObject("response")?.optInt("status") ?: 0)
+        }
         when (method) {
             "Network.requestWillBeSent" -> {
                 val req = p.optJSONObject("request") ?: return
@@ -321,25 +352,22 @@ class NetworkLog {
                         entries[redirectId] = Entry(redirectId, old.requestHeaders, old.url, old.method, old.type, old.startedAt, old.monoStart).apply {
                             status = old.status
                             responseHeaders = r.headers()
-                            finished = true
                         }
                     }
                 }
                 record(Entry(id, req.headers(), url, req.optString("method", "GET"), p.optString("type", "Other"), System.currentTimeMillis(), p.optDouble("timestamp", 0.0)))
             }
-            "Network.responseReceived" -> entries[p.optString("requestId")]?.let { e ->
+            "Network.responseReceived" -> entry?.let { e ->
                 val r = p.optJSONObject("response") ?: return
                 e.responseHeaders = r.headers()
-                e.status = r.optInt("status")
                 e.mime = r.optString("mimeType")
                 e.fromCache = r.optBoolean("fromDiskCache") || r.optBoolean("fromServiceWorker") || r.optBoolean("fromPrefetchCache")
             }
-            "Network.loadingFinished" -> entries[p.optString("requestId")]?.let { e ->
-                e.finished = true
+            "Network.loadingFinished" -> entry?.let { e ->
                 e.bytes = p.optDouble("encodedDataLength", -1.0).toLong()
                 if (e.monoStart > 0) e.durationMs = ((p.optDouble("timestamp", e.monoStart) - e.monoStart) * 1000).toLong()
             }
-            "Network.loadingFailed" -> entries[p.optString("requestId")]?.let { e ->
+            "Network.loadingFailed" -> entry?.let { e ->
                 e.error = if (p.optBoolean("canceled")) "canceled" else p.optString("blockedReason").ifBlank { p.optString("errorText", "failed") }
                 if (e.monoStart > 0) e.durationMs = ((p.optDouble("timestamp", e.monoStart) - e.monoStart) * 1000).toLong()
             }
@@ -347,6 +375,7 @@ class NetworkLog {
     }
 
     @Synchronized internal fun record(entry: Entry) {
+        active[entry.requestId] = entry
         entries[entry.requestId] = entry
         while (entries.size > MAX) entries.remove(entries.keys.first())
     }
@@ -354,7 +383,9 @@ class NetworkLog {
     @Synchronized fun find(requestId: String): Entry? = entries[requestId]
 
     @Synchronized fun inFlightCount(nowMs: Long = System.currentTimeMillis()): Int =
-        entries.values.count { !it.finished && it.status == 0 && it.error == null && nowMs - it.startedAt <= 30_000L }
+        active.values.count { !it.finished && !it.type.equals("WebSocket", true) && !it.type.equals("EventSource", true) }
+
+    @Synchronized fun disconnected() = active.clear()
 
     @Synchronized fun snapshot(): List<Entry> = entries.values.toList()
     @Synchronized fun clear() = entries.clear()
@@ -380,21 +411,38 @@ object BrowserCdp {
 
     /** This tab's DevTools connection, opening one if needed; null when unavailable (then callers use the fallbacks). */
     suspend fun session(tab: BrowserTabSession): CdpSession? {
-        if (BrowserIdentity.isGoogleSignInUrl(tab.url)) return null
+        val (view, generation) = withContext(Dispatchers.Main.immediate) {
+            tab.webView to tab.navGeneration.get()
+        }
+        if (view == null || !valid(tab, view, generation)) return null
         sessions[tab.id]?.let { if (!it.closed) return it else sessions.remove(tab.id, it) }
         failedAt[tab.id]?.let { if (System.currentTimeMillis() - it < 15_000) return null }
         return locks.getOrPut(tab.id) { Mutex() }.withLock {
-            if (BrowserIdentity.isGoogleSignInUrl(tab.url)) return@withLock null
+            if (!valid(tab, view, generation)) return@withLock null
             sessions[tab.id]?.takeIf { !it.closed }?.let { return@withLock it }
-            val opened = runCatching { connect(tab) }.onFailure { Log.w(TAG, "DevTools unavailable for tab ${tab.id}: ${it.message}") }.getOrNull()
+            val opened = runCatching { connect(tab, view, generation) }.onFailure { Log.w(TAG, "DevTools unavailable for tab ${tab.id}: ${it.message}") }.getOrNull()
             if (opened == null) failedAt[tab.id] = System.currentTimeMillis() else failedAt.remove(tab.id)
             if (opened == null && sessions.isEmpty()) ai.antigem.ui.browser.WebDebug.drop("cdp")
             opened
         }
     }
 
-    suspend fun prepareForNavigation(tab: BrowserTabSession, targetUrl: String) {
-        if (!BrowserIdentity.isGoogleSignInUrl(targetUrl) && !BrowserIdentity.isGoogleSignInUrl(tab.url)) session(tab)
+    private fun matches(tab: BrowserTabSession, view: WebView, generation: Long) =
+        tab.webView === view && tab.navGeneration.get() == generation &&
+            !BrowserIdentity.isGoogleSignInUrl(tab.url) && !BrowserIdentity.isGoogleSignInUrl(tab.webView?.url ?: tab.url)
+
+    private suspend fun valid(tab: BrowserTabSession, view: WebView, generation: Long) =
+        withContext(Dispatchers.Main.immediate) { matches(tab, view, generation) }
+
+    suspend fun prepareForNavigation(tab: BrowserTabSession, targetUrl: String, expectedWebView: WebView, expectedNavGen: Long): Boolean {
+        suspend fun current() = !BrowserIdentity.isGoogleSignInUrl(targetUrl) && valid(tab, expectedWebView, expectedNavGen)
+        if (!current()) return false
+        val connection = session(tab)
+        if (!current()) {
+            if (connection != null && sessions.remove(tab.id, connection)) connection.close()
+            return false
+        }
+        return connection != null
     }
 
     suspend fun getResponseBody(tab: BrowserTabSession, requestId: String, maxChars: Int = 16_000): Pair<String, Boolean>? {
@@ -414,12 +462,13 @@ object BrowserCdp {
         return (body.take((maxChars - 1).coerceAtLeast(0)).dropLastWhile { it.isHighSurrogate() } + "…").take(maxChars.coerceAtLeast(0)) to false
     }
 
-    private suspend fun connect(tab: BrowserTabSession): CdpSession? {
+    private suspend fun connect(tab: BrowserTabSession, expectedWebView: WebView, expectedNavGen: Long): CdpSession? {
         val manager = BrowserSessionManager.instance
         // DevTools on before the socket is asked for (off again once no tab has a session: drop below)
         withContext(Dispatchers.Main) { ai.antigem.ui.browser.WebDebug.hold("cdp") }
         repeat(2) {
             // The same tag the DevTools bridge uses to tell WebViews apart; a navigation can wipe it, hence the retry
+            if (!valid(tab, expectedWebView, expectedNavGen)) return null
             manager.evaluateJs(tab.id, "window.__antigemTabId=${JSONObject.quote(tab.id)};true").getOrElse { return null }
             val currentUrl = withContext(Dispatchers.Main) { tab.webView?.url.orEmpty() }
             val claimed = sessions.values.filter { !it.closed }.map { it.targetId }.toSet()
@@ -427,6 +476,7 @@ object BrowserCdp {
                 val list = CdpSession.listTargets()
                 val pages = (0 until list.length()).map { list.getJSONObject(it) }
                     .filter { it.optString("type") == "page" && it.optString("id") !in claimed }
+                    .filterNot { BrowserIdentity.isGoogleSignInUrl(it.optString("url")) }
                     .sortedBy { if (it.optString("url") == currentUrl) 0 else 1 }
                 for (target in pages) {
                     val session = runCatching { CdpSession.open(target.getString("id")) }.getOrNull() ?: continue
@@ -440,8 +490,18 @@ object BrowserCdp {
                 null
             }
             if (found != null) {
-                attach(tab.id, found)
-                return found
+                return withContext(Dispatchers.Main.immediate) {
+                    fun current() = matches(tab, expectedWebView, expectedNavGen) && !found.closed
+                    try {
+                        if (!current()) return@withContext null
+                        attach(tab.id, found)
+                        if (!current()) return@withContext null
+                        sessions[tab.id] = found
+                        found
+                    } finally {
+                        if (sessions[tab.id] !== found) found.close()
+                    }
+                }
             }
         }
         return null
@@ -451,11 +511,11 @@ object BrowserCdp {
         val log = logs.getOrPut(tabId) { NetworkLog() }
         session.onEvent = { method, params -> if (method.startsWith("Network.")) log.onEvent(method, params) }
         session.onClosed = {
-            sessions.remove(tabId, session)
+            if (sessions.remove(tabId, session)) log.disconnected()
             if (sessions.isEmpty()) ai.antigem.ui.browser.WebDebug.drop("cdp")
         }
-        sessions[tabId] = session
-        runCatching { session.send("Network.enable", JSONObject().put("maxPostDataSize", 0), 5000) }
+        log.disconnected()
+        session.send("Network.enable", JSONObject().put("maxPostDataSize", 0), 5000)
         // Lets background tabs keep keyboard focus, so typing still lands while the user is elsewhere in the app
         runCatching { session.send("Emulation.setFocusEmulationEnabled", JSONObject().put("enabled", true), 5000) }
     }

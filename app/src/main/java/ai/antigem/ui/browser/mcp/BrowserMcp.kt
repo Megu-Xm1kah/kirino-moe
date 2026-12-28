@@ -76,6 +76,7 @@ object BrowserMcp {
     private const val AGENT_VERSION = 11
     private const val PX_PER_TOKEN = 28
     private const val MAX_PX = 1568
+    private const val MAX_FULL_PAGE_CSS_PX = 8000.0
     private const val MAX_TOKENS = 1568
 
     private val HIDDEN = setOf("browser_screenshot", "browser_inspect_dom", "browser_interact")
@@ -586,7 +587,11 @@ object BrowserMcp {
             })()
         """.trimIndent()
         val matched = pageWait(timeout) {
-            if ("network_idle" in conditions) BrowserCdp.session(tab)
+            fun unavailable(): Nothing = throw ToolError("network_idle requires DevTools network telemetry, which is unavailable on this page.")
+            val network = if ("network_idle" in conditions) {
+                BrowserCdp.session(tab) ?: unavailable()
+                BrowserCdp.network(tab.id) ?: unavailable()
+            } else null
             do {
                 dialogGuard()
                 val result = if (dom.isEmpty()) null else manager.evaluateJs(tab.id, script).getOrNull()?.let {
@@ -598,9 +603,11 @@ object BrowserMcp {
                     when (key) {
                         "url_contains" -> tab.url.contains(args.getString(key))
                         "network_idle" -> {
-                            if (tab.isLoading || (BrowserCdp.network(tab.id)?.inFlightCount() ?: 0) > 0) idleSince = null
+                            val log = network ?: unavailable()
+                            if (!BrowserCdp.isAttached(tab.id) || BrowserCdp.network(tab.id) !== log) unavailable()
+                            if (tab.isLoading || log.inFlightCount() != 0) idleSince = null
                             else if (idleSince == null) idleSince = now
-                            now - (idleSince ?: now) >= 500
+                            now - (idleSince ?: now) >= 500L && System.currentTimeMillis() - log.lastActivityAtMs >= 500L
                         }
                         else -> result?.optBoolean(key) == true
                     }
@@ -721,11 +728,15 @@ object BrowserMcp {
                             if (block != null) manager.setResourceBlocking(it, block)
                         }
                     }
-                    val t = if (fresh) manager.addNewTab(url = "about:blank", desktopMode = desktop)
+                    val t = if (fresh) manager.addNewTab(desktopMode = desktop)
                         else manager.getTab(id) ?: throw ToolError("Tab closed.")
-                    if (t.webView == null) manager.ensureWebViewAttached(context, t, true)
-                    BrowserCdp.prepareForNavigation(t, target)
+                    // Leave the new WebView on its initial blank document without queuing a second navigation.
+                    val expectedWebView = t.webView ?: manager.createWebView(context, t, true, loadInitialUrl = false)
+                    val expectedNavGen = t.navGeneration.get()
+                    BrowserCdp.prepareForNavigation(t, target, expectedWebView, expectedNavGen)
                     if (t !in manager.tabs) throw ToolError("Tab closed.")
+                    if (t.webView !== expectedWebView || t.navGeneration.get() != expectedNavGen)
+                        throw ToolError("Tab changed during navigation preparation.")
                     if (block != null) manager.setResourceBlocking(t, block)
                     if (fresh) {
                         t.title = target
@@ -798,9 +809,11 @@ object BrowserMcp {
                 when {
                     ref.isNotEmpty() -> elementScreenshot(context, tab, ref, out)
                     args.optBoolean("full_page") -> {
-                        val bitmap = captureRaw(context, tab, fullPage = true).bitmap
+                        val raw = captureRaw(context, tab, fullPage = true)
+                        val bitmap = raw.bitmap
                         try {
                             val (w, h) = fit(bitmap.width, bitmap.height)
+                            if (raw.truncated) out.text("Full page screenshot truncated at the 8000 px height limit.")
                             out.text("Full page overview. Take a viewport screenshot for click coordinates.")
                             out.image(jpeg(bitmap, w, h))
                         } finally { bitmap.recycle() }
@@ -1160,7 +1173,7 @@ object BrowserMcp {
 
     // ======================= screenshots =======================
 
-    private class Raw(val bitmap: Bitmap, val vp: JSONObject)
+    private class Raw(val bitmap: Bitmap, val vp: JSONObject, val truncated: Boolean)
 
     private suspend fun elementScreenshot(context: Context, tab: BrowserTabSession, ref: String, out: Out) {
         val resolved = agent(context, tab, "resolve", ref, true)
@@ -1205,20 +1218,27 @@ object BrowserMcp {
 
     private suspend fun captureRaw(context: Context, tab: BrowserTabSession, fullPage: Boolean = false): Raw {
         val vp = agent(context, tab, "viewport")
+        val pw = vp.optDouble("pw", vp.optDouble("w", 1.0))
+        val ph = vp.optDouble("ph", vp.optDouble("h", 1.0))
+        var truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX
         var bmp: Bitmap? = null
         // DevTools draws exactly what is shown; off-screen tabs are drawn by the WebView itself
         if (tab.isOnScreen) {
             BrowserCdp.session(tab)?.let { cdp ->
                 bmp = runCatching {
                     val r = cdp.send("Page.captureScreenshot", JSONObject().put("format", "jpeg").put("quality", 90)
-                        .put("fromSurface", true).put("captureBeyondViewport", fullPage), 6_000)
+                        .put("fromSurface", true).put("captureBeyondViewport", fullPage).apply {
+                            if (fullPage) put("clip", JSONObject().put("x", 0).put("y", 0)
+                                .put("width", max(1.0, pw)).put("height", min(ph, MAX_FULL_PAGE_CSS_PX)).put("scale", 1))
+                        }, 6_000)
                     val bytes = Base64.decode(r.getString("data"), Base64.DEFAULT)
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 }.getOrNull()
             }
         }
-        val bitmap = bmp ?: manager.captureScreenshot(tab.id, fullPage, if (fullPage) 85 else 90).getOrElse { throw ToolError("Could not capture the page: ${it.message}") }
-        return Raw(bitmap, vp)
+        if (bmp == null) truncated = false
+        val bitmap = bmp ?: manager.captureScreenshot(tab.id, fullPage, if (fullPage) 85 else 90) { truncated = true }.getOrElse { throw ToolError("Could not capture the page: ${it.message}") }
+        return Raw(bitmap, vp, truncated)
     }
 
     /** Largest size with the same aspect that fits model vision: long side <= 1568 px and ~1568 tokens of 28x28 px. */
@@ -1525,12 +1545,12 @@ object BrowserMcp {
     // ======================= helpers =======================
 
     private class PageState(val url: String, val tabIds: Set<String>, val loading: Boolean,
-        val consoleErrorCount: Int, val failedNetCount: Int)
+        val consoleErrorCount: Long, val failedNetCount: Long)
 
     private suspend fun pageState(tab: BrowserTabSession) = withContext(Dispatchers.Main) {
         PageState(tab.webView?.url ?: tab.url, manager.tabs.map { it.id }.toSet(), tab.isLoading,
-            tab.consoleLogs.count { it.level == "ERROR" },
-            BrowserCdp.network(tab.id)?.snapshot()?.count { it.error != null || it.status >= 400 } ?: 0)
+            tab.consoleErrorSeq.get(),
+            BrowserCdp.network(tab.id)?.failedRequestSeq?.get() ?: 0L)
     }
 
     /** Waits until [tab] finished loading; false on timeout or when a page dialog pauses it. */

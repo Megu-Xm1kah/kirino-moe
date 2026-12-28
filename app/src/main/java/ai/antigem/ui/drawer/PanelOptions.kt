@@ -58,6 +58,8 @@ internal fun PanelFocus.scrim(allowed: Boolean): androidx.compose.ui.graphics.Co
     }.copy(alpha = opacity(allowed))
 }
 
+internal fun needsLinkedMigration(linked: Boolean, hasPreference: Boolean) = linked && !hasPreference
+
 internal class PanelOptions(context: android.content.Context) {
     private val prefs = context.getSharedPreferences("workspace_panels", 0)
     private fun mode(key: String) = PanelMode.values().firstOrNull { it.name == prefs.getString(key, null) }
@@ -164,6 +166,12 @@ internal class PanelOptions(context: android.content.Context) {
             coreBias = historyBias
             specs[FocusTarget.Core] = specs.getValue(FocusTarget.History)
             masks[FocusTarget.Core] = mask(FocusTarget.History)
+            if (needsLinkedMigration(linked, prefs.contains("linked"))) {
+                val focus = specs.getValue(FocusTarget.Core)
+                prefs.edit().putBoolean("linked", true).putString("core", core.name)
+                    .putFloat("coreHeight", coreHeight).putFloat("coreBias", coreBias)
+                    .putInt("coreWidth", focus.width).putInt("corePreset", focus.preset).apply()
+            }
         }
     }
     var eco by mutableStateOf(prefs.getBoolean("eco", false))
