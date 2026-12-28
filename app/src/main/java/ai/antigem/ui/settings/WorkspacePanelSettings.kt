@@ -48,6 +48,12 @@ internal fun WorkspacePanelSettings() {
                 Text(L.workspacePanel.swipe, Modifier.weight(1f))
                 Switch(options.swipe, options::gesture)
             }
+            PanelToggle(L.workspacePanel.dense, options.dense, Modifier.searchableSetting(
+                SettingsSection.APPEARANCE, L.workspacePanel.dense
+            )) { options.chips(it, options.contextFirst) }
+            PanelToggle(L.workspacePanel.contextFirst, options.contextFirst, Modifier.searchableSetting(
+                SettingsSection.APPEARANCE, L.workspacePanel.contextFirst
+            )) { options.chips(options.dense, it) }
             Column(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.nav,
                 hint = L.workspacePanel.navHint, keywords = "mascot gemini chan switcher gestures")) {
                 Text(L.workspacePanel.nav)

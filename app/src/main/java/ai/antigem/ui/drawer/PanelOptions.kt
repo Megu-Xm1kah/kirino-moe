@@ -128,6 +128,17 @@ internal class PanelOptions(context: android.content.Context) {
     var navigation by mutableIntStateOf(prefs.getInt("navigation", 0).coerceIn(0, 4))
         private set
 
+    var dense by mutableStateOf(prefs.getBoolean("dense", false))
+        private set
+    var contextFirst by mutableStateOf(prefs.getBoolean("contextFirst", false))
+        private set
+
+    fun chips(compact: Boolean, prioritizeContext: Boolean) {
+        dense = compact
+        contextFirst = prioritizeContext
+        prefs.edit().putBoolean("dense", compact).putBoolean("contextFirst", prioritizeContext).apply()
+    }
+
     fun navigate(mode: Int) {
         navigation = mode
         prefs.edit().putInt("navigation", mode).apply()

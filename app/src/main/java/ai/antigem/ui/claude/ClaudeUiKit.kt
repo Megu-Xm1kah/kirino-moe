@@ -179,7 +179,8 @@ fun ControlChip(
         color = chipBackground,
         border = if (active) BorderStroke(1.dp, contentColor.copy(alpha = 0.45f)) else null
     ) {
-        Row(Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        val compact = ai.antigem.ui.drawer.panelOptions().dense && !LocalTalkBackOn.current
+        Row(Modifier.padding(horizontal = if (compact) 5.dp else 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
                 Icon(icon, null, tint = contentColor, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(4.dp))

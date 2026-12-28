@@ -6,6 +6,9 @@
   "native_name": "English",
   "rtl": false,
   "strings": {
+    "workspacePanel.dense": "Compact chat pills",
+    "workspacePanel.contextFirst": "Show Codex context before other controls",
+    "workspacePanel.frame": "Frame time",
     "workspacePanel.workspace": "Project",
     "workspacePanel.changes": "Refresh Git status",
     "workspacePanel.ci": "Check latest workflow",

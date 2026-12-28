@@ -57,7 +57,31 @@ private fun mb(bytes: Long): String = if (bytes >= 1L shl 30) "%.1f GB".format(b
  * tools) use; a tap opens every process with its CPU, memory and command. Only composed while it is on (MainActivity).
  */
 @Composable
-fun PerfMeterOverlay() {
+fun PerfMeterOverlay(window: android.view.Window) {
+    // Only observe rendered frames while diagnostics are explicitly enabled. No synthetic frame loop.
+    var timing by remember(window) { mutableStateOf("") }
+    androidx.compose.runtime.DisposableEffect(window) {
+        val samples = LongArray(120)
+        var count = 0
+        var last = android.os.SystemClock.elapsedRealtime()
+        val listener = android.view.Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+            val duration = metrics.getMetric(android.view.FrameMetrics.TOTAL_DURATION)
+            if (duration > 0) {
+                samples[count % samples.size] = duration
+                count++
+            }
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - last >= 1500 && count >= 10) {
+                val sorted = samples.copyOf(minOf(count, samples.size)).apply { sort() }
+                val p95 = sorted[(sorted.size * 95 - 1) / 100] / 1_000_000f
+                timing = "p95 ${p95.roundToInt()} ms"
+                last = now
+                count = 0
+            }
+        }
+        window.addOnFrameMetricsAvailableListener(listener, android.os.Handler(android.os.Looper.getMainLooper()))
+        onDispose { window.removeOnFrameMetricsAvailableListener(listener) }
+    }
     val windowColors = LocalWindowColors.current
     val s by PerfMeter.sample.collectAsState()
     var open by rememberSaveable { mutableStateOf(false) }
@@ -95,7 +119,8 @@ fun PerfMeterOverlay() {
         ) {
             Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "CPU ${pct(total)} (${pct(s.cpuApp)} + ${pct(s.cpuOthers)}) · ${L.components.perfMeter.processes(s.processes.size)}",
+                    "CPU ${pct(total)} (${pct(s.cpuApp)} + ${pct(s.cpuOthers)}) · ${L.components.perfMeter.processes(s.processes.size)}" +
+                        if (timing.isEmpty()) "" else "\n${L.workspacePanel.frame} · $timing",
                     fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = cpuColor
                 )
             }

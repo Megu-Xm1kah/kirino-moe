@@ -250,7 +250,19 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                 Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
+        val contextFirst = ai.antigem.ui.drawer.panelOptions().contextFirst
+        val usageChip: @Composable () -> Unit = {
+            val fraction = context?.fraction
+            val showContext = context != null && context.used > 0L && fraction != null
+            if (showContext) ControlChip(
+                text = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
+                icon = Icons.Outlined.DataUsage,
+                color = usageColor(fraction, windowColors),
+                onClick = { contextDialog = true }
+            )
+        }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (contextFirst) usageChip()
             if (plan && lastPlan != null && !running) ControlChip(
                 text = L.codex.chatUi.implementPlan,
                 icon = Icons.Outlined.PlayArrow,
@@ -279,14 +291,7 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                 highlighted = effort == "high" || effort == "xhigh" || effort == "max" || effort == "ultra",
                 onClick = { effortSheet = true }
             )
-            val fraction = context?.fraction
-            val showContext = context != null && context.used > 0L && fraction != null
-            if (showContext) ControlChip(
-                text = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
-                icon = Icons.Outlined.DataUsage,
-                color = usageColor(fraction, windowColors),
-                onClick = { contextDialog = true }
-            )
+            if (!contextFirst) usageChip()
             ControlChip(
                 text = L.codex.chatUi.limits,
                 icon = Icons.Outlined.Info,

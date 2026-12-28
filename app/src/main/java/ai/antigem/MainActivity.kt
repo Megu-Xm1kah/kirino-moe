@@ -397,7 +397,7 @@ class MainActivity : ComponentActivity() {
             // the page overview can be opened (from the switcher's tap or the overview pill)
             val navigation = ai.antigem.ui.drawer.panelOptions().navigation
             var mascotAvailable by remember { mutableStateOf(false) }
-            val pageOverviewInUse = switcherTapOpensOverview || overviewPillEnabled || navigation in 1..3
+            val pageOverviewInUse = switcherTapOpensOverview || overviewPillEnabled
             // Its pictures are taken as a page is left (a copy of the screen), so pages cost nothing while they run;
             // Android 7 has no window copy, so only there each page's drawing is recorded for it.
             val pageSnapshotRecording = pageOverviewInUse &&
@@ -453,7 +453,7 @@ class MainActivity : ComponentActivity() {
             // app_mcp: whether the overview covers the pages right now
             LaunchedEffect(showPageOverview) { ai.antigem.data.app.AppUiState.overview.value = showPageOverview }
             // A two-finger tap opens the overview only while it is in use (Settings: the switcher pill or its own pill)
-            SideEffect { twoFingerTapEnabled = pageOverviewInUse }
+            SideEffect { twoFingerTapEnabled = pageOverviewInUse || navigation == 3 }
             // Overview turned off in Settings: free its page pictures
             LaunchedEffect(switcherTapOpensOverview, overviewPillEnabled) {
                 if (!switcherTapOpensOverview && !overviewPillEnabled) {
@@ -1311,7 +1311,7 @@ class MainActivity : ComponentActivity() {
 
                                 // Developer options → CPU & processes (nothing at all while it is off)
                                 if (ai.antigem.data.debug.PerfMeter.enabled) {
-                                    ai.antigem.ui.components.PerfMeterOverlay()
+                                    ai.antigem.ui.components.PerfMeterOverlay(this@MainActivity.window)
                                 }
 
                                 // Floating Network Inspector Bubble (In-app draggable bubble across all screens)
