@@ -142,11 +142,15 @@ internal fun Modifier.drawerContentBackdrop(
     materialBlurDisabled: Boolean = false,
     sdkInt: Int = Build.VERSION.SDK_INT,
     focusDp: Int? = null,
-    coreOpen: Boolean = false
+    coreOpen: Boolean = false,
+    instant: Boolean = false
 ): Modifier {
     if (focusDp != null) {
         if (focusDp <= 0 || !DrawerBackdrop.contentBlurAllowed(materialBlurDisabled, sdkInt)) return this
         val radius = with(androidx.compose.ui.platform.LocalDensity.current) { focusDp.dp.toPx() }
+        if (instant) return graphicsLayer {
+            renderEffect = if (coreOpen || drawerVisible.value) BlurEffect(radius, radius, TileMode.Clamp) else null
+        }
         val amount = androidx.compose.animation.core.animateFloatAsState(
             if (coreOpen || drawerVisible.value) radius else 0f,
             animationSpec = androidx.compose.animation.core.tween(220), label = "Drawer focus"
