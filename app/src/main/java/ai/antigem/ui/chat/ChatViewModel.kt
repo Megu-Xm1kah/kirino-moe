@@ -753,7 +753,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val codexQuotas = codexQuotasOf(codexBackend)
     private val remoteCodexQuotas = codexQuotasOf(remoteCodexBackend)
     private val routedCodexQuotas = routedFlow(codexQuotas, remoteCodexQuotas)
-    val quotas = byAgent(agyBackend.quotas, claudeQuotas, routedOpenCodeQuotas, routedCodexQuotas, noQuotas, noQuotas, noQuotas)
+    val quotas = byAgent(agyBackend.quotas, claudeQuotas, routedOpenCodeQuotas, routedCodexQuotas, noQuotas, noQuotas)
     val quotaSummary = agyBackend.quotaSummary
     /** The open chat's agent is loading it (its own flag; the screen reads [isLoadingConversation], made with the messages). */
     private val agentLoading = byAgent(routedAgyLoading, claudeBackend.isLoadingConversation, routedOpenCodeLoading, routedCodexLoading, localBackend.isLoadingConversation, dshBackend.isLoadingConversation)
@@ -850,7 +850,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val isCurrentChatActivelyRunning = byAgent(routedAgyRunning, claudeBackend.isCurrentChatActivelyRunning, routedOpenCodeRunning, routedCodexRunning, localBackend.isStreaming, dshBackend.isCurrentChatActivelyRunning)
     /** The chat on screen as one state: streaming, or waiting on an approval or a question (see [ChatActivity]). */
     val chatActivity: StateFlow<ChatActivity> = byAgent(routedAgyActivity, claudeBackend.activity, routedOpenCodeActivity, routedCodexActivity, localBackend.activity, dshBackend.activity)
-    val isCurrentChatBackgroundActive = byAgent(agyBackend.isCurrentChatBackgroundActive, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse)
+    val isCurrentChatBackgroundActive = byAgent(agyBackend.isCurrentChatBackgroundActive, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse)
     val connectionState = agyBackend.connectionState
     fun refreshActiveInstances() = agyBackend.refreshActiveInstances()
     fun terminateInstance(conversationId: String) = agyBackend.terminateInstance(conversationId)
