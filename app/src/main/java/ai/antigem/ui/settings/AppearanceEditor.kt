@@ -488,7 +488,7 @@ internal fun AppearanceEditorDialog(
                         ) {
                             when (category) {
                                 AppearanceCategory.COLORS -> AppearancePaletteEditor(
-                                    baseTheme = theme, workingColors = workingColors, onChange = { commitColors(it, "palette") }
+                                    baseTheme = theme, workingColors = workingColors, onChange = { commitColors(it, null) }
                                 )
                                 AppearanceCategory.FOCUS -> EditorCard {
                                     Surface(

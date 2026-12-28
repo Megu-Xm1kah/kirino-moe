@@ -164,6 +164,20 @@ class AppearanceEditorStateTest {
     }
 
     @Test
+    fun history_distinctConfirmedPaletteEditsUndoSeparately() {
+        val base = StudioDraftSnapshot(ThemeAppearance(), mapOf("primary" to 0xFF112233L))
+        val firstEdit = base.copy(colors = base.colors + ("primary" to 0xFF445566L))
+        val secondEdit = firstEdit.copy(colors = firstEdit.colors + ("secondary" to 0xFF778899L))
+        val history = AppearanceUndoHistory(base.appearance, initialColors = base.colors)
+        history.recordDraft(base, firstEdit, null)
+        history.recordDraft(firstEdit, secondEdit, null)
+        assertEquals(2, history.undoCount)
+        assertEquals(firstEdit, history.undoDraft())
+        assertEquals(base, history.undoDraft())
+        assertFalse(history.canUndo)
+    }
+
+    @Test
     fun editorSourcesKeepFullScreenDialogSearchTagsCropGesturesAndLocalizedKeys() {
         val editor = sourceFile("app/src/main/java/ai/antigem/ui/settings/AppearanceEditor.kt").readText()
         val settings = sourceFile("app/src/main/java/ai/antigem/ui/settings/ThemeAppearanceSettings.kt").readText()
