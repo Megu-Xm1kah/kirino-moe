@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
+import ai.antigem.ui.components.rememberReducedMotion
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -160,6 +161,7 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
@@ -192,8 +194,27 @@ private fun FollowTail(
 ) {
     // a jump to a prompt (prompt list / arrows) pauses following until the list is back at its end; also never
     // pin while a scroll/fling is in progress (an upward fling must not be snapped back mid-motion)
-    if (rows.isNotEmpty() && working && shouldAutoScroll() && !isUserDragging() && !PromptJumpHold.holds(listState) && !listState.isScrollInProgress) {
-        SideEffect { listState.requestScrollToItem(rows.size) }
+    if (rows.isEmpty() || !working) return
+    val reducedMotion = rememberReducedMotion()
+    val end = rows.size
+    LaunchedEffect(listState, end, reducedMotion) {
+        fun canFollow() = shouldAutoScroll() && !isUserDragging() &&
+            !listState.isScrollInProgress && !PromptJumpHold.holds(listState)
+        while (true) {
+            snapshotFlow { canFollow() && listState.canScrollForward }.first { it }
+            withFrameNanos { }
+            if (!canFollow() || !listState.canScrollForward) continue
+            val layout = listState.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull() ?: continue
+            if (reducedMotion || last.index < layout.totalItemsCount - 2) {
+                listState.requestScrollToItem(end)
+            } else {
+                val overflow = last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset
+                val step = maxOf(overflow * 0.35f, if (last.index < layout.totalItemsCount - 1) 16f else 1f)
+                listState.scrollBy(step)
+            }
+        }
+
     }
 }
 
@@ -2083,14 +2104,20 @@ fun ChatScreen(
     }
 
 
-    // Scroll to bottom when user explicitly sends a message (instant), and once more when the rows hold the prompt
+    val reducedMotion = rememberReducedMotion()
+    suspend fun scrollToBottom() {
+        if (reducedMotion) listState.scrollToItem(feedItems.size)
+        else listState.animateScrollToItem(feedItems.size)
+    }
+
+    // Scroll to bottom when user explicitly sends a message, and once more when the rows hold the prompt
     // just sent (they are built off the main thread, so it may come a frame later); given up after a few seconds
     var promptsAtSend by remember(convKey) { mutableStateOf(-1) }
     LaunchedEffect(userSentMessageTrigger) {
         if (userSentMessageTrigger > 0) {
             shouldAutoScroll = true
             promptsAtSend = rowMessages.count { it.role == ai.antigem.domain.model.MessageRole.USER }
-            if (feedItems.isNotEmpty()) listState.scrollToItem(feedItems.size)
+            if (feedItems.isNotEmpty()) scrollToBottom()
             delay(3_000)
             promptsAtSend = -1
         }
@@ -2100,7 +2127,7 @@ fun ChatScreen(
         if (before >= 0 && feedItems.isNotEmpty() &&
             rowMessages.count { it.role == ai.antigem.domain.model.MessageRole.USER } > before) {
             promptsAtSend = -1
-            listState.scrollToItem(feedItems.size)
+            scrollToBottom()
         }
     }
 
@@ -3137,7 +3164,7 @@ fun ChatScreen(
                             .align(Alignment.BottomEnd)
                             .padding(end = 14.dp, bottom = 12.dp),
                         onJump = {
-                            scope.launch { listState.scrollToItem(feedItems.size) }
+                            scope.launch { scrollToBottom() }
                         }
                     )
 
@@ -5932,6 +5959,9 @@ private fun ChatFeedSection(
     SideEffect { feedSelection.validate() }
     LaunchedEffect(currentConv?.id) { feedSelection.clear() }
 
+    val reducedMotion = rememberReducedMotion()
+    val streamingId = latestRowMessages.lastOrNull()?.takeIf { it.isStreaming }?.id
+
     CompositionLocalProvider(
         androidx.compose.ui.platform.LocalDensity provides customDensity,
         ai.antigem.ui.components.LocalQuestionPanelActive provides true,
@@ -6038,7 +6068,7 @@ private fun ChatFeedSection(
                     }
                     is ChatFeedItem.AssistantThinking -> {
                         Column(
-                            modifier = Modifier
+                            modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null)
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 2.dp)
                         ) {
@@ -6051,7 +6081,7 @@ private fun ChatFeedSection(
                     }
                     is ChatFeedItem.AssistantBlock -> {
                         Box(
-                            modifier = Modifier
+                            modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null)
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 2.dp)
                         ) {
@@ -6059,6 +6089,7 @@ private fun ChatFeedSection(
                             val blockView: @Composable () -> Unit = {
                                 MarkdownBlockView(
                                     block = feedItem.block,
+                                    isStreaming = feedItem.isLast && feedItem.messageId == streamingId,
                                     onApproveTool = if (isTool) { { toolCall -> viewModel.approveAndExecuteTerminalTool(toolCall, feedItem.messageId) } } else null,
                                     onRejectTool = if (isTool) { { toolCall -> if (toolCall.toolType == ToolType.ASK_CHOICE) viewModel.cancelUserChoices(toolCall, feedItem.messageId) else viewModel.rejectTerminalTool(toolCall, feedItem.messageId) } } else null,
                                     onTerminateTool = if (isTool) { { toolCall -> viewModel.terminateRunningTerminalTool(toolCall, feedItem.messageId) } } else null,
@@ -6086,14 +6117,14 @@ private fun ChatFeedSection(
                     is ChatFeedItem.StepGroup -> StepGroupPill(
                         group = feedItem,
                         onToggle = { if (openStepGroups.remove(feedItem.key) == null) openStepGroups[feedItem.key] = true },
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null).padding(horizontal = 16.dp)
                     )
                     is ChatFeedItem.AssistantFooter -> {
                         AssistantMessageFooter(
                             message = feedItem.message,
                             showStats = showMessageStats,
                             // fades in where the working row fades out (no pop-in at the end of a turn)
-                            modifier = Modifier.animateItem(fadeInSpec = tween(220), placementSpec = null, fadeOutSpec = null),
+                            modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null),
                             isDevModeEnabled = isDevModeEnabled,
                             canRetry = !isReadOnlyChat,
                             onRetry = { targetMsg ->
@@ -6151,7 +6182,7 @@ private fun ChatFeedSection(
                             // "Clauding" only in Claude chats
                             claude = isClaudeChat,
                             // leaves in the frame the reply's footer arrives, which fades in in its place
-                            modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = null, fadeOutSpec = null)
+                            modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null)
                         )
                     }
                 }

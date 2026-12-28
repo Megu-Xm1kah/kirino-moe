@@ -288,7 +288,8 @@ fun MarkdownBlockView(
     onRejectTool: ((ai.antigem.domain.model.ToolCall) -> Unit)? = null,
     onTerminateTool: ((ai.antigem.domain.model.ToolCall) -> Unit)? = null,
     onSubmitChoices: ((ai.antigem.domain.model.ToolCall, List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto>, String) -> Unit)? = null,
-    onSkipChoices: ((ai.antigem.domain.model.ToolCall, List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto>) -> Unit)? = null
+    onSkipChoices: ((ai.antigem.domain.model.ToolCall, List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto>) -> Unit)? = null,
+    isStreaming: Boolean = false
 ) {
     val windowColors = LocalWindowColors.current
     val chatTuning = LocalChatFontTuning.current
@@ -368,6 +369,7 @@ fun MarkdownBlockView(
             }
             FormattedInlineText(
                 text = block.text,
+                isStreaming = isStreaming,
                 feedPart = 0L,
                 style = TextStyle(
                     fontSize = fontSize,
@@ -406,6 +408,7 @@ fun MarkdownBlockView(
                 )
                 FormattedInlineText(
                     text = block.text,
+                    isStreaming = isStreaming,
                     modifier = Modifier.weight(1f),
                     feedPart = 1L,
                     feedJoin = ""
@@ -444,6 +447,7 @@ fun MarkdownBlockView(
                 )
                 FormattedInlineText(
                     text = block.text,
+                    isStreaming = isStreaming,
                     modifier = Modifier.weight(1f),
                     feedPart = 1L,
                     feedJoin = ""
@@ -471,6 +475,7 @@ fun MarkdownBlockView(
                 // text left both as extra stops)
                 FormattedInlineText(
                     text = block.text,
+                    isStreaming = isStreaming,
                     isStrikethrough = block.isChecked,
                     feedPart = 0L,
                     modifier = Modifier
@@ -506,6 +511,7 @@ fun MarkdownBlockView(
                     Spacer(modifier = Modifier.width(10.dp))
                     FormattedInlineText(
                         text = block.text,
+                        isStreaming = isStreaming,
                         modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
                         feedPart = 0L
                     )
@@ -522,6 +528,7 @@ fun MarkdownBlockView(
         is MarkdownBlock.Paragraph -> {
             FormattedInlineText(
                 text = block.text,
+                isStreaming = isStreaming,
                 modifier = modifier.padding(vertical = 3.dp),
                 feedPart = 0L
             )
@@ -3235,7 +3242,8 @@ fun FormattedInlineText(
     // the chat's text selection: this text's part number in its block (-1 = takes no part) and what goes before it
     // when copied after the block's previous text (see rememberFeedText)
     feedPart: Long = -1L,
-    feedJoin: String = "\n"
+    feedJoin: String = "\n",
+    isStreaming: Boolean = false
 ) {
     val isDark = isAppInDarkTheme()
     val density = LocalDensity.current
@@ -3247,9 +3255,10 @@ fun FormattedInlineText(
     val chatTuning = LocalChatFontTuning.current
     val chatFamily = LocalChatFontFamily.current
     val feedText = if (feedPart >= 0L) rememberFeedText(feedPart, feedJoin) else null
-
+    val reveal = if (isStreaming) rememberSmoothedStreamingText(text, true) else null
+    val visibleText = reveal?.text ?: text
     val result = remember(
-        text,
+        visibleText,
         isStrikethrough,
         isDark,
         density,
@@ -3259,7 +3268,7 @@ fun FormattedInlineText(
         codeTuning
     ) {
         MarkdownTextCache.getOrCompute(
-            text,
+            visibleText,
             isStrikethrough,
             isDark,
             density,
@@ -3291,7 +3300,13 @@ fun FormattedInlineText(
     }
 
     Text(
-        text = shown,
+        text = if (reveal != null && reveal.fadeStart < visibleText.length && reveal.fadeAlpha < 0.99f) {
+            val mappedStart = (shown.length - (visibleText.length - reveal.fadeStart)).coerceIn(0, shown.length)
+            val color = if (tunedStyle.color != Color.Unspecified) tunedStyle.color else MaterialTheme.colorScheme.onSurface
+            AnnotatedString.Builder(shown).apply {
+                addStyle(SpanStyle(color = color.copy(alpha = color.alpha * reveal.fadeAlpha)), mappedStart, shown.length)
+            }.toAnnotatedString()
+        } else shown,
         inlineContent = result.inlineContent,
         style = tunedStyle,
         onTextLayout = { feedText?.onTextLayout?.invoke(it) },
