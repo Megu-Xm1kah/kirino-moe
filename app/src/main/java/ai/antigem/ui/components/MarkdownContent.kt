@@ -1131,6 +1131,7 @@ fun MermaidDiagramView(
     var selectedTab by remember { mutableStateOf(0) } // 0 = Diagram, 1 = Code
     var isCopied by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
+    var interacting by remember { mutableStateOf(false) }
 
     LaunchedEffect(isCopied) {
         if (isCopied) {
@@ -1174,7 +1175,7 @@ fun MermaidDiagramView(
                 * { box-sizing: border-box; }
                 html, body {
                     margin: 0;
-                    padding: 10px;
+                    padding: 7px;
                     background-color: transparent;
                     width: 100%;
                     min-height: 100%;
@@ -1202,10 +1203,22 @@ fun MermaidDiagramView(
                 document.getElementById('diagram').textContent = source;
                 try {
                     mermaid.initialize({
-                        startOnLoad: true,
+                        startOnLoad: false,
                         theme: '$mermaidTheme',
                         securityLevel: 'strict'
                     });
+                    mermaid.run({ nodes: [document.getElementById('diagram')] }).then(() => {
+                        const svg = document.querySelector('#diagram svg');
+                        if (!svg || !window.KirinoHeight) return;
+                        function measure() {
+                            const height = svg.getBoundingClientRect().height;
+                            if (Number.isFinite(height) && height > 0) {
+                                KirinoHeight.report(Math.ceil(height) + 28);
+                            }
+                        }
+                        measure();
+                        new ResizeObserver(measure).observe(svg);
+                    }).catch(() => { document.body.textContent = source; });
                 } catch (e) {
                     document.body.textContent = source;
                 }
@@ -1221,160 +1234,61 @@ fun MermaidDiagramView(
             .padding(vertical = 6.dp),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+        border = if (interacting) BorderStroke(1.5.dp, windowColors.accentAlt.copy(alpha = 0.55f))
+            else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.AutoAwesome,
-                    contentDescription = null,
-                    tint = windowColors.primary,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "MERMAID DIAGRAM",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = windowColors.primary,
-                    letterSpacing = 0.5.sp
-                )
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                // Diagram / Code Switcher Pills
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(2.dp)
-                        .selectableGroup()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (selectedTab == 0) windowColors.primary else Color.Transparent)
-                            .selectable(selected = selectedTab == 0, role = Role.Tab) { selectedTab = 0 }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = L.components.markdown.diagram,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selectedTab == 0) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                        )
+            InlineHeader(
+                L.components.markdown.mermaid, false, selectedTab,
+                select = { selectedTab = it; interacting = false },
+                interacting = interacting,
+                toggle = if (selectedTab == 0) ({ interacting = !interacting }) else null,
+                action = {
+                    if (SafeClipboard.copy(context, "Mermaid Diagram", code)) {
+                        isCopied = true
+                        Toast.makeText(context, L.components.markdown.diagramCodeCopied, Toast.LENGTH_SHORT).show()
                     }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (selectedTab == 1) windowColors.primary else Color.Transparent)
-                            .selectable(selected = selectedTab == 1, role = Role.Tab) { selectedTab = 1 }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = L.common.code,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selectedTab == 1) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                IconButton(
-                    onClick = {
-                        if (SafeClipboard.copy(context, "Mermaid Diagram", code)) {
-                            isCopied = true
-                            Toast.makeText(context, L.components.markdown.diagramCodeCopied, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
-                ) {
-                    if (isCopied) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = L.common.copied,
-                            tint = windowColors.success,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.ContentCopy,
-                            contentDescription = L.common.copy,
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(2.dp))
-
-                IconButton(
-                    onClick = { isFullscreen = true },
-                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.OpenInFull,
-                        contentDescription = L.components.codeBlock.fullscreen,
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
+                },
+                open = { isFullscreen = true }, copied = isCopied
+            )
 
             HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
             // Body: Visual Diagram vs Raw Code
             if (selectedTab == 0) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 180.dp, max = 420.dp)
-                        .padding(6.dp)
-                ) {
-                    // kept alive while the chat is open (ChatWebViewCache), so scrolling back doesn't draw it again
-                    KeptWebView(
-                        part = "mermaid",
-                        factory = { ctx ->
-                            android.webkit.WebView(ctx).apply {
-                                layoutParams = android.view.ViewGroup.LayoutParams(
-                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
-                                isNestedScrollingEnabled = false
-                                isVerticalScrollBarEnabled = false
-                                isHorizontalScrollBarEnabled = false
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.loadWithOverviewMode = true
-                                settings.useWideViewPort = true
-                                settings.builtInZoomControls = true
-                                settings.displayZoomControls = false
-                                webViewClient = ai.antigem.data.render.RenderBundle.webViewClient(allowNetwork = true, navigate = false)
-                                tag = htmlContent
-                                loadDataWithBaseURL("https://cdn.jsdelivr.net", htmlContent, "text/html", "UTF-8", null)
-                            }
-                        },
-                        update = { webView ->
-                            if (webView.tag != htmlContent) {
-                                webView.tag = htmlContent
-                                webView.loadDataWithBaseURL("https://cdn.jsdelivr.net", htmlContent, "text/html", "UTF-8", null)
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                InlineCanvas(
+                    "mermaid", interacting, { interacting = true }, 180, 120, 360,
+                    factory = { ctx ->
+                        android.webkit.WebView(ctx).apply {
+                            layoutParams = android.view.ViewGroup.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                            isNestedScrollingEnabled = false
+                            isVerticalScrollBarEnabled = false
+                            isHorizontalScrollBarEnabled = false
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.loadWithOverviewMode = true
+                            settings.useWideViewPort = true
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
+                            webViewClient = ai.antigem.data.render.RenderBundle.webViewClient(allowNetwork = true, navigate = false)
+                            tag = InlineHeight(this) to htmlContent
+                            loadDataWithBaseURL("https://cdn.jsdelivr.net", htmlContent, "text/html", "UTF-8", null)
+                        }
+                    },
+                    bind = { webView ->
+                        val page = webView.tag as Pair<*, *>
+                        if (page.second != htmlContent) {
+                            webView.tag = page.first to htmlContent
+                            webView.loadDataWithBaseURL("https://cdn.jsdelivr.net", htmlContent, "text/html", "UTF-8", null)
+                        }
+                        page.first as InlineHeight
+                    }
+                )
             } else {
                 CodeBlock(code = code, language = "mermaid")
             }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -67,6 +68,119 @@ class InteractiveUiJsBridge(
     }
 }
 
+internal class InlineHeight(view: WebView) {
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    var pixels by mutableIntStateOf(0)
+        private set
+
+    init { view.addJavascriptInterface(this, "KirinoHeight") }
+
+    @JavascriptInterface
+    fun report(value: Double) {
+        if (value.isFinite() && value >= 1) main.post { pixels = value.toInt() }
+    }
+}
+
+private val inlineTouch = android.view.View.OnTouchListener { v, event ->
+    when (event.actionMasked) {
+        android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE ->
+            v.parent?.requestDisallowInterceptTouchEvent(true)
+        android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+            v.parent?.requestDisallowInterceptTouchEvent(false)
+    }
+    false
+}
+
+@Composable
+internal fun InlineCanvas(
+    part: String, interacting: Boolean, activate: () -> Unit,
+    initial: Int, min: Int, max: Int,
+    factory: (Context) -> WebView, bind: (WebView) -> InlineHeight
+) {
+    var bridge by remember { mutableStateOf<InlineHeight?>(null) }
+    val target = bridge?.pixels?.takeIf { it > 0 }?.coerceIn(min, max) ?: initial
+    val height by androidx.compose.animation.core.animateDpAsState(
+        target.dp, androidx.compose.animation.core.tween(180), label = "inlineHeight"
+    )
+    Box(Modifier.fillMaxWidth().height(height)) {
+        KeptWebView(part, factory, Modifier.fillMaxSize(), update = { view ->
+            view.setOnTouchListener(if (interacting) inlineTouch else null)
+            bridge = bind(view)
+        })
+        if (!interacting) {
+            Box(Modifier.matchParentSize().clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null, onClickLabel = L.components.markdown.interact, onClick = activate
+            ))
+        }
+    }
+}
+
+@Composable
+internal fun InlineHeader(
+    title: String, app: Boolean, tab: Int, select: (Int) -> Unit,
+    interacting: Boolean, toggle: (() -> Unit)?, action: () -> Unit, open: () -> Unit,
+    copied: Boolean = false, collapsed: Boolean = false, fold: (() -> Unit)? = null
+) {
+    val accent = LocalWindowColors.current.accentAlt
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().height(40.dp).background(colors.surfaceVariant.copy(alpha = 0.6f))
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(if (app) Icons.Outlined.Widgets else Icons.Outlined.AccountTree, null, Modifier.size(16.dp), accent)
+        Spacer(Modifier.width(5.dp))
+        Text(title, Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!collapsed) {
+            Row(Modifier.clip(CircleShape).background(colors.surface).padding(2.dp)
+                .selectableGroup()) {
+                listOf(L.components.markdown.view, L.common.code).forEachIndexed { index, label ->
+                    Text(label, Modifier.clip(CircleShape)
+                        .background(if (tab == index) colors.primaryContainer else Color.Transparent)
+                        .selectable(tab == index, role = Role.Tab) { select(index) }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        color = if (tab == index) colors.onPrimaryContainer else colors.onSurface,
+                        fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1)
+                }
+            }
+            if (toggle != null) {
+                IconButton(toggle, Modifier.size(30.dp).clip(CircleShape)
+                    .background(if (interacting) accent.copy(alpha = 0.16f) else Color.Transparent)) {
+                    Icon(if (interacting) Icons.Outlined.LockOpen else Icons.Outlined.TouchApp,
+                        if (interacting) L.components.markdown.preview else L.components.markdown.interact,
+                        Modifier.size(17.dp), if (interacting) accent else colors.onSurface)
+                }
+            }
+            IconButton(action, Modifier.size(30.dp)) {
+                Icon(when {
+                    app -> Icons.Default.Refresh
+                    copied -> Icons.Default.Check
+                    else -> Icons.Outlined.ContentCopy
+                }, when {
+                    app -> L.components.interactiveUiView.restartApp
+                    copied -> L.common.copied
+                    else -> L.common.copy
+                }, Modifier.size(16.dp))
+            }
+        }
+        if (fold != null) {
+            IconButton(fold, Modifier.size(30.dp)) {
+                Icon(if (collapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                    if (collapsed) L.common.expand else L.common.collapse, Modifier.size(18.dp))
+            }
+        }
+        if (collapsed) {
+            Text(L.common.open, Modifier.clickable(onClick = open).padding(8.dp), color = accent, fontSize = 12.sp)
+        } else {
+            IconButton(open, Modifier.size(30.dp)) {
+                Icon(Icons.Outlined.OpenInFull, L.components.interactiveUiView.openFullscreen, Modifier.size(16.dp), accent)
+            }
+        }
+    }
+}
+
 /**
  * An ```html_app card. One page ([htmlCode]), a site of several files written in the chat ([files], opened at
  * [entry]), or a site on disk ([sitePath], read through the bridge). [complete]: false while the block (or one of its
@@ -88,18 +202,21 @@ fun InteractiveUiView(
     var isFullscreen by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) } // 0 = App, 1 = Code
     var reloadKey by remember { mutableIntStateOf(0) }
-    var isCopied by remember { mutableStateOf(false) }
+    var interacting by remember { mutableStateOf(false) }
+    var collapsed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     // "Run now" on the waiting card (e.g. a reply that stopped before its closing ```)
     var runAnyway by remember { mutableStateOf(false) }
     val ready = complete || runAnyway
     val multi = files.isNotEmpty() && entry.isNotEmpty()
     val onDisk = sitePath.isNotEmpty()
 
-    LaunchedEffect(isCopied) {
-        if (isCopied) {
-            delay(2000)
-            isCopied = false
-        }
+    val displayTitle = remember(title, htmlCode, files, entry) {
+        if (title.isBlank() || title == L.components.interactiveUiView.interactiveApp ||
+            title == L.components.markdown.interactiveApp) {
+            Regex("""(?is)<title\b[^>]*>(.*?)</title\s*>""").find(files[entry] ?: htmlCode)
+                ?.groupValues?.get(1)?.let { android.text.Html.fromHtml(it, 0).toString().trim() }
+                ?.takeIf { it.isNotBlank() } ?: L.components.interactiveUiView.interactiveApp
+        } else title
     }
 
     // each block its own origin, so one chat's block can't read another's localStorage or cookies. From its code (a
@@ -137,117 +254,20 @@ fun InteractiveUiView(
             .padding(vertical = 6.dp),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+        border = if (interacting) BorderStroke(1.5.dp, windowColors.accentAlt.copy(alpha = 0.55f))
+            else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f, fill = false)) {
-                    Icon(
-                        imageVector = Icons.Default.SmartButton,
-                        contentDescription = null,
-                        tint = windowColors.primary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                    if (subtitle != null) {
-                        Text(
-                            text = " · $subtitle",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    // Tab Selector: App vs Code
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(2.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(if (selectedTab == 0) windowColors.primary else Color.Transparent)
-                                .selectable(selected = selectedTab == 0, role = Role.Tab) { selectedTab = 0 }
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = L.components.interactiveUiView.app,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selectedTab == 0) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(if (selectedTab == 1) windowColors.primary else Color.Transparent)
-                                .selectable(selected = selectedTab == 1, role = Role.Tab) { selectedTab = 1 }
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = L.common.code,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selectedTab == 1) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(6.dp))
-
-                    // Reload Button
-                    IconButton(
-                        onClick = { reloadKey++ },
-                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = L.components.interactiveUiView.restartApp,
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-
-                    // Fullscreen / Expand Button
-                    IconButton(
-                        onClick = {
-                            runAnyway = true
-                            isFullscreen = true
-                        },
-                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Fullscreen,
-                            contentDescription = L.components.interactiveUiView.openFullscreen,
-                            tint = windowColors.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            // Body Area
+            InlineHeader(
+                displayTitle + (subtitle?.let { " · $it" } ?: ""), true, selectedTab,
+                select = { selectedTab = it; interacting = false },
+                interacting = interacting,
+                toggle = if (selectedTab == 0 && ready) ({ interacting = !interacting }) else null,
+                action = { reloadKey++ },
+                open = { runAnyway = true; isFullscreen = true },
+                collapsed = collapsed, fold = { collapsed = !collapsed; interacting = false }
+            )
+            if (collapsed) return@Column
             if (selectedTab == 0 && !ready) {
                 // still streaming in: one load at the end instead of one per token
                 Column(
@@ -284,20 +304,14 @@ fun InteractiveUiView(
                     }
                 }
             } else if (selectedTab == 0) {
-                // Interactive Web App Canvas
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 220.dp, max = 420.dp)
-                ) {
-                    // kept alive while the chat is open (ChatWebViewCache): scrolling back keeps the app's state
-                    KeptWebView(
-                        part = "app",
-                        factory = { ctx -> newBlockWebView(ctx, blockOrigin, kept = true, zoom = false) },
-                        update = { view -> updateBlockWebView(view, blockOrigin, site, pageKey, load) },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                InlineCanvas(
+                    "app", interacting, { interacting = true }, 160, 160, 460,
+                    factory = { ctx -> newBlockWebView(ctx, blockOrigin, kept = true, zoom = true) },
+                    bind = { view ->
+                        updateBlockWebView(view, blockOrigin, site, pageKey, load)
+                        checkNotNull((view.tag as BlockState).client.heightBridge)
+                    }
+                )
             } else {
                 // Source Code Inspector
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -369,7 +383,7 @@ fun InteractiveUiView(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = title + (subtitle?.let { " · $it" } ?: ""),
+                                text = displayTitle + (subtitle?.let { " · $it" } ?: ""),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -483,6 +497,7 @@ private fun newBlockWebView(ctx: Context, origin: String, kept: Boolean, zoom: B
     val client = BlockClient(origin, kept)
     webViewClient = client
     tag = BlockState(client)
+    if (kept) client.heightBridge = InlineHeight(this)
     installBlockBridge(this, ctx, origin)
 }
 
@@ -509,6 +524,43 @@ private fun updateBlockWebView(view: WebView, origin: String, site: BlockSite?, 
  */
 private class BlockClient(@Volatile var origin: String, private val kept: Boolean) : WebViewClient() {
     @Volatile var site: BlockSite? = null
+    var heightBridge: InlineHeight? = null
+
+    override fun onPageFinished(view: WebView, url: String?) {
+        if (!kept) return
+        view.evaluateJavascript("""
+            (() => {
+                if (window.__kirinoSizing || !document.body || !window.KirinoHeight) return;
+                window.__kirinoSizing = true;
+                let timer, last = 0;
+                function measure() {
+                    const body = document.body, root = document.documentElement;
+                    let height = Math.max(body.scrollHeight, root.scrollHeight);
+                    // The root scroll height has a viewport floor even after content shrinks.
+                    if (height <= window.innerHeight && body.offsetHeight < height) {
+                        const css = getComputedStyle(body);
+                        height = Math.max(body.offsetHeight, body.scrollHeight)
+                            + parseFloat(css.marginTop) + parseFloat(css.marginBottom);
+                    }
+                    if (height > 0 && Math.abs(height - last) >= 2) {
+                        last = height;
+                        KirinoHeight.report(Math.ceil(height));
+                    }
+                }
+                function schedule() {
+                    clearTimeout(timer);
+                    timer = setTimeout(measure, 140);
+                }
+                measure();
+                window.addEventListener('resize', schedule);
+                window.addEventListener('load', schedule);
+                const observer = new ResizeObserver(schedule);
+                observer.observe(document.body);
+                observer.observe(document.documentElement);
+            })();
+        """.trimIndent(), null)
+    }
+
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         val s = site ?: return null
