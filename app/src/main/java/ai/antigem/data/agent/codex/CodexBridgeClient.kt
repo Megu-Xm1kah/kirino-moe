@@ -75,6 +75,9 @@ data class CodexCliJob(
 @Serializable
 private data class CliJobResponse(val success: Boolean = false, val error: String? = null, val job: CodexCliJob? = null)
 
+data class CodexFeatureFlag(val name: String, val stage: String, val enabled: Boolean)
+data class CodexRemoteControlResult(val result: JsonElement?, val output: String)
+
 @Serializable
 private data class SimpleResponse(val success: Boolean = false, val error: String? = null)
 
@@ -282,9 +285,41 @@ class CodexBridgeClient(
 
     // ---- bridge endpoints
 
-    suspend fun doctor(): Result<JsonElement> = runCatching {
-        val response = CodexJson.parseToJsonElement(execute(Request.Builder().url(url("/doctor")).get().build())).obj()
-        response?.get("report") ?: error(response.str("error") ?: "Codex returned no diagnostics report")
+    private suspend fun checkedResponse(request: Request): JsonObject {
+        val response = CodexJson.parseToJsonElement(execute(request)).obj() ?: error("Invalid Codex response")
+        if (response.bool("success") != true) {
+            error(response.str("error") ?: response.str("output") ?: "Codex command failed")
+        }
+        return response
+    }
+
+    suspend fun doctor(networkOnly: Boolean = false): Result<JsonElement> = runCatching {
+        val path = if (networkOnly) "/doctor?network_only=true" else "/doctor"
+        checkedResponse(Request.Builder().url(url(path)).build())["report"] ?: error("Codex returned no diagnostics report")
+    }
+
+    suspend fun features(): Result<List<CodexFeatureFlag>> = runCatching {
+        val response = checkedResponse(Request.Builder().url(url("/features")).build())
+        val flags = response["features"] as? kotlinx.serialization.json.JsonArray ?: error("Missing feature list")
+        flags.map {
+            val flag = it.obj()
+            CodexFeatureFlag(
+                flag.str("name") ?: error("Missing feature name"),
+                flag.str("stage").orEmpty(),
+                flag.bool("enabled") ?: error("Missing feature state")
+            )
+        }
+    }
+
+    suspend fun setFeature(name: String, enabled: Boolean): Result<String> = runCatching {
+        val action = if (enabled) "enable" else "disable"
+        checkedResponse(post("/features/$action", buildJsonObject { put("name", name) })).str("output").orEmpty()
+    }
+
+    suspend fun remoteControl(action: String): Result<CodexRemoteControlResult> = runCatching {
+        require(action in setOf("start", "stop", "pair"))
+        val response = checkedResponse(post("/remote-control/$action", buildJsonObject {}))
+        CodexRemoteControlResult(response["result"]?.takeUnless { it is kotlinx.serialization.json.JsonNull }, response.str("output").orEmpty())
     }
 
     suspend fun status(): Result<CodexStatus> = runCatching {

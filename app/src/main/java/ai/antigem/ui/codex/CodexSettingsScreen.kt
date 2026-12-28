@@ -75,6 +75,7 @@ import ai.antigem.ui.settings.search.searchableSetting
 enum class CodexSettingsPage(private val titleText: () -> String, private val subtitleText: () -> String) {
     ACCOUNT({ L.common.accountCli }, { L.codex.settings.signInWithChatgptInstallUpdate }),
     USAGE({ L.codex.settings.usageLimits }, { L.codex.settings.howMuchOfYourPlansLimits }),
+    FEATURES({ L.codex.settings.featuresTitle }, { L.codex.settings.featuresSubtitle }),
     DIAGNOSTICS({ "Diagnostics" }, { "Check Codex setup and configuration warnings" }),
     PROVIDERS({ L.codex.providers.customProviders }, { L.codex.providers.customProvidersSubtitle }),
     PERMISSIONS({ L.common.permissions }, { L.codex.settings.whatCodexAsksBeforeActingIn }),
@@ -127,6 +128,7 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
                         if (ready) CodexAccent else MaterialTheme.colorScheme.error),
                     row(CodexSettingsPage.USAGE, Icons.Outlined.DataUsage, limits?.primary?.let { "${it.usedPercent.toInt()}% used" }),
                     row(CodexSettingsPage.PERMISSIONS, Icons.Outlined.Tune, codexModeLabel(mode)),
+                    row(CodexSettingsPage.FEATURES, Icons.Outlined.Tune),
                     row(CodexSettingsPage.DIAGNOSTICS, Icons.Outlined.Tune)
                 )
             ),
@@ -149,6 +151,10 @@ fun CodexSettingsScreen(
     backend: CodexChatBackend,
     page: CodexSettingsPage = CodexSettingsPage.ACCOUNT
 ) {
+    if (page == CodexSettingsPage.FEATURES) {
+        CodexFeaturesPanel(backend)
+        return
+    }
     if (page == CodexSettingsPage.DIAGNOSTICS) {
         CodexDiagnosticsPanel(backend)
         return
@@ -436,16 +442,13 @@ private fun CodexDiagnosticsPanel(backend: CodexChatBackend) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        TextButton(
-            modifier = Modifier.searchableSetting(SettingsSection.CODEX_PAGE, L.codex.settings.runDiagnostics, page = "DIAGNOSTICS"),
-            enabled = !running,
-            onClick = {
+        fun checkDoctor(networkOnly: Boolean) {
                 running = true
                 scope.launch {
                     report = null
                     error = null
                     try {
-                        backend.client.doctor().onSuccess { result ->
+                        backend.client.doctor(networkOnly = networkOnly).onSuccess { result ->
                             report = kotlinx.serialization.json.Json { prettyPrint = true }
                                 .encodeToString(kotlinx.serialization.json.JsonElement.serializer(), result)
                         }.onFailure { error = it.message ?: "Could not check Codex" }
@@ -453,8 +456,17 @@ private fun CodexDiagnosticsPanel(backend: CodexChatBackend) {
                         running = false
                     }
                 }
-            }
-        ) { Text(L.codex.settings.runDiagnostics) }
+        }
+        Row {
+            TextButton(
+                modifier = Modifier.searchableSetting(SettingsSection.CODEX_PAGE, L.codex.settings.runDiagnostics, page = "DIAGNOSTICS"),
+                enabled = !running, onClick = { checkDoctor(false) }
+            ) { Text(L.codex.settings.runDiagnostics) }
+            TextButton(
+                modifier = Modifier.searchableSetting(SettingsSection.CODEX_PAGE, L.codex.settings.networkCheck, page = "DIAGNOSTICS", keywords = "doctor connectivity"),
+                enabled = !running, onClick = { checkDoctor(true) }
+            ) { Text(L.codex.settings.networkCheck) }
+        }
         if (running) Text(L.common.loading)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         report?.let { SelectionContainer { Text(it) } }
