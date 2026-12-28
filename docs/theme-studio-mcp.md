@@ -35,7 +35,17 @@ Use the inspected revision as a top-level `revision` on writes to detect interve
 
 `theme_resolve` reports the merged surface fields and their sources. Missing fields use renderer defaults. `theme_audit` reports token contrast warnings and estimated particle counts. These do not measure frame rate, contrast over an image, clipping or legibility in motion.
 
-Keep Kirino in the foreground for previews. `theme_preview` opens a temporary sample for up to 30 seconds. `theme_render` returns a PNG of the sample with personal wallpaper images excluded. It captures only the preview layer. Inspect the returned image before making visual claims.
+Keep Kirino in the foreground. `theme_preview` opens an interactive sample for up to 30 seconds with scene and chat example selectors. `theme_render` records offscreen without opening a dialog or flashing the preview on the phone. It excludes personal wallpaper images. Inspect the returned PNG before making visual claims.
+
+Both tools accept `scene` (overrides legacy `surface`, default `chat`). Choose `chat` (alias `global`), `sidebar` (alias `history`), `core`, `settings`, `sheet`, `dialog`, `terminal` or `grid`. The grid is a 2×2 contact sheet of chat, history, core and settings.
+
+Choose `chat_example` from `rich` (default), `thinking`, `tools`, `code` or `conversation`. The optional `focus_override` accepts integer radius (0–32), dim (0–80) and tint (0–2). Missing or null fields inherit live PanelOptions.
+
+For `theme_render` only, `views` overrides both single selectors and captures 1–6 views in order. A single PNG comes first in MCP content. Multiple PNGs each follow a text label. For example, use these arguments to compare three views with the same focus radius.
+
+```json
+{"views":["grid","sheet","dialog"],"chat_example":"tools","focus_override":{"radius":16}}
+```
 
 ## Particle recipes
 

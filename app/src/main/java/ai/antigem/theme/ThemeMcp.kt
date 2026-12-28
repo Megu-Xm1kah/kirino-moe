@@ -188,6 +188,21 @@ object ThemeMcp {
                 fields.add("revision" to prop("string","Expected revision from theme_inspect"))
             if (name in listOf("theme_effect_create","theme_recipe","theme_randomize","theme_preview","theme_render"))
                 fields.add("surface" to prop("string","Default chat",listOf("global","chat","sidebar","terminal")))
+            if (name == "theme_preview" || name == "theme_render") {
+                val scenes = listOf("chat", "sidebar", "history", "core", "settings", "sheet", "dialog", "terminal", "grid", "global")
+                fields.add("scene" to prop("string", "Overrides surface. Grid shows four scenes.", scenes))
+                if (name == "theme_render") fields.add("views" to prop("array", "Ordered scenes overriding scene and surface")
+                    .put("items", prop("string", "Scene", scenes)).put("minItems", 1).put("maxItems", 6))
+                fields.add("chat_example" to prop("string", "Default rich",
+                    listOf("rich", "thinking", "tools", "code", "conversation")))
+                val focus = JSONObject()
+                for ((key, max) in mapOf("radius" to 32, "dim" to 80, "tint" to 2)) {
+                    focus.put(key, prop("integer", "Null inherits the live setting")
+                        .put("type", JSONArray().put("integer").put("null")).put("minimum", 0).put("maximum", max))
+                }
+                fields.add("focus_override" to prop("object", "Temporary focus settings")
+                    .put("properties", focus).put("additionalProperties", false))
+            }
             when (name) {
                 "theme_diff" -> fields.add("other" to prop("string","Second theme id instead of patch"))
                 "theme_restore" -> { required.add("snapshot"); fields.add("snapshot" to prop("string","Snapshot or undo token")) }
@@ -774,9 +789,19 @@ object ThemeMcp {
                 val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
                     ThemeStudioMcp.execute(name,args)
                 }
-                if (name == "theme_render") JSONObject().put("content", JSONArray().put(JSONObject()
-                    .put("type","image").put("mimeType","image/png").put("data",result.getString("png"))))
-                else json(result)
+                if (name == "theme_render") {
+                    val images = result.optJSONArray("images") ?: JSONArray().put(result)
+                    val content = JSONArray()
+                    val example = parseChatScenario(args).name.lowercase()
+                    for (i in 0 until images.length()) {
+                        val image = images.getJSONObject(i)
+                        if (images.length() > 1) content.put(JSONObject().put("type", "text")
+                            .put("text", "View: ${image.getString("view")} ($example)"))
+                        content.put(JSONObject().put("type", "image").put("mimeType", "image/png")
+                            .put("data", image.getString("png")))
+                    }
+                    JSONObject().put("content", content)
+                } else json(result)
             }
             "theme_list" -> json(JSONObject().apply {
                 put("mode", ThemeManager.mode().lowercase())

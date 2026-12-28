@@ -6,6 +6,41 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.random.Random
 
+internal fun parseRenderTargets(args: JSONObject): List<StudioPreview.Target> {
+    fun target(value: Any?): StudioPreview.Target {
+        require(value is String) { "Expected a scene name" }
+        if (value.equals("grid", true)) return StudioPreview.Target.Grid
+        return StudioPreview.Target.Single(requireNotNull(PreviewScene.parse(value)) { "Unknown view: $value" })
+    }
+    if (args.has("views")) {
+        val views = requireNotNull(args.optJSONArray("views")) { "views must be an array" }
+        require(views.length() in 1..6) { "Expected 1 to 6 views" }
+        return List(views.length()) { target(views.get(it)) }
+    }
+    return listOf(target(args.opt("scene") ?: args.opt("surface") ?: "chat"))
+}
+
+internal fun parseChatScenario(args: JSONObject): ChatPreviewScenario {
+    if (!args.has("chat_example")) return ChatPreviewScenario.RICH
+    return requireNotNull(ChatPreviewScenario.parse(args.opt("chat_example") as? String)) {
+        "Invalid chat_example. Choose rich, thinking, tools, code or conversation"
+    }
+}
+
+internal fun parseFocusOverride(args: JSONObject): PreviewFocusOverride? {
+    if (args.isNull("focus_override")) return null
+    val focus = requireNotNull(args.optJSONObject("focus_override")) { "Expected a focus_override object" }
+    focus.keys().forEach { require(it in listOf("radius", "dim", "tint")) { "Unknown focus_override key: $it" } }
+    fun field(key: String, max: Int): Int? {
+        if (focus.isNull(key)) return null
+        val number = focus.get(key) as? Number
+        val value = number?.toString()?.toIntOrNull()
+        require(value != null && value in 0..max) { "$key must be an integer in 0..$max" }
+        return value
+    }
+    return PreviewFocusOverride(field("radius", 32), field("dim", 80), field("tint", 2))
+}
+
 internal object ThemeStudioMcp {
     val operations = linkedMapOf(
         "theme_drawer" to "Read or update app-wide History or Core layout and opening gestures.",
@@ -23,8 +58,8 @@ internal object ThemeStudioMcp {
         "theme_effect_create" to "Install procedural layers on a custom theme surface.",
         "theme_recipe" to "Apply a built-in particle recipe to a custom theme surface.",
         "theme_randomize" to "Generate deterministic layers from seed on a custom theme surface.",
-        "theme_preview" to "Show a temporary synthetic preview on device without saving.",
-        "theme_render" to "Show and return a PNG of the synthetic preview without personal wallpaper.",
+        "theme_preview" to "Open an interactive scene or grid on device for up to 30 seconds. Switch scenes and chat_example without saving.",
+        "theme_render" to "Silently capture a scene or grid offscreen as PNG without personal wallpaper. Supply views for 1–6 ordered captures and chat_example for sample content.",
         "theme_focus" to "Read app-wide focus or update a target with patch {radius, dim, tint}. Null inherits on non-global targets."
     )
     private val snapshots = linkedMapOf<String, AppTheme>()
@@ -202,7 +237,8 @@ internal object ThemeStudioMcp {
         require(dry || !t.builtIn) { "Duplicate the built-in theme first" }
         if (name == "theme_snapshot") return JSONObject().put("snapshot",checkpoint(t))
         val surface = args.optString("surface","chat")
-        require(surface in listOf("global","chat","sidebar","terminal")) { "Invalid surface" }
+        if (name != "theme_preview" && name != "theme_render")
+            require(surface in listOf("global","chat","sidebar","terminal")) { "Invalid surface" }
         val patch = when (name) {
             "theme_effect_create","theme_randomize","theme_recipe" -> {
                 val layers = when (name) {
@@ -231,7 +267,9 @@ internal object ThemeStudioMcp {
             else -> candidate(t, patch)
         }
         if (name == "theme_preview" || name == "theme_render") {
-            return StudioPreview.open(next, if (surface == "global") SurfaceKind.CHAT else SurfaceKind.valueOf(surface.uppercase()), name == "theme_render")
+            require(name == "theme_render" || !args.has("views")) { "views requires theme_render" }
+            return StudioPreview.open(next, parseRenderTargets(args), name == "theme_render",
+                parseChatScenario(args), parseFocusOverride(args))
         }
         val changes = difference(ThemeManager.toJson(t), ThemeManager.toJson(next))
         val result = JSONObject().put("changes",changes).put("revision",revision(next)).put("saved",false)
