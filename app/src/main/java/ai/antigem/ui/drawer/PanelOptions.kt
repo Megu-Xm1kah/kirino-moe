@@ -16,6 +16,8 @@ internal class PanelOptions(context: android.content.Context) {
         private set
     var blur by mutableIntStateOf(prefs.getInt("blur", 0).coerceIn(0, 24))
         private set
+    var companionShortcut by mutableStateOf(prefs.getBoolean("companionShortcut", false))
+        private set
     var swipe by mutableStateOf(prefs.getBoolean("swipe", true))
         private set
 
@@ -27,6 +29,11 @@ internal class PanelOptions(context: android.content.Context) {
     fun focus(dp: Int) {
         blur = dp.coerceIn(0, 24)
         prefs.edit().putInt("blur", blur).apply()
+    }
+
+    fun companion(value: Boolean) {
+        companionShortcut = value
+        prefs.edit().putBoolean("companionShortcut", value).apply()
     }
 
     fun gesture(value: Boolean) {

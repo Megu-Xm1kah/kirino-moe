@@ -30,6 +30,12 @@ internal fun WorkspacePanelSettings() {
                 Text(L.workspacePanel.swipe, Modifier.weight(1f))
                 Switch(options.swipe, options::gesture)
             }
+            Row(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.companion,
+                keywords = "gemini chan mascot floating window shortcut header"),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(L.workspacePanel.companion, Modifier.weight(1f))
+                Switch(options.companionShortcut, options::companion)
+            }
             Column(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.blur,
                 keywords = "focus blur drawer sidebar")) {
                 Text(L.workspacePanel.blur)

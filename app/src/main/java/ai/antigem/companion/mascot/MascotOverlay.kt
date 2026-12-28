@@ -345,6 +345,7 @@ fun MascotOverlay(
     var lastDragUptime by remember { mutableLongStateOf(0L) }
     val squash = remember { Animatable(0f) }
     val hop = remember { Animatable(0f) }
+    var hopJob by remember { mutableStateOf<Job?>(null) }
     val hopPx = with(density) { 14.dp.toPx() }
     val handFightAmpPx = with(density) { 8.dp.toPx() }
     val breathLiftPx = with(density) { 2.5.dp.toPx() }
@@ -446,27 +447,27 @@ fun MascotOverlay(
             (effectiveDock == MascotDockState.FREE || effectiveDock == MascotDockState.COMPOSER_PERCH),
     )
 
-    fun playSquash() {
+    fun playSquash(strength: Float = 1f) {
         if (!currentMotionAllowed) return
         scope.launch {
-            squash.snapTo(1f)
+            squash.snapTo(strength.coerceIn(.2f, 1.35f))
             squash.animateTo(0f, animationSpec = MascotSquashSpring)
         }
     }
 
     fun playPetHop() {
         if (!currentMotionAllowed) return
-        playSquash()
-        scope.launch {
-            hop.snapTo(0f)
-            hop.animateTo(
-                targetValue = -hopPx,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh),
-            )
-            hop.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-            )
+        hopJob?.cancel()
+        hopJob = scope.launch {
+            // Keep the rebound above the floor and leave room for the sprite at the top edge.
+            val rise = minOf(hopPx, (displayPx.y - currentSafeBounds.top).coerceAtLeast(0f))
+            playSquash(.7f)
+            hop.animateTo(-rise, tween(145, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+            hop.animateTo(0f, tween(125, easing = androidx.compose.animation.core.FastOutLinearInEasing))
+            playSquash()
+            hop.animateTo(-rise * .28f, tween(90, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+            hop.animateTo(0f, tween(85, easing = androidx.compose.animation.core.FastOutLinearInEasing))
+            playSquash(.36f)
         }
     }
 
@@ -647,8 +648,8 @@ fun MascotOverlay(
                 if (step.bouncedHorizontal || step.bouncedVertical) {
                     val bounceDir = if (vx != 0f) (if (vx < 0f) -1f else 1f) else (if (vy < 0f) -1f else 1f)
                     angularVel = MascotPhysics.computeBounceSpinBoost(step.impactSpeed, angularVel, bounceDir)
-                    playSquash()
                     val impactStrength = (step.impactSpeed / 1_400f).coerceIn(0.6f, 1.8f)
+                    playSquash(impactStrength)
                     particles.emitBounceImpact(currentSpriteWidth / 2f, currentSpriteHeight / 2f, impactStrength)
                     particleSignal += 1
                     val nowMs = SystemClock.uptimeMillis()
@@ -936,6 +937,7 @@ fun MascotOverlay(
             isSleeping = false
             dragVelocityX = 0f
             squash.snapTo(0f)
+            hopJob?.cancel()
             hop.snapTo(0f)
             val pending = settleJob
             if (pending != null) {
@@ -1010,6 +1012,7 @@ fun MascotOverlay(
                 dizzyUntilMs = 0L
                 interactionNonce += 1
                 MascotSoundEffects.play(context, MascotSfx.TAP)
+                playSquash(.45f)
                 onOpen()
             },
             onDoubleTap = {
@@ -1075,6 +1078,8 @@ fun MascotOverlay(
                 playingEvent = null
                 // Dragging breaks free of any dock immediately; the dock offset springs back to 0.
                 dockState = MascotDockState.FREE
+                hopJob?.cancel()
+                scope.launch { hop.snapTo(0f) }
                 dragging = true
                 dragVelocityX = 0f
                 lastDragTotalX = 0f
@@ -1229,11 +1234,11 @@ fun MascotOverlay(
                             },
                         )
                     }
-                    if ((petProgress > 0f || particles.activeCount > 0) && !reducedMotion) {
-                        val nonce = particleFrameNonce
+                    // Read the particle clock only in draw, keeping the mascot tree out of each frame.
+                    if (motionAllowed && !hidden) {
                         Canvas(Modifier.fillMaxSize()) {
                             @Suppress("UNUSED_EXPRESSION")
-                            nonce
+                            particleFrameNonce
                             if (petProgress > 0f) {
                                 drawMascotPetHearts(petProgress)
                                 drawMascotSparkles(petProgress)

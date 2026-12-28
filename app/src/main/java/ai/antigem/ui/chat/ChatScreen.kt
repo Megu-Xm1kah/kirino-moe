@@ -5690,6 +5690,8 @@ private fun ChatTopBar(
                 }
                 // the floating window: one tap from any chat, hidden inside the window itself
                 val floatingChatId = currentConv?.id
+                val companionShortcut = ai.antigem.ui.drawer.panelOptions().companionShortcut
+                val openGemini = ai.antigem.companion.chat.LocalOpenCompanion.current?.takeIf { companionShortcut }
                 if (!isInFloatingWindow && !floatingChatId.isNullOrBlank()) {
                     Spacer(modifier = Modifier.width(4.dp))
                     Box(
@@ -5698,13 +5700,15 @@ private fun ChatTopBar(
                             .size(34.dp)
                             .clip(CircleShape)
                             .clickable(role = Role.Button) {
-                                context.startActivity(FloatingChatActivity.intent(context, floatingChatId))
+                                if (openGemini != null) openGemini()
+                                else context.startActivity(FloatingChatActivity.intent(context, floatingChatId))
                             },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.PictureInPictureAlt,
-                            contentDescription = L.chat.screen.openInFloatingWindow,
+                            imageVector = if (openGemini != null) Icons.Outlined.AutoAwesome else Icons.Outlined.PictureInPictureAlt,
+                            contentDescription = if (openGemini != null) L.settings.mascot.openCompanion
+                                else L.chat.screen.openInFloatingWindow,
                             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                             modifier = Modifier.size(19.dp)
                         )
