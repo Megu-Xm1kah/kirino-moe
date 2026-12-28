@@ -6,6 +6,22 @@ Audited on 2026-12-28 at `custom` / `b963ce78`. This is a source review and a de
 
 ## Scope and decisions
 
+### Design update and wishlist
+
+The following proposals supersede the initial delivery order and sizing suggestions below. The audit remains a record of the reviewed revision. These are design decisions awaiting implementation and device verification.
+
+| Delivery | User outcome | Specification |
+| --- | --- | --- |
+| 0–1 | Establish performance baselines, fix exposed borders and verify theme inheritance | Sections 1–3 below |
+| 2 | Open either drawer by gesture, float it above the workspace and optionally blur the background | [Floating drawers and focus](./DRAWER-FOCUS.md) |
+| 3 | Find a file, read project memory or launch a trusted terminal shortcut in seconds | [Core toolbox](./CORE-TOOLBOX.md) |
+| 4 | Keep chat pills recognizable, simplify navigation and give Gemini-chan optional switcher duties | [Companion and chat](./COMPANION-AND-CHAT.md) |
+| 5–8 | Measure hot paths, expand motion and theme controls, then add optional live data | Sections 5–6 below and the linked acceptance checks |
+
+**Priority change.** Core opens on a personal toolbox. Live dashboards are optional. Use the existing five destinations as routes so pins, commands and memory are always easy to reach. Preserve the earlier approval and activity work as compact summaries or deeper views. Keep Classic available to existing users. Treat the floating dimensions as preset values to test.
+
+**Shared review scenario.** While a response streams, swipe open History, switch chats, open Core, find the project's index, run a saved status command and return to the draft. Verify the companion yields space, one backdrop effect is active at most, the terminal action executes once, and closing both panels restores the original focus and rendering cost. Repeat with motion and blur disabled.
+
 History answers “where was I?” The center keeps the working surface. Core answers “what needs me, what is running, and what changed here?” Opening either side preserves the draft, scroll position, selected workspace, and in-flight work.
 
 The earlier [right-sidebar.md](file:///data/user/0/kirino.moe/files/home/projects/kirino/docs/right-sidebar.md) describes a locked five-tab design. Its implementation status is stale. Keep Overview, Files, Memory, Activity and Run, the Phone / Lab distinction, and delegation to existing editors. Put attention and live work above configuration on Overview. Treat the prior mockup as illustrative. This proposal leaves the original record intact. Any change to its locked interaction choices should be reviewed explicitly before implementation.
