@@ -1186,8 +1186,9 @@ fun TokenUsageTelemetryPill(
     onViewPayload: (() -> Unit)? = null
 ) {
     val windowColors = LocalWindowColors.current
-    val cachePct = if (usage.promptTokens > 0 && usage.cachedTokens > 0) {
-        ((usage.cachedTokens.toDouble() / (usage.promptTokens + usage.cachedTokens)) * 100).toInt().coerceIn(0, 100)
+    val totalInput = usage.promptTokens.toLong() + usage.cachedTokens.toLong() + usage.cacheCreationTokens.toLong()
+    val cachePct = if (usage.cachedTokens > 0 && totalInput > 0L) {
+        ((usage.cachedTokens.toDouble() / totalInput.toDouble()) * 100.0).toInt().coerceIn(0, 100)
     } else 0
 
     val inputColor = windowColors.info

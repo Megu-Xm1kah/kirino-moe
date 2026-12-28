@@ -821,6 +821,7 @@ class TrajectoryEngine(
         var outputTokens = 0
         var promptTokens = 0
         var cachedTokens = 0
+        var cacheCreationTokens = 0
         var reasoningTokens = 0
         var minStart = Long.MAX_VALUE
         var maxEnd = Long.MIN_VALUE
@@ -839,9 +840,9 @@ class TrajectoryEngine(
             ) continue
             plannerCount++
             outputTokens += u.output_tokens.toInt()
-            // the last planner step's prompt is the one the reply was made from
-            promptTokens = u.input_tokens.toInt()
+            promptTokens += u.input_tokens.toInt()
             cachedTokens += u.cache_read_tokens.toInt()
+            cacheCreationTokens += u.cache_write_tokens.toInt()
             reasoningTokens += u.thinking_output_tokens.toInt()
             apiCalls.add(ai.antigem.domain.model.ApiCallUsage(
                 input = u.input_tokens.toInt(),
@@ -855,13 +856,14 @@ class TrajectoryEngine(
 
         if (plannerCount == 0 && durationMs == 0L) return null
 
-        if (outputTokens == 0 && promptTokens == 0 && cachedTokens == 0 && durationMs == 0L) return null
+        if (outputTokens == 0 && promptTokens == 0 && cachedTokens == 0 && cacheCreationTokens == 0 && durationMs == 0L) return null
 
         return TokenUsage(
             promptTokens = promptTokens,
             outputTokens = outputTokens,
             cachedTokens = cachedTokens,
-            totalTokens = promptTokens + outputTokens,
+            cacheCreationTokens = cacheCreationTokens,
+            totalTokens = promptTokens + outputTokens + cachedTokens + cacheCreationTokens,
             durationMs = durationMs,
             reasoningTokens = reasoningTokens,
             // what each model call of the reply used, when it took more than one (a reply that ran tools)

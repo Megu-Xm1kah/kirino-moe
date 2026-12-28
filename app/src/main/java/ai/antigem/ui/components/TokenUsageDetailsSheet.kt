@@ -24,17 +24,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
-import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.Functions
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.Paid
+import androidx.compose.material.icons.outlined.AttachMoney
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.Save
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -65,6 +65,15 @@ import ai.antigem.i18n.L
 fun shortModelName(model: String): String = model.substringAfterLast('/').removePrefix("claude-")
 
 private fun grouped(n: Int): String = String.format(java.util.Locale.US, "%,d", n)
+
+@Composable
+private fun ApiCallMetric(icon: ImageVector, tokens: Int, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Icon(icon, null, tint = color, modifier = Modifier.size(13.dp))
+        Text(grouped(tokens), fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, softWrap = false)
+    }
+}
 
 private fun durationText(ms: Long): String = when {
     ms < 1000 -> "$ms ms"
@@ -130,22 +139,24 @@ fun TokenUsageDetailsSheet(usage: TokenUsage, onViewPayload: (() -> Unit)?, onDi
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    val totalInput = usage.promptTokens.toLong() + usage.cachedTokens.toLong() + usage.cacheCreationTokens.toLong()
+                    val cachePct = if (usage.cachedTokens > 0 && totalInput > 0L) {
+                        ((usage.cachedTokens.toDouble() / totalInput.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+                    } else 0
                     val rows = buildList<Triple<ImageVector, Pair<String, String>, Color>> {
-                        add(Triple(Icons.Outlined.Download, L.components.tokenUsageDetails.inputTokens to grouped(usage.promptTokens), c.info))
-                        add(Triple(Icons.Outlined.Upload, L.components.tokenUsageDetails.outputTokens to grouped(usage.outputTokens), c.success))
+                        add(Triple(Icons.Outlined.ArrowDownward, L.components.tokenUsageDetails.inputTokens to grouped(usage.promptTokens), c.info))
+                        add(Triple(Icons.Outlined.ArrowUpward, L.components.tokenUsageDetails.outputTokens to grouped(usage.outputTokens), c.success))
                         // the thinking part of the output, when the agent counts it apart
                         if (usage.reasoningTokens > 0) add(Triple(Icons.Outlined.Psychology, L.components.tokenUsageDetails.reasoningTokens to grouped(usage.reasoningTokens), c.success))
                         if (usage.cachedTokens > 0) {
-                            val pct = if (usage.promptTokens + usage.cachedTokens > 0)
-                                (usage.cachedTokens * 100.0 / (usage.promptTokens + usage.cachedTokens)).toInt() else 0
-                            add(Triple(Icons.Outlined.Bolt, L.components.tokenUsageDetails.cacheRead to L.components.tokenUsageDetails.groupedPctOfTheInput(grouped(usage.cachedTokens), pct), c.warning))
+                            add(Triple(Icons.Outlined.Bolt, L.components.tokenUsageDetails.cacheRead to L.components.tokenUsageDetails.groupedPctOfTheInput(grouped(usage.cachedTokens), cachePct), c.warning))
                         }
                         if (usage.cacheCreationTokens > 0) add(Triple(Icons.Outlined.Save, L.components.tokenUsageDetails.cacheWrite to grouped(usage.cacheCreationTokens), c.warning))
                         val total = usage.totalTokens.takeIf { it > 0 }
                             ?: (usage.promptTokens + usage.outputTokens + usage.cachedTokens + usage.cacheCreationTokens)
                         add(Triple(Icons.Outlined.Functions, L.components.tokenUsageDetails.total to grouped(total), MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)))
-                        if (usage.durationMs > 0) add(Triple(Icons.Outlined.Timer, L.components.tokenUsageDetails.time to durationText(usage.durationMs), MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)))
-                        usage.costUsd?.takeIf { it > 0 }?.let { add(Triple(Icons.Outlined.Paid, L.components.tokenUsageDetails.cost to formatCostFull(it), c.accentTeal)) }
+                        if (usage.durationMs > 0) add(Triple(Icons.Outlined.Schedule, L.components.tokenUsageDetails.time to durationText(usage.durationMs), MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)))
+                        usage.costUsd?.takeIf { it > 0 }?.let { add(Triple(Icons.Outlined.AttachMoney, L.components.tokenUsageDetails.cost to formatCostFull(it), c.accentTeal)) }
                         // how the reply ended and was made (Claude history): plain rows, like Total and Time
                         val plain = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
                         usage.stopReason?.takeIf { it.isNotBlank() }?.let { add(Triple(Icons.Outlined.Flag, L.components.tokenUsageDetails.stopReason to it, plain)) }
@@ -187,13 +198,13 @@ fun TokenUsageDetailsSheet(usage: TokenUsage, onViewPayload: (() -> Unit)?, onDi
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text("#${i + 1}", fontSize = 12.sp, color = muted, fontFamily = FontFamily.Monospace, modifier = Modifier.width(30.dp))
-                                Text("📥 ${grouped(call.input)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = c.info, maxLines = 1, softWrap = false)
-                                Text("📤 ${grouped(call.output)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = c.success, maxLines = 1, softWrap = false)
+                                ApiCallMetric(Icons.Outlined.ArrowDownward, call.input, c.info)
+                                ApiCallMetric(Icons.Outlined.ArrowUpward, call.output, c.success)
                                 if (call.cacheRead > 0) {
-                                    Text("⚡ ${grouped(call.cacheRead)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = c.warning, maxLines = 1, softWrap = false)
+                                    ApiCallMetric(Icons.Outlined.Bolt, call.cacheRead, c.warning)
                                 }
                                 if (call.cacheWrite > 0) {
-                                    Text("💾 ${grouped(call.cacheWrite)}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = muted, maxLines = 1, softWrap = false)
+                                    ApiCallMetric(Icons.Outlined.Save, call.cacheWrite, muted)
                                 }
                                 Spacer(Modifier.weight(1f))
                                 call.cost?.takeIf { it > 0 }?.let {

@@ -482,6 +482,10 @@ class CodexTranscript(var threadId: String = "") {
                     cachedTokens = cached.toInt(),
                     cacheCreationTokens = d("cacheWriteInputTokens").toInt(),
                     totalTokens = d("totalTokens").toInt(),
+                    reasoningTokens = d("reasoningOutputTokens").toInt(),
+                    durationMs = t.durationMs ?: t.startedAt?.let { start ->
+                        ((t.completedAt ?: System.currentTimeMillis()) - start).coerceAtLeast(0L)
+                    } ?: 0L,
                     model = t.model ?: model
                 )
                 return false

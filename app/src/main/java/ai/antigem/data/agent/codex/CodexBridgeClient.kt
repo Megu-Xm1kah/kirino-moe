@@ -273,6 +273,7 @@ class CodexBridgeClient(
                             outputTokens = (it.long("output_tokens") ?: 0).toInt(),
                             cachedTokens = cached.toInt(),
                             cacheCreationTokens = (it.long("cache_write_input_tokens") ?: 0).toInt(),
+                            reasoningTokens = (it.long("reasoning_output_tokens") ?: 0).toInt(),
                             totalTokens = (it.long("total_tokens") ?: 0).toInt(),
                             durationMs = t.long("duration_ms") ?: 0L,
                             model = model
