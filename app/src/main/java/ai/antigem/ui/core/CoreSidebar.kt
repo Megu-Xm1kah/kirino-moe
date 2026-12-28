@@ -233,7 +233,7 @@ internal fun CoreSidebar(
                             agents = { onClose(); onOpenAgentsMenu(null) },
                             logs = { onClose(); onOpenLogs() },
                             open = { path, source, folder -> onClose(); onOpenFile(path, source, folder) },
-                            commands = { CoreCommands() }
+                            commands = { CoreCommands(it) }
                         )
                     }
                 }

@@ -27,7 +27,8 @@ import kotlinx.coroutines.withContext
 private val reviewed = mutableStateMapOf<String, SavedCommand>()
 
 @Composable
-internal fun CoreCommands() {
+internal fun CoreCommands(initialFilter: String) {
+    var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
     val context = LocalContext.current.applicationContext
     val home = remember(context) { CoreCatalog.home(context).absolutePath }
     val commands by CoreCommandsStore.commands.collectAsState()
@@ -50,7 +51,11 @@ internal fun CoreCommands() {
             Text(home, style = MaterialTheme.typography.bodySmall)
             FilledTonalButton({ editing = SavedCommand("", "", "") }) { Text(L.workspacePanel.newCommand) }
         }
-        items(commands.filter { it.scope == CommandScope.PHONE }, key = { it.id }) { command ->
+        item {
+            OutlinedTextField(filter, { filter = it }, singleLine = true, label = { Text(L.workspacePanel.run) })
+        }
+        items(commands.filter { it.scope == CommandScope.PHONE && it.label.contains(filter.trim(), true) },
+            key = { it.id }) { command ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable { editing = command }.padding(vertical = 12.dp)) {
                     Text(command.label, style = MaterialTheme.typography.titleSmall)

@@ -19,7 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private enum class Tool { Files, Memory, Commands }
+private enum class Tool { Files, Memory, Commands, Project }
 
 @Composable
 internal fun CoreToolbox(
@@ -27,14 +27,16 @@ internal fun CoreToolbox(
     agents: () -> Unit,
     logs: () -> Unit,
     open: (String, CoreScope, Boolean) -> Unit,
-    commands: @Composable () -> Unit
+    commands: @Composable (String) -> Unit
 ) {
     val context = LocalContext.current.applicationContext
     var tab by remember { mutableStateOf(Tool.Files) }
+    var commandFilter by remember { mutableStateOf("") }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (tool in Tool.values()) {
-            FilterChip(tab == tool, { tab = tool }, { Text(when (tool) {
+            FilterChip(tab == tool, { commandFilter = ""; tab = tool }, { Text(when (tool) {
+                Tool.Project -> L.workspacePanel.workspace
                 Tool.Files -> L.workspacePanel.files
                 Tool.Memory -> L.workspacePanel.memory
                 Tool.Commands -> L.workspacePanel.run
@@ -42,7 +44,7 @@ internal fun CoreToolbox(
         }
     }
     if (tab == Tool.Commands) {
-        commands()
+        commands(commandFilter)
         return
     }
     var machine by remember { mutableStateOf(CoreScope.PHONE) }
@@ -51,6 +53,8 @@ internal fun CoreToolbox(
     val home = remember(context) { CoreCatalog.home(context) }
     val catalog = remember(home) { CoreCatalog.entries(home) }
     val pins by CorePinnedStore.pins.collectAsState()
+    val shortcuts by CoreCommandsStore.commands.collectAsState()
+    LaunchedEffect(context) { withContext(Dispatchers.IO) { CoreCommandsStore.init(context) } }
     LaunchedEffect(context) { withContext(Dispatchers.IO) { CorePinnedStore.init(context) } }
     val localProject by produceState<List<CorePin>>(emptyList(), project, home) {
         value = emptyList()
@@ -61,7 +65,7 @@ internal fun CoreToolbox(
                     CoreCatalog.isNeverListed(root.path, CoreScope.PHONE)) emptyList()
                 else buildList {
                     add(CorePin(root.path, root.name, CoreEntryKind.FOLDER, CoreScope.PHONE))
-                    for (name in listOf("AGENTS.md", "README.md", "INDEX.md")) {
+                    for (name in listOf("AGENTS.md", "README.md", "INDEX.md", "MEMORY.md", "PLAN.md", "STATE.md", "CLAUDE.md", "GEMINI.md")) {
                         val file = File(root, name)
                         if (file.isFile && file.canonicalFile == file) {
                             add(CorePin(file.path, name, CoreEntryKind.FILE, CoreScope.PHONE))
@@ -70,6 +74,11 @@ internal fun CoreToolbox(
                 }
             }.getOrDefault(emptyList())
         }
+    }
+    val root = localProject.firstOrNull()?.path
+    if (tab == Tool.Project) {
+        key(root) { ProjectActivity(root) }
+        return
     }
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -91,13 +100,13 @@ internal fun CoreToolbox(
                 if (source == CoreScope.PHONE) addAll(localProject)
             }
             for (item in catalog) {
-                if ((tab == Tool.Memory) != (item.group == CoreGroup.MEMORY)) continue
+                if (tab == Tool.Memory && item.group != CoreGroup.MEMORY) continue
                 val path = item.pathFor(source) ?: continue
                 add(CorePin(path, item.label, item.kind, source))
             }
         }.filterNot { CoreCatalog.isNeverListed(it.path, source) }.distinctBy { it.path }
     }
-    key(folder, source, tab) {
+    key(folder, source, tab, root) {
         var listing by remember { mutableStateOf(if (folder == null) rows else emptyList()) }
         var loading by remember { mutableStateOf(folder != null) }
         var failed by remember { mutableStateOf(false) }
@@ -122,14 +131,42 @@ internal fun CoreToolbox(
             }
         }
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            singleLine = true, placeholder = { Text(L.workspacePanel.search) })
+            singleLine = true, placeholder = { Text(if (folder == null && source == CoreScope.PHONE)
+                L.workspacePanel.filter else L.workspacePanel.search) })
         val data = if (folder == null) rows else listing
-        val matches = remember(data, query) {
-            data.filter { it.label.contains(query.trim(), true) || it.path.contains(query.trim(), true) }
+        val term = query.trim()
+        var deep by remember(term) { mutableStateOf(false) }
+        var result by remember(term) { mutableStateOf<ProjectMatches?>(null) }
+        var scanError by remember(term) { mutableStateOf(false) }
+        if (deep && root != null) LaunchedEffect(term, root) {
+            try { result = searchProject(root, term) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { scanError = true }
+            finally { deep = false }
         }
+        val matches = remember(data, term, result) {
+            (data.filter { it.label.contains(term, true) || it.path.contains(term, true) } +
+                result?.rows.orEmpty()).distinctBy { it.path }.sortedByDescending { it.label.equals(term, true) }
+        }
+        val hits = if (source == CoreScope.PHONE && folder == null && term.isNotEmpty())
+            shortcuts.filter { it.scope == CommandScope.PHONE && it.label.contains(term, true) } else emptyList()
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
+            if (root != null && folder == null && tab == Tool.Files && source == CoreScope.PHONE && term.length >= 2) item {
+                TextButton({ scanError = false; deep = !deep }) {
+                    Text(if (deep) L.workspacePanel.stop else L.workspacePanel.deep)
+                }
+                if (deep) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (scanError) Text(L.workspacePanel.failed)
+                if (result?.truncated == true) Text(L.workspacePanel.limit)
+            }
+            if (hits.isNotEmpty()) item {
+                Text(L.workspacePanel.matches)
+                hits.take(5).forEach { hit ->
+                    TextButton({ commandFilter = hit.label; tab = Tool.Commands }) { Text(hit.label) }
+                }
+            }
             if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            else if (matches.isEmpty()) item { Text(if (failed) L.workspacePanel.failed else L.workspacePanel.empty) }
+            else if (matches.isEmpty() && hits.isEmpty() && !deep) item { Text(if (failed) L.workspacePanel.failed else L.workspacePanel.empty) }
             items(matches, key = { it.path }) { row ->
                 val pinned = pins.any { it.scope == source && it.path == row.path }
                 val isFolder = row.kind == CoreEntryKind.FOLDER
