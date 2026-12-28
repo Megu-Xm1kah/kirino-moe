@@ -1284,8 +1284,10 @@ class CodexChatBackend(
                 threadId = tid
                 remap(conv.id, tid, turnPlanMode)
             }
-            if (!isIsolated && turnEffort.isNotBlank() && prefs.effortOf(threadId).isNullOrBlank()) {
-                prefs.setEffortOf(threadId, turnEffort)
+            if (!isIsolated && turnEffort.isNotBlank()) {
+                synchronized(prefs) {
+                    if (prefs.effortOf(threadId).isNullOrBlank()) prefs.setEffortOf(threadId, turnEffort)
+                }
             }
             running.add(threadId)
             sentTo.add(threadId)
@@ -1638,18 +1640,22 @@ class CodexChatBackend(
         if (isIsolated) null else prefs.effortOf(id)?.takeIf { it.isNotBlank() }
 
     private fun moveEffort(oldId: String, newId: String) {
-        if (oldId == newId) return
-        val effort = savedEffort(oldId) ?: return
-        if (prefs.effortOf(newId).isNullOrBlank()) prefs.setEffortOf(newId, effort)
-        prefs.clearEffortOf(oldId)
+        if (oldId == newId || isIsolated) return
+        synchronized(prefs) {
+            val effort = prefs.effortOf(oldId)?.takeIf { it.isNotBlank() } ?: return
+            if (prefs.effortOf(newId).isNullOrBlank()) prefs.setEffortOf(newId, effort)
+            prefs.clearEffortOf(oldId)
+        }
     }
 
     override fun selectEffort(effort: String) {
         _effort.value = effort
         if (rememberChoices && !isIsolated) prefs.setEffort(effort)
         if (!isIsolated) {
-            store.currentConversation.value?.id?.takeIf { it.isNotBlank() && !it.startsWith("codex-new-") }
-                ?.let { prefs.setEffortOf(it, effort) }
+            synchronized(prefs) {
+                store.currentConversation.value?.id?.takeIf { it.isNotBlank() }
+                    ?.let { prefs.setEffortOf(it, effort) }
+            }
         }
     }
 
