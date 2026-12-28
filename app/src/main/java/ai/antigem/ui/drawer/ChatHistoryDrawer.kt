@@ -1086,14 +1086,9 @@ fun ChatHistoryDrawer(
     val sidebarCorner = DrawerBackdrop.cornerRadius(sidebarMaterial)
     val panels = panelOptions()
     val mode = panels.history
-    val floating = mode == PanelMode.Floating && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp > 480
     val detached = mode != PanelMode.Classic
-    val sidebarShape = if (detached) RoundedCornerShape(sidebarMaterial.cornerDp ?: 24.dp)
+    val sidebarShape = if (detached) RoundedCornerShape(sidebarStyle?.cornerDp?.coerceIn(0f, 48f)?.dp ?: DETACHED_DRAWER_CORNER_DP.dp)
         else DrawerBackdrop.sheetShape(sidebarCorner)
-    val frame = if (detached) Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
-        .padding(start = 8.dp, top = 8.dp, bottom = 8.dp)
-        .wrapContentHeight(androidx.compose.ui.BiasAlignment.Vertical(if (floating) panels.historyBias else 0f))
-        .fillMaxHeight(if (floating) panels.historyHeight else 1f) else Modifier
     val sidebarBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
     val sidebarBlur = (sidebarMaterial.blurDp ?: 0.dp) > 0.dp
     val contentBlur = DrawerBackdrop.usesContentBlur(showSidebarWallpaper, sidebarMaterial)
@@ -1118,8 +1113,7 @@ fun ChatHistoryDrawer(
     } else Modifier
     ModalDrawerSheet(
         modifier = modifier
-            .fillMaxWidth(panels.leftFocus.width / 100f)
-            .then(frame)
+            .drawerFrame(true, mode, panels.leftFocus.width, panels.historyHeight, panels.historyBias)
             .clip(sidebarShape)
             .then(if (showSidebarWallpaper) Modifier.sidebarWallpaper() else Modifier)
             .then(sidebarMaterialModifier)

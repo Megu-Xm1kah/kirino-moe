@@ -3,7 +3,10 @@ package ai.antigem.ui.core
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.BiasAlignment
+import ai.antigem.ui.drawer.drawerFrame
+import ai.antigem.ui.drawer.DETACHED_DRAWER_CORNER_DP
+import ai.antigem.ui.drawer.MAX_DRAWER_WIDTH_DP
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import ai.antigem.ui.drawer.PanelMode
@@ -55,13 +58,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import ai.antigem.data.core.CoreScope
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
@@ -124,8 +123,6 @@ internal fun CoreSidebar(
             returning = false
         }
     }
-    // Keep the original window under the pointer until release. Opening a dialog mid-drag
-    // can cancel Android's touch stream before the user lifts their finger.
     val tracking = pull.active || pull.fraction > 0f || returning
     if (shown || tracking || visible) {
         val registry = ai.antigem.ui.drawer.LocalDrawerVisibility.current
@@ -133,20 +130,18 @@ internal fun CoreSidebar(
             registry?.setOpen(pull, true)
             onDispose { registry?.clear(pull) }
         }
-        CoreWindow(inlinePreview = tracking, onClose = onClose) {
+        Box(Modifier.fillMaxSize().zIndex(60f)) {
             BoxWithConstraints(modifier.fillMaxSize()) {
                 val panels = panelOptions()
                 val mode = panels.core
                 val floating = mode == PanelMode.Floating
                 val detached = mode != PanelMode.Classic
                 val focus = panels.rightFocus
-                val panelWidth = minOf(420.dp, maxWidth * (focus.width / 100f))
+                val panelWidth = minOf(MAX_DRAWER_WIDTH_DP.dp, maxWidth * (focus.width / 100f))
                 val scrim = focus.scrim(DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco))
                 val glass = focus.preset == 6
                 val style = SurfaceWallpaper.styleOf(LocalWindowTheme.current, SurfaceKind.SIDEBAR)
-                val shape = RoundedCornerShape(if (detached) style?.cornerDp?.coerceIn(0f, 48f)?.dp ?: 28.dp else 0.dp)
-                val frame = if (detached) Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(end = 10.dp, top = 8.dp, bottom = 8.dp) else Modifier
+                val shape = RoundedCornerShape(if (detached) style?.cornerDp?.coerceIn(0f, 48f)?.dp ?: DETACHED_DRAWER_CORNER_DP.dp else 0.dp)
 
                 Box(
                     modifier = Modifier
@@ -167,14 +162,12 @@ internal fun CoreSidebar(
 
                 Surface(
                     modifier = Modifier
-                        .align(BiasAlignment(1f, if (floating) panels.coreBias else 0f))
+                        .align(Alignment.CenterEnd)
                         .graphicsLayer {
                             val progress = if (pull.active || pull.fraction > 0f) pull.fraction else slide.value
                             translationX = direction * ((1f - progress) * (size.width + 24.dp.toPx()) + swipeOffset)
                         }
-                        .then(frame)
-                        .fillMaxHeight(if (floating && maxHeight > 480.dp) panels.coreHeight else 1f)
-                        .width(panelWidth)
+                        .drawerFrame(false, mode, focus.width, panels.coreHeight, panels.coreBias)
                         .appearanceBorder(
                             style, AppearanceEdge.COMPONENT, shape,
                             MaterialTheme.colorScheme.primary.copy(alpha = if (detached) .4f else .14f),
@@ -248,28 +241,5 @@ internal fun CoreSidebar(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun CoreWindow(inlinePreview: Boolean, onClose: () -> Unit, content: @Composable () -> Unit) {
-    if (inlinePreview) {
-        content()
-        return
-    }
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnClickOutside = false
-        )
-    ) {
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        DisposableEffect(window) {
-            window?.setDimAmount(0f)
-            onDispose { }
-        }
-        content()
     }
 }

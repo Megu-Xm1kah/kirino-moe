@@ -2,13 +2,48 @@ package ai.antigem.ui.drawer
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+internal const val DEFAULT_DRAWER_HEIGHT = 0.90f
+internal const val DEFAULT_DRAWER_BIAS = 0f
+internal const val DEFAULT_DRAWER_WIDTH = 84
+internal const val DETACHED_DRAWER_PADDING_DP = 8
+internal const val DETACHED_DRAWER_CORNER_DP = 24
+internal const val MAX_DRAWER_WIDTH_DP = 420
+
+@Composable
+internal fun Modifier.drawerFrame(
+    start: Boolean, mode: PanelMode, width: Int, height: Float, bias: Float
+): Modifier {
+    val gap = DETACHED_DRAWER_PADDING_DP.dp
+    val frame = if (mode == PanelMode.Classic) Modifier else Modifier
+        .windowInsetsPadding(WindowInsets.safeDrawing)
+        .padding(start = if (start) gap else 0.dp, end = if (start) 0.dp else gap,
+            top = gap, bottom = gap)
+    // Fix the outer width before the sheet's own widthIn and include the gap in its swipe bounds.
+    return layout { measurable, bounds ->
+        val w = minOf(MAX_DRAWER_WIDTH_DP.dp.roundToPx(), (bounds.maxWidth * (width / 100f)).roundToInt())
+            .coerceIn(bounds.minWidth, bounds.maxWidth)
+        val floating = mode == PanelMode.Floating && bounds.maxHeight > 480.dp.roundToPx()
+        val h = if (floating) (bounds.maxHeight * height).roundToInt() else bounds.maxHeight
+        val child = measurable.measure(Constraints.fixed(w, h))
+        val y = BiasAlignment.Vertical(if (floating) bias else 0f).align(h, bounds.maxHeight)
+        layout(w, bounds.maxHeight) { child.placeRelative(0, y) }
+    }.then(frame)
+}
 
 internal enum class PanelMode { Classic, Inset, Floating }
 internal enum class SwipeZone { Edge, Wide, Half, Anywhere, Disabled }
 internal enum class FocusTarget { Global, History, Core, Sheet, Dialog, Menu }
 
 internal data class PanelFocus(
-    val radius: Int, val dim: Int, val tint: Int = 0, val preset: Int = 0, val width: Int = 82
+    val radius: Int, val dim: Int, val tint: Int = 0, val preset: Int = 0, val width: Int = DEFAULT_DRAWER_WIDTH
 ) {
     fun opacity(allowed: Boolean) = if (!allowed && radius > 0) maxOf(.35f, dim / 100f) else dim / 100f
 }
@@ -28,13 +63,13 @@ internal class PanelOptions(context: android.content.Context) {
     private fun mode(key: String) = PanelMode.values().firstOrNull { it.name == prefs.getString(key, null) }
         ?: PanelMode.Classic
 
-    var historyHeight by mutableFloatStateOf(prefs.getFloat("historyHeight", .92f).coerceIn(.72f, .96f))
+    var historyHeight by mutableFloatStateOf(prefs.getFloat("historyHeight", DEFAULT_DRAWER_HEIGHT).coerceIn(.72f, .96f))
         private set
-    var coreHeight by mutableFloatStateOf(prefs.getFloat("coreHeight", .86f).coerceIn(.72f, .96f))
+    var coreHeight by mutableFloatStateOf(prefs.getFloat("coreHeight", DEFAULT_DRAWER_HEIGHT).coerceIn(.72f, .96f))
         private set
-    var historyBias by mutableFloatStateOf(prefs.getFloat("historyBias", 0f).coerceIn(-1f, 1f))
+    var historyBias by mutableFloatStateOf(prefs.getFloat("historyBias", DEFAULT_DRAWER_BIAS).coerceIn(-1f, 1f))
         private set
-    var coreBias by mutableFloatStateOf(prefs.getFloat("coreBias", .3f).coerceIn(-1f, 1f))
+    var coreBias by mutableFloatStateOf(prefs.getFloat("coreBias", DEFAULT_DRAWER_BIAS).coerceIn(-1f, 1f))
         private set
 
     fun position(historyPanel: Boolean, height: Float, bias: Float) {
@@ -56,12 +91,12 @@ internal class PanelOptions(context: android.content.Context) {
         private set
     var core by mutableStateOf(mode("core"))
         private set
-    private fun read(prefix: String, left: Boolean) = PanelFocus(
+    private fun read(prefix: String) = PanelFocus(
         prefs.getInt(prefix+"Radius", prefs.getInt("blur", global.radius)).coerceIn(0, 32),
         prefs.getInt(prefix+"Dim", global.dim).coerceIn(0, 80),
         prefs.getInt(prefix+"Tint", global.tint).coerceIn(0, 2),
         prefs.getInt(prefix+"Preset", 0).coerceIn(0, 6),
-        prefs.getInt(prefix+"Width", if (left) 82 else 92).coerceIn(68, 92)
+        prefs.getInt(prefix+"Width", DEFAULT_DRAWER_WIDTH).coerceIn(68, 92)
     )
     private val global get() = PanelFocus(prefs.getInt("globalRadius", 24),
         prefs.getInt("globalDim", 45), prefs.getInt("globalTint", 0))
@@ -76,7 +111,7 @@ internal class PanelOptions(context: android.content.Context) {
             val prefix = key(target)
             val drawer = target == FocusTarget.History || target == FocusTarget.Core
             val left = target == FocusTarget.History
-            val spec = if (target == FocusTarget.Global) global else read(prefix, left)
+            val spec = if (target == FocusTarget.Global) global else read(prefix)
             specs[target] = spec
             val migrated = prefs.contains(prefix + "Migrated")
             val mask = if (drawer) {
@@ -119,8 +154,18 @@ internal class PanelOptions(context: android.content.Context) {
             dim = if (bits and 2 == 0) base.dim else local.dim,
             tint = if (bits and 4 == 0) base.tint else local.tint)
     }
-    var linked by mutableStateOf(prefs.getBoolean("linked", false))
+    var linked by mutableStateOf(prefs.getBoolean("linked", true))
         private set
+
+    init {
+        if (linked) {
+            core = history
+            coreHeight = historyHeight
+            coreBias = historyBias
+            specs[FocusTarget.Core] = specs.getValue(FocusTarget.History)
+            masks[FocusTarget.Core] = mask(FocusTarget.History)
+        }
+    }
     var eco by mutableStateOf(prefs.getBoolean("eco", false))
         private set
     var pause by mutableStateOf(prefs.getBoolean("pause", true))
@@ -172,6 +217,7 @@ internal class PanelOptions(context: android.content.Context) {
         }
         save(target)
         if (linked && target == FocusTarget.History) save(FocusTarget.Core)
+        if (linked && target == FocusTarget.Core) save(FocusTarget.History)
         editor.apply()
     }
 
@@ -184,8 +230,8 @@ internal class PanelOptions(context: android.content.Context) {
         position(left, when (index) {
             3 -> .72f
             4 -> .80f
-            else -> if (left) .92f else .86f
-        }, when (index) { 4 -> .9f; 3 -> 0f; else -> if (left) 0f else .3f })
+            else -> DEFAULT_DRAWER_HEIGHT
+        }, when (index) { 4 -> .9f; else -> DEFAULT_DRAWER_BIAS })
         val target = if (left) FocusTarget.History else FocusTarget.Core
         val (spec, bits) = presetFocusSpec(left, index, specs.getValue(FocusTarget.Global))
         update(target, spec, bits)
@@ -251,7 +297,7 @@ internal fun presetFocusSpec(
     index: Int,
     global: PanelFocus
 ): Pair<PanelFocus, Int> {
-    val width = if (index == 3) 76 else if (left) 82 else 86
+    val width = if (index == 3) 76 else DEFAULT_DRAWER_WIDTH
     val bits = when (index) {
         5 -> 2
         6 -> if (global.radius > 0) 0 else 1

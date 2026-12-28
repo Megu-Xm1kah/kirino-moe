@@ -20,7 +20,8 @@ import ai.antigem.ui.drawer.panelOptions
 
 import ai.antigem.ui.drawer.PanelFocus
 import ai.antigem.ui.drawer.PanelMode
-import androidx.compose.ui.BiasAlignment
+import ai.antigem.ui.drawer.drawerFrame
+import ai.antigem.ui.drawer.DETACHED_DRAWER_CORNER_DP
 import androidx.compose.ui.graphics.RectangleShape
 
 @Composable
@@ -46,14 +47,11 @@ internal fun BoxScope.FullScreenCoreSample(focus: PanelFocus, style: SurfaceStyl
     val panels = panelOptions()
     val c = MaterialTheme.colorScheme
     val detached = panels.core != PanelMode.Classic
-    val floating = panels.core == PanelMode.Floating
     val glass = focus.preset == 6
-    val shape = if (detached) RoundedCornerShape(DrawerBackdrop.materialOf(style).cornerDp ?: 24.dp) else RectangleShape
+    val shape = if (detached) RoundedCornerShape(style?.cornerDp?.coerceIn(0f, 48f)?.dp ?: DETACHED_DRAWER_CORNER_DP.dp) else RectangleShape
     val fill = if (glass) .68f else DrawerBackdrop.materialOf(style).opacity ?: 1f
-    Column(Modifier.align(Alignment.CenterEnd).fillMaxWidth(focus.width / 100f)
-        .padding(if (detached) 8.dp else 0.dp)
-        .wrapContentHeight(BiasAlignment.Vertical(if (floating) panels.coreBias else 0f))
-        .fillMaxHeight(if (floating) panels.coreHeight else 1f)
+    Column(Modifier.align(Alignment.CenterEnd)
+        .drawerFrame(false, panels.core, focus.width, panels.coreHeight, panels.coreBias)
         .clip(shape).background(c.surface.copy(alpha = fill))
         .appearanceTintBehind(DrawerBackdrop.tintColorOf(style), shape)
         .appearanceBorder(style, AppearanceEdge.DRAWER, shape, c.outlineVariant, if (detached) 1.dp else 0.dp)

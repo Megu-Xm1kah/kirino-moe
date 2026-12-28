@@ -3,7 +3,8 @@ package ai.antigem.theme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.wrapContentHeight
+import ai.antigem.ui.drawer.drawerFrame
+import ai.antigem.ui.drawer.DETACHED_DRAWER_CORNER_DP
 import androidx.compose.material.icons.outlined.*
 import ai.antigem.ui.agents.AgentMark
 import ai.antigem.domain.model.AgentKind
@@ -157,9 +158,10 @@ fun ThemeDraftPreview(
             val shape = RoundedCornerShape(12.dp)
             val panels = panelOptions()
             val detached = surface == SurfaceKind.SIDEBAR && panels.history != PanelMode.Classic
-            val sidebarShape: Shape = if (detached) RoundedCornerShape(material.cornerDp ?: 24.dp)
-                else DrawerBackdrop.sheetShape(DrawerBackdrop.cornerRadius(material))
             val resolvedSidebarStyle = SurfaceWallpaper.styleOf(draftTheme, SurfaceKind.SIDEBAR)
+            val sidebarShape: Shape = if (detached) RoundedCornerShape(
+                resolvedSidebarStyle?.cornerDp?.coerceIn(0f, 48f)?.dp ?: DETACHED_DRAWER_CORNER_DP.dp)
+                else DrawerBackdrop.sheetShape(DrawerBackdrop.cornerRadius(material))
             val sidebarStyle = resolvedSidebarStyle
             val sidebarTint = DrawerBackdrop.tintColorOf(sidebarStyle)
             val modal = scene == PreviewScene.SHEET || scene == PreviewScene.DIALOG
@@ -317,12 +319,8 @@ fun ThemeDraftPreview(
                             if (drawer) Box(Modifier.fillMaxSize().background(focus.scrim(allowed)))
                             if (scene == PreviewScene.CORE) FullScreenCoreSample(focus, resolvedSidebarStyle)
                             if (scene == PreviewScene.SIDEBAR) {
-                                val floating = panels.history == PanelMode.Floating
                                 val drawerModifier = Modifier
-                                    .fillMaxWidth(focus.width / 100f)
-                                    .then(if (detached) Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp) else Modifier)
-                                    .wrapContentHeight(androidx.compose.ui.BiasAlignment.Vertical(if (floating) panels.historyBias else 0f))
-                                    .fillMaxHeight(if (floating) panels.historyHeight else 1f)
+                                    .drawerFrame(true, panels.history, focus.width, panels.historyHeight, panels.historyBias)
                                     .clip(sidebarShape)
                                     .drawBehind {
                                         val hasSidebarWallpaper = wallpaper.image != null || wallpaper.art != null
