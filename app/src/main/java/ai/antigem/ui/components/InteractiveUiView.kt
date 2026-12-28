@@ -47,13 +47,11 @@ import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.delay
 import ai.antigem.i18n.L
 
-class InteractiveUiJsBridge(
+private class InteractiveUiJsBridge(
     private val context: Context,
-    /** The block's WebView: copying needs a tap on it first (a block can't fill the clipboard on its own). */
-    webView: android.view.View? = null,
+    private val touch: BlockTouch,
     private val onToast: (String) -> Unit
 ) {
-    private val touch = TouchClock().also { c -> webView?.let { c.attach(it) } }
 
     @JavascriptInterface
     fun showToast(message: String) {
@@ -81,6 +79,24 @@ internal class InlineHeight(view: WebView) {
     }
 }
 
+// TouchClock.attach owns the listener slot. Keep its timing here so the clipboard
+// gate and gesture ownership share one listener for the lifetime of this view.
+private class BlockTouch(val inline: Boolean) : android.view.View.OnTouchListener {
+    var interacting = false
+    @Volatile private var last = 0L
+
+    fun recent(): Boolean = last != 0L && android.os.SystemClock.uptimeMillis() - last <= 5_000L
+
+    override fun onTouch(v: android.view.View, event: android.view.MotionEvent): Boolean {
+        if (inline && !interacting) return false
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP ->
+                last = android.os.SystemClock.uptimeMillis()
+        }
+        return inline && inlineTouch.onTouch(v, event)
+    }
+}
+
 private val inlineTouch = android.view.View.OnTouchListener { v, event ->
     when (event.actionMasked) {
         android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE ->
@@ -104,7 +120,9 @@ internal fun InlineCanvas(
     )
     Box(Modifier.fillMaxWidth().height(height)) {
         KeptWebView(part, factory, Modifier.fillMaxSize(), update = { view ->
-            view.setOnTouchListener(if (interacting) inlineTouch else null)
+            val block = view.tag as? BlockState
+            if (block != null) block.touch.interacting = interacting
+            else view.setOnTouchListener(if (interacting) inlineTouch else null)
             bridge = bind(view)
         })
         if (!interacting) {
@@ -213,8 +231,7 @@ fun InteractiveUiView(
     val displayTitle = remember(title, htmlCode, files, entry) {
         if (title.isBlank() || title == L.components.interactiveUiView.interactiveApp ||
             title == L.components.markdown.interactiveApp) {
-            Regex("""(?is)<title\b[^>]*>(.*?)</title\s*>""").find(files[entry] ?: htmlCode)
-                ?.groupValues?.get(1)?.let { android.text.Html.fromHtml(it, 0).toString().trim() }
+            pageTitle(files[entry] ?: htmlCode)
                 ?.takeIf { it.isNotBlank() } ?: L.components.interactiveUiView.interactiveApp
         } else title
     }
@@ -427,6 +444,22 @@ fun InteractiveUiView(
 }
 
 /** A one-page block (or a site's .html fragment) as a full page, with the chat's theme colours as CSS variables. */
+private fun pageTitle(html: String): String? {
+    var cursor = 0
+    while (true) {
+        val start = html.indexOf("<title", cursor, ignoreCase = true)
+        if (start < 0) return null
+        cursor = start + 6
+        val next = html.getOrNull(cursor) ?: return null
+        if (next == '>' || next.isWhitespace()) break
+    }
+    val end = html.indexOf('>', cursor)
+    if (end < 0) return null
+    val close = html.indexOf("</title>", end + 1, ignoreCase = true)
+    if (close < 0) return null
+    return android.text.Html.fromHtml(html.substring(end + 1, close), 0).toString().trim()
+}
+
 private fun themedPage(code: String, isDark: Boolean): String {
     if (code.trimStart().startsWith("<!DOCTYPE", ignoreCase = true) || code.trimStart().startsWith("<html", ignoreCase = true)) {
         return code
@@ -460,7 +493,6 @@ private fun themedPage(code: String, isDark: Boolean): String {
                     flex-direction: column;
                     align-items: center;
                     justify-content: center;
-                    min-height: 100vh;
                 }
                 button, input, select, textarea {
                     font-family: inherit;
@@ -475,7 +507,7 @@ private fun themedPage(code: String, isDark: Boolean): String {
 }
 
 /** What a block's WebView serves and shows now: a kept view outlives the composition that made it. */
-private class BlockState(val client: BlockClient) {
+private class BlockState(val client: BlockClient, val touch: BlockTouch) {
     var pageKey: String? = null
 }
 
@@ -496,9 +528,11 @@ private fun newBlockWebView(ctx: Context, origin: String, kept: Boolean, zoom: B
     webChromeClient = WebChromeClient()
     val client = BlockClient(origin, kept)
     webViewClient = client
-    tag = BlockState(client)
+    val touch = BlockTouch(kept)
+    tag = BlockState(client, touch)
+    setOnTouchListener(touch)
     if (kept) client.heightBridge = InlineHeight(this)
-    installBlockBridge(this, ctx, origin)
+    installBlockBridge(this, ctx, origin, touch)
 }
 
 /** Points the view at the current files and loads the page only when it changed (a kept view comes back running). */
@@ -534,14 +568,11 @@ private class BlockClient(@Volatile var origin: String, private val kept: Boolea
                 window.__kirinoSizing = true;
                 let timer, last = 0;
                 function measure() {
-                    const body = document.body, root = document.documentElement;
-                    let height = Math.max(body.scrollHeight, root.scrollHeight);
-                    // The root scroll height has a viewport floor even after content shrinks.
-                    if (height <= window.innerHeight && body.offsetHeight < height) {
-                        const css = getComputedStyle(body);
-                        height = Math.max(body.offsetHeight, body.scrollHeight)
-                            + parseFloat(css.marginTop) + parseFloat(css.marginBottom);
-                    }
+                    const body = document.body;
+                    const css = getComputedStyle(body);
+                    // Root scrollHeight includes the old viewport even after content shrinks.
+                    const height = Math.max(body.getBoundingClientRect().height, body.scrollHeight)
+                        + (parseFloat(css.marginTop) || 0) + (parseFloat(css.marginBottom) || 0);
                     if (height > 0 && Math.abs(height - last) >= 2) {
                         last = height;
                         KirinoHeight.report(Math.ceil(height));
@@ -595,8 +626,8 @@ private class BlockClient(@Volatile var origin: String, private val kept: Boolea
  * channel limited to the block's origin and its top frame, so iframes inside the block (other sites, or srcdoc) never
  * get it; old WebViews fall back to the JavascriptInterface (every frame, but it only toasts, and copies after a tap).
  */
-private fun installBlockBridge(view: WebView, context: Context, origin: String) {
-    val bridge = InteractiveUiJsBridge(context, view) { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
+private fun installBlockBridge(view: WebView, context: Context, origin: String, touch: BlockTouch) {
+    val bridge = InteractiveUiJsBridge(context, touch) { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
     val rule = setOf(origin.trimEnd('/'))
     if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.WEB_MESSAGE_LISTENER) &&
         androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)
