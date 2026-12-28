@@ -555,7 +555,7 @@ object TeamCore {
     }
 
     /** Harnesses that can run a member, in the order the Teams room banner lists them. */
-    val memberHarnesses = listOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.AGY, AgentKind.DSH, AgentKind.CLAUDE, AgentKind.FX)
+    val memberHarnesses = listOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.AGY, AgentKind.DSH, AgentKind.CLAUDE)
 
     /**
      * May [agent] hand the Teams MCP to its member sessions (docs/teams/02-runtime.md § Engine adapters)? Claude, Codex
@@ -564,8 +564,7 @@ object TeamCore {
      */
     fun teamMcpEnabled(agent: AgentKind): Boolean = when (agent) {
         AgentKind.AGY, AgentKind.DSH -> globalAllowed(agent)
-        // fx gets its team server per session (setTeamContext), like Claude, Codex and OpenCode
-        AgentKind.CLAUDE, AgentKind.CODEX, AgentKind.OPENCODE, AgentKind.FX -> files.readCompany().globalTools[agent.name] != "declined"
+        AgentKind.CLAUDE, AgentKind.CODEX, AgentKind.OPENCODE -> files.readCompany().globalTools[agent.name] != "declined"
         AgentKind.LOCAL -> false
     }
 

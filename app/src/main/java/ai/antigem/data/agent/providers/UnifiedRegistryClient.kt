@@ -3,8 +3,6 @@ package ai.antigem.data.agent.providers
 import ai.antigem.data.agent.CloudHttpPool
 import ai.antigem.data.agent.dsh.dshApplyAuth
 import ai.antigem.data.agent.dsh.dshRemoteUrl
-import ai.antigem.data.agent.fx.FxPreferences
-import ai.antigem.data.agent.fx.fxIsPhoneHost
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
@@ -182,13 +180,13 @@ internal fun unifiedProviderError(draft: UnifiedProviderDraft): String? {
 
 /**
  * The Stage 2 unified registry on the bridge: `GET`/`POST`/`DELETE /api/providers` and
- * `GET /api/acp/harnesses`, authenticated exactly like the fx ACP socket (this phone's framed header, or
- * the Box's bearer token) over the shared Cloud HTTP pool.
+ * `GET /api/acp/harnesses`, authenticated with this phone's framed header or
+ * the Box's bearer token over the shared Cloud HTTP pool.
  *
  * No API key is ever logged: request bodies are never printed, and a POST's key lives only in the local
  * request string until it is sent.
  */
-class UnifiedRegistryClient(private val prefs: FxPreferences) {
+class UnifiedRegistryClient(private val prefs: RegistryBridge) {
 
     private val http: OkHttpClient = CloudHttpPool.client(15L, 30L, 30L).newBuilder()
         // a redirect is never followed with the bridge's credential attached
@@ -249,7 +247,7 @@ class UnifiedRegistryClient(private val prefs: FxPreferences) {
         val builder = Request.Builder().url(url)
             .method(method, body?.toRequestBody(JSON_MEDIA_TYPE))
         // never the other machine's credential
-        val framed = if (prefs.remote || !fxIsPhoneHost(base.host)) "" else prefs.phoneFramedHeader()
+        val framed = if (prefs.remote || !registryIsPhoneHost(base.host)) "" else prefs.phoneFramedHeader()
         if (prefs.remote) {
             dshApplyAuth(builder, base, bridgeToken)
         } else if (framed.isNotBlank()) {

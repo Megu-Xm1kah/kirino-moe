@@ -88,5 +88,4 @@ fun projectKeyOf(
 private fun isFreshConversation(conv: Conversation): Boolean =
     conv.title == "New Chat" ||
         conv.id.startsWith("codex-new-") ||
-        conv.id.startsWith("local-new-") ||
-        conv.id.startsWith("fxl_")
+        conv.id.startsWith("local-new-")

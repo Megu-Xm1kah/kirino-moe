@@ -53,7 +53,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ai.antigem.data.agent.fx.FxPreferences
+import ai.antigem.data.agent.providers.RegistryBridge
 import ai.antigem.data.agent.providers.UnifiedHarness
 import ai.antigem.data.agent.providers.UnifiedProvider
 import ai.antigem.data.agent.providers.UnifiedProviderDraft
@@ -73,7 +73,7 @@ import kotlinx.coroutines.launch
  * the screen sends one and clears it, and the bridge never returns one.
  */
 @Composable
-fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
+fun UnifiedRegistryScreen(prefs: RegistryBridge, modifier: Modifier = Modifier) {
     val windowColors = LocalWindowColors.current
     val client = remember(prefs) { UnifiedRegistryClient(prefs) }
     val scope = rememberCoroutineScope()

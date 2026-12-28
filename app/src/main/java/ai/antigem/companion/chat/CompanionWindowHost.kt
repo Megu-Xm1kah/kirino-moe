@@ -489,7 +489,6 @@ internal fun companionAgentName(kind: AgentKind): String = when (kind) {
     AgentKind.OPENCODE -> "OpenCode"
     AgentKind.CODEX -> "Codex"
     AgentKind.DSH -> "DeepSeek Harness"
-    AgentKind.FX -> "fx"
     AgentKind.LOCAL -> "Local"
 }
 

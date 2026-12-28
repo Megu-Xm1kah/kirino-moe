@@ -78,9 +78,6 @@ class DshPreferences(context: Context) {
     /** Codex chat ids pinned to the remote host (Box); every other Codex chat stays on this phone. */
     val boxCodexIds: StateFlow<Set<String>> = _boxCodexIds.asStateFlow()
 
-    private val _boxFxIds = MutableStateFlow(loadIdSet(KEY_BOX_FX_IDS))
-    /** fx chat ids pinned to the remote host (Box); every other fx chat stays on this phone. */
-    val boxFxIds: StateFlow<Set<String>> = _boxFxIds.asStateFlow()
 
     private val _newChatBoxTarget = MutableStateFlow(prefs.getBoolean(KEY_NEW_CHAT_BOX_TARGET, false))
     /** Where a new OpenCode/Codex chat runs (the Phone/Box toggle on a fresh chat); false = this phone. */
@@ -88,7 +85,7 @@ class DshPreferences(context: Context) {
 
     init {
         noteRemoteConfig(_remoteUrl.value, _remoteToken.value)
-        noteBoxConfig(_boxOpenCodeIds.value, _boxCodexIds.value, _boxFxIds.value)
+        noteBoxConfig(_boxOpenCodeIds.value, _boxCodexIds.value)
         noteAutoConnectCloud(_autoConnectCloud.value)
     }
 
@@ -168,48 +165,6 @@ class DshPreferences(context: Context) {
             saveIdSet(KEY_BOX_CODEX_IDS, next)
             _boxCodexIds.value = next
             noteBoxConfig(openCodeIds, next)
-        }
-    }
-
-    fun addBoxFxId(id: String) {
-        synchronized(boxIdsLock) {
-            val v = id.trim()
-            if (v.isEmpty()) return
-            val openCodeIds = loadIdSet(KEY_BOX_OPENCODE_IDS)
-            _boxOpenCodeIds.value = openCodeIds
-            val codexIds = loadIdSet(KEY_BOX_CODEX_IDS)
-            _boxCodexIds.value = codexIds
-            val current = loadIdSet(KEY_BOX_FX_IDS)
-            if (v in current) {
-                _boxFxIds.value = current
-                noteBoxConfig(openCodeIds, codexIds, current)
-                return
-            }
-            val next = current + v
-            saveIdSet(KEY_BOX_FX_IDS, next)
-            _boxFxIds.value = next
-            noteBoxConfig(openCodeIds, codexIds, next)
-        }
-    }
-
-    fun removeBoxFxId(id: String) {
-        synchronized(boxIdsLock) {
-            val v = id.trim()
-            if (v.isEmpty()) return
-            val openCodeIds = loadIdSet(KEY_BOX_OPENCODE_IDS)
-            _boxOpenCodeIds.value = openCodeIds
-            val codexIds = loadIdSet(KEY_BOX_CODEX_IDS)
-            _boxCodexIds.value = codexIds
-            val current = loadIdSet(KEY_BOX_FX_IDS)
-            if (v !in current) {
-                _boxFxIds.value = current
-                noteBoxConfig(openCodeIds, codexIds, current)
-                return
-            }
-            val next = current - v
-            saveIdSet(KEY_BOX_FX_IDS, next)
-            _boxFxIds.value = next
-            noteBoxConfig(openCodeIds, codexIds, next)
         }
     }
 
@@ -293,7 +248,6 @@ class DshPreferences(context: Context) {
         internal const val KEY_AUTO_CONNECT_CLOUD = "auto_connect_cloud"
         private const val KEY_BOX_OPENCODE_IDS = "box_opencode_ids"
         private const val KEY_BOX_CODEX_IDS = "box_codex_ids"
-        private const val KEY_BOX_FX_IDS = "box_fx_ids"
         private const val KEY_NEW_CHAT_BOX_TARGET = "new_chat_box_target"
 
         /** Serializes every Box-id read-modify-write (all instances, flows, snapshot and persistence). */
@@ -344,7 +298,6 @@ class DshPreferences(context: Context) {
 
         private val _boxOpenCodeIdsSnapshot = MutableStateFlow<Set<String>>(emptySet())
         private val _boxCodexIdsSnapshot = MutableStateFlow<Set<String>>(emptySet())
-        private val _boxFxIdsSnapshot = MutableStateFlow<Set<String>>(emptySet())
 
         /**
          * Process-wide Box chat ids, kept fresh by every instance (like [remoteSnapshot]): the history drawer
@@ -352,13 +305,11 @@ class DshPreferences(context: Context) {
          */
         val boxOpenCodeIdsSnapshot: StateFlow<Set<String>> = _boxOpenCodeIdsSnapshot.asStateFlow()
         val boxCodexIdsSnapshot: StateFlow<Set<String>> = _boxCodexIdsSnapshot.asStateFlow()
-        val boxFxIdsSnapshot: StateFlow<Set<String>> = _boxFxIdsSnapshot.asStateFlow()
 
-        internal fun noteBoxConfig(openCodeIds: Set<String>, codexIds: Set<String>, fxIds: Set<String> = _boxFxIdsSnapshot.value) {
+        internal fun noteBoxConfig(openCodeIds: Set<String>, codexIds: Set<String>) {
             synchronized(boxIdsLock) {
                 _boxOpenCodeIdsSnapshot.value = openCodeIds
                 _boxCodexIdsSnapshot.value = codexIds
-                _boxFxIdsSnapshot.value = fxIds
             }
         }
 

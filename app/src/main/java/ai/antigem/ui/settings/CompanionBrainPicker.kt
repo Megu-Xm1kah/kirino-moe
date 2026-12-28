@@ -132,7 +132,7 @@ internal fun CompanionBrainPicker(
             SettingsSection.THEMES,
             L.settings.companionProfile.brainHarness,
             hint = L.settings.companionProfile.brainHarnessHint,
-            keywords = "companion harness agent antigravity claude codex opencode deepseek fx local"
+            keywords = "companion harness agent antigravity claude codex opencode deepseek local"
         ) {
             Column {
                 Text(
@@ -391,10 +391,6 @@ private fun rememberModelCatalog(viewModel: ChatViewModel?, agent: AgentKind?): 
         }
         AgentKind.DSH -> {
             val models by viewModel.dshBackend.availableModels.collectAsState()
-            models
-        }
-        AgentKind.FX -> {
-            val models by viewModel.fxBackendForScreen.availableModels.collectAsState()
             models
         }
         AgentKind.LOCAL -> {

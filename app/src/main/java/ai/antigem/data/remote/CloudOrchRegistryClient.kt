@@ -629,7 +629,6 @@ class CloudOrchRegistryClient(
             "opencode" -> AgentKind.OPENCODE
             "codex" -> AgentKind.CODEX
             "dsh" -> AgentKind.DSH
-            "fx" -> AgentKind.FX
             "local" -> AgentKind.LOCAL
             else -> null
         }

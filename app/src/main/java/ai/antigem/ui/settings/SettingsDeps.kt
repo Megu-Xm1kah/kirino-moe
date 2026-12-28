@@ -159,8 +159,6 @@ data class SettingsDeps(
     val dsh: ai.antigem.data.agent.dsh.DshChatBackend? = null,
     /** Opens on this DeepSeek Harness page (e.g. Install from the chat's setup card). */
     val initialDshPage: ai.antigem.ui.dsh.DshSettingsPage? = null,
-    /** fx: its provider settings (null: fx is off). */
-    val fx: ai.antigem.data.agent.fx.FxChatBackend? = null,
     /** Antigravity's status and Google account, for its Account & CLI page (null: Antigravity is off). */
     val agyStatus: ai.antigem.ui.agents.AgentStatusEntry? = null,
     val agyAuth: ai.antigem.data.remote.AgyHubClient.AgyAuthInfo = ai.antigem.data.remote.AgyHubClient.AgyAuthInfo(),

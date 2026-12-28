@@ -60,8 +60,6 @@ val LocalAccent = Color(0xFF0EA5E9)
 /** DeepSeek Harness's color across the app (DeepSeek's blue). */
 val DshAccent = Color(0xFF4D6BFE)
 
-/** fx's color across the app (rose, apart from every other harness). */
-val FxAccent = Color(0xFFF43F5E)
 
 
 fun AgentKind.label(): String = when (this) {
@@ -71,7 +69,6 @@ fun AgentKind.label(): String = when (this) {
     AgentKind.CODEX -> L.common.codex
     AgentKind.LOCAL -> L.common.onDevice
     AgentKind.DSH -> L.common.deepseekHarness
-    AgentKind.FX -> "fx"
 }
 
 fun AgentKind.accent(): Color = when (this) {
@@ -81,7 +78,6 @@ fun AgentKind.accent(): Color = when (this) {
     AgentKind.CODEX -> CodexAccent
     AgentKind.LOCAL -> LocalAccent
     AgentKind.DSH -> DshAccent
-    AgentKind.FX -> FxAccent
 }
 
 /**

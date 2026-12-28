@@ -57,7 +57,7 @@ class AgentPreferences(context: Context) {
 
         /** Harnesses that run on this phone and can auto-start on launch (DSH is remote, LOCAL runs in-app). */
         val LOCAL_LAUNCH_HARNESSES: List<AgentKind> =
-            listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.FX)
+            listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX)
 
         private fun key(agent: AgentKind) = "enabled_" + agent.name.lowercase()
 
@@ -89,13 +89,6 @@ class AgentPreferences(context: Context) {
             readAutoStartHarnesses(context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
 
         /**
-         * Whether fx may start implicitly: the global launch toggle is on and fx is selected.
-         * An explicit Start, a sent message or an open cloud connection is not decided here.
-         */
-        fun fxAutoStartSelected(autoStartOnLaunch: Boolean, autoStartHarnesses: Set<AgentKind>): Boolean =
-            autoStartOnLaunch && AgentKind.FX in autoStartHarnesses
-
-        /**
          * Bridge flags that keep a disabled agent from running at all. With [forAutoStart] the launch auto-start
          * selection applies instead, so a harness the user starts manually still runs: only the automatic
          * launch leaves it out.
@@ -108,8 +101,6 @@ class AgentPreferences(context: Context) {
                 if (AgentKind.CLAUDE !in effective) append(" --no-claude")
                 if (AgentKind.OPENCODE !in effective) append(" --no-opencode")
                 if (AgentKind.CODEX !in effective) append(" --no-codex")
-                // fx has no bridge flag: its route is always mounted (the standalone dsh-bridge
-                // rejects unknown flags), so the app applies its launch selection itself.
             }
         }
     }

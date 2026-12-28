@@ -55,9 +55,9 @@ class UnifiedRegistryClientTest {
     @Test
     fun harnessesAnswer_parsesInstalled() {
         val harnesses = parseUnifiedHarnesses(
-            """{"success":true,"harnesses":[{"id":"fx","name":"fx","installed":true},{"id":"dsh","name":"DeepSeek Harness","installed":false}]}"""
+            """{"success":true,"harnesses":[{"id":"codex","name":"codex","installed":true},{"id":"dsh","name":"DeepSeek Harness","installed":false}]}"""
         )
-        assertEquals(listOf("fx", "dsh"), harnesses.map { it.id })
+        assertEquals(listOf("codex", "dsh"), harnesses.map { it.id })
         assertTrue(harnesses[0].installed)
         assertFalse(harnesses[1].installed)
         val failure = runCatching { parseUnifiedHarnesses("""{"success":false,"error":"harnesses.json: duplicate harness id \"x\""}""") }

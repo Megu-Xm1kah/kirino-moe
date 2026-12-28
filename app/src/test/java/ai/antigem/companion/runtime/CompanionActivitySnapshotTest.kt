@@ -472,7 +472,7 @@ class CompanionActivitySnapshotTest {
     fun liveOnlyConversationWithoutSummaryIsAddedFromHandle() {
         val backend = Any()
         val handles = mapOf(
-            "fresh" to CompanionChatHandle("fresh", backend, AgentKind.FX, parentConversationId = "parent"),
+            "fresh" to CompanionChatHandle("fresh", backend, AgentKind.DSH, parentConversationId = "parent"),
         )
         val snapshot = CompanionActivityMapper.merge(
             summaries = emptyList(),

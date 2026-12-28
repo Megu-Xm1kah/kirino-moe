@@ -120,7 +120,7 @@ object ChatMcp {
                 "read-only, the model, the project and workspace, how long ago it changed, and the open approvals in " +
                 "it. Filters combine; the tree filters walk the sidebar tree, and sort changes the order.",
             emptyList(),
-            "agent" to prop("string", "Only this agent's chats: agy, claude, opencode, codex, dsh, fx, local"),
+            "agent" to prop("string", "Only this agent's chats: agy, claude, opencode, codex, dsh, local"),
             "running" to prop("boolean", "Only chats that are running"),
             "pinned" to prop("boolean", "Only pinned (true) or unpinned (false) chats"),
             "parent" to prop("string", "Only the direct children of this chat id (with recursive: every descendant)"),
@@ -214,7 +214,7 @@ object ChatMcp {
                 "policies are never modes.",
             emptyList(),
             "id" to prop("string", "Chat id (default: the chat on screen)"),
-            "agent" to prop("string", "Harness to read (agy, claude, opencode, codex, dsh, fx) when no chat is named"),
+            "agent" to prop("string", "Harness to read (agy, claude, opencode, codex, dsh) when no chat is named"),
             "mode" to prop("string", "Switch the chat to this mode (needs a chat: id or the one on screen)")))
         put(tool("chat_approve",
             "Approve the tool calls a chat is waiting on, optionally only one tool by name. chat_status lists " +
@@ -252,7 +252,7 @@ object ChatMcp {
                 "the list in a few seconds. Give text to prompt it right away. Every chat started this way nests " +
                 "under the chat that started it, and a tree stays at most $MAX_TREE_DEPTH levels and $MAX_TREE_DESCENDANTS chats.",
             listOf("parent"),
-            "agent" to prop("string", "agy, claude, opencode, codex, dsh, fx (default: the agent picked for new chats)"),
+            "agent" to prop("string", "agy, claude, opencode, codex, dsh (default: the agent picked for new chats)"),
             "parent" to prop("string", "Required: the chat that started it. Pass your own chat id from the hidden line \"Your chat id: ...\" in your messages."),
             "text" to prop("string", "The first prompt (optional)"),
             "title" to prop("string", "A name for the chat, set at once instead of renaming it later (optional)"),
@@ -295,10 +295,10 @@ object ChatMcp {
                 .put("items", JSONObject().put("type", "string")),
             "timeout" to prop("number", "Seconds to wait (default 10, at most 20)")))
         put(tool("chat_models",
-            "The harnesses (agy, claude, opencode, codex, dsh, fx) and the models each one currently offers, with the " +
+            "The harnesses (agy, claude, opencode, codex, dsh) and the models each one currently offers, with the " +
                 "selected model marked, so a model id can be passed to chat_new or chat_model without guessing.",
             emptyList(),
-            "agent" to prop("string", "Only this harness: agy, claude, opencode, codex, dsh, fx"),
+            "agent" to prop("string", "Only this harness: agy, claude, opencode, codex, dsh"),
             "target" to prop("string", "Where to read opencode/codex models from: phone or cloud (optional; default phone, cloud reads the remote host's opencode/codex models)"),
             "limit" to prop("number", "How many models per harness (default 40, at most 200)")))
         put(tool("chat_kv",
@@ -379,7 +379,7 @@ object ChatMcp {
     private fun listChecked(vm: ChatViewModel, args: JSONObject): JSONObject {
         val rawAgent = args.optString("agent").trim().lowercase()
         val agent = if (rawAgent.isBlank()) null else agentOf(rawAgent)
-            ?: return error("Unknown agent \"$rawAgent\". Agents: agy, claude, opencode, codex, dsh, fx, local.")
+            ?: return error("Unknown agent \"$rawAgent\". Agents: agy, claude, opencode, codex, dsh, local.")
         val onlyRunning = boolArg(args, "running")
         val onlyPinned = boolArg(args, "pinned")
         val parentId = args.optString("parent").trim().takeIf { it.isNotBlank() }?.let { resolveId(it) }
@@ -647,14 +647,8 @@ object ChatMcp {
             }
             AgentKind.CODEX -> vm.codexBackendFor(conv.id).switchModelOf(conv.id, model)
             AgentKind.DSH -> vm.dshBackend.switchModelOf(conv.id, model)
-            AgentKind.FX -> if (onScreen) {
-                vm.selectModel(model)
-                null
-            } else {
-                vm.fxBackendFor(conv.id).switchModelOf(conv.id, model)
-            }
             else -> return error(
-                "chat_model switches opencode, codex, dsh and fx chats. A ${conv.agent.name.lowercase()} chat changes its " +
+                "chat_model switches opencode, codex, dsh chats. A ${conv.agent.name.lowercase()} chat changes its " +
                     "model in the app."
             )
         }
@@ -686,8 +680,8 @@ object ChatMcp {
     private suspend fun models(vm: ChatViewModel, args: JSONObject): JSONObject {
         val raw = args.optString("agent").trim().lowercase()
         val only = if (raw.isBlank()) null else (agentOf(raw)
-            ?: return error("Unknown harness \"$raw\". Harnesses: agy, claude, opencode, codex, dsh, fx."))
-        if (only == AgentKind.LOCAL) return error("The on-device chat is not a harness. Harnesses: agy, claude, opencode, codex, dsh, fx.")
+            ?: return error("Unknown harness \"$raw\". Harnesses: agy, claude, opencode, codex, dsh."))
+        if (only == AgentKind.LOCAL) return error("The on-device chat is not a harness. Harnesses: agy, claude, opencode, codex, dsh.")
         val rawTarget = args.optString("target").trim().lowercase()
         val cloud = rawTarget in setOf("cloud", "box")
         if (rawTarget.isNotBlank() && !cloud && rawTarget !in setOf("phone", "local")) {
@@ -696,11 +690,11 @@ object ChatMcp {
         if (cloud && !vm.isRemoteBoxConfigured()) {
             return error("Remote cloud host is not configured. Set the Remote URL and Bridge token in DSH settings first.")
         }
-        if (cloud && only != null && only !in setOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH, AgentKind.FX)) {
-            return error("target=\"cloud\" is only supported for dsh, opencode, codex and fx; ${only.name.lowercase()} chats always run on this phone.")
+        if (cloud && only != null && only !in setOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)) {
+            return error("target=\"cloud\" is only supported for dsh, opencode, codex; ${only.name.lowercase()} chats always run on this phone.")
         }
         val limit = args.optInt("limit", 40).coerceIn(1, 200)
-        val order = listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH, AgentKind.FX)
+        val order = listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)
         return json(JSONObject().apply {
             put("harnesses", JSONArray().apply {
                 order.filter { only == null || it == only }.forEach { kind ->
@@ -708,7 +702,7 @@ object ChatMcp {
                     val selected = selectedModelOf(vm, kind, cloud)
                     put(JSONObject().apply {
                         put("agent", kind.name.lowercase())
-                        put("target", if (kind == AgentKind.DSH || (kind == AgentKind.FX && vm.activeRemoteTarget.value) || (cloud && kind in setOf(AgentKind.OPENCODE, AgentKind.CODEX))) "cloud" else "phone")
+                        put("target", if (kind == AgentKind.DSH || (cloud && kind in setOf(AgentKind.OPENCODE, AgentKind.CODEX))) "cloud" else "phone")
                         put("enabled", kind in vm.enabledAgents.value)
                         if (selected.isNotBlank()) put("selected", selected)
                         put("count", all.size)
@@ -752,7 +746,6 @@ object ChatMcp {
             vm.remoteCodexBackend.availableModels.value
         } else vm.codexBackend.availableModels.value
         AgentKind.DSH -> vm.dshBackend.availableModels.value
-        AgentKind.FX -> vm.fxBackendForScreen.availableModels.value
         AgentKind.LOCAL -> vm.localBackend.availableModels.value
     }
 
@@ -762,7 +755,6 @@ object ChatMcp {
         AgentKind.OPENCODE -> if (cloud) vm.remoteOpenCodeBackend.selectedModelId.value else vm.openCodeBackend.selectedModelId.value
         AgentKind.CODEX -> if (cloud) vm.remoteCodexBackend.selectedModelId.value else vm.codexBackend.selectedModelId.value
         AgentKind.DSH -> vm.dshBackend.selectedModelId.value
-        AgentKind.FX -> vm.fxBackendForScreen.selectedModelId.value
         AgentKind.LOCAL -> vm.localBackend.selectedModelId.value
     }
 
@@ -1096,7 +1088,7 @@ object ChatMcp {
         val id = resolveId(args.optString("id").trim())
         val rawAgent = args.optString("agent").trim().lowercase()
         val wanted = if (rawAgent.isBlank()) null else agentOf(rawAgent)
-            ?: return error("Unknown harness \"$rawAgent\". Harnesses: agy, claude, opencode, codex, dsh, fx.")
+            ?: return error("Unknown harness \"$rawAgent\". Harnesses: agy, claude, opencode, codex, dsh.")
         val rawMode = args.optString("mode").trim().takeIf { it.isNotBlank() }
         val screen = vm.currentConversation.value
         val chat = when {
@@ -1298,7 +1290,6 @@ object ChatMcp {
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
             conv.agent == AgentKind.DSH -> JarvisDriver.dshOf(conv.id)?.submitChoices(pending.toolCall, responses)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
-            conv.agent == AgentKind.FX -> (if (vm.currentConversation.value?.id == conv.id) vm.fxBackendForScreen else JarvisDriver.fxOf(conv.id) ?: vm.fxBackendFor(conv.id))?.submitChoices(pending.toolCall, responses, expectedSessionId = conv.id)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
             conv.agent == AgentKind.CLAUDE -> JarvisDriver.claudeOf(conv.id)?.submitChoices(pending.toolCall, responses, summary)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
@@ -1390,7 +1381,7 @@ object ChatMcp {
         watchCreated(vm)
         val raw = args.optString("agent").trim().lowercase()
         val agent = if (raw.isBlank()) vm.newChatAgent.value else agentOf(raw)
-            ?: return error("Unknown agent \"$raw\". Agents: agy, claude, opencode, codex, dsh, fx, local.")
+            ?: return error("Unknown agent \"$raw\". Agents: agy, claude, opencode, codex, dsh, local.")
         if (agent !in vm.enabledAgents.value) {
             return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
         }
@@ -1438,12 +1429,10 @@ object ChatMcp {
             explicitPhone -> false
             parentConv != null && (parentConv.agent == AgentKind.DSH || vm.isBoxChatId(parentConv.id, parentConv.agent)) &&
                 vm.isRemoteBoxConfigured() -> true
-            // fx follows the selected Phone/Cloud target when nothing else names one
-            agent == AgentKind.FX && vm.dshPrefs.newChatBoxTarget.value && vm.isRemoteBoxConfigured() -> true
             else -> false
         }
-        if (explicitCloud && agent !in setOf(AgentKind.DSH, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.FX)) {
-            return error("target=\"cloud\" is only supported for dsh, opencode, codex and fx; ${agent.name.lowercase()} chats always run on this phone.")
+        if (explicitCloud && agent !in setOf(AgentKind.DSH, AgentKind.OPENCODE, AgentKind.CODEX)) {
+            return error("target=\"cloud\" is only supported for dsh, opencode, codex; ${agent.name.lowercase()} chats always run on this phone.")
         }
         if (explicitCloud && agent != AgentKind.DSH && !vm.isRemoteBoxConfigured()) {
             return error("Remote cloud host is not configured. Set the Remote URL and Bridge token in DSH settings first.")
@@ -1460,7 +1449,7 @@ object ChatMcp {
                 return error("The active box changed while the Cloud box was waking. Retry the chat on the box that is active now.")
             }
         }
-        if (remote && agent in setOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.FX)) vm.ensureRemoteHarnessStarted(agent)
+        if (remote && agent in setOf(AgentKind.OPENCODE, AgentKind.CODEX)) vm.ensureRemoteHarnessStarted(agent)
         // spawn caps: a chat tree stays shallow and small, so an agent cannot fork chats without end.
         // The place is reserved before the chat starts, so two calls at once cannot both pass the count.
         val (reservedRoot, refusal) = reserveSpawn(vm, parentId)
@@ -1485,7 +1474,6 @@ object ChatMcp {
             }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
             if (remote && agent == AgentKind.OPENCODE) vm.dshPrefs.addBoxOpenCodeId(chatId)
             if (remote && agent == AgentKind.CODEX) vm.dshPrefs.addBoxCodexId(chatId)
-            if (remote && agent == AgentKind.FX) vm.dshPrefs.addBoxFxId(chatId)
             // a chat started in viewer mode: its id may be temporary (Codex remaps it), and the mark moves with it
             if (args.has("read_only")) {
                 ChatReadOnly.init(vm.getApplication())
@@ -1663,7 +1651,6 @@ object ChatMcp {
                 b.compact()
                 "backend"
             }
-            AgentKind.FX -> return error("fx chats cannot be compacted from here yet.")
         }
         return json(JSONObject().apply {
             put("id", conv.id)
@@ -2562,7 +2549,6 @@ object ChatMcp {
         AgentKind.AGY -> if (vm.currentConversation.value?.id == conv.id) {
             vm.agyBackend.contextUsage.value?.usage?.let { it.estimated_tokens_used.toLong() to it.max_context_tokens.toLong() }
         } else null
-        AgentKind.FX -> null
         AgentKind.LOCAL -> if (vm.currentConversation.value?.id == conv.id) {
             vm.localBackend.contextUsed.value.takeIf { it > 0 }?.let { it.toLong() to 0L }
         } else null
@@ -2940,7 +2926,6 @@ object ChatMcp {
         "opencode" -> AgentKind.OPENCODE
         "codex" -> AgentKind.CODEX
         "dsh", "deepseek", "deepseek harness" -> AgentKind.DSH
-        "fx" -> AgentKind.FX
         "local" -> AgentKind.LOCAL
         else -> null
     }

@@ -12,8 +12,6 @@ import ai.antigem.data.agent.codex.CodexChatBackend
 import ai.antigem.data.agent.codex.CodexState
 import ai.antigem.data.agent.dsh.CloudCooldownTracker
 import ai.antigem.data.agent.dsh.DshPreferences
-import ai.antigem.data.agent.fx.FxPreferences
-import ai.antigem.data.agent.fx.FxState
 import ai.antigem.data.agent.opencode.OpenCodeState
 import ai.antigem.data.box.Box
 import ai.antigem.data.box.BoxRegistry
@@ -102,7 +100,7 @@ class AgentStatusSnapshot(
  * machine state in, and owns nothing but the UI around them; the Core panel can call it with the same
  * arguments and read the same values.
  *
- * @param entries the entries the chat screen already builds (AGY, Claude, OpenCode, Codex, DSH, fx).
+ * @param entries the entries the chat screen already builds (AGY, Claude, OpenCode, Codex, DSH).
  * @param expanded whether the menu (or panel) is open: only then are live per-host facts read.
  * @param startRemoteBackends start the Cloud backends when the Cloud tab opens. Off by default: the
  *   Core panel only reads passive status, and only the agents menu opts in.
@@ -171,7 +169,6 @@ fun rememberAgentStatusSnapshot(
             if (AgentKind.OPENCODE in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.OPENCODE)
             if (AgentKind.CODEX in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.CODEX)
             if (AgentKind.DSH in enabledAgents) runCatching { vm.dshBackend.refreshStatus() }
-            if (AgentKind.FX in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.FX)
         }
     }
     // Explicitly local and remote backend flows, collected directly so each tab always reflects its own
@@ -192,11 +189,6 @@ fun rememberAgentStatusSnapshot(
         it.agyBackend.conversations.collectAsState().value.count { c -> c.isRunning }
     } ?: 0
     val remoteAgyModels = vm?.let { it.remoteAgyBackend.availableModels.collectAsState().value } ?: emptyList()
-    // fx: each tab reads its own backend directly, never the chat on screen (entries follow the routed one)
-    val localFxState = vm?.let { it.fxBackend.state.collectAsState().value } ?: FxState.CHECKING
-    val localFxProvider = vm?.let { it.fxBackend.provider.collectAsState().value } ?: FxPreferences.PROVIDER_NANO
-    val remoteFxState = vm?.let { it.remoteFxBackend.state.collectAsState().value } ?: FxState.CHECKING
-    val remoteFxProvider = vm?.let { it.remoteFxBackend.provider.collectAsState().value } ?: FxPreferences.PROVIDER_NANO
     val remoteOcState = vm?.let { it.remoteOpenCodeBackend.state.collectAsState().value } ?: OpenCodeState.CHECKING
     val remoteOcStatus = vm?.let { it.remoteOpenCodeBackend.status.collectAsState().value }
     val remoteCxState = vm?.let { it.remoteCodexBackend.chatState.collectAsState().value } ?: CodexState.CHECKING
@@ -209,7 +201,7 @@ fun rememberAgentStatusSnapshot(
     val dshStatus = vm?.let { it.dshBackend.status.collectAsState().value }
     val serverRestarting = serverStatus is LocalServerStatus.Starting
     // Phone entries: AGY/Claude from the passed entries with starts rewired through startLocalHarness,
-    // OpenCode/Codex rebuilt from the explicitly local backends, fx from its local backend. DSH is a
+    // OpenCode/Codex rebuilt from the explicitly local backends. DSH is a
     // Cloud harness (it runs on kirino-lab), so it is listed on the Cloud tab only, never here.
     // Start (and the offline/start pills) go through startLocalHarness; Restart keeps each harness's own
     // restart (the hub restart / Claude restart), never a plain start.
@@ -273,20 +265,6 @@ fun rememberAgentStatusSnapshot(
                     onStop = { vm.codexBackend.stopServer() }
                 )
             },
-            if (AgentKind.FX in enabledAgents) fxStatusEntry(
-                state = localFxState, provider = localFxProvider,
-                onStart = { startLocalHarness(context, vm, AgentKind.FX) },
-                onRestart = {
-                    // an outdated bridge has to be replaced, not just re-dialed; otherwise stop, then start
-                    if (vm.fxBackend.state.value == FxState.OUTDATED) {
-                        startLocalHarness(context, vm, AgentKind.FX)
-                    } else {
-                        vm.fxBackend.stop()
-                        vm.fxBackend.start(explicit = true)
-                    }
-                },
-                onStop = { vm.fxBackend.stop() }
-            ) else null,
             entries.find { it.agent == AgentKind.LOCAL }
         )
     }
@@ -336,15 +314,6 @@ fun rememberAgentStatusSnapshot(
                 onRestart = { vm.dshBackend.restartServer() },
                 onStop = { vm.dshBackend.stopServer() }
             ) else null,
-            if (AgentKind.FX in enabledAgents) fxStatusEntry(
-                state = remoteFxState, provider = remoteFxProvider,
-                onStart = { vm.remoteFxBackend.start(explicit = true) },
-                onRestart = {
-                    vm.remoteFxBackend.stop()
-                    vm.remoteFxBackend.start(explicit = true)
-                },
-                onStop = { vm.remoteFxBackend.stop() }
-            ) else null
         )
     }
     // When the Cloud box is suspended or cooling down, the remote backends all answer with the same
@@ -371,20 +340,15 @@ fun rememberAgentStatusSnapshot(
         serverStatus is LocalServerStatus.Idle || serverStatus is LocalServerStatus.Error
     val anyHarnessRunning = phoneEntries.any { (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.running } ||
         vm?.openCodeBackend?.status?.value?.running == true ||
-        vm?.codexBackend?.status?.value?.running == true ||
-        localFxState == FxState.READY
+        vm?.codexBackend?.status?.value?.running == true
     val localHarnessRunning = (!serverStoppedOrOffline && (serverRunning || anyHarnessRunning)) ||
         localAgyHubOnline || localAgyRunningChats > 0
-    // fx has no stopped-by-user latch: anything but ready or starting means Start All should offer to start it
-    val fxNeedsStart = AgentKind.FX in enabledAgents &&
-        localFxState != FxState.READY && localFxState != FxState.CHECKING
     val anyLatched = phoneEntries.any {
         (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.stoppedByUser
     } ||
         vm?.claudeAccount?.status?.value?.stopped_by_user == true ||
         vm?.openCodeBackend?.status?.value?.stopped_by_user == true ||
-        vm?.codexBackend?.status?.value?.stopped_by_user == true ||
-        fxNeedsStart
+        vm?.codexBackend?.status?.value?.stopped_by_user == true
     val showStopAllAction = localBulkActions && localHarnessRunning
     val showStartAllAction = localBulkActions && !showStopAllAction && vm != null &&
         enabledAgents.any { it in AgentPreferences.LOCAL_LAUNCH_HARNESSES } &&
@@ -404,7 +368,6 @@ fun rememberAgentStatusSnapshot(
         AgentKind.OPENCODE to chatsOf(vm?.openCodeBackend?.conversations),
         AgentKind.CODEX to chatsOf(vm?.codexBackend?.conversations),
         AgentKind.DSH to chatsOf(vm?.dshBackend?.conversations),
-        AgentKind.FX to chatsOf(vm?.fxBackend?.conversations),
         AgentKind.LOCAL to chatsOf(vm?.localBackend?.conversations)
     ) else emptyMap()
     val cloudChats: Map<AgentKind, List<Conversation>> = if (expanded) mapOf(
@@ -412,7 +375,6 @@ fun rememberAgentStatusSnapshot(
         AgentKind.OPENCODE to chatsOf(vm?.remoteOpenCodeBackend?.conversations),
         AgentKind.CODEX to chatsOf(vm?.remoteCodexBackend?.conversations),
         AgentKind.DSH to chatsOf(vm?.dshBackend?.conversations),
-        AgentKind.FX to chatsOf(vm?.remoteFxBackend?.conversations)
     ) else emptyMap()
     val phoneModels: Map<AgentKind, String> = if (expanded) mapOf(
         AgentKind.AGY to agyModelLabel(
@@ -424,7 +386,6 @@ fun rememberAgentStatusSnapshot(
         AgentKind.OPENCODE to stateOf(vm?.openCodeBackend?.selectedModelId, ""),
         AgentKind.CODEX to stateOf(vm?.codexBackend?.selectedModelId, ""),
         AgentKind.DSH to stateOf(vm?.dshBackend?.selectedModelId, ""),
-        AgentKind.FX to stateOf(vm?.fxBackend?.selectedModelId, ""),
         AgentKind.LOCAL to stateOf(vm?.localBackend?.selectedModelId, "")
     ) else emptyMap()
     val cloudModels: Map<AgentKind, String> = if (expanded) mapOf(
@@ -432,7 +393,6 @@ fun rememberAgentStatusSnapshot(
         AgentKind.OPENCODE to stateOf(vm?.remoteOpenCodeBackend?.selectedModelId, ""),
         AgentKind.CODEX to stateOf(vm?.remoteCodexBackend?.selectedModelId, ""),
         AgentKind.DSH to stateOf(vm?.dshBackend?.selectedModelId, ""),
-        AgentKind.FX to stateOf(vm?.remoteFxBackend?.selectedModelId, "")
     ) else emptyMap()
     fun harnessOf(entry: AgentStatusEntry, cloud: Boolean): AgentHarnessStatus {
         val chats = (if (cloud) cloudChats else phoneChats)[entry.agent].orEmpty()

@@ -129,10 +129,10 @@ class CloudOrchRegistryClientTest {
         val rows = client.mergeConversations(
             emptyList(),
             listOf(chat("a", agent = "agy"), chat("b", agent = "claude"), chat("c", agent = "opencode"),
-                chat("d", agent = "codex"), chat("e", agent = "dsh"), chat("f", agent = "fx"))
+                chat("d", agent = "codex"), chat("e", agent = "dsh"))
         )
         assertEquals(
-            listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH, AgentKind.FX),
+            listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH),
             rows.sortedBy { it.id }.map { it.agent }
         )
     }

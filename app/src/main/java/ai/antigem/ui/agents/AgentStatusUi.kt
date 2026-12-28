@@ -102,8 +102,6 @@ import ai.antigem.data.agent.claude.ClaudeCliStatus
 import ai.antigem.data.agent.claude.ClaudeStatus
 import ai.antigem.data.agent.opencode.OpenCodeState
 import ai.antigem.data.agent.codex.CodexState
-import ai.antigem.data.agent.fx.FxPreferences
-import ai.antigem.data.agent.fx.FxState
 import ai.antigem.data.agents.HarnessUpdateManager
 import ai.antigem.data.agent.dsh.CloudCooldownTracker
 import ai.antigem.data.local.LocalServerManager
@@ -506,47 +504,6 @@ fun dshStatusEntry(
     }
 }
 
-/** fx's status: its ACP bridge state, with the provider the next process runs. */
-fun fxStatusEntry(
-    state: FxState,
-    provider: String,
-    onStart: () -> Unit,
-    onRestart: () -> Unit = onStart,
-    onStop: () -> Unit
-): AgentStatusEntry {
-    val color = when (state) {
-        FxState.READY -> SystemStatus.READY.dotColor
-        FxState.CHECKING -> SystemStatus.STARTING.dotColor
-        FxState.ERROR, FxState.OUTDATED -> ClaudeStatus.ERROR.dotColor
-        else -> SystemStatus.OFFLINE.dotColor
-    }
-    val label = when (state) {
-        FxState.IDLE -> L.fx.state.idle
-        FxState.CHECKING -> L.fx.state.checking
-        FxState.READY -> L.fx.state.ready
-        FxState.OFFLINE -> L.fx.state.offline
-        FxState.DISABLED -> L.fx.state.disabled
-        FxState.OUTDATED -> L.fx.state.outdated
-        FxState.ERROR -> L.fx.state.error
-    }
-    val action = when (state) {
-        FxState.IDLE, FxState.OFFLINE, FxState.DISABLED -> AgentStatusAction(L.common.start, onStart)
-        // the bridge itself has to change, so a plain start would only fail again
-        FxState.OUTDATED -> AgentStatusAction(L.common.restart, onRestart)
-        FxState.ERROR -> AgentStatusAction(L.common.retry, onStart)
-        else -> null
-    }
-    // the legacy pair's own names, a custom provider's id (never "NanoGPT" for something else)
-    val providerLabel = ai.antigem.ui.fx.fxProviderLabel(provider)
-    return AgentStatusEntry(
-        AgentKind.FX, label, color, "${L.fx.settings.provider}: $providerLabel", action,
-        pending = state == FxState.CHECKING,
-        isReady = state == FxState.READY,
-        running = state == FxState.READY,
-        onStart = onStart, onRestart = onRestart, onStop = onStop
-    )
-}
-
 fun claudePlanLabel(raw: String): String = when (raw.lowercase()) {
     "pro" -> L.agents.agentStatusUi.pro
     "max" -> L.agents.agentStatusUi.max
@@ -763,27 +720,6 @@ private fun AgentGlyph(agent: AgentKind, accent: Color, glyphSize: Dp) {
                 }
                 drawPath(fin, accent.copy(alpha = 0.88f))
                 drawCircle(surface, radius = s(3.8f), center = Offset(px(29f), py(49f)))
-            }
-            // fx: sharp geometric f with curved top hook + x monogram.
-            AgentKind.FX -> {
-                val fStem = Path().apply {
-                    moveTo(px(48f), py(21f))
-                    cubicTo(px(38f), py(20f), px(33f), py(26f), px(32f), py(37f))
-                    lineTo(px(28f), py(79f))
-                }
-                drawPath(fStem, accent, style = Stroke(width = s(8.5f), cap = StrokeCap.Round))
-                drawLine(
-                    accent, Offset(px(20f), py(45f)), Offset(px(44f), py(45f)),
-                    strokeWidth = s(8f), cap = StrokeCap.Round
-                )
-                drawLine(
-                    accent, Offset(px(54f), py(43f)), Offset(px(80f), py(77f)),
-                    strokeWidth = s(8.5f), cap = StrokeCap.Round
-                )
-                drawLine(
-                    accent, Offset(px(80f), py(43f)), Offset(px(54f), py(77f)),
-                    strokeWidth = s(8.5f), cap = StrokeCap.Round
-                )
             }
             // On-device: weighted smartphone outline with top pill, 4-point AI star, and gesture bar.
             AgentKind.LOCAL -> {
@@ -1235,7 +1171,6 @@ fun AgentStatusMenu(
                                 if (AgentKind.OPENCODE in status.enabledAgents) v.remoteOpenCodeBackend.restartServer()
                                 if (AgentKind.CODEX in status.enabledAgents) v.remoteCodexBackend.restartServer()
                                 if (AgentKind.DSH in status.enabledAgents) v.dshBackend.restartServer()
-                                if (AgentKind.FX in status.enabledAgents) v.remoteFxBackend.start(explicit = true)
                             }
                         },
                         spokenLabel = L.agents.agentStatusUi.startAll
@@ -1290,11 +1225,6 @@ fun AgentStatusMenu(
                                         (freshCodexStoppedByUser(vm) ?: codexLatched)
                                     ) {
                                         vm.codexBackend.restartServer()
-                                    }
-                                    if (AgentKind.FX in enabledSnapshot &&
-                                        vm.fxBackend.state.value != FxState.READY
-                                    ) {
-                                        vm.fxBackend.start(explicit = true)
                                     }
                                 }
                             }
@@ -1389,9 +1319,6 @@ fun AgentStatusMenu(
                                     if (AgentKind.DSH in status.enabledAgents) {
                                         runCatching { v.dshBackend.refreshStatus() }
                                     }
-                                    if (AgentKind.FX in status.enabledAgents) {
-                                        v.remoteFxBackend.start(explicit = true)
-                                    }
                                 }
                             }
                         }
@@ -1439,8 +1366,6 @@ fun AgentStatusMenu(
                     // OpenCode and Codex cleanly, so no per-harness stop requests are fired at the bridge
                     // being torn down — and the routed cloud OpenCode/Codex entries are never touched.
                     val vm = viewModel
-                    // fx first: its socket close also ends its agent process in the bridge
-                    vm?.fxBackend?.stop()
                     val claudeStatus = vm?.claudeAccount?.status?.value
                     val claudeRunning = claudeStatus != null && claudeStatus.installed && !claudeStatus.stopped_by_user
                     val stopClaudeFirst = vm != null && AgentKind.CLAUDE in status.enabledAgents &&
@@ -1480,7 +1405,6 @@ fun AgentStatusMenu(
                         if (AgentKind.OPENCODE in status.enabledAgents) v.remoteOpenCodeBackend.stopServer()
                         if (AgentKind.CODEX in status.enabledAgents) v.remoteCodexBackend.stopServer()
                         if (AgentKind.DSH in status.enabledAgents) v.dshBackend.stopServer()
-                        if (AgentKind.FX in status.enabledAgents) v.remoteFxBackend.stop()
                     }
                 }) { Text(L.agents.agentStatusUi.stopAll, color = MaterialTheme.colorScheme.error) }
             },
@@ -2183,9 +2107,7 @@ fun startLocalHarness(context: Context, viewModel: ChatViewModel, agent: AgentKi
     val disabledByFlags = (agent == AgentKind.OPENCODE &&
         viewModel.openCodeBackend.state.value == OpenCodeState.DISABLED) ||
         (agent == AgentKind.CODEX && viewModel.codexBackend.state.value == CodexState.DISABLED) ||
-        (agent == AgentKind.CLAUDE && viewModel.claudeAccount.state.value == ClaudeStatus.BRIDGE_OUTDATED) ||
-        // the running bridge has no fx route (an older build): restart it before starting fx
-        (agent == AgentKind.FX && viewModel.fxBackend.state.value == FxState.OUTDATED)
+        (agent == AgentKind.CLAUDE && viewModel.claudeAccount.state.value == ClaudeStatus.BRIDGE_OUTDATED)
     if (disabledByFlags) {
         // The bridge was launched without this harness (auto-start selection), or is too old for Claude:
         // a restart brings it back. Await the restart itself first — checking status for Running right
@@ -2210,7 +2132,6 @@ private fun startLocalHarnessDirect(viewModel: ChatViewModel, agent: AgentKind) 
         AgentKind.OPENCODE -> viewModel.openCodeBackend.restartServer()
         AgentKind.CODEX -> viewModel.codexBackend.restartServer()
         AgentKind.DSH -> viewModel.dshBackend.restartServer()
-        AgentKind.FX -> viewModel.fxBackend.start(explicit = true)
         AgentKind.LOCAL -> Unit
     }
 }
@@ -2241,7 +2162,6 @@ private suspend fun unlatchLocalHarness(viewModel: ChatViewModel, agent: AgentKi
             viewModel.codexBackend.restartServer()
         }
         AgentKind.DSH, AgentKind.LOCAL -> Unit
-        AgentKind.FX -> viewModel.fxBackend.start(explicit = true)
     }
 }
 

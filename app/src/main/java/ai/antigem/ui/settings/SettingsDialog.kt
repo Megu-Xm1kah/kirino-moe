@@ -160,8 +160,6 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     DSH({ L.common.deepseekHarness }, { L.settings.dialog.installProvidersAndKeysMcpServers }),
     /** One DeepSeek Harness page (which one: the dialog's dshPage). */
     DSH_PAGE({ L.common.deepseekHarness }, { L.settings.dialog.installProvidersAndKeysMcpServers }),
-    /** fx: its provider, permission mode and bridge status. */
-    FX({ "fx" }, { L.settings.dialog.fxSubtitle }),
     /** The bridge's unified provider registry and the ACP harnesses it knows. */
     UNIFIED_REGISTRY({ L.settings.dialog.providersHarnesses }, { L.settings.dialog.providersHarnessesSubtitle }),
     AGENTS({ L.settings.dialog.agents }, { L.settings.dialog.runAntigravityClaudeCodeOpencodeCodex }),
@@ -261,7 +259,6 @@ internal fun SettingsDialog(
             SettingsSection.OPENCODE, SettingsSection.OPENCODE_PAGE -> deps.openCode != null && ai.antigem.domain.model.AgentKind.OPENCODE in deps.enabledAgents
             SettingsSection.CODEX, SettingsSection.CODEX_PAGE -> deps.codex != null && ai.antigem.domain.model.AgentKind.CODEX in deps.enabledAgents
             SettingsSection.DSH, SettingsSection.DSH_PAGE -> deps.dsh != null && ai.antigem.domain.model.AgentKind.DSH in deps.enabledAgents
-            SettingsSection.FX -> deps.fx != null && ai.antigem.domain.model.AgentKind.FX in deps.enabledAgents
             SettingsSection.LOCAL -> ai.antigem.domain.model.AgentKind.LOCAL in deps.enabledAgents
             SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD, SettingsSection.AGY_VOICE,
             SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS -> ai.antigem.domain.model.AgentKind.AGY in deps.enabledAgents
@@ -587,7 +584,6 @@ internal fun SettingsDialog(
                         openCode = deps.openCode,
                         codex = deps.codex,
                         dsh = deps.dsh,
-                        fx = deps.fx,
                         onSearch = { navigator.searchOpen = true },
                         onNavigate = { openSection(it) }
                     )
@@ -885,13 +881,10 @@ internal fun SettingsDialog(
                     SettingsSection.DSH_PAGE -> if (deps.dsh != null) {
                         ai.antigem.ui.dsh.DshSettingsScreen(deps.dsh, navigator.dshPage)
                     }
-                    SettingsSection.FX -> if (deps.fx != null) {
-                        ai.antigem.ui.fx.FxSettingsScreen(deps.fx)
-                    }
                     SettingsSection.UNIFIED_REGISTRY -> {
                         val appContext = LocalContext.current.applicationContext
                         val registryPrefs = remember(appContext) {
-                            ai.antigem.data.agent.fx.FxPreferences(
+                            ai.antigem.data.agent.providers.RegistryBridge(
                                 appContext,
                                 remote = ai.antigem.data.preferences.AuthPreferences.currentRemoteMode
                             )
@@ -1019,7 +1012,6 @@ private fun MainSettingsMenu(
     openCode: ai.antigem.data.agent.opencode.OpenCodeChatBackend? = null,
     codex: ai.antigem.data.agent.codex.CodexChatBackend? = null,
     dsh: ai.antigem.data.agent.dsh.DshChatBackend? = null,
-    fx: ai.antigem.data.agent.fx.FxChatBackend? = null,
     enabledAgents: Set<ai.antigem.domain.model.AgentKind> = setOf(ai.antigem.domain.model.AgentKind.AGY),
     onSearch: (() -> Unit)? = null,
     onNavigate: (SettingsSection) -> Unit
@@ -1033,8 +1025,6 @@ private fun MainSettingsMenu(
     val codexState = codex?.state?.collectAsState()?.value
     val dshOn = ai.antigem.domain.model.AgentKind.DSH in enabledAgents
     val dshState = dsh?.state?.collectAsState()?.value
-    val fxOn = ai.antigem.domain.model.AgentKind.FX in enabledAgents
-    val fxProvider = fx?.provider?.collectAsState()?.value
     // Each harness's own Stop (from the agents menu): its cached state can still read Ready (OpenCode is
     // Ready whenever installed), so the pill checks this before showing that state.
     val openCodeStoppedByUser = openCode?.status?.collectAsState()?.value?.stopped_by_user == true
@@ -1159,14 +1149,12 @@ private fun MainSettingsMenu(
                     ai.antigem.domain.model.AgentKind.CODEX -> L.common.codex
                     ai.antigem.domain.model.AgentKind.LOCAL -> L.common.onDevice
                     ai.antigem.domain.model.AgentKind.DSH -> L.common.deepseekHarness
-                    ai.antigem.domain.model.AgentKind.FX -> "fx"
                 }
             }
         claudeOn -> L.common.claudeCode
         openCodeOn -> "OpenCode"
         codexOn -> L.common.codex
         dshOn -> L.common.deepseekHarness
-        fxOn -> "fx"
         localOn -> L.common.onDevice
         else -> L.common.antigravity
     }
@@ -1197,8 +1185,6 @@ private fun MainSettingsMenu(
         if (dsh != null && dshOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.DSH, tint = ai.antigem.ui.components.DshAccent,
             title = SettingsSection.DSH.title, value = dshRowValue,
             valueColor = dshRowColor) { onNavigate(SettingsSection.DSH) } else null,
-        if (fx != null && fxOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.FX, tint = ai.antigem.ui.components.FxAccent,
-            title = SettingsSection.FX.title, value = fxProvider?.replaceFirstChar { it.uppercase() }) { onNavigate(SettingsSection.FX) } else null,
         if (localOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.LOCAL, tint = ai.antigem.ui.components.LocalAccent,
             title = SettingsSection.LOCAL.title) { onNavigate(SettingsSection.LOCAL) } else null,
         AgentsAiRowData(icon = Icons.Outlined.Groups, tint = c.accentIndigo,
