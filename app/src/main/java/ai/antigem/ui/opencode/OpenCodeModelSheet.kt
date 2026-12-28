@@ -456,8 +456,10 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                     },
                                     onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
                                     onPick = {
-                                        backend.selectModel(m.id)
-                                        onDismiss()
+                                        if (!anyBusy) {
+                                            backend.selectModel(m.id)
+                                            onDismiss()
+                                        }
                                     }
                                 )
                             }

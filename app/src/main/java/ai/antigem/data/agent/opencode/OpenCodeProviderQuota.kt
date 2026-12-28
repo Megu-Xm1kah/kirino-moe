@@ -319,37 +319,40 @@ object OpenCodeProviderQuota {
                 val url = if (refresh) "$v1Base/quota?refresh=1" else "$v1Base/quota"
                 getJson(url, ep.apiKey, ep.bridgeHeaders)?.let { parseQuotaResponse(ep.providerId, it) }
             }
-            host == "sailresearch.com" || host.endsWith(".sailresearch.com") -> {
+            hostMatches(host, "sailresearch.com") -> {
                 getJson("$origin/v2/usage/summary?range=30d", ep.apiKey)
                     ?.let { parseBalanceResponse(ep.providerId, it, centsScale = true) }
             }
-            host == "coralbricks.ai" || host.endsWith(".coralbricks.ai") -> {
+            hostMatches(host, "coralbricks.ai") -> {
                 getJson("$v1Base/quota", ep.apiKey)
                     ?.let { parseBalanceResponse(ep.providerId, it) }
             }
-            host.startsWith("apinex.") || ".apinex." in host -> {
+            hostMatches(host, "apinex.bond") -> {
                 getJson("$v1Base/balance", ep.apiKey)
                     ?.let { parseBalanceResponse(ep.providerId, it) }
             }
-            host.startsWith("voight.") || ".voight." in host || host.startsWith("runcomputer.") || ".runcomputer." in host -> {
+            hostMatches(host, "voight.xyz") || hostMatches(host, "runcomputer.id") -> {
                 getJson("$v1Base/credits", ep.apiKey)
                     ?.let { parseBalanceResponse(ep.providerId, it) }
             }
-            host == "openrouter.ai" || host.endsWith(".openrouter.ai") -> {
+            hostMatches(host, "openrouter.ai") -> {
                 getJson("$origin/api/v1/credits", ep.apiKey)
                     ?.let { parseBalanceResponse(ep.providerId, it) }
             }
-            host == "nano-gpt.com" || host.endsWith(".nano-gpt.com") -> {
+            hostMatches(host, "nano-gpt.com") -> {
                 postJson("$origin/api/check-balance", ep.apiKey, headerName = "x-api-key")
                     ?.let { parseBalanceResponse(ep.providerId, it) }
             }
-            host.startsWith("flyrouter.") || ".flyrouter." in host -> {
+            hostMatches(host, "flyrouter.ai") -> {
                 getJson("$v1Base/dashboard/billing/subscription", ep.apiKey)
                     ?.let { parseBalanceResponse(ep.providerId, it) }
             }
             else -> null
         }
     }
+
+    private fun hostMatches(host: String, domain: String): Boolean =
+        host == domain || host.endsWith(".$domain")
 
     private fun getJson(url: String, apiKey: String, headers: Map<String, String> = emptyMap()): String? = runCatching {
         val req = Request.Builder()
