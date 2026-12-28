@@ -183,7 +183,7 @@ internal fun PreviewChoices(
             if (includeDialog || item != PreviewScene.DIALOG) AppearanceChoice(label, scene == item) { onScene(item) }
         }
     }
-    if (scene in listOf(PreviewScene.CHAT, PreviewScene.SIDEBAR, PreviewScene.CORE, PreviewScene.SHEET)) {
+    if (scene in listOf(PreviewScene.CHAT, PreviewScene.SIDEBAR, PreviewScene.CORE, PreviewScene.SHEET, PreviewScene.DIALOG)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             listOf(
                 ChatPreviewScenario.RICH to L.settings.studio.scenarioRich,

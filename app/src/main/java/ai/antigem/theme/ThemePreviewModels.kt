@@ -56,5 +56,12 @@ data class ChatPreviewDisplay(
     val showMessageStats: Boolean = true,
     val showReplyCost: Boolean = false,
     val densePills: Boolean? = null,
-    val contextFirst: Boolean? = null
+    val contextFirst: Boolean? = null,
+    val appliedAppFontScale: Float = appFontScale
 )
+
+internal fun previewUiFontMultiplier(display: ChatPreviewDisplay): Float =
+    display.appFontScale.coerceAtLeast(.1f) / display.appliedAppFontScale.coerceAtLeast(.1f)
+
+internal fun previewChatFontMultiplier(display: ChatPreviewDisplay): Float =
+    display.fontScale.coerceAtLeast(.1f) / display.appFontScale.coerceAtLeast(.1f)

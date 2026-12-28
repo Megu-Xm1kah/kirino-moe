@@ -5,6 +5,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ThemePreviewModelsTest {
+    @Test fun pendingAppScaleChangesChromeButKeepsChatScaleStable() {
+        val applied = ChatPreviewDisplay(fontScale = 1.4f, appFontScale = 1.2f)
+        assertEquals(1f, previewUiFontMultiplier(applied), 0.0001f)
+        for (pending in listOf(0.8f, 1.2f, 1.6f)) {
+            val display = applied.copy(appFontScale = pending)
+            val ui = previewUiFontMultiplier(display)
+            val chat = previewChatFontMultiplier(display)
+            assertEquals(pending / 1.2f, ui, 0.0001f)
+            assertEquals(1.4f / pending, chat, 0.0001f)
+            assertEquals(1.4f / 1.2f, ui * chat, 0.0001f)
+        }
+    }
+
     @Test fun scenes() {
         for (scene in PreviewScene.values()) {
             assertEquals(scene, PreviewScene.parse(scene.name.lowercase()))

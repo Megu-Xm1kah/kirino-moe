@@ -869,6 +869,7 @@ private fun TypographySettings(
             Modifier.fillMaxWidth().height(240.dp), fullScreen = false, scenario = scenario,
             interactive = true, chatDisplay = ChatPreviewDisplay(
                 fontScale = chatFontScale, appFontScale = pendingAppFontScale,
+                appliedAppFontScale = appFontScale,
                 // The preview conversation contains three agent steps.
                 groupAgentSteps = groupAgentSteps && groupStepsMin <= 3,
                 showMessageStats = showMessageStats, showReplyCost = showReplyCost,

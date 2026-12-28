@@ -71,20 +71,29 @@ internal object StudioPreview {
         }
     }
 
-    private fun safeAppearance(theme: AppTheme): ThemeAppearance {
+    internal fun sanitizeRenderDraft(theme: AppTheme): Pair<AppTheme, ThemeAppearance> {
+        val themeArt = theme.wallpaper?.takeIf { it.startsWith(AppTheme.WALLPAPER_ART) }
+            ?: if (theme.wallpaper == null && themeHasArt(theme.id)) AppTheme.WALLPAPER_ART + theme.id else null
+        val safeTheme = theme.copy(wallpaper = themeArt)
         val source = theme.appearance ?: ThemeAppearance()
         fun safe(style: SurfaceStyle?): SurfaceStyle {
             val value = style ?: SurfaceStyle()
-            val wallpaper = value.wallpaper ?: source.global?.wallpaper ?: theme.wallpaper
-            return value.copy(wallpaper = wallpaper?.takeIf { it.startsWith("art:") } ?: "none")
+            val explicit = style?.wallpaper ?: source.global?.wallpaper
+            val wallpaper = when {
+                explicit == SurfaceStyle.WALLPAPER_NONE -> SurfaceStyle.WALLPAPER_NONE
+                explicit != null && explicit.startsWith(AppTheme.WALLPAPER_ART) -> explicit
+                explicit == AppTheme.WALLPAPER_IMAGE -> SurfaceStyle.WALLPAPER_NONE
+                else -> themeArt ?: SurfaceStyle.WALLPAPER_NONE
+            }
+            return value.copy(wallpaper = wallpaper)
         }
-        return source.copy(global = safe(source.global), chat = safe(source.chat),
+        return safeTheme to source.copy(global = safe(source.global), chat = safe(source.chat),
             sidebar = safe(source.sidebar), terminal = safe(source.terminal))
     }
 
     @Composable
     private fun Capture(draft: Draft) {
-        val appearance = remember { safeAppearance(draft.theme) }
+        val (safeTheme, safeAppearance) = remember(draft) { sanitizeRenderDraft(draft.theme) }
         val images = remember { JSONArray() }
         var index by remember { mutableIntStateOf(0) }
         val target = draft.views[index]
@@ -104,7 +113,7 @@ internal object StudioPreview {
                 layer.record { this@drawWithContent.drawContent() }
                 drawn.complete(Unit)
             }) {
-                Sample(draft, appearance, target, draft.scenario)
+                Sample(draft, safeAppearance, target, draft.scenario, safeTheme)
             }
             LaunchedEffect(Unit) {
                 try {
@@ -132,11 +141,13 @@ internal object StudioPreview {
     }
 
     @Composable
-    private fun Sample(draft: Draft, appearance: ThemeAppearance, target: Target, scenario: ChatPreviewScenario) {
+    private fun Sample(draft: Draft, appearance: ThemeAppearance, target: Target, scenario: ChatPreviewScenario,
+        theme: AppTheme = draft.theme
+    ) {
         when (target) {
-            Target.Grid -> MultiSceneGridSample(draft.theme, appearance, Modifier.fillMaxSize().padding(8.dp),
+            Target.Grid -> MultiSceneGridSample(theme, appearance, Modifier.fillMaxSize().padding(8.dp),
                 scenario = scenario, instantBlur = draft.render, focusOverride = draft.focusOverride)
-            is Target.Single -> ThemeDraftPreview(draft.theme, appearance, target.scene, Modifier.fillMaxSize(),
+            is Target.Single -> ThemeDraftPreview(theme, appearance, target.scene, Modifier.fillMaxSize(),
                 fullScreen = true, scenario = scenario, instantBlur = draft.render, interactive = !draft.render,
                 focusOverride = draft.focusOverride, showDockedBar = true)
         }

@@ -49,7 +49,7 @@ internal fun FullScreenChatSample(
     tools: PreviewComponent
 ) {
     val local = LocalDensity.current
-    val ratio = chatDisplay.fontScale / chatDisplay.appFontScale.coerceAtLeast(.1f)
+    val ratio = previewChatFontMultiplier(chatDisplay)
     val topMaterial = topBar.material
     val composerMaterial = composer.material
     val topShape: Shape = topMaterial.cornerDp?.let { DrawerBackdrop.headerShape(it) } ?: RectangleShape

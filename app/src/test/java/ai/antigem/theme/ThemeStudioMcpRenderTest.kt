@@ -6,6 +6,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ThemeStudioMcpRenderTest {
+    @Test fun renderKeepsBuiltInArtAndExplicitRemoval() {
+        val theme = AppTheme("starry_night", "Night", dark = true, builtIn = true,
+            appearance = ThemeAppearance(chat = SurfaceStyle(wallpaper = "none")))
+        val (safe, appearance) = StudioPreview.sanitizeRenderDraft(theme)
+        assertEquals("art:starry_night", safe.wallpaper)
+        assertEquals("art:starry_night", appearance.global?.wallpaper)
+        assertEquals("art:starry_night", appearance.sidebar?.wallpaper)
+        assertEquals("none", appearance.chat?.wallpaper)
+    }
+
+    @Test fun renderBlocksThemePhotosAndPersonalFallback() {
+        for (wallpaper in listOf("image", null)) {
+            val theme = AppTheme("custom", "Custom", dark = false, wallpaper = wallpaper)
+            val (safe, appearance) = StudioPreview.sanitizeRenderDraft(theme)
+            assertNull(safe.wallpaper)
+            for (style in listOf(appearance.global, appearance.chat, appearance.sidebar, appearance.terminal)) {
+                assertEquals("none", style?.wallpaper)
+            }
+        }
+    }
+
+    @Test fun surfacePhotosCannotFallBackToThemeArt() {
+        val theme = AppTheme("custom", "Custom", dark = true, wallpaper = "art:starry_night",
+            appearance = ThemeAppearance(global = SurfaceStyle(wallpaper = "image"),
+                terminal = SurfaceStyle(wallpaper = "art:starry_night")))
+        val (_, appearance) = StudioPreview.sanitizeRenderDraft(theme)
+        assertEquals("none", appearance.global?.wallpaper)
+        assertEquals("none", appearance.chat?.wallpaper)
+        assertEquals("art:starry_night", appearance.terminal?.wallpaper)
+    }
+
     private fun targets(json: String) = parseRenderTargets(JSONObject(json)).map { it.id }
 
     private fun rejects(block: () -> Unit) {

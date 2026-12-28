@@ -11,6 +11,34 @@ import org.junit.Test
 
 /** JVM-safe tests for the appearance editor's pure state: draft mapping, font preservation and undo history. */
 class AppearanceEditorStateTest {
+    @Test fun mixedDraftHistoryRestoresBothFields() {
+        val start = StudioDraftSnapshot(ThemeAppearance(), mapOf("primary" to 1L))
+        val palette = start.copy(colors = mapOf("primary" to 2L))
+        val styled = palette.copy(appearance = ThemeAppearance(density = "compact"))
+        val history = AppearanceUndoHistory(start.appearance, initialColors = start.colors)
+        assertEquals(palette, history.recordDraft(start, palette))
+        history.recordDraft(palette, styled)
+        assertEquals(palette, history.undoDraft())
+        assertEquals(start, history.undoDraft())
+        assertEquals(start.colors, history.currentColors)
+        assertEquals(palette, history.redoDraft())
+        assertEquals(styled, history.redoDraft())
+        assertEquals(styled.appearance, history.current)
+        assertEquals(styled.colors, history.currentColors)
+    }
+
+    @Test fun paletteDragIsOneUndoStep() {
+        val start = StudioDraftSnapshot(ThemeAppearance())
+        val first = start.copy(colors = mapOf("primary" to 1L))
+        val last = start.copy(colors = mapOf("primary" to 2L))
+        val history = AppearanceUndoHistory(start.appearance)
+        history.recordDraft(start, first, "palette")
+        history.recordDraft(first, last, "palette")
+        assertEquals(1, history.undoCount)
+        assertEquals(start, history.undoDraft())
+        assertEquals(last, history.redoDraft())
+    }
+
     @Test
     fun surfaceStyleAndWithSurfaceStyle_roundTripAndKeepOtherFields() {
         val appearance = ThemeAppearance(

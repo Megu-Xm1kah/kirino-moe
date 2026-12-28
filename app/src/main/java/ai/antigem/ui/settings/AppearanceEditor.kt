@@ -140,7 +140,7 @@ internal fun AppearanceEditorDialog(
 ) {
     val windowColors = LocalWindowColors.current
     val initial = remember(theme.id, initialAppearance) { initialAppearance.bounded() }
-    val history = remember(initial) { AppearanceUndoHistory(initial) }
+    val history = remember(initial, theme.colors) { AppearanceUndoHistory(initial, initialColors = theme.colors) }
     var working by remember(initial) { mutableStateOf(initial) }
     var surface by remember { mutableStateOf(AppearanceSurface.CHAT) }
     var category by remember { mutableStateOf(AppearanceCategory.EFFECTS) }
@@ -177,15 +177,20 @@ internal fun AppearanceEditorDialog(
     val drawnWallpapers = remember { BuiltInThemes.all.filter { themeHasArt(it.id) } }
     val hasThemeImage = theme.wallpaper == AppTheme.WALLPAPER_IMAGE
     val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val localDirty = working != initial
+    val localDirty = working != initial || hasColorChanges
     val canSave = localDirty || galleryDirty
     val hasAppearanceOverrides = working != working.withoutAppearanceOverrides()
 
     fun commitAppearance(next: ThemeAppearance, coalesceKey: String? = null) {
         val bounded = next.bounded()
         if (bounded == working) return
-        history.record(working, bounded, coalesceKey)
-        working = bounded
+        val previous = StudioDraftSnapshot(working, workingColors)
+        working = history.recordDraft(previous, previous.copy(appearance = bounded), coalesceKey).appearance
+    }
+
+    fun commitColors(nextColors: Map<String, Long>, coalesceKey: String?) {
+        val previous = StudioDraftSnapshot(working, workingColors)
+        workingColors = history.recordDraft(previous, previous.copy(colors = nextColors), coalesceKey).colors
     }
 
     fun commitStyle(nextStyle: SurfaceStyle, coalesceKey: String? = null) {
@@ -197,11 +202,17 @@ internal fun AppearanceEditorDialog(
     }
 
     fun undo() {
-        history.undo()?.let { working = it }
+        history.undoDraft()?.let {
+            working = it.appearance
+            workingColors = it.colors
+        }
     }
 
     fun redo() {
-        history.redo()?.let { working = it }
+        history.redoDraft()?.let {
+            working = it.appearance
+            workingColors = it.colors
+        }
     }
 
     fun requestClose() {
@@ -322,7 +333,7 @@ internal fun AppearanceEditorDialog(
                             onSave(working.bounded())
                         },
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
-                        enabled = canSave || hasColorChanges,
+                        enabled = canSave,
                         modifier = Modifier.searchableSetting(
                             SettingsSection.THEMES,
                             L.settings.themeAppearance.save,
@@ -477,10 +488,22 @@ internal fun AppearanceEditorDialog(
                         ) {
                             when (category) {
                                 AppearanceCategory.COLORS -> AppearancePaletteEditor(
-                                    baseTheme = theme, workingColors = workingColors, onChange = { workingColors = it }
+                                    baseTheme = theme, workingColors = workingColors, onChange = { commitColors(it, "palette") }
                                 )
                                 AppearanceCategory.FOCUS -> EditorCard {
-                                    Text(L.workspacePanel.focusNow, style = MaterialTheme.typography.labelMedium)
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(12.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Outlined.Info, contentDescription = null)
+                                            Text(L.workspacePanel.focusNow, style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
                                     OverlaySettings()
                                 }
                                 AppearanceCategory.FONTS -> EditorCard {
@@ -506,12 +529,6 @@ internal fun AppearanceEditorDialog(
                                     ) { Text(L.settings.themeFonts.openEditor) }
                                 }
                                 AppearanceCategory.EFFECTS -> {
-                                    if (surface == AppearanceSurface.GLOBAL) {
-                                        EditorCard {
-                                            Text(L.workspacePanel.focusNow, style = MaterialTheme.typography.labelMedium)
-                                            OverlaySettings()
-                                        }
-                                    }
                                     // Blur tri-state + strength.
                                     SearchableSetting(
                                         SettingsSection.THEMES,

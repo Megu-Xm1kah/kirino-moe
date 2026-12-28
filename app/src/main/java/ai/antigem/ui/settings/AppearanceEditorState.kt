@@ -38,19 +38,26 @@ internal fun ThemeAppearance.withSurfaceStyle(surface: AppearanceSurface, style:
 internal fun ThemeAppearance.withoutAppearanceOverrides(): ThemeAppearance =
     ThemeAppearance(uiFont = uiFont, monoFont = monoFont)
 
+internal data class StudioDraftSnapshot(
+    val appearance: ThemeAppearance,
+    val colors: Map<String, Long> = emptyMap()
+)
+
 /**
  * Bounded undo/redo history for the appearance editor. Consecutive edits sharing a non-null [coalesceKey] replace
  * the newest snapshot instead of adding one, so a whole slider drag or crop gesture is a single undo step.
  */
 internal class AppearanceUndoHistory(
     initial: ThemeAppearance,
-    private val maxUndoSteps: Int = DEFAULT_MAX_UNDO_STEPS
+    private val maxUndoSteps: Int = DEFAULT_MAX_UNDO_STEPS,
+    initialColors: Map<String, Long> = emptyMap()
 ) {
-    private val entries = ArrayList<ThemeAppearance>().apply { add(initial) }
+    private val entries = arrayListOf(StudioDraftSnapshot(initial, initialColors))
     private var index = 0
     private var coalesceKey: String? = null
 
-    val current: ThemeAppearance get() = entries[index]
+    val current: ThemeAppearance get() = entries[index].appearance
+    val currentColors: Map<String, Long> get() = entries[index].colors
     val canUndo: Boolean get() = index > 0
     val canRedo: Boolean get() = index < entries.lastIndex
     val undoCount: Int get() = index
@@ -59,8 +66,15 @@ internal class AppearanceUndoHistory(
     /**
      * Records an edit from [previous] to [next]. Returns [next] when it changed anything, else [current].
      */
-    fun record(previous: ThemeAppearance, next: ThemeAppearance, coalesceKey: String? = null): ThemeAppearance {
-        if (previous == next) return current
+    fun record(previous: ThemeAppearance, next: ThemeAppearance, coalesceKey: String? = null): ThemeAppearance =
+        recordDraft(StudioDraftSnapshot(previous, currentColors), StudioDraftSnapshot(next, currentColors), coalesceKey).appearance
+
+    fun recordDraft(
+        previous: StudioDraftSnapshot,
+        next: StudioDraftSnapshot,
+        coalesceKey: String? = null
+    ): StudioDraftSnapshot {
+        if (previous == next) return entries[index]
         if (coalesceKey != null && coalesceKey == this.coalesceKey && index == entries.lastIndex) {
             entries[index] = next
             return next
@@ -85,14 +99,18 @@ internal class AppearanceUndoHistory(
         coalesceKey = null
     }
 
-    fun undo(): ThemeAppearance? {
+    fun undo(): ThemeAppearance? = undoDraft()?.appearance
+
+    fun undoDraft(): StudioDraftSnapshot? {
         if (!canUndo) return null
         index--
         coalesceKey = null
         return entries[index]
     }
 
-    fun redo(): ThemeAppearance? {
+    fun redo(): ThemeAppearance? = redoDraft()?.appearance
+
+    fun redoDraft(): StudioDraftSnapshot? {
         if (!canRedo) return null
         index++
         coalesceKey = null

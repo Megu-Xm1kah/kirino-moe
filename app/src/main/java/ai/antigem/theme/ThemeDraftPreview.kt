@@ -159,7 +159,8 @@ fun ThemeDraftPreview(
             val detached = surface == SurfaceKind.SIDEBAR && panels.history != PanelMode.Classic
             val sidebarShape: Shape = if (detached) RoundedCornerShape(material.cornerDp ?: 24.dp)
                 else DrawerBackdrop.sheetShape(DrawerBackdrop.cornerRadius(material))
-            val sidebarStyle = if (surface == SurfaceKind.SIDEBAR) style else draftAppearance?.sidebar
+            val resolvedSidebarStyle = SurfaceWallpaper.styleOf(draftTheme, SurfaceKind.SIDEBAR)
+            val sidebarStyle = resolvedSidebarStyle
             val sidebarTint = DrawerBackdrop.tintColorOf(sidebarStyle)
             val modal = scene == PreviewScene.SHEET || scene == PreviewScene.DIALOG
             val drawer = scene == PreviewScene.SIDEBAR || scene == PreviewScene.CORE
@@ -176,7 +177,7 @@ fun ThemeDraftPreview(
                 val density = LocalDensity.current
                 // Scale layout and effect radii together, keeping text rasterized at tile resolution.
                 val scale = if (fullScreen) 1f else minOf(maxHeight / 620.dp, maxWidth / 360.dp).coerceIn(.05f, 1f)
-                CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale)) {
+                CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale * previewUiFontMultiplier(chatDisplay))) {
                     val blur = if (modal || drawer) Modifier.drawerContentBackdrop(
                         material = material, hasSidebarWallpaper = wallpaper.image != null || wallpaper.art != null,
                         drawerVisible = remember { androidx.compose.runtime.mutableStateOf(true) },
@@ -314,7 +315,7 @@ fun ThemeDraftPreview(
                                 }
                             }
                             if (drawer) Box(Modifier.fillMaxSize().background(focus.scrim(allowed)))
-                            if (scene == PreviewScene.CORE) FullScreenCoreSample(focus, sidebarStyle)
+                            if (scene == PreviewScene.CORE) FullScreenCoreSample(focus, resolvedSidebarStyle)
                             if (scene == PreviewScene.SIDEBAR) {
                                 val floating = panels.history == PanelMode.Floating
                                 val drawerModifier = Modifier
