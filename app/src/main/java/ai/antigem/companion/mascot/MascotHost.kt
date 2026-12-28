@@ -70,6 +70,8 @@ fun MascotHost(
     onBubbleDismiss: (() -> Unit)? = null,
     hidden: Boolean = false,
     onMetaInteraction: ((MascotMetaEvent) -> Unit)? = null,
+    onOverview: (() -> Unit)? = null,
+    onAvailability: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current.applicationContext
     val settings = MascotPreferences.current()
@@ -99,6 +101,7 @@ fun MascotHost(
         }
     }
 
+    LaunchedEffect(settings.enabled, mascot) { onAvailability(settings.enabled && mascot != null) }
     if (!settings.enabled) return
 
     val loaded = mascot
@@ -153,6 +156,7 @@ fun MascotHost(
         if (controlsVisible && !hidden) {
             MascotLocalControls(
                 settings = settings,
+                onOverview = onOverview,
                 onHide = {
                     MascotPreferences.update(context, settings.copy(enabled = false))
                     controlsVisible = false
@@ -174,6 +178,7 @@ fun MascotHost(
 
 @Composable
 private fun MascotLocalControls(
+    onOverview: (() -> Unit)?,
     settings: MascotSettings,
     onHide: () -> Unit,
     onResetPosition: () -> Unit,
@@ -199,6 +204,9 @@ private fun MascotLocalControls(
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
+            if (onOverview != null) TextButton(onClick = { onClose(); onOverview() }) {
+                Text(L.workspacePanel.overview)
+            }
             TextButton(onClick = onHide) {
                 Text(L.settings.mascot.hide)
             }

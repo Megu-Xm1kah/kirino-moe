@@ -395,7 +395,9 @@ class MainActivity : ComponentActivity() {
             val pageOverviewLayout by switcherPrefs.pageOverviewLayout
                 .collectAsState(initial = switcherPrefs.getPageOverviewLayoutSync())
             // the page overview can be opened (from the switcher's tap or the overview pill)
-            val pageOverviewInUse = switcherTapOpensOverview || overviewPillEnabled
+            val navigation = ai.antigem.ui.drawer.panelOptions().navigation
+            var mascotAvailable by remember { mutableStateOf(false) }
+            val pageOverviewInUse = switcherTapOpensOverview || overviewPillEnabled || navigation in 1..3
             // Its pictures are taken as a page is left (a copy of the screen), so pages cost nothing while they run;
             // Android 7 has no window copy, so only there each page's drawing is recorded for it.
             val pageSnapshotRecording = pageOverviewInUse &&
@@ -451,7 +453,7 @@ class MainActivity : ComponentActivity() {
             // app_mcp: whether the overview covers the pages right now
             LaunchedEffect(showPageOverview) { ai.antigem.data.app.AppUiState.overview.value = showPageOverview }
             // A two-finger tap opens the overview only while it is in use (Settings: the switcher pill or its own pill)
-            SideEffect { twoFingerTapEnabled = switcherTapOpensOverview || overviewPillEnabled }
+            SideEffect { twoFingerTapEnabled = pageOverviewInUse }
             // Overview turned off in Settings: free its page pictures
             LaunchedEffect(switcherTapOpensOverview, overviewPillEnabled) {
                 if (!switcherTapOpensOverview && !overviewPillEnabled) {
@@ -1126,7 +1128,10 @@ class MainActivity : ComponentActivity() {
                                     onDismiss = { showPageOverview = false },
                                     keepScroll = pageOverviewKeepScroll
                                 )
-                                if (!switcherDocked && !hideFloatingOverlays) {
+                                val keepSwitcher = navigation == 0 || navigation == 2 ||
+                                    (navigation == 1 && !mascotAvailable) ||
+                                    (navigation == 3 && !switcherPrefs.getPageOverviewTwoFingerTapSync()) || talkBackOn
+                                if (!switcherDocked && !hideFloatingOverlays && keepSwitcher) {
                                     ai.antigem.ui.components.FloatingSwitcherWidget(
                                         currentViewMode = currentViewMode,
                                         orientation = floatingSwitcherOrientation,
@@ -1229,7 +1234,10 @@ class MainActivity : ComponentActivity() {
                                     controller = companionHostController,
                                     chatViewModel = chatViewModel,
                                     chatBottomAreaTop = chatBottomAreaTop,
-                                    currentViewMode = currentViewMode
+                                    currentViewMode = currentViewMode,
+                                    avoidDrawer = hideFloatingOverlays || showPageOverview,
+                                    onOverview = if (navigation in 1..2) togglePageOverview else null,
+                                    onAvailability = { mascotAvailable = it }
                                 )
 
                                 if (showSwitcherToolsInstall) {

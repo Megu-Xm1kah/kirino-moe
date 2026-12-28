@@ -48,6 +48,17 @@ internal fun WorkspacePanelSettings() {
                 Text(L.workspacePanel.swipe, Modifier.weight(1f))
                 Switch(options.swipe, options::gesture)
             }
+            Column(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.nav,
+                hint = L.workspacePanel.navHint, keywords = "mascot gemini chan switcher gestures")) {
+                Text(L.workspacePanel.nav)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(L.workspacePanel.switcher, L.workspacePanel.mascot, L.workspacePanel.both,
+                        L.workspacePanel.gestures, L.workspacePanel.disabled).forEachIndexed { index, name ->
+                        FilterChip(options.navigation == index, { options.navigate(index) }, { Text(name) })
+                    }
+                }
+                Text(L.workspacePanel.navHint, style = MaterialTheme.typography.bodySmall)
+            }
             Row(Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.companion,
                 keywords = "gemini chan mascot floating window shortcut header"),
                 verticalAlignment = Alignment.CenterVertically) {

@@ -125,6 +125,14 @@ internal class PanelOptions(context: android.content.Context) {
             preset = index, width = if (index == 3) 76 else if (left) 82 else 86))
     }
 
+    var navigation by mutableIntStateOf(prefs.getInt("navigation", 0).coerceIn(0, 4))
+        private set
+
+    fun navigate(mode: Int) {
+        navigation = mode
+        prefs.edit().putInt("navigation", mode).apply()
+    }
+
     fun companion(value: Boolean) {
         companionShortcut = value
         prefs.edit().putBoolean("companionShortcut", value).apply()

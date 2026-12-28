@@ -124,6 +124,11 @@ internal fun CoreSidebar(
     // can cancel Android's touch stream before the user lifts their finger.
     val tracking = pull.active || pull.fraction > 0f || returning
     if (shown || tracking || visible) {
+        val registry = ai.antigem.ui.drawer.LocalDrawerVisibility.current
+        DisposableEffect(registry) {
+            registry?.setOpen(pull, true)
+            onDispose { registry?.clear(pull) }
+        }
         CoreWindow(inlinePreview = tracking, onClose = onClose) {
             BoxWithConstraints(modifier.fillMaxSize()) {
                 val panels = panelOptions()

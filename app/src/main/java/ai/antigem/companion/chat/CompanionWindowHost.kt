@@ -510,7 +510,10 @@ internal fun CompanionWindowHost(
     controller: CompanionWindowController,
     chatViewModel: ChatViewModel,
     chatBottomAreaTop: State<Float?>,
-    currentViewMode: AppViewMode
+    currentViewMode: AppViewMode,
+    avoidDrawer: Boolean = false,
+    onOverview: (() -> Unit)? = null,
+    onAvailability: (Boolean) -> Unit = {}
 ) {
     val activitySnapshot = rememberCompanionActivitySnapshot(chatViewModel)
     val runtimeStateRef = remember { CompanionRuntimeStateRef(currentViewMode, activitySnapshot) }
@@ -677,7 +680,9 @@ internal fun CompanionWindowHost(
             val key = bubble?.first
             if (key != null) dismissedBubbleKey = key else activeQuip = null
         },
-        hidden = hostReady && sheetVisible,
+        hidden = avoidDrawer || (hostReady && sheetVisible),
+        onOverview = onOverview,
+        onAvailability = onAvailability,
         onMetaInteraction = { event -> fireQuip(metaTriggerForEvent(event)) }
     )
 
