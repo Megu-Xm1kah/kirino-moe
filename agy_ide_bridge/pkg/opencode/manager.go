@@ -43,6 +43,7 @@ var errStoppedByUser = errors.New("OpenCode is stopped. Start it first.")
 
 // Manager owns the OpenCode server process and serves /api/opencode/.
 type Manager struct {
+	featureCLI func(context.Context, ...string) (string, error)
 	HomeDir      string
 	WorkspaceDir string
 	// BinPath is the --opencode-bin flag ("" = look it up).
@@ -454,6 +455,11 @@ func (m *Manager) Call(ctx context.Context, method, path string, body interface{
 	if err := m.Ensure(ctx); err != nil {
 		return err
 	}
+	return m.callLive(ctx, method, path, body, out)
+}
+
+// callLive never starts a server, even if Stop races a request.
+func (m *Manager) callLive(ctx context.Context, method, path string, body interface{}, out interface{}) error {
 	base, password := m.target()
 	var rd io.Reader
 	if body != nil {
@@ -501,6 +507,9 @@ func (m *Manager) Call(ctx context.Context, method, path string, body interface{
 //	*    /api/opencode/x/{path}           relayed to OpenCode's /api/{path} (SSE included: /x/event)
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/opencode")
+	if m.serveFeature(w, r, path) {
+		return
+	}
 	switch {
 	case path == "/x" || strings.HasPrefix(path, "/x/"):
 		m.proxy(w, r, strings.TrimPrefix(path, "/x"))
