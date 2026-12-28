@@ -212,9 +212,13 @@ class OpenCodeTranscriptTest {
         assertTrue(ask.any { it.jsonObject.str("action") == "shell" && it.jsonObject.str("effect") == "ask" })
         assertTrue(ask.any { it.jsonObject.str("action") == "edit" })
         // the plan agent keeps its own "no edits" rule
-        assertFalse(OpenCodeChatBackend.rules(OpenCodePreferences.MODE_ASK, "plan")!!.any { it.jsonObject.str("action") == "edit" })
+        val askPlan = OpenCodeChatBackend.rules(OpenCodePreferences.MODE_ASK, "plan")!!
+        assertFalse(askPlan.any { it.jsonObject.str("action") == "edit" && it.jsonObject.str("effect") != "deny" })
         val auto = OpenCodeChatBackend.rules(OpenCodePreferences.MODE_AUTO, "plan")!!
         assertEquals("deny", auto.last().jsonObject.str("effect"))
+        val autoNoTools = OpenCodeChatBackend.rules(OpenCodePreferences.MODE_AUTO, "notools")!!
+        assertEquals("*", autoNoTools.last().jsonObject.str("action"))
+        assertEquals("deny", autoNoTools.last().jsonObject.str("effect"))
         assertNull(OpenCodeChatBackend.rules(OpenCodePreferences.MODE_DEFAULT, "build"))
     }
 

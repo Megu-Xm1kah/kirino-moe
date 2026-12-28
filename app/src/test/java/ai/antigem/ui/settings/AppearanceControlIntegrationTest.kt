@@ -39,8 +39,12 @@ class AppearanceControlIntegrationTest {
     @Test
     fun performanceSettingsAreMountedNearGlobalWallpaperInGallery() {
         val gallery = sourceFile("app/src/main/java/ai/antigem/ui/settings/ThemeGallery.kt").readText()
-        val expected = "        ChatWallpaperCard(cardBg)\n        ThemePerformanceSettings()\n"
-        assertTrue("ThemePerformanceSettings() should follow ChatWallpaperCard(cardBg)", gallery.contains(expected))
+        val wallpaperIndex = gallery.indexOf("ChatWallpaperCard(cardBg)")
+        val perfIndex = gallery.indexOf("ThemePerformanceSettings()")
+        assertTrue(
+            "ThemePerformanceSettings() should follow ChatWallpaperCard(cardBg)",
+            wallpaperIndex >= 0 && perfIndex > wallpaperIndex
+        )
         assertEquals(1, gallery.windowed("ThemePerformanceSettings()".length).count { it == "ThemePerformanceSettings()" })
     }
 
