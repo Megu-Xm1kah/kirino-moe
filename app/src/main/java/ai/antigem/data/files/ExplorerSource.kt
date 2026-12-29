@@ -9,11 +9,30 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlin.coroutines.coroutineContext
 import ai.antigem.i18n.L
+
+internal fun boundedChildCount(directory: File): Int = try {
+    Files.newDirectoryStream(directory.toPath()).use { entries ->
+        val iterator = entries.iterator()
+        var count = 0
+        while (count < 1001 && iterator.hasNext()) {
+            iterator.next()
+            count++
+        }
+        count
+    }
+} catch (_: java.io.IOException) {
+    0
+} catch (_: java.nio.file.DirectoryIteratorException) {
+    0
+} catch (_: SecurityException) {
+    0
+}
 
 /**
  * Where the Files screen reads and changes files. [BRIDGE]: the bridge's machine (this phone in local mode, the server
@@ -118,7 +137,7 @@ object PhoneSource : ExplorerSource {
             ext = if (isDir) "" else f.extension.lowercase(),
             symlink = symlink,
             mode = (if (isDir) "d" else "-") + (if (f.canRead()) "r" else "-") + (if (f.canWrite()) "w" else "-"),
-            childCount = if (isDir) (f.list()?.size ?: 0).coerceAtMost(1001) else 0
+            childCount = if (isDir) boundedChildCount(f) else 0
         )
     }
 
