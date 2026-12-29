@@ -1290,6 +1290,7 @@
     "chat.slashCommandOverlay.skillsPlugins": "Skills & plugins",
     "chat.stepGroupPill.toolCall": "tool call",
     "chat.profile.mode": "Mode",
+    "chat.profile.imagegen": "Generate an image with Gemini Web or edit an attached reference",
     "chat.profile.breakdown": "{visible} visible · {hidden} expanded characters. Excludes provider instructions, schemas and history.",
     "chat.profile.effort": "Thinking",
     "chat.profile.keep": "Keep",

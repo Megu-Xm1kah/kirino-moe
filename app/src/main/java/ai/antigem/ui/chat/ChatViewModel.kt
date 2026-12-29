@@ -1293,7 +1293,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val jarvis = ai.antigem.data.jarvis.JarvisController
         val chatId = currentConversation.value?.id
         // (EGM's commands tell a Jarvis chat to run the reviewers as task chats)
-        val typed = PromptExpansion.expand(content, jarvis = jarvis.isAttached && jarvis.isJarvisTarget(chatId))
+        val nativeImage = isOpenCodeActive && routedOpenCodeBackend.selectedModelId.value.startsWith("gemini-web/") &&
+            Regex("^/imagegen(?:\\s|$)", RegexOption.IGNORE_CASE).containsMatchIn(content.trimStart())
+        val typed = if (nativeImage) content else PromptExpansion.expand(content, jarvis = jarvis.isAttached && jarvis.isJarvisTarget(chatId))
         val expanded = if (listed.isEmpty()) typed
             else listOf(typed, ai.antigem.data.files.AttachedFiles.block(listed)).filter { it.isNotBlank() }.joinToString("\n\n")
         // a Jarvis chat on screen: its message carries Jarvis' hidden note (or goes to the voice Jarvis chat as a typed turn)
@@ -1308,7 +1310,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // ...unless the message starts with the agent's own command: then it goes after the command, or waits
         val placement = if (normal) hiddenPlacement(typed) else HiddenPlacement.FRONT
         // NoTools has no child-chat tools or project work. Keep explicit commands, files and user context.
-        val plainChat = normal && isOpenCodeActive && routedOpenCodeBackend.agent.value == "notools"
+        val plainChat = normal && isOpenCodeActive && (nativeImage || routedOpenCodeBackend.agent.value == "notools")
         val send: (String?) -> Unit = { memory ->
             val prompt = when {
                 !normal -> intercepted

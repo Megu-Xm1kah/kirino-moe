@@ -1365,7 +1365,8 @@ class OpenCodeChatBackend(
                 }
                 return@launch
             }
-            if (slashName != null && slashName in commandNames) {
+            val nativeImage = slashName.equals("imagegen", ignoreCase = true) && _selectedModelId.value.startsWith("gemini-web/")
+            if (!nativeImage && slashName != null && slashName in commandNames) {
                 val args = typed.removePrefix("/$slashName").trim()
                 val r = client.post("/session/${conv.id}/command", buildJsonObject {
                     put("name", slashName)

@@ -1709,7 +1709,21 @@ fun ChatScreen(
     val openCodeSlashCommands by openCodeBackend.slashCommands.collectAsStateWithLifecycle()
     // each agent's own list (what it really loads: the user's, the plugins' and the project's skills, its commands)
     val dshSlashCommands by viewModel.dshBackend.slashCommands.collectAsStateWithLifecycle()
-    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isOpenCodeChat) openCodeSlashCommands else if (isLocalChat) emptyList() else if (isDshChat) dshSlashCommands else allSlashCommands
+    val effectiveSlashCommands = when {
+        isClaudeChat -> claudeSlashCommands
+        isCodexChat -> codexSlashCommands
+        isOpenCodeChat && selectedModelId.startsWith("gemini-web/") -> {
+            val description = L.chat.profile.imagegen
+            remember(openCodeSlashCommands, description) {
+                listOf(ai.antigem.data.remote.SlashCommandItem("imagegen", "/imagegen", description, "command")) +
+                    openCodeSlashCommands.filterNot { it.name.equals("imagegen", ignoreCase = true) }
+            }
+        }
+        isOpenCodeChat -> openCodeSlashCommands
+        isLocalChat -> emptyList()
+        isDshChat -> dshSlashCommands
+        else -> allSlashCommands
+    }
 
     // the "/" menu follows the open chat's project
     LaunchedEffect(currentConv?.id, currentConv?.workspaceUri, currentConv?.agent) {
