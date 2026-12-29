@@ -97,6 +97,8 @@ import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
+import ai.antigem.ui.bubble.FloatingChatActivity
+import ai.antigem.ui.chat.ChatViewModelHolder
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ModelFamily
 import ai.antigem.domain.model.ModelQuota
@@ -726,9 +728,14 @@ fun ChatInputBar(
     val attachmentsBusy = isUploadingAttachment || attachmentProgress.isNotEmpty()
     val familyColor = if (selectedModel.family == ModelFamily.CLAUDE) windowColors.primary else windowColors.info
     // Only the main chat supplies the lock callback. Teams and Studio can coexist with a retained chat.
-    val compactPills = onToggleComposerLock != null && when (
-        ai.antigem.ui.chat.ChatViewModelHolder.peek()?.activeAgent?.collectAsState()?.value
-    ) {
+    val chat = if (onToggleComposerLock == null) null else {
+        val floating = remember(context) {
+            generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+                .any { it is FloatingChatActivity }
+        }
+        if (floating) ChatViewModelHolder.peekFloating() else ChatViewModelHolder.peek()
+    }
+    val compactPills = when (chat?.activeAgent?.collectAsState()?.value) {
         AgentKind.AGY, AgentKind.CODEX, AgentKind.OPENCODE -> true
         else -> false
     }
