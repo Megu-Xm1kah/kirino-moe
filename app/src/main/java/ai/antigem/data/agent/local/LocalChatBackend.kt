@@ -25,8 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Deferred
 import java.util.UUID
 import ai.antigem.i18n.L
 
@@ -99,8 +99,28 @@ class LocalChatBackend(
     private var chat: LocalChat? = null
     /** The chat the screen shows; a turn that finishes in another chat only saves. */
     @Volatile private var openId: String? = null
-    private var turnJob: Job? = null
-    private val turnLock = Mutex()
+    private var selection = 0L
+    private var refresh = 0L
+    private var tail: Job? = null
+
+    // Reserve order at submission time, including reads and read-modify-write operations.
+    // Inference runs outside this queue so navigation stays available during a turn.
+    @Synchronized private fun <T> disk(id: String? = null, action: () -> T): Deferred<Result<T>> {
+        val previous = tail
+        return backendScope.async(Dispatchers.IO) {
+            previous?.join()
+            runCatching(action).onFailure { error ->
+                Log.w(TAG, "Local chat storage failed", error)
+                if (id != null) active(id) { _conversationError.value = error.message ?: L.agent.localChatBackend.theModelFailed }
+            }
+        }.also { tail = it }
+    }
+
+    @Synchronized private fun active(id: String, action: () -> Unit) {
+        if (openId == id && localConversation()?.id == id) action()
+    }
+
+    private fun currentChat() = chat?.takeIf { it.id == localConversation()?.id && it.id == openId }
     /** The answer being written: shown while it streams (only in its own chat). */
     @Volatile private var live: ChatMessage? = null
     /** The chat whose answer (or compaction) is running; the engine does one at a time. */
@@ -125,7 +145,9 @@ class LocalChatBackend(
     }
 
     /** Leaves the chat on screen (another agent's chat opens). */
-    override fun detach() {
+    @Synchronized override fun detach() {
+        selection++
+        _contextUsed.value = 0
         openId = null
         chat = null
         syncStreaming()
@@ -135,9 +157,12 @@ class LocalChatBackend(
         _notice.value = null
     }
 
-    private fun reloadList() {
-        backendScope.launch(Dispatchers.IO) {
-            _conversations.value = chats.list().map { it.toConversation() }
+    @Synchronized private fun reloadList() {
+        val request = ++refresh
+        disk {
+            if (synchronized(this) { request != refresh }) return@disk
+            val list = chats.list().map { it.toConversation() }
+            synchronized(this) { if (request == refresh) _conversations.value = list }
         }
     }
 
@@ -183,7 +208,8 @@ class LocalChatBackend(
 
     // ------------------------------------------------------------------ chats
 
-    override fun startNewChat() {
+    @Synchronized override fun startNewChat() {
+        selection++
         val id = NEW_PREFIX + UUID.randomUUID()
         chat = null
         openId = id
@@ -199,7 +225,8 @@ class LocalChatBackend(
         if (_status.value == null) refreshModels()
     }
 
-    override fun selectConversation(id: String) {
+    @Synchronized override fun selectConversation(id: String) {
+        val request = ++selection
         // the chat on screen changes now: never the previous chat's messages while this one loads
         openId = id
         chat = null
@@ -208,36 +235,40 @@ class LocalChatBackend(
         _conversationError.value = null
         _notice.value = null
         _isLoadingConversation.value = true
-        _conversations.value.find { it.id == id }?.let { conv ->
+        (_conversations.value.find { it.id == id } ?: Conversation(
+            id = id, title = "", modelId = "", sessionId = id, agent = AgentKind.LOCAL
+        )).let { conv ->
             store.currentConversation.value = conv
             if (conv.modelId.isNotBlank()) _selectedModelId.value = conv.modelId
         }
         syncStreaming()
-        backendScope.launch(Dispatchers.IO) {
+        disk(id) {
             ai.antigem.ui.chat.ChatPerf.mark("request", "read file", id)
             val c = chats.load(id)
             ai.antigem.ui.chat.ChatPerf.mark("history applied", "read + decoded, messages=${c?.messages?.size}", id)
-            if (openId != id) return@launch
-            if (c == null) {
-                startNewChat()
-                return@launch
+            active(id) {
+                if (request != selection) return@active
+                if (c == null) {
+                    startNewChat()
+                    return@active
+                }
+                chat = c
+                store.currentConversation.value = c.toConversation()
+                if (c.modelId.isNotBlank()) _selectedModelId.value = c.modelId
+                _contextUsed.value = c.lastTokens.takeIf { it > 0 } ?: estimate(c)
+                emit()
+                _isLoadingConversation.value = false
             }
-            chat = c
-            store.currentConversation.value = c.toConversation()
-            if (c.modelId.isNotBlank()) _selectedModelId.value = c.modelId
-            _contextUsed.value = c.lastTokens.takeIf { it > 0 } ?: estimate(c)
-            emit()
-            _isLoadingConversation.value = false
         }
     }
 
-    override fun deleteConversation(id: String) {
+    @Synchronized override fun deleteConversation(id: String) {
         // never delete a chat while its answer streams: the turn would save the file again at the end and resurrect it
         if (streamingId == id) {
-            _conversationError.value = L.agent.localChatBackend.waitForTheAnswerToFinish
+            active(id) { _conversationError.value = L.agent.localChatBackend.waitForTheAnswerToFinish }
             return
         }
-        backendScope.launch(Dispatchers.IO) {
+        disk(id) {
             chats.delete(id)
             LocalLlmEngine.forget(id)
             reloadList()
@@ -245,17 +276,21 @@ class LocalChatBackend(
         if (openId == id) startNewChat()
     }
 
-    override fun forkConversation(id: String) {
-        backendScope.launch(Dispatchers.IO) {
-            val src = chats.load(id) ?: return@launch
+    @Synchronized override fun forkConversation(id: String) {
+        val request = selection
+        disk(id) {
+            val src = chats.load(id) ?: return@disk
+            try {
             // its own copies of the images: deleting one chat never takes the other's
             val messages = src.messages.map { m ->
                 if (m.images.isEmpty()) m else m.copy(images = m.images.mapNotNull { p -> runCatching { java.io.File(p).readBytes() }.getOrNull()?.let { chats.saveImage(it) } })
             }
             val copy = src.copy(id = CHAT_PREFIX + UUID.randomUUID(), title = src.title + " (fork)", createdAt = now(), updatedAt = now(), messages = messages)
             chats.save(copy)
-            reloadList()
-            selectConversation(copy.id)
+            synchronized(this) { if (selection == request) selectConversation(copy.id) }
+            } finally {
+                reloadList()
+            }
         }
     }
 
@@ -264,14 +299,13 @@ class LocalChatBackend(
     override fun setArchived(id: String, archived: Boolean) = edit(id) { it.copy(archived = archived) }
 
     private fun edit(id: String, change: (LocalChat) -> LocalChat) {
-        backendScope.launch(Dispatchers.IO) {
-            // read the open chat on the IO thread from the field at call time; use a local snapshot for the write
-            val c = (if (chat?.id == id) chat else chats.load(id)) ?: return@launch
+        disk(id) {
+            val c = chats.load(id) ?: return@disk
             val changed = change(c)
             chats.save(changed)
-            if (chat?.id == id) {
-                chat = changed
-                store.currentConversation.value = changed.toConversation()
+            active(id) {
+                chat = currentChat()?.let(change)
+                chat?.let { store.currentConversation.value = it.toConversation() }
             }
             reloadList()
         }
@@ -280,18 +314,17 @@ class LocalChatBackend(
     /** Messages of a chat that is not open (sidebar export / share). */
     suspend fun loadMessages(id: String): List<ChatMessage> = chats.load(id)?.messages?.map { it.toChatMessage(id) }.orEmpty()
 
-    override fun selectModel(modelId: String) {
+    @Synchronized override fun selectModel(modelId: String) {
         _selectedModelId.value = modelId
         prefs.setModel(modelId)
-        val c = chat
+        val c = currentChat()
         if (c != null) {
             val updated = c.copy(modelId = modelId)
             chat = updated
-            // capture the snapshot: `chat` can become null (chat switched/detached) before the IO coroutine runs
-            backendScope.launch(Dispatchers.IO) { chats.save(updated); reloadList() }
+            edit(c.id) { it.copy(modelId = modelId) }
             store.currentConversation.value = updated.toConversation()
         } else {
-            store.currentConversation.value?.takeIf { it.agent == AgentKind.LOCAL }?.let { store.currentConversation.value = it.copy(modelId = modelId) }
+            localConversation()?.takeIf { it.id == openId }?.let { store.currentConversation.value = it.copy(modelId = modelId) }
         }
         selectedModel()?.let { warmUp(it) }
     }
@@ -318,7 +351,7 @@ class LocalChatBackend(
 
     // ------------------------------------------------------------------ sending
 
-    override fun sendMessage(content: String) {
+    @Synchronized override fun sendMessage(content: String) {
         val attachments = store.attachments.value
         if (!canSend(content, attachments)) return
         val conv = localConversation() ?: return
@@ -327,7 +360,7 @@ class LocalChatBackend(
     }
 
     /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
-    override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean {
+    @Synchronized override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean {
         if (!canSend(content, attachments)) return false
         val conv = localConversation() ?: return false
         sendNow(content, attachments, conv)
@@ -338,6 +371,8 @@ class LocalChatBackend(
         store.currentConversation.value?.takeIf { it.agent == AgentKind.LOCAL }
 
     private fun canSend(content: String, attachments: List<ChatAttachment>): Boolean {
+        val id = localConversation()?.id ?: return false
+        if (openId != id || _isLoadingConversation.value || (!id.startsWith(NEW_PREFIX) && currentChat() == null)) return false
         val text = content.trim()
         if (text.isEmpty() && attachments.isEmpty()) return false
         if (streamingId != null) {
@@ -389,8 +424,8 @@ class LocalChatBackend(
             ?: a.localUri?.let { u -> runCatching { application.contentResolver.openInputStream(android.net.Uri.parse(u))?.use { it.readBytes() } }.getOrNull() }
 
     /** Writes the answer to the last user message again (the old answer and anything after it go). */
-    fun regenerate(messageId: String) {
-        val c = chat ?: return
+    @Synchronized fun regenerate(messageId: String) {
+        val c = currentChat() ?: return
         if (streamingId != null) return
         val i = c.messages.indexOfFirst { it.id == messageId }
         if (i < 0 || i <= c.summaryIndex) return
@@ -402,15 +437,19 @@ class LocalChatBackend(
     }
 
     /** Takes back a sent message and what came after it; its text goes back to the input box. */
-    fun editMessage(messageId: String, onRestored: (String) -> Unit) {
-        val c = chat ?: return
+    @Synchronized fun editMessage(messageId: String, onRestored: (String) -> Unit) {
+        val c = currentChat() ?: return
         if (streamingId != null) return
         val i = c.messages.indexOfFirst { it.id == messageId && it.role == "user" }
         if (i < 0 || i <= c.summaryIndex) return
         val text = c.messages[i].content
         val changed = c.copy(messages = c.messages.take(i), updatedAt = now())
         chat = changed
-        backendScope.launch(Dispatchers.IO) { chats.save(changed); reloadList() }
+        disk(c.id) {
+            val latest = chats.load(c.id) ?: return@disk
+            chats.save(latest.copy(messages = changed.messages, updatedAt = changed.updatedAt))
+            reloadList()
+        }
         _contextUsed.value = estimate(changed)
         emit()
         onRestored(text)
@@ -421,59 +460,77 @@ class LocalChatBackend(
     }
 
     /** Summarizes the chat so far (Compact): the model then sees only the summary and what comes next. */
-    override fun compact() {
-        val c = chat ?: return
+    @Synchronized override fun compact() {
+        val c = currentChat() ?: return
         if (streamingId != null) return
         streamingId = c.id
         syncStreaming()
-        turnJob = backendScope.launch(Dispatchers.IO) {
-            turnLock.withLock {
-                try {
-                    val done = compactNow(c, reason = "manual")
-                    if (done == null) _conversationError.value = L.agent.localChatBackend.nothingToCompactYet
-                } finally {
-                    streamingId = null
-                    syncStreaming()
+        launchTurn(c.id) {
+            if (compactNow(c, reason = "manual") == null) active(c.id) {
+                _conversationError.value = L.agent.localChatBackend.nothingToCompactYet
+            }
+        }
+    }
+
+    private fun launchTurn(id: String, work: suspend () -> Unit) {
+        backendScope.launch(Dispatchers.IO) {
+            try {
+                work()
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Local turn failed", e)
+                active(id) { _conversationError.value = e.message ?: L.agent.localChatBackend.theModelFailed }
+            }
+        }.invokeOnCompletion {
+            synchronized(this) {
+                live = null
+                streamingId = null
+                syncStreaming()
+                active(id) {
                     _notice.value = null
+                    emit()
                 }
             }
         }
     }
 
-    private fun runTurn(start0: LocalChat, images: List<ai.antigem.domain.model.ChatAttachment> = emptyList()) {
-        var start = start0
+    private fun runTurn(start: LocalChat, images: List<ChatAttachment> = emptyList()) {
+        val previous = chat
+        val draft = localConversation()
+        val fresh = draft?.id?.startsWith(NEW_PREFIX) == true
         chat = start
         openId = start.id
-        val conv = start.toConversation()
-        store.currentConversation.value = conv
+        store.currentConversation.value = start.toConversation()
         _conversationError.value = null
         streamingId = start.id
         syncStreaming()
         live = ChatMessage(id = UUID.randomUUID().toString(), conversationId = start.id, role = MessageRole.ASSISTANT, content = "", isStreaming = true)
         emit()
-        turnJob = backendScope.launch(Dispatchers.IO) {
-            turnLock.withLock {
-                if (images.isNotEmpty()) {
-                    // the images go with the user message: copies the chat keeps (shown again, sent again after a rebuild)
-                    val paths = images.mapNotNull { a -> imageBytes(a)?.let { chats.saveImage(it) } }
-                    val last = start.messages.last()
-                    start = start.copy(messages = start.messages.dropLast(1) + last.copy(images = paths))
-                    chat = start
+        val initial = disk(start.id) {
+            try {
+                val prepared = if (images.isEmpty()) start else {
+                    val paths = images.map { a ->
+                        imageBytes(a)?.let { chats.saveImage(it) } ?: throw java.io.IOException(L.agent.localChatBackend.image)
+                    }
+                    start.copy(messages = start.messages.dropLast(1) + start.messages.last().copy(images = paths))
+                }
+                persist(prepared, fresh)
+                prepared
+            } catch (e: Exception) {
+                active(start.id) {
+                    chat = previous
+                    openId = draft?.id
+                    store.currentConversation.value = draft
+                    _conversationError.value = e.message ?: L.agent.localChatBackend.theModelFailed
                     emit()
                 }
-                chats.save(start)
+                throw e
+            } finally {
                 reloadList()
-                try {
-                    answer(start)
-                } finally {
-                    live = null
-                    streamingId = null
-                    syncStreaming()
-                    _notice.value = null
-                    if (openId == start.id) emit()
-                }
             }
         }
+        launchTurn(start.id) { answer(initial.await().getOrThrow()) }
     }
 
     /** One answer: compacts first when the chat is about to fill the context, retries once after a compaction. */
@@ -482,7 +539,7 @@ class LocalChatBackend(
         val settings = prefs.settings.value
         if (_status.value == null) refreshStatusNow()
         val s = _status.value
-        val model = selectedModel()
+        val model = s?.models?.firstOrNull { it.id == start.modelId && it.installed }
         if (s == null || model == null || s.runtime.path == null || !s.runtime.installed) {
             fail(c, when {
                 !LocalLlm.availableHere(application) -> L.agent.localChatBackend.onDeviceModelsNeedTheServer
@@ -498,8 +555,7 @@ class LocalChatBackend(
         if (settings.autoCompact && c.visible().second.size > 1 && (c.lastTokens.takeIf { it > 0 } ?: estimate(c)) + tokens(lastUser) > limit) {
             compactNow(c.copy(messages = c.messages.dropLast(1)), reason = "auto")?.let { compacted ->
                 c = compacted.copy(messages = compacted.messages + c.messages.last())
-                chat = c
-                chats.save(c)
+                save(c)
             }
         }
         var retried = false
@@ -510,8 +566,7 @@ class LocalChatBackend(
                 val compacted = compactNow(c.copy(messages = c.messages.dropLast(1)), reason = "overflow")
                 if (compacted != null) {
                     c = compacted.copy(messages = compacted.messages + c.messages.last())
-                    chat = c
-                    chats.save(c)
+                    save(c)
                     continue
                 }
             }
@@ -546,12 +601,18 @@ class LocalChatBackend(
         val dirty = java.util.concurrent.atomic.AtomicBoolean(false)
         val started = System.currentTimeMillis()
         // the screen gets the answer as it grows, a few times a second
+        val answerId = live?.id
         val ticker = backendScope.launch {
             while (isActive) {
                 delay(80)
                 if (dirty.getAndSet(false)) {
-                    live = synchronized(text) { live?.copy(content = text.toString(), thoughtText = thought.toString().ifEmpty { null }) }
-                    if (openId == c.id) emit()
+                    synchronized(this@LocalChatBackend) {
+                        val current = live
+                        if (current != null && current.id == answerId) {
+                            live = synchronized(text) { current.copy(content = text.toString(), thoughtText = thought.toString().ifEmpty { null }) }
+                            active(c.id) { emit() }
+                        }
+                    }
                 }
             }
         }
@@ -569,13 +630,12 @@ class LocalChatBackend(
             // a stopped answer has no count: estimate it (the next answer measures again)
             val total = r.totalTokens.takeIf { it > 0 } ?: estimate(withAnswer)
             val done = withAnswer.copy(lastTokens = total)
-            live = null
+            synchronized(this) { live = null }
             save(done)
-            _contextUsed.value = total
             return Outcome.Done
         } catch (e: java.util.concurrent.CancellationException) {
             // Stop (while loading or answering): nothing is saved, the message can be sent again
-            live = null
+            synchronized(this) { live = null }
             if (text.isNotEmpty()) save(c.copy(messages = c.messages + LocalMessage(id = UUID.randomUUID().toString(), role = "assistant", content = text.toString().trim(), modelId = model.id), updatedAt = now()))
             return Outcome.Done
         } catch (e: LocalLlmEngine.ContextOverflowException) {
@@ -598,10 +658,10 @@ class LocalChatBackend(
         val (summary, visible) = c.visible()
         if (visible.size < 2) return null
         val s = _status.value ?: return null
-        val model = selectedModel() ?: return null
+        val model = s.models.firstOrNull { it.id == c.modelId && it.installed } ?: return null
         val rt = s.runtime.path ?: return null
         val settings = prefs.settings.value
-        if (openId == c.id) _notice.value = L.agent.localChatBackend.compactingTheChat
+        active(c.id) { _notice.value = L.agent.localChatBackend.compactingTheChat }
         // i18n: off (prompts the model reads)
         val instruction = "Summarize our conversation so far so it can continue from the summary alone. Keep every fact, " +
             "decision, name, number, code snippet and open question, and the user's latest request in detail. " +
@@ -642,9 +702,9 @@ class LocalChatBackend(
         }
         val text = raw?.trim()
         LocalLlmEngine.forget(c.id)
-        _notice.value = null
+        active(c.id) { _notice.value = null }
         if (text.isNullOrBlank()) {
-            _conversationError.value = L.agent.localChatBackend.couldNotCompactTheChat
+            active(c.id) { _conversationError.value = L.agent.localChatBackend.couldNotCompactTheChat }
             return null
         }
         val compacted = c.copy(
@@ -652,8 +712,7 @@ class LocalChatBackend(
             updatedAt = now()
         )
         val est = tokens(systemPrompt(settings, text))
-        save(compacted.copy(lastTokens = est))
-        _contextUsed.value = est
+        if (reason == "manual") save(compacted.copy(lastTokens = est))
         return compacted.copy(lastTokens = est)
     }
 
@@ -681,18 +740,33 @@ class LocalChatBackend(
         bridge.status().onSuccess { _status.value = it }
     }
 
-    private fun fail(c: LocalChat, message: String, partial: String = "") {
-        val msg = LocalMessage(id = live?.id ?: UUID.randomUUID().toString(), role = "assistant", content = partial.trim(), error = true, modelId = _selectedModelId.value)
-        live = null
+    private suspend fun fail(c: LocalChat, message: String, partial: String = "") {
+        val msg = LocalMessage(id = live?.id ?: UUID.randomUUID().toString(), role = "assistant", content = partial.trim(), error = true, modelId = c.modelId)
+        synchronized(this) { live = null }
         save(c.copy(messages = c.messages + msg, updatedAt = now()))
-        if (openId == c.id) _conversationError.value = message
+        active(c.id) { _conversationError.value = message }
     }
 
-    private fun save(c: LocalChat) {
-        chats.save(c)
-        if (openId == c.id || chat?.id == c.id) chat = c
-        reloadList()
-        if (openId == c.id) emit()
+    private suspend fun save(c: LocalChat) {
+        disk(c.id) {
+            persist(c, fresh = false)
+            reloadList()
+        }.await().getOrThrow()
+    }
+
+    // A turn owns the transcript. Metadata may have changed while inference was running.
+    private fun persist(c: LocalChat, fresh: Boolean) {
+        val saved = if (fresh) c else {
+            val latest = checkNotNull(chats.load(c.id))
+            c.copy(title = latest.title, archived = latest.archived, modelId = latest.modelId)
+        }
+        chats.save(saved)
+        active(c.id) {
+            chat = saved
+            store.currentConversation.value = saved.toConversation()
+            _contextUsed.value = saved.lastTokens.takeIf { it > 0 } ?: estimate(saved)
+            emit()
+        }
     }
 
     /** The open chat's messages on screen (with the answer being written). */

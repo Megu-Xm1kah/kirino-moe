@@ -52,38 +52,64 @@ data class LocalChat(
 }
 
 /** Local chats, one JSON file each in the app's private files (nothing leaves the phone). */
-class LocalChatStore(context: Context) {
-    private val dir = File(context.applicationContext.filesDir, "local_chats").apply { mkdirs() }
+class LocalChatStore internal constructor(private val dir: File) {
+    constructor(context: Context) : this(File(context.applicationContext.filesDir, "local_chats"))
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    /** Serializes saves of one chat: callers write the same chat from independent IO coroutines. */
-    private val saveLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private data class Entry(val summary: LocalChat, val images: Set<String>, val size: Long, val modified: Long)
+    private val index = mutableMapOf<File, Entry>()
+    private var sweepNeeded = true
+
+    private fun remember(f: File, chat: LocalChat): Entry {
+        val images = chat.messages.flatMapTo(mutableSetOf()) { it.images }
+        val entry = Entry(chat.copy(messages = emptyList()), images, f.length(), f.lastModified())
+        if (index.put(f, entry)?.images?.any { it !in images } == true) sweepNeeded = true
+        return entry
+    }
 
     private fun file(id: String) = File(dir, id.replace(Regex("[^A-Za-z0-9_.-]"), "_") + ".json")
 
-    fun list(): List<LocalChat> = dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
-        .mapNotNull { f -> runCatching { json.decodeFromString(LocalChat.serializer(), f.readText()) }.getOrNull() }
-        .sortedByDescending { it.updatedAt }
+    /** Only summaries and image references survive a cold scan. Never sweep an incomplete index. */
+    @Synchronized fun list(): List<LocalChat> {
+        val files = dir.listFiles { f -> f.name.endsWith(".json") } ?: return emptyList()
+        if (index.keys.retainAll(files.toSet())) sweepNeeded = true
+        val summaries = files.mapNotNull { f ->
+            index[f]?.takeIf { it.size == f.length() && it.modified == f.lastModified() }?.summary
+                ?: runCatching { remember(f, json.decodeFromString(LocalChat.serializer(), f.readText())).summary }.getOrNull()
+        }
+        if (sweepNeeded && summaries.size == files.size) {
+            val used = index.values.flatMapTo(mutableSetOf()) { it.images }
+            val media = mediaDir.listFiles()
+            if (media != null) {
+                sweepNeeded = false
+                for (f in media) {
+                    if (f.isFile && f.extension == "jpg" && f.absolutePath !in used && !f.delete()) sweepNeeded = true
+                }
+            }
+        }
+        return summaries.sortedByDescending { it.updatedAt }
+    }
 
     fun load(id: String): LocalChat? = file(id).takeIf { it.isFile }?.let { f ->
         runCatching { json.decodeFromString(LocalChat.serializer(), f.readText()) }.getOrNull()
     }
 
-    fun save(chat: LocalChat) {
+    @Synchronized fun save(chat: LocalChat) {
         val f = file(chat.id)
-        val lock = saveLocks.getOrPut(chat.id) { Any() }
-        synchronized(lock) {
-            val tmp = File(f.parentFile, f.name + "." + System.nanoTime() + ".tmp")
+        val tmp = File.createTempFile("chat", ".tmp", dir)
+        try {
             tmp.writeText(json.encodeToString(LocalChat.serializer(), chat))
-            if (!tmp.renameTo(f)) {
-                f.writeText(json.encodeToString(LocalChat.serializer(), chat))
-                tmp.delete()
-            }
+            if (!tmp.renameTo(f)) throw java.io.IOException("Cannot replace local chat")
+            remember(f, chat)
+        } finally {
+            tmp.delete()
         }
     }
 
-    fun delete(id: String) {
-        load(id)?.messages?.flatMap { it.images }?.forEach { File(it).delete() }
-        file(id).delete()
+    @Synchronized fun delete(id: String) {
+        val f = file(id)
+        if (f.exists() && !f.delete()) throw java.io.IOException("Cannot delete local chat")
+        index.remove(f)
+        sweepNeeded = true
     }
 
     private val mediaDir = File(dir, "media").apply { mkdirs() }
@@ -95,8 +121,9 @@ class LocalChatStore(context: Context) {
         if (scale < 1f) bmp = android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
         val f = File(mediaDir, java.util.UUID.randomUUID().toString() + ".jpg")
         return runCatching {
-            f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+            f.outputStream().use { check(bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)) }
+            sweepNeeded = true
             f.absolutePath
-        }.getOrNull()
+        }.onFailure { f.delete() }.getOrNull()
     }
 }
