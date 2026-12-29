@@ -5048,6 +5048,7 @@ private fun AgyCloudModelSheet(
     onSelectModel: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var expandedFamily by rememberSaveable { mutableStateOf<String?>(null) }
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val sheetState = ai.antigem.ui.components.rememberSheetStateFullUnderTalkBack()
     ModalBottomSheet(
@@ -5118,12 +5119,17 @@ private fun AgyCloudModelSheet(
                             )
                             val preferred = variants.firstOrNull { it.id == profileState.profile.effort }
                             val visible = if (preferred == null) variants else listOf(preferred)
-                            visible.forEach { model ->
+                            visible.forEachIndexed { index, model ->
                                 val selected = if (preferred == null) model.id == selectedModelId else active != null
+                                val canExpand = active == null && index == 0 && efforts.isNotEmpty()
                                 AgyCloudModelRow(
                                     model = model,
                                     selected = selected,
-                                    profileControl = if (selected && efforts.isNotEmpty()) {
+                                    expanded = expandedFamily == key,
+                                    onToggleDefaults = if (canExpand) ({
+                                        expandedFamily = if (expandedFamily == key) null else key
+                                    }) else null,
+                                    profileControl = if (efforts.isNotEmpty() && (selected || (canExpand && expandedFamily == key))) {
                                         {
                                             ai.antigem.ui.models.ModelDefaultsRow(
                                                 state = profileState,
@@ -5298,6 +5304,8 @@ private fun AgyCloudSheetNote(
 private fun AgyCloudModelRow(
     model: AiModel,
     selected: Boolean,
+    expanded: Boolean,
+    onToggleDefaults: (() -> Unit)?,
     profileControl: (@Composable () -> Unit)? = null,
     onSelect: () -> Unit
 ) {
@@ -5336,6 +5344,10 @@ private fun AgyCloudModelRow(
                 if (selected) {
                     Spacer(Modifier.width(8.dp))
                     Icon(Icons.Filled.Check, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                } else if (onToggleDefaults != null) {
+                    ai.antigem.ui.models.AgyDefaultsToggle(
+                        model.displayName.ifBlank { model.id }, expanded, onToggleDefaults
+                    )
                 }
             }
             if (profileControl != null) {

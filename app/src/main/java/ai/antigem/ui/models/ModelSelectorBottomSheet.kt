@@ -2,6 +2,8 @@ package ai.antigem.ui.models
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -99,6 +101,7 @@ fun ModelSelectorBottomSheet(
     val overrides by ModelGroupPrefs.overrides(QuotaAgent.AGY).collectAsState()
     val pillWindow by ModelGroupPrefs.pillWindow(QuotaAgent.AGY).collectAsState()
     var editing by remember { mutableStateOf(false) }
+    var expandedFamily by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
 
     val groups = remember(quotaSummary) { AgyQuotaGroups.groups(quotaSummary) }
     var query by remember(availableModels.size >= 8) { mutableStateOf("") }
@@ -238,7 +241,11 @@ fun ModelSelectorBottomSheet(
                                 currentLevel = currentLevel,
                                 accent = blue,
                                 editing = editing,
-                                profileControl = if (!editing && efforts.isNotEmpty() && selectedModelId in efforts) {
+                                expanded = expandedFamily == family.baseId,
+                                onToggleDefaults = {
+                                    expandedFamily = if (expandedFamily == family.baseId) null else family.baseId
+                                },
+                                profileControl = if (!editing && efforts.isNotEmpty()) {
                                     {
                                         ModelDefaultsRow(
                                             state = profileState,
@@ -318,6 +325,8 @@ private fun AgyModelCard(
     currentLevel: String,
     accent: Color,
     editing: Boolean,
+    expanded: Boolean,
+    onToggleDefaults: () -> Unit,
     profileControl: (@Composable () -> Unit)?,
     groupControl: (@Composable () -> Unit)?,
     onSelect: (String) -> Unit,
@@ -360,6 +369,8 @@ private fun AgyModelCard(
                 if (isActive && !editing) {
                     Spacer(Modifier.width(8.dp))
                     Icon(Icons.Outlined.Check, null, Modifier.size(18.dp), tint = accent)
+                } else if (profileControl != null) {
+                    AgyDefaultsToggle(family.baseName, expanded, onToggleDefaults)
                 }
             }
             if (isActive && !editing && variants.size > 1) {
@@ -386,7 +397,7 @@ private fun AgyModelCard(
                     }
                 }
             }
-            if (profileControl != null) {
+            if (profileControl != null && (isActive || expanded)) {
                 Spacer(Modifier.height(7.dp))
                 profileControl()
             }
@@ -395,6 +406,19 @@ private fun AgyModelCard(
                 groupControl()
             }
         }
+    }
+}
+
+@Composable
+internal fun AgyDefaultsToggle(name: String, expanded: Boolean, onToggle: () -> Unit) {
+    val action = if (expanded) L.common.collapse else L.common.expand
+    IconButton(onClick = onToggle, modifier = Modifier.size(40.dp)) {
+        Icon(
+            if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.Tune,
+            contentDescription = "$action · $name · ${L.common.options}",
+            tint = agyBlue(),
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
