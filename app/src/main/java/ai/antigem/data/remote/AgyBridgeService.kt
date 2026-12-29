@@ -672,7 +672,11 @@ class AgyBridgeService(
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(Exception("HTTP ${response.code}"))
                 }
-                val bytes = response.body?.bytes() ?: ByteArray(0)
+                val body = checkNotNull(response.body)
+                val length = body.contentLength()
+                require(length <= ConversationArchive.MAX_BYTES)
+                val bytes = body.byteStream().use { ConversationArchive.read(it) }
+                check(bytes.isNotEmpty() && (length < 0 || length == bytes.size.toLong()))
                 val title = response.header("X-Conversation-Title") ?: conversationId
                 val contentDisposition = response.header("Content-Disposition") ?: ""
                 var filename = ""
@@ -701,6 +705,7 @@ class AgyBridgeService(
         replace: Boolean = false
     ): Result<AgyConversationSummary> = withContext(Dispatchers.IO) {
         try {
+            require(archiveBytes.isNotEmpty() && archiveBytes.size <= ConversationArchive.MAX_BYTES)
             val body = archiveBytes.toRequestBody("application/octet-stream".toMediaType())
             val request = Request.Builder()
                 .url("$httpBaseUrl/api/conversations/restore" + if (replace) "?replace=1" else "")

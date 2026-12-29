@@ -3059,9 +3059,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _isSharedConversationLoading.value = true
         sharedConversationLoadJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                if (bytes != null && bytes.isNotEmpty()) {
-                    val shownTitle = sharedArchiveTitle(bytes) ?: name ?: "chat"
+                val bytes = context.contentResolver.openInputStream(uri)?.use {
+                    ai.antigem.data.remote.ConversationArchive.read(it)
+                } ?: throw java.io.IOException("Cannot open shared conversation")
+                if (bytes.isEmpty()) throw java.io.IOException("Empty shared conversation")
+                if (isActive) {
+                    val shownTitle = ai.antigem.data.remote.ConversationArchive.title(bytes) ?: name ?: "chat"
                     val notImported = suspend {
                         withContext(Dispatchers.Main) {
                             ai.antigem.ui.components.AppToastHelper.showToast(L.chat.viewModel.theChatWasNotImported, ai.antigem.ui.components.ChatToastType.INFO)
@@ -3142,19 +3145,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-
-    /** The title in a `.antigem` archive's manifest.json, for the import question (null: none). */
-    private fun sharedArchiveTitle(bytes: ByteArray): String? = runCatching {
-        java.util.zip.ZipInputStream(bytes.inputStream()).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                if (entry.name == "manifest.json") {
-                    return@runCatching org.json.JSONObject(zip.readBytes().toString(Charsets.UTF_8)).optString("title").trim().take(80).ifBlank { null }
-                }
-            }
-            null
-        }
-    }.getOrNull()
 
     /**
      * A restored Antigravity chat can only be shown once the hub is up (its steps come from the hub): open it then.

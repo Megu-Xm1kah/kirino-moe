@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"gemini-server/pkg/buildinfo"
 	"io"
@@ -461,28 +462,6 @@ func getSafeTempDir() string {
 	return os.TempDir()
 }
 
-func addFileToZip(zw *zip.Writer, srcPath, zipPath string) {
-	info, err := os.Stat(srcPath)
-	if err != nil {
-		return
-	}
-	data, err := os.ReadFile(srcPath)
-	if err != nil {
-		return
-	}
-	header := &zip.FileHeader{
-		Name:     filepath.ToSlash(zipPath),
-		Method:   zip.Deflate,
-		Modified: info.ModTime(),
-	}
-	header.SetMode(info.Mode())
-	f, err := zw.CreateHeader(header)
-	if err != nil {
-		return
-	}
-	_, _ = f.Write(data)
-}
-
 func (h *Handler) ExportConversationArchiveHandler(w http.ResponseWriter, r *http.Request) {
 	convID := strings.TrimPrefix(r.URL.Path, "/api/conversations/")
 	convID = strings.TrimSuffix(convID, "/export")
@@ -498,61 +477,14 @@ func (h *Handler) ExportConversationArchiveHandler(w http.ResponseWriter, r *htt
 	convDbPath := filepath.Join(h.Cfg.AppDataDir, "conversations", convID+".db")
 	annotationsPath := filepath.Join(h.Cfg.AppDataDir, "annotations", convID+".pbtxt")
 
-	hasDir := false
-	if fi, err := os.Stat(convDir); err == nil && fi.IsDir() {
-		hasDir = true
-	}
-	hasDb := false
-	if fi, err := os.Stat(convDbPath); err == nil && !fi.IsDir() {
-		hasDb = true
-	}
-
-	if !hasDir && !hasDb {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "conversation not found"})
+	archiveMu.Lock()
+	unlock := sync.OnceFunc(archiveMu.Unlock)
+	defer unlock()
+	title, err := archiveTitle(convDir, convID)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
 		return
 	}
-
-	title := convID
-	if len(title) > 8 {
-		title = title[:8]
-	}
-	titleFile := filepath.Join(convDir, "custom_title.txt")
-	if tData, err := os.ReadFile(titleFile); err == nil && len(tData) > 0 {
-		tStr := strings.TrimSpace(string(tData))
-		if tStr != "" {
-			title = tStr
-		}
-	} else {
-		transcriptPath := filepath.Join(convDir, ".system_generated", "logs", "transcript.jsonl")
-		if file, err := os.Open(transcriptPath); err == nil {
-			sc := bufio.NewScanner(file)
-			buf := make([]byte, 64*1024)
-			sc.Buffer(buf, 1024*1024)
-			for sc.Scan() {
-				line := strings.TrimSpace(sc.Text())
-				if line == "" {
-					continue
-				}
-				var step struct {
-					Type    string `json:"type"`
-					Content string `json:"content"`
-				}
-				if err := json.Unmarshal([]byte(line), &step); err == nil && step.Type == "USER_INPUT" && step.Content != "" {
-					cleanPrompt := transcript.ExtractPromptText(step.Content)
-					if cleanPrompt != "" {
-						if runes := []rune(cleanPrompt); len(runes) > 36 {
-							title = string(runes[:36]) + "..."
-						} else {
-							title = cleanPrompt
-						}
-						break
-					}
-				}
-			}
-			file.Close()
-		}
-	}
-
 	manifest := map[string]interface{}{
 		"version":         1,
 		"format":          "antigem_chat_archive",
@@ -560,7 +492,7 @@ func (h *Handler) ExportConversationArchiveHandler(w http.ResponseWriter, r *htt
 		"title":           title,
 		"exported_at":     time.Now().UTC().Format(time.RFC3339),
 	}
-	manifestBytes, _ := json.MarshalIndent(manifest, "", "  ")
+	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 
 	sanitizedTitle := sanitizeNameReg.ReplaceAllString(title, "_")
 	if len(sanitizedTitle) > 40 {
@@ -571,79 +503,49 @@ func (h *Handler) ExportConversationArchiveHandler(w http.ResponseWriter, r *htt
 	}
 	fileName := fmt.Sprintf("%s_%s.antigem", sanitizedTitle, time.Now().Format("20060102_150405"))
 
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	tmp, err := os.CreateTemp(getSafeTempDir(), "agy-export-*")
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer os.Remove(tmp.Name())
+	err = buildArchive(tmp, convDir, convDbPath, annotationsPath, manifestBytes)
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		status := 500
+		if errors.Is(err, os.ErrNotExist) {
+			status = 404
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	unlock()
+	src, err := os.Open(tmp.Name())
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if info.Size() > archiveLimit {
+		http.Error(w, "Archive too large", 413)
+		return
+	}
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", fileName))
 	w.Header().Set("X-Conversation-Id", convID)
 	w.Header().Set("X-Conversation-Title", title)
 
-	zipWriter := zip.NewWriter(w)
-	defer zipWriter.Close()
-
-	// 1. Write manifest.json
-	if f, err := zipWriter.Create("manifest.json"); err == nil {
-		_, _ = f.Write(manifestBytes)
-	}
-
-	// 2. Write conversations/<convID>.db (and -shm, -wal if present)
-	if hasDb {
-		addFileToZip(zipWriter, convDbPath, filepath.Join("conversations", convID+".db"))
-		shmPath := convDbPath + "-shm"
-		if _, err := os.Stat(shmPath); err == nil {
-			addFileToZip(zipWriter, shmPath, filepath.Join("conversations", convID+".db-shm"))
-		}
-		walPath := convDbPath + "-wal"
-		if _, err := os.Stat(walPath); err == nil {
-			addFileToZip(zipWriter, walPath, filepath.Join("conversations", convID+".db-wal"))
-		}
-	}
-
-	// 3. Write brain/<convID>/...
-	if hasDir {
-		_ = filepath.Walk(convDir, func(path string, info os.FileInfo, err error) error {
-			if err != nil || info == nil {
-				return nil
-			}
-			relPath, err := filepath.Rel(h.Cfg.BrainDir, path)
-			if err != nil {
-				return nil
-			}
-			zipRelPath := filepath.ToSlash(filepath.Join("brain", relPath))
-			if info.IsDir() {
-				if !strings.HasSuffix(zipRelPath, "/") {
-					zipRelPath += "/"
-				}
-				header := &zip.FileHeader{
-					Name:     zipRelPath,
-					Method:   zip.Deflate,
-					Modified: info.ModTime(),
-				}
-				header.SetMode(info.Mode())
-				_, _ = zipWriter.CreateHeader(header)
-				return nil
-			}
-
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return nil
-			}
-			header := &zip.FileHeader{
-				Name:     zipRelPath,
-				Method:   zip.Deflate,
-				Modified: info.ModTime(),
-			}
-			header.SetMode(info.Mode())
-			f, err := zipWriter.CreateHeader(header)
-			if err != nil {
-				return nil
-			}
-			_, _ = f.Write(data)
-			return nil
-		})
-	}
-
-	// 4. Write annotations/<convID>.pbtxt
-	if fi, err := os.Stat(annotationsPath); err == nil && !fi.IsDir() {
-		addFileToZip(zipWriter, annotationsPath, filepath.Join("annotations", convID+".pbtxt"))
+	if _, err := io.CopyN(w, src, info.Size()); err != nil {
+		panic(http.ErrAbortHandler)
 	}
 }
 
@@ -653,103 +555,52 @@ func (h *Handler) RestoreConversationHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	tempDir := filepath.Join(getSafeTempDir(), fmt.Sprintf("agy_restore_%d", time.Now().UnixNano()))
-	_ = os.MkdirAll(tempDir, 0755)
-	defer os.RemoveAll(tempDir)
-
-	var readerAt io.ReaderAt
-	var size int64
-
+	var input io.Reader = r.Body
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-		err := r.ParseMultipartForm(128 << 20)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Failed to parse multipart form: " + err.Error()})
+		r.Body = http.MaxBytesReader(w, r.Body, archiveLimit+(1<<20))
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			http.Error(w, "Invalid multipart form", 400)
 			return
 		}
+		defer r.MultipartForm.RemoveAll()
 		file, _, err := r.FormFile("file")
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "No 'file' in multipart form: " + err.Error()})
+			http.Error(w, "Missing file", 400)
 			return
 		}
 		defer file.Close()
-
-		tempZip := filepath.Join(tempDir, "upload.zip")
-		out, err := os.Create(tempZip)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to create temp zip: " + err.Error()})
-			return
-		}
-		n, err := io.Copy(out, file)
-		out.Close()
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to save temp zip: " + err.Error()})
-			return
-		}
-		f, err := os.Open(tempZip)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to read temp zip: " + err.Error()})
-			return
-		}
-		defer f.Close()
-		readerAt = f
-		size = n
-	} else {
-		tempZip := filepath.Join(tempDir, "upload.zip")
-		out, err := os.Create(tempZip)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to create temp zip: " + err.Error()})
-			return
-		}
-		n, err := io.Copy(out, r.Body)
-		out.Close()
-		if err != nil || n == 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Empty or invalid archive stream"})
-			return
-		}
-		f, err := os.Open(tempZip)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to read temp zip: " + err.Error()})
-			return
-		}
-		defer f.Close()
-		readerAt = f
-		size = n
+		input = file
 	}
-
-	zipReader, err := zip.NewReader(readerAt, size)
+	tmp, err := os.CreateTemp(getSafeTempDir(), "agy-restore-*")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid zip/.antigem format: " + err.Error()})
+		http.Error(w, err.Error(), 500)
 		return
 	}
-
-	targetBaseDir := h.Cfg.AppDataDir
-	targetConvsDir := filepath.Join(targetBaseDir, "conversations")
-	targetBrainDir := h.Cfg.BrainDir
-	targetAnnDir := filepath.Join(targetBaseDir, "annotations")
-
-	_ = os.MkdirAll(targetConvsDir, 0755)
-	_ = os.MkdirAll(targetBrainDir, 0755)
-	_ = os.MkdirAll(targetAnnDir, 0755)
-
-	// 1. Which conversation the archive holds (its manifest, else the first conversations/<id>.db or brain/<id>/), before
-	//    anything is written: one archive restores one conversation, never others
-	var detectedConvID string
-	var manifestTitle string
-	for _, file := range zipReader.File {
-		if filepath.ToSlash(filepath.Clean(file.Name)) != "manifest.json" {
-			continue
-		}
-		if rc, err := file.Open(); err == nil {
-			var mf struct {
-				ConversationID string `json:"conversation_id"`
-				Title          string `json:"title"`
-			}
-			_ = json.NewDecoder(io.LimitReader(rc, 1<<20)).Decode(&mf)
-			rc.Close()
-			detectedConvID = mf.ConversationID
-			manifestTitle = mf.Title
-		}
-		break
+	defer os.Remove(tmp.Name())
+	size, err := io.Copy(tmp, io.LimitReader(input, archiveLimit+1))
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if size > archiveLimit {
+		http.Error(w, "Archive too large", 413)
+		return
+	}
+	src, err := os.Open(tmp.Name())
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	defer src.Close()
+	zipReader, err := zip.NewReader(src, size)
+	if err != nil || len(zipReader.File) > entryLimit {
+		http.Error(w, "Invalid zip/.antigem format", 400)
+		return
+	}
+	detectedConvID, title, err := manifestInfo(zipReader)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
 	}
 	if detectedConvID == "" {
 		for _, file := range zipReader.File {
@@ -771,116 +622,55 @@ func (h *Handler) RestoreConversationHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// 2. An existing chat is only replaced when the app asked for it (the user confirmed): an archive another app sent
-	//    must not silently overwrite a chat whose id it knows
-	_, dbErr := os.Stat(filepath.Join(targetConvsDir, detectedConvID+".db"))
-	_, brainErr := os.Stat(filepath.Join(targetBrainDir, detectedConvID))
-	if (dbErr == nil || brainErr == nil) && r.URL.Query().Get("replace") != "1" {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "conversation_exists", "id": detectedConvID, "title": manifestTitle})
+	archiveMu.Lock()
+	defer archiveMu.Unlock()
+	now := time.Now().UTC()
+	nowFormatted := now.Format(time.RFC3339)
+	err = restoreArchive(zipReader, detectedConvID, h.Cfg.BrainDir, h.Cfg.AppDataDir, r.URL.Query().Get("replace") == "1", &title, func() error {
+		return updateArchiveSummary(h.Cfg.AppDataDir, detectedConvID, title, now)
+	})
+	if errors.Is(err, existingChat) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "conversation_exists", "id": detectedConvID, "title": title})
 		return
 	}
-
-	// 3. Unpack that conversation's files only
-	ownsPath := func(rel string) bool {
-		return rel == detectedConvID || strings.HasPrefix(rel, detectedConvID+".") || strings.HasPrefix(rel, detectedConvID+"/")
+	if err != nil {
+		status := 500
+		if errors.Is(err, invalidArchive) || errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF) {
+			status = 400
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
 	}
-	for _, file := range zipReader.File {
-		cleanName := filepath.Clean(file.Name)
-		if strings.HasPrefix(cleanName, "..") || strings.HasPrefix(cleanName, "/") || strings.HasPrefix(cleanName, "\\") {
-			continue
-		}
-		cleanName = filepath.ToSlash(cleanName)
-		var destPath string
-		if rel := strings.TrimPrefix(cleanName, "conversations/"); rel != cleanName && ownsPath(rel) {
-			destPath = filepath.Join(targetConvsDir, rel)
-		} else if rel := strings.TrimPrefix(cleanName, "brain/"); rel != cleanName && ownsPath(rel) {
-			destPath = filepath.Join(targetBrainDir, rel)
-		} else if rel := strings.TrimPrefix(cleanName, "annotations/"); rel != cleanName && ownsPath(rel) {
-			destPath = filepath.Join(targetAnnDir, rel)
-		} else {
-			continue
-		}
-		if file.FileInfo().IsDir() {
-			_ = os.MkdirAll(destPath, 0755)
-			continue
-		}
-		_ = os.MkdirAll(filepath.Dir(destPath), 0755)
-		rc, err := file.Open()
-		if err != nil {
-			continue
-		}
-		mode := file.Mode().Perm()
-		if mode == 0 {
-			mode = 0644
-		}
-		outFile, err := os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
-		if err == nil {
-			_, _ = io.Copy(outFile, rc)
-			outFile.Close()
-		}
-		rc.Close()
+	summary := models.ConversationSummary{
+		ID:           detectedConvID,
+		Title:        title,
+		CreatedAt:    nowFormatted,
+		LastActivity: nowFormatted,
+		StepsCount:   1,
+		IsRunning:    false,
 	}
 
-	now := time.Now().UTC()
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"status":       "success",
+		"message":      "Conversation restored successfully",
+		"conversation": summary,
+	})
+}
+
+func updateArchiveSummary(targetBaseDir, detectedConvID, title string, now time.Time) error {
 	nowSqlUtc := now.Format("2006-01-02 15:04:05.999999999+00:00")
-	nowFormatted := now.Format(time.RFC3339)
-
-	// Update modification time of transcript.jsonl, brain directory, and conversation DB to NOW
-	transcriptPath := filepath.Join(targetBrainDir, detectedConvID, ".system_generated", "logs", "transcript.jsonl")
-	convDir := filepath.Join(targetBrainDir, detectedConvID)
-	convDbPath := filepath.Join(targetConvsDir, detectedConvID+".db")
-	_ = os.Chtimes(transcriptPath, now, now)
-	_ = os.Chtimes(convDir, now, now)
-	_ = os.Chtimes(convDbPath, now, now)
-
-	// Extract Title
-	title := manifestTitle
-	if title == "" {
-		titleFile := filepath.Join(convDir, "custom_title.txt")
-		if tData, err := os.ReadFile(titleFile); err == nil && len(tData) > 0 {
-			title = strings.TrimSpace(string(tData))
-		}
-	}
-	if title == "" && transcriptPath != "" {
-		if file, err := os.Open(transcriptPath); err == nil {
-			sc := bufio.NewScanner(file)
-			buf := make([]byte, 64*1024)
-			sc.Buffer(buf, 1024*1024)
-			for sc.Scan() {
-				line := strings.TrimSpace(sc.Text())
-				if line == "" {
-					continue
-				}
-				var step struct {
-					Type    string `json:"type"`
-					Content string `json:"content"`
-				}
-				if err := json.Unmarshal([]byte(line), &step); err == nil && step.Type == "USER_INPUT" && step.Content != "" {
-					cleanPrompt := transcript.ExtractPromptText(step.Content)
-					if cleanPrompt != "" {
-						if runes := []rune(cleanPrompt); len(runes) > 36 {
-							title = string(runes[:36]) + "..."
-						} else {
-							title = cleanPrompt
-						}
-						break
-					}
-				}
-			}
-			file.Close()
-		}
-	}
-	if title == "" {
-		title = detectedConvID
-		if len(title) > 8 {
-			title = title[:8]
-		}
-	}
-
 	summaryDbPath := filepath.Join(targetBaseDir, "conversation_summaries.db")
 	db, err := sql.Open("sqlite", summaryDbPath)
-	if err == nil {
-		createTableSql := `CREATE TABLE IF NOT EXISTS conversation_summaries (
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	createTableSql := `CREATE TABLE IF NOT EXISTS conversation_summaries (
 			conversation_id text,
 			title text NOT NULL DEFAULT "",
 			preview text NOT NULL DEFAULT "",
@@ -904,42 +694,24 @@ func (h *Handler) RestoreConversationHandler(w http.ResponseWriter, r *http.Requ
 			group_id TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (conversation_id)
 		);`
-		_, _ = db.Exec(createTableSql)
+	if _, err := tx.Exec(createTableSql); err != nil {
+		return err
+	}
 
-		upsertSql := `INSERT INTO conversation_summaries (
+	upsertSql := `INSERT INTO conversation_summaries (
 			conversation_id, title, preview, last_modified_time, last_user_input_time, workspace_uris, raw_summary
 		) VALUES (
 			?, ?, ?, ?, ?, '', NULL
-		) ON CONFLICT(conversation_id) DO UPDATE SET 
+		) ON CONFLICT(conversation_id) DO UPDATE SET
 			last_modified_time = excluded.last_modified_time,
 			last_user_input_time = excluded.last_user_input_time,
 			raw_summary = NULL,
 			title = CASE WHEN conversation_summaries.title = '' THEN excluded.title ELSE conversation_summaries.title END;`
 
-		if _, execErr := db.Exec(upsertSql, detectedConvID, title, title, nowSqlUtc, nowSqlUtc); execErr != nil {
-			fmt.Printf("[Restore] Error updating conversation_summaries.db: %v\n", execErr)
-		} else {
-			fmt.Printf("[Restore] Successfully updated conversation_summaries.db for %s with UTC timestamp %s\n", detectedConvID, nowSqlUtc)
-		}
-		db.Close()
-	} else {
-		fmt.Printf("[Restore] Failed to open conversation_summaries.db: %v\n", err)
+	if _, err := tx.Exec(upsertSql, detectedConvID, title, title, nowSqlUtc, nowSqlUtc); err != nil {
+		return err
 	}
-
-	summary := models.ConversationSummary{
-		ID:           detectedConvID,
-		Title:        title,
-		CreatedAt:    nowFormatted,
-		LastActivity: nowFormatted,
-		StepsCount:   1,
-		IsRunning:    false,
-	}
-
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"status":       "success",
-		"message":      "Conversation restored successfully",
-		"conversation": summary,
-	})
+	return tx.Commit()
 }
 
 func (h *Handler) getSavedProjectsPath() string {

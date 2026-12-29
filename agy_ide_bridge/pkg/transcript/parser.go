@@ -275,6 +275,9 @@ func ParseTranscript(transcriptPath, convID string, port string) ([]models.ChatM
 		}
 	}
 
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read transcript: %w", err)
+	}
 	flushAgentTurn()
 	return messages, nil
 }
