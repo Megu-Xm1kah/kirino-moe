@@ -1,6 +1,9 @@
 package ai.antigem.ui.chat
 
+import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolCall
+import ai.antigem.ui.components.MarkdownBlock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -11,6 +14,30 @@ import org.junit.Test
 class ChatFeedCacheStreamingTest {
 
     private val noTools = emptyList<ToolCall>()
+
+    /data/user/0/kirino.moe/files/home/projects/kirino-audit-perf/app/src/test/java/ai/antigemest fun collidingTextAndMetadataChangesRefreshRows() {
+        val first = ChatMessage(conversationId = "collision", role = MessageRole.ASSISTANT, content = "Aa")
+        val second = first.copy(content = "BB")
+        assertEquals(first.content.hashCode(), second.content.hashCode())
+        val before = ChatFeedCache.getOrParse(first)
+        val after = ChatFeedCache.getOrParse(second)
+        assertFalse(before.first() == after.first())
+        val updated = second.copy(modelId = "new-model")
+        val refreshed = ChatFeedCache.getOrParse(updated)
+        assertTrue(after.first() === refreshed.first())
+        assertEquals(updated, (refreshed.last() as ChatFeedItem.AssistantFooter).message)
+        val summary = updated.copy(role = MessageRole.SUMMARY)
+        assertEquals(ChatFeedItem.Summary(summary), ChatFeedCache.getOrParse(summary).single())
+    }
+
+    /data/user/0/kirino.moe/files/home/projects/kirino-audit-perf/app/src/test/java/ai/antigemest fun streamingToolWithoutTextTracksStatus() {
+        val tool = ToolCall(command = "pwd")
+        val msg = ChatMessage(conversationId = "tools", role = MessageRole.ASSISTANT, content = "", isStreaming = true)
+        for (call in listOf(tool, tool.copy(status = "SUCCESS"))) {
+            val rows = ChatFeedCache.buildFeedItems(listOf(msg.copy(toolCalls = listOf(call))), "")
+            assertEquals(MarkdownBlock.AgentTool(call), rows.filterIsInstance<ChatFeedItem.AssistantBlock>().single().block)
+        }
+    }
 
     @Test
     fun appLanguagesDisableCompletedBlockReuse() {

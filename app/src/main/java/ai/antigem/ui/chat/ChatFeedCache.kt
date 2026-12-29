@@ -181,17 +181,9 @@ object ChatFeedCache {
      */
     private const val MAX_CHATS = 3
 
-    /**
-     * The parsed items of one message, for one version of it: [content]/[tools]/[thought]/[usage] are the hashes the
-     * version is recognised by (a message that changes gets a new slot that replaces this one, so old versions are
-     * never kept). [message] is the exact object parsed last: the same object again is a hit without any hashing.
-     */
+    /** One version per message id. Keep the latest object for the identity fast path. */
     private class Slot(
         val message: ChatMessage,
-        val content: Int,
-        val tools: Int,
-        val thought: Int,
-        val usage: Int,
         val items: List<ChatFeedItem>
     ) {
         /** Theme the inline text and code of [items] were prewarmed for: 0 = not yet, 1 = light, 2 = dark. */
@@ -243,19 +235,26 @@ object ChatFeedCache {
         val slot = slots[msg.id]
         // the very same message object as last time (Claude and Antigravity reuse unchanged messages): nothing to check
         if (slot != null && slot.message === msg) return slot
-        val content = msg.content.hashCode()
-        val tools = msg.toolCalls.hashCode()
-        val thought = msg.thoughtText?.hashCode() ?: 0
-        val usage = msg.tokenUsage?.hashCode() ?: 0
-        if (slot != null && slot.content == content && slot.tools == tools && slot.thought == thought && slot.usage == usage) {
-            // an equal copy: keep the parsed items, remember the new object for the fast path
-            return Slot(msg, content, tools, thought, usage, slot.items).also {
-                it.warmed = slot.warmed
-                slots[msg.id] = it
+        if (slot != null) {
+            val old = slot.message
+            val reused = when {
+                old == msg -> slot.items
+                // Only the footer holds the full assistant message. Metadata changes can reuse markdown.
+                msg.role == MessageRole.ASSISTANT && old.role == msg.role &&
+                    old.content == msg.content && old.toolCalls == msg.toolCalls &&
+                    old.thoughtText == msg.thoughtText && old.thoughtDurationMs == msg.thoughtDurationMs ->
+                    slot.items.map { if (it is ChatFeedItem.AssistantFooter) ChatFeedItem.AssistantFooter(msg) else it }
+                else -> null
+            }
+            if (reused != null) {
+                return Slot(msg, reused).also {
+                    it.warmed = slot.warmed
+                    slots[msg.id] = it
+                }
             }
         }
         // new or changed: parse it; the new slot replaces the old version
-        return Slot(msg, content, tools, thought, usage, parse(msg)).also { slots[msg.id] = it }
+        return Slot(msg, parse(msg)).also { slots[msg.id] = it }
     }
 
     private fun parse(msg: ChatMessage): List<ChatFeedItem> {
@@ -348,7 +347,9 @@ object ChatFeedCache {
                 end = next
             }
         }
-        val tail = if (end < text.length) parseMarkdownBlocks(text.substring(end), toolCalls) else emptyList()
+        val tail = if (end < text.length || toolCalls.isNotEmpty()) {
+            parseMarkdownBlocks(text.substring(end), toolCalls)
+        } else emptyList()
         val blocks = if (end == 0) tail else completed + tail
         return StreamingParse(messageId, text, toolCalls, blocks, end, completed)
     }
