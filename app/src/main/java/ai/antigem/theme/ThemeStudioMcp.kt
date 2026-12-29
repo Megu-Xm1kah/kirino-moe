@@ -6,35 +6,61 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.random.Random
 
-internal fun parseRenderTargets(args: JSONObject): List<StudioPreview.Target> {
+private fun jsonValue(value: Any?): Any? = when (value) {
+    null, JSONObject.NULL -> null
+    is JSONObject -> jsonToMap(value)
+    is JSONArray -> List(value.length()) { jsonValue(value.opt(it)) }
+    else -> value
+}
+
+private fun jsonToMap(obj: JSONObject): Map<String, Any?> {
+    val out = LinkedHashMap<String, Any?>()
+    val keys = obj.keys()
+    while (keys.hasNext()) {
+        val k = keys.next()
+        out[k] = jsonValue(obj.opt(k))
+    }
+    return out
+}
+
+internal fun parseRenderTargets(args: JSONObject): List<StudioPreview.Target> =
+    parseRenderTargets(jsonToMap(args))
+
+internal fun parseRenderTargets(args: Map<String, Any?>): List<StudioPreview.Target> {
     fun target(value: Any?): StudioPreview.Target {
         require(value is String) { "Expected a scene name" }
         if (value.equals("grid", true)) return StudioPreview.Target.Grid
         return StudioPreview.Target.Single(requireNotNull(PreviewScene.parse(value)) { "Unknown view: $value" })
     }
-    if (args.has("views")) {
-        val views = requireNotNull(args.optJSONArray("views")) { "views must be an array" }
-        require(views.length() in 1..6) { "Expected 1 to 6 views" }
-        return List(views.length()) { target(views.get(it)) }
+    if (args.containsKey("views")) {
+        val views = requireNotNull(args["views"] as? List<*>) { "views must be an array" }
+        require(views.size in 1..6) { "Expected 1 to 6 views" }
+        return views.map { target(it) }
     }
-    return listOf(target(args.opt("scene") ?: args.opt("surface") ?: "chat"))
+    return listOf(target(args["scene"] ?: args["surface"] ?: "chat"))
 }
 
-internal fun parseChatScenario(args: JSONObject): ChatPreviewScenario {
-    if (!args.has("chat_example")) return ChatPreviewScenario.RICH
-    return requireNotNull(ChatPreviewScenario.parse(args.opt("chat_example") as? String)) {
+internal fun parseChatScenario(args: JSONObject): ChatPreviewScenario =
+    parseChatScenario(jsonToMap(args))
+
+internal fun parseChatScenario(args: Map<String, Any?>): ChatPreviewScenario {
+    if (!args.containsKey("chat_example")) return ChatPreviewScenario.RICH
+    return requireNotNull(ChatPreviewScenario.parse(args["chat_example"] as? String)) {
         "Invalid chat_example. Choose rich, thinking, tools, code or conversation"
     }
 }
 
-internal fun parseFocusOverride(args: JSONObject): PreviewFocusOverride? {
-    if (args.isNull("focus_override")) return null
-    val focus = requireNotNull(args.optJSONObject("focus_override")) { "Expected a focus_override object" }
-    focus.keys().forEach { require(it in listOf("radius", "dim", "tint")) { "Unknown focus_override key: $it" } }
+internal fun parseFocusOverride(args: JSONObject): PreviewFocusOverride? =
+    parseFocusOverride(jsonToMap(args))
+
+internal fun parseFocusOverride(args: Map<String, Any?>): PreviewFocusOverride? {
+    val rawFocus = args["focus_override"] ?: return null
+    val focus = requireNotNull(rawFocus as? Map<*, *>) { "Expected a focus_override object" }
+    focus.keys.forEach { require(it in listOf("radius", "dim", "tint")) { "Unknown focus_override key: $it" } }
     fun field(key: String, max: Int): Int? {
-        if (focus.isNull(key)) return null
-        val number = focus.get(key) as? Number
-        val value = number?.toString()?.toIntOrNull()
+        val raw = focus[key] ?: return null
+        val number = raw as? Number
+        val value = number?.toInt()?.takeIf { number.toDouble() == it.toDouble() }
         require(value != null && value in 0..max) { "$key must be an integer in 0..$max" }
         return value
     }

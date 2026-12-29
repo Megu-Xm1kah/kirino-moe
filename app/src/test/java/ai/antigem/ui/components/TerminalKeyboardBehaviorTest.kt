@@ -33,9 +33,24 @@ class TerminalKeyboardBehaviorTest {
         assertTrue(mode.containsMatchIn(block("DisposableEffect(terminalIsLight)")))
     }
 
+    private fun callBlock(marker: String): String {
+        val start = source.indexOf(marker)
+        require(start >= 0) { "Missing $marker" }
+        val opening = source.indexOf('(', start)
+        require(opening >= 0)
+        var depth = 0
+        for (i in opening until source.length) {
+            when (source[i]) {
+                '(' -> depth++
+                ')' -> if (--depth == 0) return source.substring(opening, i + 1)
+            }
+        }
+        error("Unclosed call for $marker")
+    }
+
     @Test
     fun screenFocusDoesNotOpenKeyboard() {
-        val focus = block("focusCoordinator.registerScreen(")
+        val focus = callBlock("focusCoordinator.registerScreen(")
         assertTrue(focus.contains("onRequestFocus ="))
         assertTrue(focus.contains("requestFocus()"))
         assertFalse(focus.contains("showSoftInput"))

@@ -1,7 +1,6 @@
 package ai.antigem.theme
 
 import java.io.File
-import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -37,44 +36,57 @@ class ThemeStudioMcpRenderTest {
         assertEquals("art:starry_night", appearance.terminal?.wallpaper)
     }
 
-    private fun targets(json: String) = parseRenderTargets(JSONObject(json)).map { it.id }
+    private fun targets(args: Map<String, Any?>) = parseRenderTargets(args).map { it.id }
 
     private fun rejects(block: () -> Unit) {
         assertTrue(runCatching(block).exceptionOrNull() is IllegalArgumentException)
     }
 
     @Test fun selectorsAndAliases() {
-        assertEquals(listOf("chat"), targets("{}"))
-        assertEquals(listOf("terminal"), targets("""{"surface":"terminal"}"""))
-        assertEquals(listOf("sidebar"), targets("""{"scene":"history","surface":"chat"}"""))
-        assertEquals(listOf("grid"), targets("""{"scene":"grid"}"""))
+        assertEquals(listOf("chat"), targets(emptyMap()))
+        assertEquals(listOf("terminal"), targets(mapOf("surface" to "terminal")))
+        assertEquals(listOf("sidebar"), targets(mapOf("scene" to "history", "surface" to "chat")))
+        assertEquals(listOf("grid"), targets(mapOf("scene" to "grid")))
         assertEquals(listOf("chat", "core", "sheet", "dialog", "settings", "sidebar"),
-            targets("""{"scene":"grid","views":["global","core","sheet","dialog","settings","sidebar"]}"""))
+            targets(mapOf("scene" to "grid", "views" to listOf("global", "core", "sheet", "dialog", "settings", "sidebar"))))
     }
 
     @Test fun invalidViews() {
-        for (views in listOf("[]", "[1]", """["missing"]""", "false",
-            """["chat","chat","chat","chat","chat","chat","chat"]""")) {
-            rejects { targets("""{"views":$views}""") }
+        val badViews: List<Any?> = listOf(
+            emptyList<Any?>(),
+            listOf(1),
+            listOf("missing"),
+            false,
+            listOf("chat", "chat", "chat", "chat", "chat", "chat", "chat")
+        )
+        for (views in badViews) {
+            rejects { targets(mapOf("views" to views)) }
         }
-        rejects { targets("""{"scene":"unknown"}""") }
+        rejects { targets(mapOf("scene" to "unknown")) }
     }
 
     @Test fun examples() {
-        assertEquals(ChatPreviewScenario.RICH, parseChatScenario(JSONObject()))
+        assertEquals(ChatPreviewScenario.RICH, parseChatScenario(emptyMap()))
         ChatPreviewScenario.values().forEach {
-            assertEquals(it, parseChatScenario(JSONObject().put("chat_example", it.name.lowercase())))
+            assertEquals(it, parseChatScenario(mapOf("chat_example" to it.name.lowercase())))
         }
-        rejects { parseChatScenario(JSONObject().put("chat_example", "unknown")) }
+        rejects { parseChatScenario(mapOf("chat_example" to "unknown")) }
     }
 
     @Test fun focusInheritanceAndBounds() {
-        fun focus(json: String) = parseFocusOverride(JSONObject().put("focus_override", JSONObject(json)))
-        assertNull(parseFocusOverride(JSONObject()))
-        assertEquals(PreviewFocusOverride(32, 80, 2), focus("""{"radius":32,"dim":80,"tint":2}"""))
-        assertEquals(PreviewFocusOverride(dim = 0), focus("""{"radius":null,"dim":0}"""))
-        for (invalid in listOf("""{"radius":33}""", """{"dim":81}""", """{"tint":3}""",
-            """{"radius":-1}""", """{"dim":1.5}""", """{"tint":"1"}""", """{"blur":1}""")) {
+        fun focus(map: Map<String, Any?>) = parseFocusOverride(mapOf("focus_override" to map))
+        assertNull(parseFocusOverride(emptyMap()))
+        assertEquals(PreviewFocusOverride(32, 80, 2), focus(mapOf("radius" to 32, "dim" to 80, "tint" to 2)))
+        assertEquals(PreviewFocusOverride(dim = 0), focus(mapOf("radius" to null, "dim" to 0)))
+        for (invalid in listOf(
+            mapOf("radius" to 33),
+            mapOf("dim" to 81),
+            mapOf("tint" to 3),
+            mapOf("radius" to -1),
+            mapOf("dim" to 1.5),
+            mapOf("tint" to "1"),
+            mapOf("blur" to 1)
+        )) {
             rejects { focus(invalid) }
         }
     }
