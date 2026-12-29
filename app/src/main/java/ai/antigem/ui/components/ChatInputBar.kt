@@ -68,6 +68,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -94,6 +95,7 @@ import androidx.compose.ui.unit.sp
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ModelFamily
@@ -723,6 +725,18 @@ fun ChatInputBar(
     // attachments still being prepared or copied must be ready first (they go with the message)
     val attachmentsBusy = isUploadingAttachment || attachmentProgress.isNotEmpty()
     val familyColor = if (selectedModel.family == ModelFamily.CLAUDE) windowColors.primary else windowColors.info
+    // Only the main chat supplies the lock callback. Teams and Studio can coexist with a retained chat.
+    val compactPills = onToggleComposerLock != null && when (
+        ai.antigem.ui.chat.ChatViewModelHolder.peek()?.activeAgent?.collectAsState()?.value
+    ) {
+        AgentKind.AGY, AgentKind.CODEX, AgentKind.OPENCODE -> true
+        else -> false
+    }
+    val pillShape = RoundedCornerShape(if (compactPills) 10.dp else 18.dp)
+    val pillBackground = if (compactPills) {
+        familyColor.copy(alpha = 0.08f).compositeOver(MaterialTheme.colorScheme.background)
+    } else MaterialTheme.colorScheme.background
+    val pillWeight = if (compactPills) FontWeight.Medium else FontWeight.SemiBold
     val fileLinkHandler = LocalFileLinkHandler.current
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     // lines of the typed text (all of them, also those scrolled out of the 6-line box): the expand button from 3 on
@@ -1405,28 +1419,30 @@ fun ChatInputBar(
                                     keyboardController?.hide()
                                     onOpenModelSelector()
                                 },
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.background,
-                                border = BorderStroke(
+                                shape = pillShape,
+                                color = pillBackground,
+                                border = if (compactPills) null else BorderStroke(
                                     1.dp,
                                     MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                 )
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = if (compactPills) Modifier.heightIn(min = 32.dp)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    else Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.AutoAwesome,
                                         contentDescription = null,
                                         tint = familyColor,
-                                        modifier = Modifier.size(13.dp)
+                                        modifier = Modifier.size(if (compactPills) 15.dp else 13.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = selectedModel.displayName,
                                         fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = pillWeight,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1482,19 +1498,20 @@ fun ChatInputBar(
                                         onToggleSlashCommands()
                                     },
                                     modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current)
-                                        .size(width = 34.dp, height = 32.dp)
+                                        .then(if (compactPills) Modifier.sizeIn(minWidth = 34.dp, minHeight = 32.dp)
+                                            else Modifier.size(width = 34.dp, height = 32.dp))
                                         .semantics { contentDescription = commandLabel },
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = pillShape,
                                     color = if (slashCommandsOpen) MaterialTheme.colorScheme.secondaryContainer
-                                        else MaterialTheme.colorScheme.background,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                        else pillBackground,
+                                    border = if (compactPills) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
                                             "/",
                                             modifier = Modifier.clearAndSetSemantics {},
                                             fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight = pillWeight,
                                             color = if (slashCommandsOpen) MaterialTheme.colorScheme.onSecondaryContainer
                                                 else MaterialTheme.colorScheme.onSurface
                                         )
@@ -1506,25 +1523,26 @@ fun ChatInputBar(
                                     onClick = onShowArtifacts,
                                     modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current)
                                         .semantics { contentDescription = L.components.a11y.viewArtifacts(artifactsCount) },
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.background,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                    shape = pillShape,
+                                    color = pillBackground,
+                                    border = if (compactPills) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
                                 ) {
                                     Row(
-                                        modifier = Modifier.height(32.dp).padding(horizontal = 9.dp),
+                                        modifier = if (compactPills) Modifier.heightIn(min = 32.dp).padding(horizontal = 8.dp)
+                                            else Modifier.height(32.dp).padding(horizontal = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Layers,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(if (compactPills) 15.dp else 16.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = "$artifactsCount",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = if (compactPills) 12.sp else 11.sp,
+                                            fontWeight = pillWeight,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
