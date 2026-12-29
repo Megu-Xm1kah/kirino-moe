@@ -30,6 +30,7 @@ import ai.antigem.theme.UI_FONT_TUNING_KEY
 import ai.antigem.theme.chatPartBackground
 import ai.antigem.theme.componentMaterial
 import ai.antigem.theme.pageWallpaper
+import ai.antigem.theme.rememberMaterialBlurDisabled
 import ai.antigem.theme.sidebarWallpaper
 import ai.antigem.theme.surfaceAmbient
 import ai.antigem.theme.withFontTuning
@@ -502,6 +503,7 @@ private fun RealHistoryOverlayPreview(
         DrawerBackdrop.sheetShape(DrawerBackdrop.cornerRadius(sidebarMaterial))
     }
     val focus = panels.resolved(FocusTarget.History)
+    val scrimAllowed = DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco)
     val vm = remember { ChatViewModelHolder.peek() }
     val liveConvs = if (dataSource == StudioDataSource.LIVE_CHAT && vm != null) {
         vm.conversations.collectAsState().value
@@ -516,7 +518,7 @@ private fun RealHistoryOverlayPreview(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(focus.scrim(scheme.scrim))
+                .background(focus.scrim(scrimAllowed))
                 .pointerInput(Unit) { detectTapGestures { } }
         )
         Surface(
@@ -707,7 +709,9 @@ private fun RealSheetOverlayPreview(
 ) {
     val scheme = MaterialTheme.colorScheme
     val windowColors = LocalWindowColors.current
-    val focus = panelOptions().resolved(FocusTarget.Sheet)
+    val panels = panelOptions()
+    val focus = panels.resolved(FocusTarget.Sheet)
+    val scrimAllowed = DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco)
     val sampleEfforts = remember { listOf("low", "medium", "high") }
     var sandboxProfile by remember { mutableStateOf(ModelProfile("notools", null)) }
     // Pure in-memory state so interacting with the Studio Sheet preview never mutates real model_profiles_v1 prefs.
@@ -730,7 +734,7 @@ private fun RealSheetOverlayPreview(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(focus.scrim(scheme.scrim))
+                .background(focus.scrim(scrimAllowed))
                 .pointerInput(Unit) { detectTapGestures { } }
         )
         Surface(
@@ -792,14 +796,16 @@ private fun RealDialogOverlayPreview(
 ) {
     val scheme = MaterialTheme.colorScheme
     val windowColors = LocalWindowColors.current
-    val focus = panelOptions().resolved(FocusTarget.Dialog)
+    val panels = panelOptions()
+    val focus = panels.resolved(FocusTarget.Dialog)
+    val scrimAllowed = DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco)
 
     Box(Modifier.fillMaxSize()) {
         RealChatPreviewCanvas(scenario = scenario, dataSource = dataSource, interactive = false)
         Box(
             Modifier
                 .fillMaxSize()
-                .background(focus.scrim(scheme.scrim))
+                .background(focus.scrim(scrimAllowed))
                 .pointerInput(Unit) { detectTapGestures { } }
         )
         Surface(

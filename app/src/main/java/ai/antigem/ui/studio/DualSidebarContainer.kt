@@ -25,8 +25,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,6 +39,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -78,9 +82,11 @@ internal fun DualSidebarContainer(
 
         // Signed progress in [-1f, 1f]: -1f = right sidebar fully open, 0f = closed, +1f = left sidebar fully open.
         val progress = remember { Animatable(0f) }
-        val isDragging = remember { androidx.compose.runtime.mutableStateOf(false) }
+        val isDragging = remember { mutableStateOf(false) }
+        val settleTick = remember { mutableIntStateOf(0) }
+        val latestOnActiveSideChange = rememberUpdatedState(onActiveSideChange)
 
-        LaunchedEffect(activeSide, isDragging.value) {
+        LaunchedEffect(activeSide, isDragging.value, settleTick.intValue) {
             if (isDragging.value) return@LaunchedEffect
             val target = when (activeSide) {
                 StudioDrawerSide.LEFT -> 1f
@@ -124,16 +130,20 @@ internal fun DualSidebarContainer(
                 isDragging.value = true
                 val widthPx = if (dragMode == StudioDrawerSide.LEFT) leftWidthPx else rightWidthPx
                 val startProgress = progress.value
+                var dragProgress = startProgress
                 var lastDx = totalDx
 
-                suspend fun snapFor(dx: Float) {
+                fun snapFor(dx: Float) {
                     val delta = dx / widthPx
                     val next = when (dragMode) {
                         StudioDrawerSide.LEFT -> (startProgress + delta).coerceIn(0f, 1f)
                         StudioDrawerSide.RIGHT -> (startProgress + delta).coerceIn(-1f, 0f)
                         StudioDrawerSide.NONE -> 0f
                     }
-                    progress.snapTo(next)
+                    dragProgress = next
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        progress.snapTo(next)
+                    }
                 }
 
                 try {
@@ -152,7 +162,7 @@ internal fun DualSidebarContainer(
                         }
                     }
 
-                    val current = progress.value
+                    val current = dragProgress
                     val nextSide = when (dragMode) {
                         StudioDrawerSide.LEFT -> when {
                             lastDx > 14f -> StudioDrawerSide.LEFT
@@ -169,22 +179,10 @@ internal fun DualSidebarContainer(
                         StudioDrawerSide.NONE -> StudioDrawerSide.NONE
                     }
 
-                    onActiveSideChange(nextSide)
-                    if (nextSide == activeSide) {
-                        val settleTarget = when (nextSide) {
-                            StudioDrawerSide.LEFT -> 1f
-                            StudioDrawerSide.RIGHT -> -1f
-                            StudioDrawerSide.NONE -> 0f
-                        }
-                        scope.launch {
-                            progress.animateTo(
-                                settleTarget,
-                                spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
-                            )
-                        }
-                    }
+                    latestOnActiveSideChange.value(nextSide)
                 } finally {
                     isDragging.value = false
+                    settleTick.intValue += 1
                 }
             }
         }
