@@ -1775,6 +1775,8 @@ class BrowserSessionManager private constructor() {
         }
     }
 
+    private val captureMutex = kotlinx.coroutines.sync.Mutex()
+
     /**
      * Captures a screenshot of the viewport or entire scrollable page.
      */
@@ -1782,6 +1784,7 @@ class BrowserSessionManager private constructor() {
         tabId: String? = null,
         fullPage: Boolean = false,
         quality: Int = 80,
+        alternate: (suspend () -> Bitmap?)? = null,
         onTruncated: (() -> Unit)? = null
     ): Result<Bitmap> = withContext(Dispatchers.Main) {
         val tab = getTab(tabId) ?: return@withContext Result.failure(Exception("Tab not found"))
@@ -1799,22 +1802,44 @@ class BrowserSessionManager private constructor() {
                 wv.layout(0, 0, width, height)
             }
 
-            val bitmap = if (fullPage) {
-                val pixels = (wv.contentHeight * wv.scale).toInt()
-                if (pixels > 8000) onTruncated?.invoke()
-                val contentHeight = pixels.coerceAtLeast(height).coerceAtMost(8000)
-                val bmp = Bitmap.createBitmap(width, contentHeight, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(bmp)
-                wv.draw(canvas)
-                bmp
-            } else {
-                val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(bmp)
-                wv.draw(canvas)
-                bmp
+            val generation = tab.navGeneration.get()
+            fun validate() {
+                check(getTab(tab.id) === tab && tab.webView === wv && tab.navGeneration.get() == generation &&
+                    wv.width == width && wv.height == height) { "Tab changed during capture" }
             }
-
+            require(width.toLong() * height <= 16_000_000)
+            val bitmap = captureMutex.withLock {
+                validate()
+                tab.withCaptureHost(wv) {
+                    validate()
+                    val pixels = (wv.contentHeight * wv.scale).toInt().coerceAtLeast(height)
+                    val rows = if (fullPage) minOf(pixels, 8000, 16_000_000 / width) else height
+                    fun draw(): Bitmap {
+                        val bmp = Bitmap.createBitmap(width, rows, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(bmp)
+                        if (fullPage) canvas.translate(wv.scrollX.toFloat(), wv.scrollY.toFloat())
+                        wv.draw(canvas)
+                        return bmp
+                    }
+                    var frame = draw()
+                    if (frame.looksBlank() && !tab.isOnScreen) {
+                        frame.recycle()
+                        wv.invalidate()
+                        kotlinx.coroutines.delay(80)
+                        validate()
+                        val retry = alternate?.invoke()
+                        validate()
+                        if (retry != null && !retry.looksBlank()) return@withCaptureHost retry
+                        retry?.recycle()
+                        frame = draw()
+                    }
+                    if (fullPage && pixels > rows) onTruncated?.invoke()
+                    frame
+                }
+            }
             Result.success(bitmap)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Screenshot capture failed", e)
             Result.failure(e)

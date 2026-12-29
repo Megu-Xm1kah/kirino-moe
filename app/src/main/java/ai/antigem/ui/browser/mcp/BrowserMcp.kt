@@ -9,6 +9,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import ai.antigem.ui.browser.BrowserIdentity
+import ai.antigem.ui.browser.looksBlank
 import ai.antigem.ui.browser.BrowserSessionManager
 import ai.antigem.ui.browser.BrowserTabSession
 import kotlinx.coroutines.CancellationException
@@ -813,7 +814,7 @@ object BrowserMcp {
                         val bitmap = raw.bitmap
                         try {
                             val (w, h) = fit(bitmap.width, bitmap.height)
-                            if (raw.truncated) out.text("Full page screenshot truncated at the 8000 px height limit.")
+                            if (raw.truncated) out.text("Full page screenshot truncated at the capture size limit.")
                             out.text("Full page overview. Take a viewport screenshot for click coordinates.")
                             out.image(jpeg(bitmap, w, h))
                         } finally { bitmap.recycle() }
@@ -1217,27 +1218,57 @@ object BrowserMcp {
     }
 
     private suspend fun captureRaw(context: Context, tab: BrowserTabSession, fullPage: Boolean = false): Raw {
+        val generation = tab.navGeneration.get()
+        val view = tab.webView
         val vp = agent(context, tab, "viewport")
         val pw = vp.optDouble("pw", vp.optDouble("w", 1.0))
         val ph = vp.optDouble("ph", vp.optDouble("h", 1.0))
-        var truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX
-        var bmp: Bitmap? = null
-        // DevTools draws exactly what is shown; off-screen tabs are drawn by the WebView itself
-        if (tab.isOnScreen) {
-            BrowserCdp.session(tab)?.let { cdp ->
-                bmp = runCatching {
+        var truncated = false
+        suspend fun surface(timeout: Long): Bitmap? = withTimeoutOrNull(timeout) {
+            try {
+                val cdp = BrowserCdp.session(tab) ?: return@withTimeoutOrNull null
+                withContext(Dispatchers.Default) {
                     val r = cdp.send("Page.captureScreenshot", JSONObject().put("format", "jpeg").put("quality", 90)
                         .put("fromSurface", true).put("captureBeyondViewport", fullPage).apply {
                             if (fullPage) put("clip", JSONObject().put("x", 0).put("y", 0)
                                 .put("width", max(1.0, pw)).put("height", min(ph, MAX_FULL_PAGE_CSS_PX)).put("scale", 1))
-                        }, 6_000)
-                    val bytes = Base64.decode(r.getString("data"), Base64.DEFAULT)
+                        }, timeout)
+                    val data = r.getString("data")
+                    if (data.length > 24_000_000) return@withContext null
+                    val bytes = Base64.decode(data, Base64.DEFAULT)
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight !in 1..8000 ||
+                        bounds.outWidth.toLong() * bounds.outHeight > 16_000_000) return@withContext null
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                }.getOrNull()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             }
         }
-        if (bmp == null) truncated = false
-        val bitmap = bmp ?: manager.captureScreenshot(tab.id, fullPage, if (fullPage) 85 else 90) { truncated = true }.getOrElse { throw ToolError("Could not capture the page: ${it.message}") }
+        fun validate() {
+            if (manager.getTab(tab.id) !== tab || tab.webView !== view || tab.navGeneration.get() != generation)
+                throw ToolError("Tab changed during capture. Try again.")
+        }
+        validate()
+        val direct = if (tab.isOnScreen) surface(6000) else null
+        val bitmap = if (direct != null && !direct.looksBlank()) {
+            truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX
+            direct
+        } else {
+            direct?.recycle()
+            manager.captureScreenshot(tab.id, fullPage, if (fullPage) 85 else 90, alternate = {
+                surface(1800)?.also { if (!it.looksBlank()) truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX }
+            }) { truncated = true }.getOrElse { throw ToolError("Could not capture the page: ${it.message}") }
+        }
+        try {
+            validate()
+        } catch (e: ToolError) {
+            bitmap.recycle()
+            throw e
+        }
         return Raw(bitmap, vp, truncated)
     }
 

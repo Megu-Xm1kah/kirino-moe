@@ -759,7 +759,7 @@ fun BrowserScreen(
                             },
                             update = { container ->
                                 val wv = sessionManager.ensureWebViewAttached(container.context, tab, isDarkTheme)
-                                if (wv.parent != container) {
+                                if (wv.parent != container && (wv.parent !is CaptureHost || tabOnScreen)) {
                                     (wv.parent as? ViewGroup)?.removeView(wv)
                                     container.removeAllViews()
                                     container.addView(wv)
