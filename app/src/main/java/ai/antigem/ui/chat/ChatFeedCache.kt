@@ -652,18 +652,19 @@ object ChatFeedCache {
                 lastPromptAt = msg.createdAt
                 promptStart = result.size
             }
-            if (dividers && msg.toolCalls.any { it.name == "system_notice" &&
-                    it.command.startsWith(L.agent.openCodeTranscript.modelSwitched + ": ") }) {
-                explicitSwitch = true
-            }
+            val hasSwitch = dividers && msg.toolCalls.any { it.name == "system_notice" &&
+                it.command.startsWith(L.agent.openCodeTranscript.modelSwitched + ": ") }
             if (dividers && msg.role == MessageRole.ASSISTANT && msg.modelId != null) {
                 val previous = lastModel
-                if (!explicitSwitch && previous != null && msg.modelId != previous) {
+                if (!explicitSwitch && !hasSwitch && previous != null && msg.modelId != previous) {
                     val divider = ChatFeedItem.Divider("model_${msg.id}", L.chat.feedCache.switchedToModelname(modelName(msg.modelId)))
                     if (seenKeys.add(divider.key)) result.add(if (promptStart >= 0) promptStart else result.size, divider)
                 }
                 lastModel = msg.modelId
-                explicitSwitch = false
+                explicitSwitch = hasSwitch
+            } else if (hasSwitch) {
+                // A standalone notice belongs to the next model-bearing reply.
+                explicitSwitch = true
             }
             // only the first reply after a prompt may put a divider before that prompt
             if (msg.role == MessageRole.ASSISTANT) promptStart = -1
