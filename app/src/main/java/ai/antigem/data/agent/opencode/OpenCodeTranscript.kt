@@ -768,12 +768,17 @@ class OpenCodeTranscript(var sessionId: String = "") {
         // [trailing]: the replies after the last prompt (only those can be the one streaming now)
         fun flush(trailing: Boolean = false) {
             if (group.isNotEmpty()) {
-                val steps = group.toList()
+                val raw = group.toList()
+                val steps = compactChanges(raw)
+                if (steps.isEmpty()) {
+                    group.clear()
+                    return
+                }
                 // the newest reply and one with a tool still running depend on more than its messages (the running
                 // turn, a question form): always made anew
                 val settled = !trailing && steps.none { m -> m.parts.any { it.kind == Part.Kind.TOOL && it.toolStatus == "RUNNING" } }
                 out.add(
-                    if (settled) reuse(steps.first().id, fingerprint(steps)) { assistantMessage(conversationId, steps, false) }
+                    if (settled) reuse(steps.first().id, fingerprint(raw)) { assistantMessage(conversationId, steps, false) }
                     else assistantMessage(conversationId, steps, trailing)
                 )
             }
@@ -872,7 +877,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
         // only the reply after the newest prompt streams: right after a new prompt (before its reply has a step) the
         // previous reply is finished and keeps its usage card and actions
         val active = isTurnActive && trailing
-        for (step in compactChanges(steps)) {
+        for (step in steps) {
             model = step.model ?: model
             for (p in step.parts) {
                 when (p.kind) {

@@ -333,5 +333,13 @@ class OpenCodeTranscriptTest {
         assertFalse(notice.output.contains("(low)"))
     }
 
+    @Test
+    fun switchingBackBeforeSendingLeavesNoEmptyAssistantRow() {
+        val t = OpenCodeTranscript("ses_profile")
+        t.apply("session.agent.selected", obj("""{"previous":"build","agent":"notools"}"""))
+        t.apply("session.agent.selected", obj("""{"previous":"notools","agent":"build"}"""))
+        assertTrue(t.toChatMessages("ses_profile").isEmpty())
+    }
+
     private fun obj(json: String) = OpenCodeJson.parseToJsonElement(json).jsonObject
 }

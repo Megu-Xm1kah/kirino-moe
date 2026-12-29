@@ -107,7 +107,7 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
                 val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) 12.dp.toPx() else size.width - 12.dp.toPx()
                 val rail = liveColor.copy(alpha = 0.35f)
                 if (group.expanded) drawLine(rail, Offset(x, center.y + 9.dp.toPx()), Offset(x, size.height), 1.5.dp.toPx())
-                drawCircle(rail, 10.dp.toPx(), Offset(x, center.y))
+                if (group.expanded) drawCircle(rail, 8.dp.toPx(), Offset(x, center.y))
             }
             .a11yMinTouchTarget(LocalTalkBackOn.current)
             .heightIn(min = 36.dp)
@@ -134,7 +134,7 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
             else -> Icon(Icons.Default.DoneAll, contentDescription = null, tint = successColor, modifier = Modifier.size(13.dp))
         }
         Spacer(Modifier.width(5.dp))
-        Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically) {
+        Row(if (group.live) Modifier.weight(1f, fill = false) else Modifier, verticalAlignment = Alignment.CenterVertically) {
             if (group.live) {
                 if (group.startedAt > 0) {
                     WorkingClock(group.startedAt, liveStyle)
@@ -180,7 +180,7 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
             }
         }
         if (!group.live && summary.tools > 0 && summary.latest.isNotBlank()) {
-            Text("  ·  " + summary.latest, modifier = Modifier.weight(1f), style = mutedStyle,
+            Text("  ·  " + summary.latest, modifier = Modifier.weight(1f, fill = false), style = mutedStyle,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(4.dp))

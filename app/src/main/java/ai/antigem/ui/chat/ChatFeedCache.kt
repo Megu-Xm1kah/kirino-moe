@@ -652,6 +652,10 @@ object ChatFeedCache {
                 lastPromptAt = msg.createdAt
                 promptStart = result.size
             }
+            if (dividers && msg.toolCalls.any { it.name == "system_notice" &&
+                    it.command.startsWith(L.agent.openCodeTranscript.modelSwitched + ": ") }) {
+                explicitSwitch = true
+            }
             if (dividers && msg.role == MessageRole.ASSISTANT && msg.modelId != null) {
                 val previous = lastModel
                 if (!explicitSwitch && previous != null && msg.modelId != previous) {
@@ -660,10 +664,6 @@ object ChatFeedCache {
                 }
                 lastModel = msg.modelId
                 explicitSwitch = false
-            }
-            if (dividers && msg.toolCalls.any { it.name == "system_notice" &&
-                    it.command.startsWith(L.agent.openCodeTranscript.modelSwitched + ": ") }) {
-                explicitSwitch = true
             }
             // only the first reply after a prompt may put a divider before that prompt
             if (msg.role == MessageRole.ASSISTANT) promptStart = -1
