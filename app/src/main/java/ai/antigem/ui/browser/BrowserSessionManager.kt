@@ -153,6 +153,18 @@ class BrowserTabSession(
     var aiBusy by mutableStateOf(false)
     var userUnlocked by mutableStateOf(false)
     var isOnScreen by mutableStateOf(false)
+    internal val playback = TabPlayback()
+    internal var captureOwnsView by mutableStateOf(false)
+
+    internal fun applyPlayback() {
+        val view = webView ?: return
+        if (playback.shouldPause) view.onPause() else view.onResume()
+    }
+
+    internal fun requestPause(paused: Boolean) {
+        playback.paused = paused
+        applyPlayback()
+    }
 
     // Browser MCP: keyboard/zoom lock while an agent acts (short, automatic), the agent's explicit lock (browser_lock,
     // until unlocked), and a page dialog waiting for an answer
@@ -1713,6 +1725,8 @@ class BrowserSessionManager private constructor() {
             }
         }
         tab.webView = wv
+        tab.playback.paused = false
+        if (tab.playback.stopped) wv.onPause()
         // Measure and layout offscreen so dimensions are valid even without UI attachment
         wv.measure(
             View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),

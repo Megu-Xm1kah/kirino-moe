@@ -242,12 +242,12 @@ fun BrowserScreen(
         val active = if (isVisible) tabs.find { it.id == activeTabId } ?: tabs.firstOrNull() else null
         tabs.forEach { tab ->
             if (tab.id != active?.id) {
-                tab.webView?.onPause()
+                tab.requestPause(true)
             }
         }
         active?.webView?.let { wv ->
-            wv.onResume()
-            wv.resumeTimers()
+            active.requestPause(false)
+            if (!active.playback.stopped) wv.resumeTimers()
         }
     }
 
@@ -256,18 +256,23 @@ fun BrowserScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
+                    tabs.forEach { tab ->
+                        tab.playback.stopped = false
+                        if (tab.playback.capturing) tab.applyPlayback()
+                    }
                     // only the tab on screen resumes: a hidden browser resumes nothing
                     if (isVisible) {
                         val active = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull()
                         active?.webView?.let { wv ->
-                            wv.onResume()
+                            active.requestPause(false)
                             wv.resumeTimers()
                         }
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
                     tabs.forEach { tab ->
-                        tab.webView?.onPause()
+                        tab.playback.stopped = true
+                        tab.requestPause(true)
                     }
                     // A temporary unlock of an AI-locked tab ends when the app goes to the background
                     tabs.forEach { it.userUnlocked = false }
@@ -741,27 +746,23 @@ fun BrowserScreen(
                     ) {
                         AndroidView(
                             factory = { ctx ->
-                                val wv = sessionManager.ensureWebViewAttached(ctx, tab, isDarkTheme)
-                                (wv.parent as? ViewGroup)?.removeView(wv)
-                                wv.layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                // a plain container (no swipe-to-refresh) the tab's WebView is moved into
+                                // Only update attaches the WebView, including after a capture.
                                 android.widget.FrameLayout(ctx).apply {
                                     layoutParams = ViewGroup.LayoutParams(
                                         ViewGroup.LayoutParams.MATCH_PARENT,
                                         ViewGroup.LayoutParams.MATCH_PARENT
                                     )
-                                    addView(wv)
                                 }
                             },
                             update = { container ->
                                 val wv = sessionManager.ensureWebViewAttached(container.context, tab, isDarkTheme)
-                                if (wv.parent != container && (wv.parent !is CaptureHost || tabOnScreen)) {
+                                // Reading Compose state here schedules another update for a
+                                // replacement container when the capture releases the view.
+                                if (tab.captureOwnsView && !tabOnScreen) return@AndroidView
+                                if (wv.parent != container) {
                                     (wv.parent as? ViewGroup)?.removeView(wv)
                                     container.removeAllViews()
-                                    container.addView(wv)
+                                    container.addView(wv, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                                 }
                                 tab.webView = wv
                                 // the page inside a WebView isn't in Compose's tree: hide a background tab's (or one under
@@ -783,12 +784,13 @@ fun BrowserScreen(
                                 }
 
                                 if (isActive && isVisible && !isHomePage) {
-                                    wv.onResume()
+                                    tab.requestPause(false)
                                 } else if (!tab.isBackgroundActive) {
-                                    wv.onPause()
+                                    tab.requestPause(true)
                                 }
                             },
                             onRelease = { container ->
+                                (tab.webView?.parent as? CaptureHost)?.release(container)
                                 container.removeAllViews()
                             },
                             modifier = Modifier.fillMaxSize().inlineFocus(

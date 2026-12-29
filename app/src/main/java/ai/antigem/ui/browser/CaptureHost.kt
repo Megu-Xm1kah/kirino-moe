@@ -12,7 +12,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 // ViewGroupOverlay participates in drawing but receives no input. Keep the view
 // in window coordinates and discard the layer only at compositing time.
-internal class CaptureHost(view: WebView) : FrameLayout(view.context) {
+internal class CaptureHost(view: WebView, private var original: ViewGroup?) : FrameLayout(view.context) {
+    fun release(container: ViewGroup) {
+        if (original === container) original = null
+    }
+
+    fun canRestore(parent: ViewGroup, root: ViewGroup) =
+        original === parent && parent.isAttachedToWindow && parent.rootView === root
+
     init {
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -32,20 +39,21 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, block:
     val parent = view.parent as? ViewGroup
     val root = view.rootView as? ViewGroup
     if (isOnScreen || parent == null || root == null || !view.isAttachedToWindow) return block()
-    val host = CaptureHost(view)
+    val host = CaptureHost(view, parent)
     val index = parent.indexOfChild(view)
     val params = view.layoutParams
     val width = view.width
     val height = view.height
-    val paused = !isBackgroundActive
     try {
+        captureOwnsView = true
         root.overlay.add(host)
         parent.removeView(view)
         host.addView(view, width, height)
         host.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
         host.layout(0, 0, width, height)
-        if (paused) view.onResume()
+        playback.capturing = true
+        applyPlayback()
         val ready = CompletableDeferred<Unit>()
         view.invalidate()
         withTimeoutOrNull(900L) {
@@ -62,12 +70,17 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, block:
     } finally {
         try {
             if (view.parent === host) host.removeView(view)
-            if (webView === view && view.parent == null) {
+            if (webView === view && view.parent == null && host.canRestore(parent, root)) {
                 parent.addView(view, index.coerceIn(0, parent.childCount), params)
-                if (paused && !isOnScreen && !isBackgroundActive) view.onPause()
             }
         } finally {
-            root.overlay.remove(host)
+            playback.capturing = false
+            captureOwnsView = false
+            try {
+                if (webView === view) applyPlayback()
+            } finally {
+                root.overlay.remove(host)
+            }
         }
     }
 }
