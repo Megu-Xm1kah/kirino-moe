@@ -159,13 +159,13 @@ object JarvisDriver {
         beforeSend: (suspend (AgentChatBackend) -> Unit)? = null
     ): Result<Unit> = runCatching {
         val agent = agentOf(id)
-        val prompt = identified(id, text)
         val explicit = attachments != null
         val atts = attachments.orEmpty()
         val screenFree = onScreen(id) && vm.currentConversation.value?.agent == agent &&
             (explicit || vm.attachments.value.isEmpty())
         // the same delivery for every backend: an explicit send brings its own list, the old one takes the input box's
         val deliver: (AgentChatBackend) -> Unit = { b ->
+            val prompt = if (b is OpenCodeChatBackend && b.agent.value == "notools") text else identified(id, text)
             if (explicit) {
                 // a refused send is a failure, never a silent success: chat_prompt must not report sent: true
                 if (!b.sendMessage(prompt, atts)) {
@@ -211,6 +211,7 @@ object JarvisDriver {
             }
             AgentKind.AGY -> if (screenFree) deliver(vm.agyBackend) else {
                 val enum = AgyHubClient.resolveModelEnum(vm.agyBackend.modelOfChat(id))
+                val prompt = identified(id, text)
                 if (explicit) hub.sendUserPrompt(id, prompt, enum, media = vm.agyBackend.mediaFor(atts)).getOrThrow()
                 else hub.sendUserPrompt(id, prompt, enum).getOrThrow()
             }

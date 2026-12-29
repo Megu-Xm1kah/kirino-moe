@@ -96,7 +96,7 @@ import ai.antigem.ui.models.buildGroupedModelSections
 /** OpenCode's model picker: Pinned / All / Custom tabs, collapsible provider accordions, per-model pinning, and search. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
+fun OpenCodeModelSheet(backend: OpenCodeChatBackend, beforeNewChat: () -> Unit, onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
     val agents by backend.agents.collectAsState()
     val variants by backend.modelVariants.collectAsState()
     val loadingChat by backend.isLoadingConversation.collectAsState()
@@ -297,6 +297,10 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                 }
             }
 
+            if (loadingChat) {
+                Text(L.common.loading, style = MaterialTheme.typography.labelMedium)
+                androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
                 sections.forEach { section ->
                     val isFlatPinned = tab == ModelPickerTab.PINNED
@@ -420,6 +424,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                     agents.map { it.id }.ifEmpty { listOf("build", "plan") }, variants[m.id].orEmpty(),
                                     newChat = if (anyBusy || streaming) null else { chosen ->
                                         val workspace = backend.currentConversation.value?.workspaceUri
+                                        beforeNewChat()
                                         backend.startNewChat()
                                         workspace?.removePrefix("file://")?.takeIf { it.startsWith("/") }
                                             ?.let { backend.setWorkspaceOfNewChat(it) }
@@ -853,7 +858,7 @@ private fun OpenCodeModelRow(
             .fillMaxWidth()
             .padding(vertical = 3.dp)
             .clip(RoundedCornerShape(14.dp))
-            .selectable(selected = isOn, role = Role.RadioButton, onClick = onPick)
+            .selectable(selected = isOn, enabled = !busy, role = Role.RadioButton, onClick = onPick)
     ) {
         Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

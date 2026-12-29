@@ -640,21 +640,32 @@ object ChatMcp {
         if (args.has("mode") && conv.agent != AgentKind.OPENCODE) return error("Only OpenCode accepts mode here. Use chat_mode.")
         val busyBefore = JarvisDriver.isBusy(conv.id)
         val onScreen = conv.id == vm.currentConversation.value?.id
+        val profile = ai.antigem.data.agent.ModelProfile.read(vm.getApplication<Application>(), conv.agent, model)
+        val dsh = if (onScreen) vm.dshBackend else JarvisDriver.dshOf(conv.id)
+        if (conv.agent == AgentKind.DSH && profile.mode != null && dsh == null)
+            return error("Open this DSH chat to apply its saved mode.")
         val applied: Result<Unit>? = when (conv.agent) {
             AgentKind.OPENCODE -> {
-                val profile = ai.antigem.data.agent.ModelProfile.read(vm.getApplication<Application>(), conv.agent, model)
                 val backend = if (onScreen) vm.openCodeBackendFor(conv.id) else
                     JarvisDriver.openCodeOf(conv.id) ?: JarvisTasks.openCodeBackendOf(conv.id) ?: vm.openCodeBackendFor(conv.id)
                 backend.applyProfile(conv.id, model, profile.copy(mode = args.optString("mode").trim().ifBlank { profile.mode }))
             }
-            AgentKind.CODEX -> vm.codexBackendFor(conv.id).switchModelOf(conv.id, model)
-            AgentKind.DSH -> vm.dshBackend.switchModelOf(conv.id, model)
+            AgentKind.CODEX -> vm.codexBackendFor(conv.id).switchProfileOf(conv.id, model, profile.effort)
+            AgentKind.DSH -> (dsh ?: vm.dshBackend).switchModelOf(conv.id, model, profile.effort)
             else -> return error(
                 "chat_model switches opencode, codex, dsh chats. A ${conv.agent.name.lowercase()} chat changes its " +
                     "model in the app."
             )
         }
         applied?.exceptionOrNull()?.let { return error("Could not switch: ${it.message ?: it.javaClass.simpleName}") }
+        if (conv.agent == AgentKind.CODEX) profile.effort?.let { vm.codexPrefs.setEffortOf(conv.id, it) }
+        if (conv.agent == AgentKind.CODEX || conv.agent == AgentKind.DSH) {
+            profile.mode?.let { mode ->
+                if (conv.agent != AgentKind.DSH || dsh?.planMode?.value != (mode == "plan"))
+                    setMode(vm, conv.id, conv.agent, mode, vm.currentConversation.value?.id == conv.id)
+                        ?.let { return error("Model switched, mode unchanged. $it") }
+            }
+        }
         val busyAfter = if (busyBefore) {
             delay(1_500)
             JarvisDriver.isBusy(conv.id)
@@ -768,6 +779,7 @@ object ChatMcp {
 
     /** Of those, the ones that already got a prompt, so they have a session and can be opened or copied. */
     private val prompted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    internal fun isUnstartedDraft(id: String) = id !in prompted && PendingChatDrafts.has(id)
 
     /**
      * Temporary chat ids an agent has replaced with real ones (a new Codex chat gets its thread id on the first
@@ -1350,11 +1362,14 @@ object ChatMcp {
             return error("The chat is working on a turn. Wait for it, or call chat_stop first.")
         }
         // an empty chat keeps its model/effort/mode/workspace: re-apply what it was started with
-        vm.restoreDraftConfig(conv.id, conv.agent)
+        if (conv.agent != AgentKind.OPENCODE) vm.restoreDraftConfig(conv.id, conv.agent)
         val sent = JarvisDriver.send(
             conv.id, "${senderTag(from.agent, fromId)}\n$text", attachments,
             beforeSend = { backend ->
-                // the background Claude backend exists only once the send attached it: configure it before the first turn
+                // Restore the actual sending backend, which may be independent of the visible chat.
+                if (backend is ai.antigem.data.agent.opencode.OpenCodeChatBackend && isUnstartedDraft(conv.id)) {
+                    vm.restoreDraftConfig(conv.id, conv.agent, openCode = backend)
+                }
                 if (conv.agent == AgentKind.CLAUDE) {
                     vm.restoreDraftConfig(conv.id, conv.agent, backend as? ai.antigem.data.agent.claude.ClaudeChatBackend)
                 }

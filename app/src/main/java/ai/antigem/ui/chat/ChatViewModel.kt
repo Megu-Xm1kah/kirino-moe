@@ -579,7 +579,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun restoreDraftConfig(
         id: String,
         agent: AgentKind = agentOf(id),
-        claude: ai.antigem.data.agent.claude.ClaudeChatBackend? = null
+        claude: ai.antigem.data.agent.claude.ClaudeChatBackend? = null,
+        openCode: ai.antigem.data.agent.opencode.OpenCodeChatBackend? = null
     ) {
         val draft = ai.antigem.data.chat.PendingChatDrafts.configOf(id) ?: return
         val model = draft.model
@@ -608,10 +609,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             AgentKind.OPENCODE -> {
-                val target = openCodeBackendFor(id)
+                val target = openCode ?: openCodeBackendFor(id)
+                if (openCode != null) {
+                    check(target.currentConversation.value?.id == id) { "OpenCode draft changed before send" }
+                    if (draft.workspace.isNotBlank()) target.setWorkspaceOfNewChat(draft.workspace)
+                }
                 val restored = if (model.isNotBlank()) {
                     target.applyProfile(id, model, ai.antigem.data.agent.ModelProfile(mode, effort))
                 } else mode?.let { target.setAgentOf(id, it) }
+                if (openCode != null) restored?.getOrThrow()
                 restored?.exceptionOrNull()?.let { failure ->
                     android.util.Log.w("ChatDraft", "OpenCode configuration restore failed: ${failure.javaClass.simpleName}")
                 }
@@ -635,7 +641,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             when (agent) {
                 AgentKind.AGY -> if (current != null && current.id == id) store.currentConversation.value = current.copy(workspaceUri = uri)
                 AgentKind.CLAUDE -> (claude ?: claudeBackend).setWorkspaceOfNewChat(uri)
-                AgentKind.OPENCODE -> routedOpenCodeBackend.setWorkspaceOfNewChat(uri)
+                AgentKind.OPENCODE -> (openCode ?: routedOpenCodeBackend).setWorkspaceOfNewChat(uri)
                 AgentKind.CODEX -> routedCodexBackend.setWorkspaceOfNewChat(uri)
                 AgentKind.DSH -> dshBackend.setWorkspaceOfNewChat(uri)
                 AgentKind.LOCAL -> Unit
@@ -1308,7 +1314,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // a normal chat (a Jarvis chat carries its own guide instead): the app's global context goes in front
         val normal = intercepted === expanded
         // ...unless the message starts with the agent's own command: then it goes after the command, or waits
-        val placement = if (normal) hiddenPlacement(typed) else HiddenPlacement.FRONT
+        val placement = if (nativeImage) HiddenPlacement.AFTER else if (normal) hiddenPlacement(typed) else HiddenPlacement.FRONT
         // NoTools has no child-chat tools or project work. Keep explicit commands, files and user context.
         val plainChat = normal && isOpenCodeActive && (nativeImage || routedOpenCodeBackend.agent.value == "notools")
         val send: (String?) -> Unit = { memory ->
@@ -1379,7 +1385,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Leaving the chat (another one, a new one, a fork): a message still waiting for its memory text goes now, without it. */
-    private fun flushMemoryWait() {
+    internal fun flushMemoryWait() {
         val wait = memoryWait ?: return
         wait.job?.cancel()
         finishMemoryWait(wait, null)

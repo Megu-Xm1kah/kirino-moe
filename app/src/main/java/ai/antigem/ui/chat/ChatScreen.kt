@@ -3919,6 +3919,7 @@ fun ChatScreen(
     } else if (showModelSelector && isOpenCodeChat) {
         ai.antigem.ui.opencode.OpenCodeModelSheet(
             openCodeBackend,
+            beforeNewChat = viewModel::flushMemoryWait,
             onOpenSettings = { settingsPages.openCode = ai.antigem.ui.opencode.OpenCodeSettingsPage.PROVIDERS; showSettingsDialog = true }
         ) { showModelSelector = false }
     } else if (showModelSelector && agyOnBox) {
@@ -5077,13 +5078,15 @@ private fun AgyCloudModelSheet(
                                 variants.map { it.id }.takeIf { it.size > 1 }.orEmpty(),
                                 effortNames = variants.associate { it.id to it.tier.orEmpty().ifBlank { it.levelKey } }
                             )
-                            val model = variants.firstOrNull { it.id == profile.effort } ?: active
-                                ?: variants.firstOrNull { it.isDefault } ?: variants.first()
-                            AgyCloudModelRow(
-                                model = model,
-                                selected = model.id == selectedModelId,
-                                onSelect = { onSelectModel(model.id) }
-                            )
+                            val preferred = variants.firstOrNull { it.id == profile.effort }
+                            val visible = if (preferred == null) variants else listOf(preferred)
+                            for (model in visible) {
+                                AgyCloudModelRow(
+                                    model = model,
+                                    selected = if (preferred == null) model.id == selectedModelId else active != null,
+                                    onSelect = { onSelectModel(model.id) }
+                                )
+                            }
                         }
                     } else {
                         item(key = "models_state") {

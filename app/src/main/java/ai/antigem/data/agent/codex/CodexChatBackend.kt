@@ -1634,7 +1634,14 @@ class CodexChatBackend(
 
     /** Switches the model of any chat (open or not); applies to its next message. */
     override suspend fun switchModelOf(threadId: String, modelId: String): Result<Unit> =
-        client.rpc("thread/settings/update", buildJsonObject { put("threadId", threadId); put("model", modelId) }).map { }
+        switchProfileOf(threadId, modelId, null)
+
+    suspend fun switchProfileOf(threadId: String, modelId: String, effort: String?): Result<Unit> =
+        client.rpc("thread/settings/update", buildJsonObject {
+            put("threadId", threadId)
+            put("model", modelId)
+            effort?.let { put("effort", it) }
+        }).map { }
 
     private fun savedEffort(id: String): String? =
         if (isIsolated) null else prefs.effortOf(id)?.takeIf { it.isNotBlank() }

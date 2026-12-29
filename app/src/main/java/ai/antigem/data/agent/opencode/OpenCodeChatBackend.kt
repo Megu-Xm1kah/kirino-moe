@@ -945,7 +945,7 @@ class OpenCodeChatBackend(
         _variant.value = rememberedVariant(_selectedModelId.value)
         val defaults = if (rememberChoices) ai.antigem.data.agent.ModelProfile.read(application, AgentKind.OPENCODE, _selectedModelId.value)
             else ai.antigem.data.agent.ModelProfile(null, null)
-        _agent.value = defaults.mode?.takeIf { it != "build" } ?: prefs.agent.value
+        _agent.value = defaults.mode ?: prefs.agent.value
         defaults.effort?.takeIf { variantsOf(_selectedModelId.value).isEmpty() || it in variantsOf(_selectedModelId.value) }
             ?.let { _variant.value = it }
         store.currentConversation.value = conv.copy(modelId = _selectedModelId.value)
@@ -1025,7 +1025,8 @@ class OpenCodeChatBackend(
         onRemoteChatCreated?.invoke(id)
         val conv = _conversations.value.find { it.id == id }
             ?: Conversation(id = id, title = L.agent.openCodeChatBackend.opencodeChat, sessionId = id, agent = AgentKind.OPENCODE)
-        synchronized(created) { created.add(id) }
+        val draft = ai.antigem.data.chat.ChatMcp.isUnstartedDraft(id) && id !in createdSnapshot()
+        if (!draft) synchronized(created) { created.add(id) }
         _agent.value = "build"
         store.currentConversation.value = conv
         if (conv.modelId.isNotBlank()) _selectedModelId.value = conv.modelId
@@ -1043,8 +1044,8 @@ class OpenCodeChatBackend(
             attachedId = id
             attachedScope = if (client.remote) boxScope.attach() else null
             transcriptOf(id).reset(id)
-            reload(id)
-            _isLoadingConversation.value = false
+            if (!draft) reload(id) else emitNow()
+            if (store.currentConversation.value?.id == id) _isLoadingConversation.value = false
         }
     }
 
@@ -1062,7 +1063,8 @@ class OpenCodeChatBackend(
         val scope = attachedScope
         // what the messages don't depend on is asked at the same time as them, not one call after another (a chat that
         // is left meanwhile just drops the answers)
-        val profileVersion = profileChanges.get()
+        val profile = profileState(id)
+        val profileVersion = profile.version.get()
         val sessionInfoQ = backendScope.async(worker) { client.get("/session/$id").getOrNull().obj().o("data") }
         val permsQ = backendScope.async(worker) { client.get("/session/$id/permission").getOrNull().obj().a("data").orEmpty().mapNotNull { it.obj() } }
         val formsQ = backendScope.async(worker) { client.get("/session/$id/form").getOrNull().obj().a("data").orEmpty().mapNotNull { it.obj() } }
@@ -1140,14 +1142,14 @@ class OpenCodeChatBackend(
             transcript.addForm(OpenCodeTranscript.Form(fid, id, f.str("title").orEmpty(), f.a("fields").orEmpty().mapNotNull { it.obj() },
                 f.o("metadata") ?: JsonObject(emptyMap())))
         }
-        sessionInfo?.takeIf { profileVersion == profileChanges.get() && !profileBusy.get() }?.let { s ->
+        sessionInfo?.takeIf { store.currentConversation.value?.id == id && profileVersion == profile.version.get() && !profile.busy.get() }?.let { s ->
             OpenCodeTranscript.modelRef(s.o("model"))?.let {
                 _selectedModelId.value = it
                 _variant.value = s.o("model").str("variant")
             }
             // a Teams member's hidden crew agent is internal: never what the visible agent chip shows
             val reported = s.str("agent")?.takeIf { it.isNotBlank() } ?: "build"
-            if (!reported.startsWith("crew-") && !profileBusy.get()) _agent.value = reported
+            if (!reported.startsWith("crew-") && !profile.busy.get()) _agent.value = reported
         }
         if (active) {
             running.add(id)
@@ -1253,7 +1255,7 @@ class OpenCodeChatBackend(
     }
 
     private fun available(): Boolean {
-        if (profileBusy.get()) {
+        if (store.currentConversation.value?.id?.let { profileStates[it]?.busy?.get() } == true) {
             _toasts.tryEmit(L.chat.profile.busy)
             return false
         }
@@ -1271,7 +1273,10 @@ class OpenCodeChatBackend(
         // a Box (remote) chat pins its id BEFORE the title changes below, so the first message can never
         // flip it back to Phone mid-send; the pin is kept even if creating the session then fails
         if (conv.id !in createdSnapshot()) onRemoteChatCreated?.invoke(conv.id)
-        val updated = conv.copy(title = title, updatedAt = System.currentTimeMillis(), modelId = _selectedModelId.value)
+        val sendModel = _selectedModelId.value
+        val sendVariant = _variant.value
+        val sendAgent = _agent.value
+        val updated = conv.copy(title = title, updatedAt = System.currentTimeMillis(), modelId = sendModel)
         store.currentConversation.value = updated
         _isStreaming.value = true
         _conversationError.value = null
@@ -1305,17 +1310,22 @@ class OpenCodeChatBackend(
                 running.add(conv.id)
                 publishConversations()
                 val team = teamAgent
-                val sentRules = if (team == null) sessionRules(prefs.permissionMode.value, _agent.value) else null
+                if (team == null && sendAgent.isNotBlank() && sendAgent != "build" && sendAgent != "plan" &&
+                    !hasPrimaryAgent(sendAgent)) {
+                    fail(msgId, "Unavailable OpenCode agent: $sendAgent", null)
+                    return@launch
+                }
+                val sentRules = if (team == null) sessionRules(prefs.permissionMode.value, sendAgent) else null
                 val body = buildJsonObject {
                     put("id", conv.id)
                     workspacePath(conv)?.let { dir -> put("location", buildJsonObject { put("directory", dir) }) }
-                    modelRefJson(_selectedModelId.value, _variant.value)?.let { put("model", it) }
+                    modelRefJson(sendModel, sendVariant)?.let { put("model", it) }
                     if (team != null) {
                         // a Teams member: its hidden agent holds the persona and the tool rules; session rules would
                         // override the agent's, so none are given
                         put("agent", team)
                     } else {
-                        if (_agent.value.isNotBlank() && _agent.value != "build") put("agent", _agent.value)
+                        if (sendAgent.isNotBlank()) put("agent", sendAgent)
                         sentRules?.let { put("permissions", it) }
                     }
                 }
@@ -1326,7 +1336,7 @@ class OpenCodeChatBackend(
                 }
                 synchronized(created) { created.add(conv.id) }
                 if (team == null) {
-                    val currentRules = sessionRules(prefs.permissionMode.value, _agent.value)
+                    val currentRules = sessionRules(prefs.permissionMode.value, sendAgent)
                     if (currentRules != sentRules) {
                         client.api("PATCH", "/session/${conv.id}", buildJsonObject {
                             put("permissions", currentRules ?: JsonArray(emptyList()))
@@ -1365,7 +1375,7 @@ class OpenCodeChatBackend(
                 }
                 return@launch
             }
-            val nativeImage = slashName.equals("imagegen", ignoreCase = true) && _selectedModelId.value.startsWith("gemini-web/")
+            val nativeImage = slashName.equals("imagegen", ignoreCase = true) && sendModel.startsWith("gemini-web/")
             if (!nativeImage && slashName != null && slashName in commandNames) {
                 val args = typed.removePrefix("/$slashName").trim()
                 val r = client.post("/session/${conv.id}/command", buildJsonObject {
@@ -1384,7 +1394,7 @@ class OpenCodeChatBackend(
                 put("id", msgId)
                 put("text", promptText.ifBlank { "See the attached file." })
                 if (files.isNotEmpty()) put("files", JsonArray(files))
-                if (slashName != null && slashName in skillIds) put("skills", buildJsonArray { add(buildJsonObject { put("id", slashName) }) })
+                if (!nativeImage && slashName != null && slashName in skillIds) put("skills", buildJsonArray { add(buildJsonObject { put("id", slashName) }) })
             })
             if (r.isFailure) fail(msgId, L.agent.openCodeChatBackend.opencodeDidNotTakeTheMessage, r.exceptionOrNull())
         }
@@ -1575,8 +1585,21 @@ class OpenCodeChatBackend(
 
     // ------------------------------------------------------------------ chat controls
 
-    private val profileBusy = java.util.concurrent.atomic.AtomicBoolean()
-    private val profileChanges = java.util.concurrent.atomic.AtomicLong()
+    private suspend fun hasPrimaryAgent(mode: String): Boolean {
+        val known = agents.value
+        if (known.isNotEmpty()) return known.any { it.id == mode }
+        return client.get("/agent").getOrNull().obj().a("data").orEmpty().any {
+            val entry = it.obj()
+            entry.str("id") == mode && entry.bool("hidden") != true && entry.str("mode") != "subagent"
+        }
+    }
+
+    private class ProfileState {
+        val busy = java.util.concurrent.atomic.AtomicBoolean()
+        val version = java.util.concurrent.atomic.AtomicLong()
+    }
+    private val profileStates = java.util.concurrent.ConcurrentHashMap<String, ProfileState>()
+    private fun profileState(id: String) = profileStates.getOrPut(id) { ProfileState() }
 
     fun pickProfile(modelId: String, profile: ai.antigem.data.agent.ModelProfile, dismiss: () -> Unit) {
         val id = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE }?.id ?: return
@@ -1589,14 +1612,15 @@ class OpenCodeChatBackend(
 
     suspend fun applyProfile(id: String, modelId: String, profile: ai.antigem.data.agent.ModelProfile,
                              remember: Boolean = false): Result<Unit> {
-        if (!profileBusy.compareAndSet(false, true)) return Result.failure(IllegalStateException(L.chat.profile.busy))
+        val state = profileState(id)
+        if (!state.busy.compareAndSet(false, true)) return Result.failure(IllegalStateException(L.chat.profile.busy))
         try {
             val draft = store.currentConversation.value?.id == id && id !in createdSnapshot()
             val mode = profile.mode
             if (profile.effort != null && variantsOf(modelId).isNotEmpty() && profile.effort !in variantsOf(modelId))
                 return Result.failure(IllegalArgumentException("Unavailable effort: ${profile.effort}"))
             val variant = profile.effort ?: rememberedVariant(modelId)
-            if (mode != null && agents.value.isNotEmpty() && agents.value.none { it.id == mode })
+            if (mode != null && !hasPrimaryAgent(mode))
                 return Result.failure(IllegalArgumentException("Unavailable OpenCode agent: $mode"))
             if (modelRefJson(modelId, variant) == null)
                 return Result.failure(IllegalArgumentException("Invalid OpenCode model: $modelId"))
@@ -1628,8 +1652,8 @@ class OpenCodeChatBackend(
             }
             return Result.success(Unit)
         } finally {
-            profileChanges.incrementAndGet()
-            profileBusy.set(false)
+            state.version.incrementAndGet()
+            state.busy.set(false)
         }
     }
 
@@ -1732,7 +1756,7 @@ class OpenCodeChatBackend(
             return Result.success(Unit)
         }
         val previous = sessionAgent(sessionId).getOrElse { return Result.failure(it) }
-        profileChanges.incrementAndGet()
+        profileState(sessionId).version.incrementAndGet()
         if (store.currentConversation.value?.id == sessionId) _agent.value = agentId
         val switched = client.post("/session/$sessionId/agent", buildJsonObject { put("agent", agentId) })
         if (switched.isFailure) {

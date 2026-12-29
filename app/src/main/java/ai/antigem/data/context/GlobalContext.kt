@@ -216,7 +216,7 @@ object GlobalContext {
         val known = chatId?.takeIf { it.isNotBlank() }?.let { id -> synchronized(sent) { sent[id] } }
         // a chat whose first prompt was undone starts over, even while its old messages may still be listed
         val fresh = !hasEarlierMessages || known == RESTARTED
-        val sendFirst = first != null && (fresh || known != fp)
+        val sendFirst = first != null && (fresh || known == null || (!plainChat && known != fp))
         val every = everyMessageBody()
         if (!sendFirst && every == null) return text to null
         val note = buildString {
