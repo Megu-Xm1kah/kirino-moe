@@ -8,6 +8,19 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Test
 
 class ConversationArchiveTest {
+    @Test fun cancelledReadDoesNotWriteItsChunk() {
+        val output = ByteArrayOutputStream()
+        var checks = 0
+        try {
+            ConversationArchive.copyLimited(byteArrayOf(1).inputStream(), 10L, output) {
+                if (++checks == 2) throw kotlinx.coroutines.CancellationException("superseded")
+            }
+            org.junit.Assert.fail("Copy continued after cancellation")
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            org.junit.Assert.assertEquals(0, output.size())
+        }
+    }
+
     @Test fun exactLimitIsAccepted() {
         val data = ByteArray(9)
         assertArrayEquals(data, ConversationArchive.read(data.inputStream(), 9))

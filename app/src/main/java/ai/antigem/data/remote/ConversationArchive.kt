@@ -2,6 +2,10 @@ package ai.antigem.data.remote
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.File
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipInputStream
@@ -17,11 +21,24 @@ internal object ConversationArchive {
         return output.toByteArray()
     }
 
-    fun copyLimited(input: InputStream, limit: Long, output: OutputStream?): Long {
+    suspend fun copyImport(file: File, open: () -> InputStream): Long {
+        val context = currentCoroutineContext()
+        return runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+            open().use { input ->
+                file.outputStream().use { output ->
+                    copyLimited(input, MAX_BYTES, output) { context.ensureActive() }
+                }
+            }
+        }
+    }
+
+    fun copyLimited(input: InputStream, limit: Long, output: OutputStream?, checkActive: () -> Unit = {}): Long {
         val buffer = ByteArray(8192)
         var total = 0L
         while (true) {
+            checkActive()
             val count = input.read(buffer, 0, minOf(buffer.size.toLong(), limit - total + 1).toInt())
+            checkActive()
             if (count < 0) return total
             total += count
             if (total > limit) throw IOException("Conversation archive exceeds size limit")

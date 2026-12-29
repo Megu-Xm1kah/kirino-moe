@@ -3064,12 +3064,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
 
     private var sharedConversationLoadJob: Job? = null
+    private var importGeneration = 0L
 
     /**
      * A chat file another app opened or shared with AntiGem. It is imported only after the user agrees (a planted chat
      * is a prompt injection waiting for "continue"), and replaces a chat with the same id only after a second yes.
      */
-    fun loadSharedConversationFromUri(context: Context, uri: Uri, name: String? = null) {
+    @Synchronized fun loadSharedConversationFromUri(context: Context, uri: Uri, name: String? = null) {
+        val generation = ++importGeneration
         sharedConversationLoadJob?.cancel()
         _isSharedConversationLoading.value = true
         sharedConversationLoadJob = viewModelScope.launch(Dispatchers.IO) {
@@ -3078,9 +3080,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val archive = java.io.File.createTempFile("chat-import-", ".part", context.cacheDir)
                 pending = archive
                 val limits = ai.antigem.data.remote.ConversationArchive
-                val size = context.contentResolver.openInputStream(uri)?.use { input ->
-                    archive.outputStream().use { limits.copyLimited(input, limits.MAX_BYTES, it) }
-                } ?: throw java.io.IOException("Cannot open shared conversation")
+                val size = limits.copyImport(archive) {
+                    context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("Cannot open shared conversation")
+                }
                 if (size == 0L) throw java.io.IOException("Empty shared conversation")
                 if (isActive) {
                     val zipped = archive.inputStream().use { it.read() == 80 && it.read() == 75 }
@@ -3142,7 +3144,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 ai.antigem.ui.components.ChatToastType.SUCCESS
                             )
                         }
-                        _isSharedConversationLoading.value = false
+                        synchronized(this@ChatViewModel) {
+                            if (generation != importGeneration) return@launch
+                            _isSharedConversationLoading.value = false
+                        }
                         openRestoredWhenAgyReady(restored.id)
                         return@launch
                     }
@@ -3152,20 +3157,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         ai.antigem.ui.components.ConversationShareHelper.parseSharedConversation(it)
                     }
                     if (!isActive) return@launch
-                    _sharedConversationPreview.value = parsed
+                    synchronized(this@ChatViewModel) {
+                        if (generation != importGeneration) return@launch
+                        _sharedConversationPreview.value = parsed
+                    }
                     withContext(Dispatchers.Main) {
                         ai.antigem.ui.components.AppToastHelper.showToast(L.chat.viewModel.loadedSharedChatTitle(parsed.title), ai.antigem.ui.components.ChatToastType.SUCCESS)
                     }
                 }
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) return@launch
+                if (!isActive || e is kotlinx.coroutines.CancellationException) return@launch
                 Log.e("ChatViewModel", "Failed to load shared conversation from uri $uri: ${e.message}", e)
                 withContext(Dispatchers.Main) {
                     ai.antigem.ui.components.AppToastHelper.showToast(L.chat.viewModel.failedToLoadSharedChatFile, ai.antigem.ui.components.ChatToastType.ERROR)
                 }
             } finally {
                 pending?.delete()
-                _isSharedConversationLoading.value = false
+                synchronized(this@ChatViewModel) {
+                    if (generation == importGeneration) _isSharedConversationLoading.value = false
+                }
             }
         }
     }
@@ -3189,7 +3199,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         withContext(Dispatchers.Main) { selectConversation(id) }
     }
 
-    fun cancelSharedConversationLoading() {
+    @Synchronized fun cancelSharedConversationLoading() {
+        importGeneration++
         sharedConversationLoadJob?.cancel()
         sharedConversationLoadJob = null
         _isSharedConversationLoading.value = false
