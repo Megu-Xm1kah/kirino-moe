@@ -134,8 +134,8 @@ fun AgentToolCallCard(
         if (shownImages.size > 1) commonFolder(shownImages.mapNotNull { it.path.takeIf { p -> p.startsWith("/") } }.takeIf { it.size == shownImages.size }.orEmpty(), project) else null
     }
 
-    val isImageOutput = remember(toolCall.output, isGenImg) {
-        isGenImg || isPreviewImageUri(toolCall.output) ||
+    val isImageOutput = remember(toolCall.output, toolCall.name, isGenImg) {
+        isGenImg || isPreviewImageUri(toolCall.output, toolCall.name) ||
         (toolCall.output.startsWith("file://") && toolCall.output.matches(IMAGE_FILE_REGEX))
     }
 
