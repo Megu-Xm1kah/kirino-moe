@@ -58,9 +58,8 @@ fun ThinkingAccordion(
         label = "thought_chevron_rotation"
     )
 
-    val previewText = remember(thoughtText) {
-        thoughtText.trim()
-            .lines()
+    val previewText = if (isExpanded || isStreaming) "" else remember(thoughtText) {
+        thoughtText.lineSequence()
             .map { it.trim().removePrefix("#").removePrefix("*").removePrefix("-").trim() }
             .firstOrNull { it.isNotBlank() } ?: ""
     }
@@ -179,7 +178,7 @@ fun ThinkingAccordion(
 
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = thoughtText,
+                        text = rememberStreamingThought(thoughtText, isStreaming && isExpanded),
                         fontFamily = FontFamily.SansSerif,
                         fontSize = 12.sp,
                         lineHeight = 17.5.sp,

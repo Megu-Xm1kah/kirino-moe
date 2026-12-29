@@ -208,9 +208,10 @@ private fun FollowTail(
     LaunchedEffect(listState, end, reducedMotion) {
         fun canFollow() = shouldAutoScroll() && !isUserDragging() &&
             !listState.isScrollInProgress && !PromptJumpHold.holds(listState)
+        var lastFrame = 0L
         while (true) {
             snapshotFlow { canFollow() && listState.canScrollForward }.first { it }
-            withFrameNanos { }
+            val now = withFrameNanos { it }
             if (!canFollow() || !listState.canScrollForward) continue
             val layout = listState.layoutInfo
             val last = layout.visibleItemsInfo.lastOrNull() ?: continue
@@ -218,7 +219,11 @@ private fun FollowTail(
                 listState.requestScrollToItem(end)
             } else {
                 val overflow = last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset
-                val step = maxOf(overflow * 0.35f, if (last.index < layout.totalItemsCount - 1) 16f else 1f)
+                // Time-based easing keeps line growth smooth on both 60 and 120 Hz displays.
+                val elapsed = (now - lastFrame).takeIf { it in 1L..50_000_000L } ?: 16_666_667L
+                lastFrame = now
+                val fraction = 1f - kotlin.math.exp(-elapsed / 55_000_000f)
+                val step = maxOf(overflow * fraction, if (last.index < layout.totalItemsCount - 1) 48f * fraction else 1f)
                 listState.scrollBy(step)
             }
         }
@@ -2073,7 +2078,8 @@ fun ChatScreen(
     // the screen: a flag read here would rebuild the whole screen each time it flips while scrolling
     LaunchedEffect(listState) {
         snapshotFlow {
-            Triple(isAtBottomState.value, isUserDragging, listState.isScrollInProgress)
+            // A single thought can fill several screens even when the penultimate row is visible.
+            Triple(!listState.canScrollForward, isUserDragging, listState.isScrollInProgress)
         }.collect { (atBottom, dragging, scrolling) ->
             if (atBottom && !dragging && !scrolling) {
                 shouldAutoScroll = true

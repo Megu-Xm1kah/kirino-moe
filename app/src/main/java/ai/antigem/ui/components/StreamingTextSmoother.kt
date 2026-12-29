@@ -27,6 +27,49 @@ fun rememberReducedMotion(): Boolean {
 
 data class StreamingRevealState(val text: String, val fadeStart: Int, val fadeAlpha: Float)
 
+// Spread a burst over at most ten ticks. Bound the word search for URLs and unspaced scripts.
+internal fun thoughtRevealEnd(source: String, start: Int, ticksLeft: Int): Int {
+    val remaining = source.length - start
+    if (remaining == 0 || ticksLeft <= 1) return source.length
+    val minimum = start + 1 + (remaining - 1) / ticksLeft
+    var end = minimum
+    while (end < source.length && end - minimum < 12 && !source[end].isWhitespace()) end++
+    if (end < source.length && !source[end].isWhitespace()) end = minimum
+    if (end < source.length && Character.isLowSurrogate(source[end])) end++
+    return end
+}
+
+@Composable
+internal fun rememberStreamingThought(target: String, streaming: Boolean): String {
+    if (!streaming || rememberReducedMotion()) return target
+    val latest by rememberUpdatedState(target)
+    var shown by remember { mutableStateOf("") }
+    // Corrections replace the visible prefix immediately, including shorter or equal-length edits.
+    val replaced = remember(target) { !target.startsWith(shown) }
+    if (replaced && shown !== target) {
+        SideEffect { shown = target }
+        return target
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            snapshotFlow { latest }.first { it.length > shown.length }
+            var ticks = 10
+            var nextTick = 0L
+            while (shown.length < latest.length) {
+                withFrameNanos { now ->
+                    if (now >= nextTick) {
+                        val source = latest
+                        val end = thoughtRevealEnd(source, shown.length, ticks--)
+                        shown = source.substring(0, end)
+                        nextTick = now + 30_000_000L
+                    }
+                }
+            }
+        }
+    }
+    return shown
+}
+
 @Composable
 fun rememberSmoothedStreamingText(target: String, isStreaming: Boolean): StreamingRevealState {
     if (!isStreaming || rememberReducedMotion()) return StreamingRevealState(target, target.length, 1f)
