@@ -1,5 +1,7 @@
 package ai.antigem.ui.chat
 
+import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.domain.model.ToolType
 import ai.antigem.ui.chat.ChatFeedItem.AssistantBlock
@@ -43,12 +45,42 @@ class StepGroupsTest {
         }
     }
 
-    @Test fun textAndMessageChangesBreakConnections() {
-        val feed = StepGroups.apply(listOf(row(0), row(1, notice), row(2, MarkdownBlock.Paragraph("answer")),
-            row(3), row(0).copy(messageId = "next")), true, 1, emptySet(), emptyList())
+    @Test fun onlyProseBetweenGroupsJoinsTheRail() {
+        val prose = MarkdownBlock.Paragraph("Checking the result")
+        val input = listOf(row(0, prose), row(1), row(2, prose), row(3, notice), row(4, prose), row(5), row(6, prose))
+        val feed = StepGroups.apply(input, true, 1, setOf("steps_${input[1].key}"), emptyList())
+        assertEquals(listOf(null, false, false, false, false, null),
+            feed.filterIsInstance<AssistantBlock>().map { it.timelineEnd })
         val headers = feed.filterIsInstance<StepGroup>()
-        assertEquals(3, headers.size)
-        assertTrue(headers.none { it.connectedAbove || it.connectedBelow })
+        assertTrue(headers.first().connectedBelow)
+        assertTrue(headers.last().connectedAbove)
+    }
+
+    @Test fun parsedAssistantMessagesConnectThroughFootersUntilUserPrompt() {
+        fun assistant(id: String, text: String) = ChatMessage(
+            id = id, conversationId = "timeline", role = MessageRole.ASSISTANT, content = text, thoughtText = "checking"
+        )
+        val messages = listOf(
+            assistant("a", "Progress"),
+            assistant("b", "Final answer"),
+            ChatMessage(id = "u", conversationId = "timeline", role = MessageRole.USER, content = "Next question"),
+            assistant("c", "Another answer")
+        )
+        val input = ChatFeedCache.buildFeedItems(messages, "")
+        val feed = StepGroups.apply(input, true, 1, emptySet(), messages)
+        val headers = feed.filterIsInstance<StepGroup>()
+        assertEquals(listOf(false, true, false), headers.map { it.connectedAbove })
+        assertEquals(listOf(true, false, false), headers.map { it.connectedBelow })
+        assertEquals(listOf(true, false, false), feed.filterIsInstance<ChatFeedItem.AssistantFooter>().map { it.onTimeline })
+        assertEquals(listOf(false, null, null), feed.filterIsInstance<AssistantBlock>().map { it.timelineEnd })
+        assertEquals(input.map { it.key }, feed.map { it.key.removePrefix("steps_") })
+    }
+
+    @Test fun dividerBreaksEvenWithProgressOnBothSides() {
+        val prose = MarkdownBlock.Paragraph("Progress")
+        val input = listOf(row(0), row(1, prose), ChatFeedItem.Divider("gap", "Gap"), row(2, prose), row(3))
+        val feed = StepGroups.apply(input, true, 1, emptySet(), emptyList())
+        assertTrue(feed.filterIsInstance<StepGroup>().none { it.connectedAbove || it.connectedBelow })
         assertTrue(feed.filterIsInstance<AssistantBlock>().all { it.timelineEnd == null })
     }
 

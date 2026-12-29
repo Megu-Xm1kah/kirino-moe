@@ -27,7 +27,7 @@ sealed class ChatFeedItem(val key: String, val contentType: String) {
     @Immutable
     data class AssistantTyping(val messageId: String, val modelId: String) : ChatFeedItem("active_assistant_typing", "TYPING")
     @Immutable
-    data class AssistantFooter(val message: ChatMessage) : ChatFeedItem("footer_${message.id}", "FOOTER")
+    data class AssistantFooter(val message: ChatMessage, val onTimeline: Boolean = false) : ChatFeedItem("footer_${message.id}", "FOOTER")
     @Immutable
     data class StreamingMessage(val message: ChatMessage) : ChatFeedItem("streaming_${message.id}", "STREAMING")
     /**
@@ -135,12 +135,13 @@ object StepGroups {
         var i = 0
         while (i < items.size) {
             val item = items[i]
-            val previous = out.getOrNull(previousHeader) as? ChatFeedItem.StepGroup
-            if (item !is ChatFeedItem.AssistantBlock || item.messageId != previous?.steps?.first()?.messageId) {
-                previousHeader = -1
-            }
             if (!isStep(item)) {
-                if (((item as? ChatFeedItem.AssistantBlock)?.block as? MarkdownBlock.AgentTool)?.isNotice() != true) {
+                // A turn can span several assistant messages, each with its own action footer.
+                // Only these rows may bridge groups. User prompts and other feed boundaries reset the run.
+                val block = (item as? ChatFeedItem.AssistantBlock)?.block
+                if (item !is ChatFeedItem.AssistantFooter && block !is MarkdownBlock.Paragraph &&
+                    !(block is MarkdownBlock.AgentTool && block.isNotice())
+                ) {
                     previousHeader = -1
                 }
                 out.add(item)
@@ -182,13 +183,18 @@ object StepGroups {
                 ended = if (started > 0) endedAt.getOrPut(key) { now } else 0L
             }
             val open = key in expandedKeys
-            // Only extend the rail once a second header confirms the intervening notices belong on it.
+            // Defer marking progress until the next header so leading and trailing prose stays full width.
             val connected = previousHeader >= 0
-            if (connected && previous != null) {
+            if (connected) {
+                val previous = out[previousHeader] as ChatFeedItem.StepGroup
                 out[previousHeader] = previous.copy(connectedBelow = true)
                 val lastChild = previousHeader + if (previous.expanded) previous.steps.size else 0
                 for (index in maxOf(previousHeader + 1, lastChild) until out.size) {
-                    out[index] = (out[index] as ChatFeedItem.AssistantBlock).copy(timelineEnd = false)
+                    out[index] = when (val row = out[index]) {
+                        is ChatFeedItem.AssistantBlock -> row.copy(timelineEnd = false)
+                        is ChatFeedItem.AssistantFooter -> row.copy(onTimeline = true)
+                        else -> error("Unexpected timeline row: ${row.contentType}")
+                    }
                 }
             }
             previousHeader = out.size

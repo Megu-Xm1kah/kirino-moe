@@ -207,8 +207,8 @@ private fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>): String? {
     }
 }
 
-internal fun DrawScope.stepRailX(): Float {
-    val inset = 24.dp.roundToPx() / 2f
+internal fun DrawScope.stepRailX(outerPadding: androidx.compose.ui.unit.Dp = 0.dp): Float {
+    val inset = outerPadding.roundToPx() + 24.dp.roundToPx() / 2f
     return if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) inset else size.width - inset
 }
 

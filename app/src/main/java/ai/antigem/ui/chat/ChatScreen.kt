@@ -6175,6 +6175,7 @@ private fun ChatFeedSection(
                     }
                     is ChatFeedItem.AssistantBlock -> {
                         val end = feedItem.timelineEnd
+                        val progress = feedItem.block is MarkdownBlock.Paragraph
                         val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                         Box(
                             modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null)
@@ -6185,9 +6186,11 @@ private fun ChatFeedSection(
                                     val x = stepRailX()
                                     val y = center.y
                                     drawLine(rail, Offset(x, 0f), Offset(x, if (end) y else size.height), 1.5.dp.toPx())
-                                    drawLine(rail, Offset(x, y), Offset(x + (if (rtl) -10f else 10f).dp.toPx(), y), 1.5.dp.toPx())
-                                    drawCircle(rail, 3.dp.toPx(), Offset(x, y))
-                                }.padding(start = 24.dp))
+                                    if (!progress) {
+                                        drawLine(rail, Offset(x, y), Offset(x + (if (rtl) -10f else 10f).dp.toPx(), y), 1.5.dp.toPx())
+                                        drawCircle(rail, 3.dp.toPx(), Offset(x, y))
+                                    }
+                                }.padding(start = 24.dp).then(if (progress) Modifier.padding(start = 6.dp) else Modifier))
                                 .padding(vertical = 2.dp)
                         ) {
                             val isTool = feedItem.block is MarkdownBlock.AgentTool
@@ -6225,11 +6228,17 @@ private fun ChatFeedSection(
                         modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null).padding(horizontal = 16.dp)
                     )
                     is ChatFeedItem.AssistantFooter -> {
+                        val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                         AssistantMessageFooter(
                             message = feedItem.message,
                             showStats = showMessageStats,
                             // fades in where the working row fades out (no pop-in at the end of a turn)
-                            modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null),
+                            modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null)
+                                .then(if (!feedItem.onTimeline) Modifier else Modifier.drawBehind {
+                                    // The footer supplies its own 16 dp horizontal inset.
+                                    val x = stepRailX(16.dp)
+                                    drawLine(rail, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
+                                }.padding(start = 24.dp).padding(start = 6.dp)),
                             isDevModeEnabled = isDevModeEnabled,
                             canRetry = !isReadOnlyChat,
                             onRetry = { targetMsg ->
