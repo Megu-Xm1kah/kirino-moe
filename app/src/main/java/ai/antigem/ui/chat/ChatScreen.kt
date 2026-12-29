@@ -5070,7 +5070,7 @@ private fun AgyCloudModelSheet(
                     ai.antigem.domain.model.AgentKind.AGY,
                     title = L.common.selectModel,
                     detail = when {
-                        models.isNotEmpty() -> "${models.size} models"
+                        models.isNotEmpty() -> L.codex.providers.modelsCount(models.size)
                         error != null -> L.chat.screen.modelsUnavailable
                         loading -> L.chat.screen.loadingModels
                         loaded -> L.chat.screen.noModels
@@ -5118,17 +5118,18 @@ private fun AgyCloudModelSheet(
                             )
                             val preferred = variants.firstOrNull { it.id == profileState.profile.effort }
                             val visible = if (preferred == null) variants else listOf(preferred)
-                            visible.forEachIndexed { idx, model ->
+                            visible.forEach { model ->
+                                val selected = if (preferred == null) model.id == selectedModelId else active != null
                                 AgyCloudModelRow(
                                     model = model,
-                                    selected = if (preferred == null) model.id == selectedModelId else active != null,
-                                    profileControl = if (idx == 0 && efforts.isNotEmpty()) {
+                                    selected = selected,
+                                    profileControl = if (selected && efforts.isNotEmpty()) {
                                         {
                                             ai.antigem.ui.models.ModelDefaultsRow(
                                                 state = profileState,
                                                 modes = emptyList(),
                                                 efforts = efforts,
-                                                accent = ai.antigem.ui.components.AgyAccent,
+                                                accent = ai.antigem.ui.models.agyBlue(),
                                                 effortNames = effortNames
                                             )
                                         }
@@ -5161,7 +5162,7 @@ private fun AgyCloudUsageSection(
     error: String?,
     onRefresh: () -> Unit
 ) {
-    val accent = ai.antigem.ui.components.AgyAccent
+    val accent = ai.antigem.ui.models.agyBlue()
     val muted = MaterialTheme.colorScheme.onSurface
     Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -5229,7 +5230,7 @@ private fun AgyCloudQuotaGroup(group: ai.antigem.data.agent.agy.AgyRemoteUsageGr
         group.weekly?.toQuotaWindow("7d")
     )
     if (windows.isEmpty()) return
-    val accent = ai.antigem.ui.components.AgyAccent
+    val accent = ai.antigem.ui.models.agyBlue()
     Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
@@ -5300,25 +5301,24 @@ private fun AgyCloudModelRow(
     profileControl: (@Composable () -> Unit)? = null,
     onSelect: () -> Unit
 ) {
-    val windowColors = LocalWindowColors.current
-    val accent = ai.antigem.ui.components.AgyAccent
+    val accent = ai.antigem.ui.models.agyBlue()
+    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
     Surface(
         onClick = onSelect,
-        shape = RoundedCornerShape(14.dp),
-        color = windowColors.card,
-        border = BorderStroke(
-            if (selected) 1.5.dp else 1.dp,
-            if (selected) accent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
-        ),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).semantics { this.selected = selected }
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) accent.copy(alpha = 0.10f) else Color.Transparent,
+        modifier = Modifier.fillMaxWidth().semantics { this.selected = selected }
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         model.displayName.ifBlank { model.id },
                         fontSize = 14.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -5326,6 +5326,7 @@ private fun AgyCloudModelRow(
                         Text(
                             model.description,
                             fontSize = 12.sp,
+                            lineHeight = 16.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis

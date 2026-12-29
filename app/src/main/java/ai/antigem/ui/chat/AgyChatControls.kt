@@ -17,7 +17,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.DataUsage
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.CompositionLocalProvider
+import ai.antigem.ui.models.agyBlue
+import ai.antigem.ui.models.agyViolet
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -59,7 +64,6 @@ import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.PickerOption
 import ai.antigem.ui.claude.UsageBar
 import ai.antigem.ui.claude.usageColor
-import ai.antigem.ui.components.AgyAccent
 import exa.language_server_pb.ContextWindowUsage
 
 /** Antigravity's command permission presets, as Settings → Commands & Permissions sets them. */
@@ -97,11 +101,11 @@ private fun presetIcon(p: AgyPreset): ImageVector = when (p) {
     AgyPreset.CUSTOM -> Icons.Outlined.Tune
 }
 
-// the colours of the presets' badges in Settings
+@Composable
 private fun presetColor(p: AgyPreset, colors: ThemeColors): Color = when (p) {
-    AgyPreset.DEFAULT -> colors.accentTeal
+    AgyPreset.DEFAULT -> agyBlue()
     AgyPreset.FULL_MACHINE -> colors.warning
-    AgyPreset.TURBO -> colors.success
+    AgyPreset.TURBO -> colors.warning
     AgyPreset.CUSTOM -> colors.accentAlt
 }
 
@@ -184,46 +188,68 @@ fun AgyControlsStrip(
     // Browser chip: agy's own web page for local chats (a cloud chat runs in Google's cloud)
     val browserChip = !isCloud
 
-    Row(
-        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        preset?.let { p ->
-            ControlChip(
-                text = presetLabel(p),
-                icon = presetIcon(p),
-                color = presetColor(p, windowColors),
-                highlighted = p != AgyPreset.DEFAULT,
-                onClick = { presetSheet = true }
-            )
-        }
-        if (model != null && levels.size > 1) {
-            ControlChip(
-                text = L.chat.agyChatControls.thinkingLevel(model.tier?.ifBlank { null } ?: model.levelKey),
-                icon = Icons.Outlined.Psychology,
-                color = AgyAccent,
-                highlighted = true,
-                onClick = { levelSheet = true }
-            )
-        }
-        if (usage != null && usage.estimated_tokens_used > 0 && maxTokens > 0) {
-            val fraction = usage.estimated_tokens_used.toDouble() / maxTokens
-            ControlChip(
-                text = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
-                icon = Icons.Outlined.DataUsage,
-                color = usageColor(fraction, windowColors),
-                onClick = { contextDialog = true }
-            )
-        }
-        PromptsChip()
-        if (browserChip) Box {
-            ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
-            DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                DropdownMenuItem(
-                    text = { Text(L.chat.agyChatControls.browser) },
-                    onClick = { showMore = false; browserDialog = true }
+    CompositionLocalProvider(ai.antigem.ui.components.LocalCompactHarness provides true) {
+        Row(
+            modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            preset?.let { p ->
+                ControlChip(
+                    text = presetLabel(p),
+                    icon = presetIcon(p),
+                    color = presetColor(p, windowColors),
+                    highlighted = p != AgyPreset.DEFAULT,
+                    onClick = { presetSheet = true }
                 )
+            }
+            if (model != null && levels.size > 1) {
+                ControlChip(
+                    text = L.chat.agyChatControls.thinkingLevel(model.tier?.ifBlank { null } ?: model.levelKey),
+                    icon = Icons.Outlined.Psychology,
+                    color = agyViolet(),
+                    highlighted = true,
+                    onClick = { levelSheet = true }
+                )
+            }
+            if (usage != null && usage.estimated_tokens_used > 0 && maxTokens > 0) {
+                val fraction = usage.estimated_tokens_used.toDouble() / maxTokens
+                val tint = usageColor(fraction, windowColors)
+                Surface(
+                    onClick = { contextDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    color = tint.copy(alpha = 0.10f)
+                ) {
+                    Row(
+                        Modifier.heightIn(min = 32.dp).padding(horizontal = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            progress = { fraction.toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier.size(15.dp),
+                            color = tint,
+                            trackColor = tint.copy(alpha = 0.2f),
+                            strokeWidth = 2.dp
+                        )
+                        Text(
+                            L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+            PromptsChip()
+            if (browserChip) Box {
+                ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, color = agyBlue(), onClick = { showMore = true })
+                DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                    DropdownMenuItem(
+                        text = { Text(L.chat.agyChatControls.browser) },
+                        onClick = { showMore = false; browserDialog = true }
+                    )
+                }
             }
         }
     }
@@ -261,9 +287,9 @@ fun AgyControlsStrip(
                 PickerOption(
                     title = m.tier?.ifBlank { null } ?: m.levelKey,
                     description = m.description.ifBlank { m.displayName },
-                    color = AgyAccent,
+                    color = agyViolet(),
                     selected = m.id == selectedId,
-                    leading = { LevelBars(index + 1, levels.size, AgyAccent) },
+                    leading = { LevelBars(index + 1, levels.size, agyViolet()) },
                     onClick = {
                         levelSheet = false
                         viewModel.selectModel(m.id)

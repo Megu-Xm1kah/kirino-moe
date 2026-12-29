@@ -1,7 +1,7 @@
 package ai.antigem.ui.models
 
 import ai.antigem.ui.drawer.FocusSheet as ModalBottomSheet
-import androidx.compose.foundation.BorderStroke
+import ai.antigem.ui.teams.readableAccentOn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -30,7 +30,7 @@ import ai.antigem.theme.isAppInDarkTheme
 import androidx.compose.ui.graphics.Color
 import ai.antigem.domain.model.ThinkingLevel
 import ai.antigem.domain.model.ThinkingPreference
-import ai.antigem.theme.LocalWindowColors
+import ai.antigem.ui.components.AgyAccent
 import ai.antigem.i18n.L
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,7 +40,7 @@ fun ThinkingSelectorBottomSheet(
     onPreferenceSelected: (ThinkingPreference) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val windowColors = LocalWindowColors.current
+    val violet = agyViolet()
     var selectedLevel by remember { mutableStateOf(currentPreference.level) }
     var customTokensText by remember { mutableStateOf(currentPreference.customTokens.toString()) }
 
@@ -69,14 +69,14 @@ fun ThinkingSelectorBottomSheet(
                 Icon(
                     imageVector = Icons.Outlined.Psychology,
                     contentDescription = null,
-                    tint = windowColors.primary,
-                    modifier = Modifier.size(24.dp)
+                    tint = violet,
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
                         text = L.models.thinkingSelectorBottom.thinkingReasoningLevel,
-                        fontSize = 18.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.semantics { heading() }
@@ -89,21 +89,17 @@ fun ThinkingSelectorBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Level Options
             ThinkingLevel.values().forEach { level ->
-                val isDark = isAppInDarkTheme()
                 val isSelected = selectedLevel == level
-                val borderColor = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
-                val unselectedBg = windowColors.card
-                val bgColor = if (isSelected) windowColors.primary.copy(alpha = 0.08f) else unselectedBg
-
+                val bgColor = if (isSelected) violet.copy(alpha = 0.10f) else Color.Transparent
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 5.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         // TalkBack: "Selected" / "Not selected"
                         .semantics { selected = isSelected }
                         .clickable {
@@ -113,14 +109,14 @@ fun ThinkingSelectorBottomSheet(
                                 onDismiss()
                             }
                         },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
+                    shape = RoundedCornerShape(10.dp),
                     colors = CardDefaults.cardColors(containerColor = bgColor)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .heightIn(min = 52.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -128,9 +124,9 @@ fun ThinkingSelectorBottomSheet(
                         ) {
                             Text(
                                 text = level.label,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isSelected) violet else MaterialTheme.colorScheme.onSurface
                             )
 
                             if (level == ThinkingLevel.MEDIUM) {
@@ -138,14 +134,14 @@ fun ThinkingSelectorBottomSheet(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(windowColors.primary.copy(alpha = 0.15f))
+                                        .background(violet.copy(alpha = 0.15f))
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
                                     Text(
                                         text = L.models.thinkingSelectorBottom.default,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = windowColors.primary
+                                        color = violet
                                     )
                                 }
                             }
@@ -157,7 +153,7 @@ fun ThinkingSelectorBottomSheet(
                                     imageVector = Icons.Outlined.Check,
                                     // the card already says "Selected"
                                     contentDescription = null,
-                                    tint = windowColors.primary,
+                                    tint = violet,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -167,7 +163,7 @@ fun ThinkingSelectorBottomSheet(
 
                         Text(
                             text = level.description,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp, lineHeight = 16.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
                         )
 
@@ -198,7 +194,7 @@ fun ThinkingSelectorBottomSheet(
                                     onDismiss()
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
+                                colors = ButtonDefaults.buttonColors(containerColor = violet, contentColor = MaterialTheme.colorScheme.background),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text(L.models.thinkingSelectorBottom.applyCustomBudget, fontWeight = FontWeight.Bold)
@@ -210,3 +206,11 @@ fun ThinkingSelectorBottomSheet(
         }
     }
 }
+
+@Composable
+internal fun agyBlue(): Color = AgyAccent.readableAccentOn(MaterialTheme.colorScheme.background, 5.5f)
+
+@Composable
+internal fun agyViolet(): Color =
+    (if (isAppInDarkTheme()) Color(0xFFC4ACFF) else Color(0xFF6941B8))
+        .readableAccentOn(MaterialTheme.colorScheme.background, 5.5f)

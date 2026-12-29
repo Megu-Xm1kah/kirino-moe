@@ -1,8 +1,8 @@
 package ai.antigem.ui.models
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -93,6 +93,7 @@ fun ModelSelectorBottomSheet(
     onSelectModel: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val blue = agyBlue()
     val context = LocalContext.current
     remember { ModelGroupPrefs.init(context) }
     val overrides by ModelGroupPrefs.overrides(QuotaAgent.AGY).collectAsState()
@@ -160,15 +161,15 @@ fun ModelSelectorBottomSheet(
             AgentSheetHeader(
                 AgentKind.AGY,
                 title = L.common.selectModel,
-                detail = if (availableModels.isNotEmpty()) "${availableModels.size} models" else L.models.modelSelectorBottom.noModelsLoaded,
+                detail = if (availableModels.isNotEmpty()) L.codex.providers.modelsCount(availableModels.size) else L.models.modelSelectorBottom.noModelsLoaded,
                 refreshing = isRefreshing,
                 onRefresh = onRefresh,
-                actions = if (groups.size > 1) ({ EditGroupsAction(editing, AgyAccent) { editing = !editing } }) else null
+                actions = if (groups.size > 1) ({ EditGroupsAction(editing, blue) { editing = !editing } }) else null
             )
             when {
-                editing -> EditGroupsBanner(AgyAccent) { editing = false }
+                editing -> EditGroupsBanner(blue) { editing = false }
                 groups.any { it.fiveHour != null } ->
-                    PillWindowRow(pillWindow, AgyAccent) { ModelGroupPrefs.setPillWindow(QuotaAgent.AGY, it) }
+                    PillWindowRow(pillWindow, blue) { ModelGroupPrefs.setPillWindow(QuotaAgent.AGY, it) }
             }
 
             if (availableModels.size >= 8) {
@@ -177,20 +178,21 @@ fun ModelSelectorBottomSheet(
                     onValueChange = { query = it },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(AgyAccent),
+                    cursorBrush = SolidColor(blue),
                     modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
+                        .heightIn(min = 40.dp)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     decorationBox = { input ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Outlined.Search, "Search models", Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Search, L.codex.providers.searchModels, Modifier.size(18.dp))
                             Box(Modifier.weight(1f)) {
-                                if (query.isEmpty()) Text("Search models", style = MaterialTheme.typography.bodyMedium)
+                                if (query.isEmpty()) Text(L.codex.providers.searchModels, style = MaterialTheme.typography.bodyMedium)
                                 input()
                             }
                             if (query.isNotEmpty()) {
                                 IconButton(onClick = { query = "" }, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Outlined.Close, "Clear search", Modifier.size(16.dp))
+                                    Icon(Icons.Outlined.Close, L.settings.search.clearSearch, Modifier.size(16.dp))
                                 }
                             } else {
                                 Spacer(Modifier.size(30.dp))
@@ -202,7 +204,7 @@ fun ModelSelectorBottomSheet(
             if (availableModels.isEmpty()) {
                 NoModelsCard()
             } else if (families.isEmpty()) {
-                Text("No matching models", modifier = Modifier.padding(vertical = 16.dp))
+                Text(L.files.fileExplorer.noMatches, modifier = Modifier.padding(vertical = 16.dp))
             } else {
                 // the list takes the room left under the header, so the sheet only grows to its cap and then scrolls
                 LazyColumn(
@@ -210,7 +212,7 @@ fun ModelSelectorBottomSheet(
                     contentPadding = PaddingValues(bottom = 8.dp)
                 ) {
                     sections.forEach { section ->
-                        val accent = section.group?.let(::agyGroupColor) ?: AgyAccent
+                        val accent = section.group?.let(::agyGroupColor) ?: blue
                         item(key = "h_${section.group?.id ?: "_none"}") {
                             QuotaGroupHeader(
                                 title = section.group?.title ?: L.common.models,
@@ -234,15 +236,15 @@ fun ModelSelectorBottomSheet(
                                 family = family,
                                 selectedModelId = selectedModelId,
                                 currentLevel = currentLevel,
-                                accent = accent,
+                                accent = blue,
                                 editing = editing,
-                                profileControl = if (!editing && efforts.isNotEmpty()) {
+                                profileControl = if (!editing && efforts.isNotEmpty() && selectedModelId in efforts) {
                                     {
                                         ModelDefaultsRow(
                                             state = profileState,
                                             modes = emptyList(),
                                             efforts = efforts,
-                                            accent = accent,
+                                            accent = blue,
                                             effortNames = effortNames
                                         )
                                     }
@@ -264,7 +266,7 @@ fun ModelSelectorBottomSheet(
                                     onSelectModel(preferred?.model?.id ?: id)
                                     onDismiss()
                                 },
-                                modifier = Modifier.padding(vertical = 3.dp).animateItem()
+                                modifier = Modifier.animateItem()
                             )
                         }
                     }
@@ -321,30 +323,25 @@ private fun AgyModelCard(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val windowColors = LocalWindowColors.current
     val variants = remember(family) { family.variants.sortedBy { tierRank(it.tierLabel) } }
     val active = variants.firstOrNull { it.model.id == selectedModelId }
     val isActive = active != null
-    val borderColor by animateColorAsState(
-        if (isActive) accent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-        label = "model_card_border"
-    )
+    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
     Surface(
         onClick = { onSelect((active ?: variantWithLevel(variants, currentLevel) ?: defaultVariant(variants)).model.id) },
         enabled = !editing,
-        shape = RoundedCornerShape(14.dp),
-        color = windowColors.card,
-        border = BorderStroke(if (isActive) 1.5.dp else 1.dp, borderColor),
+        shape = RoundedCornerShape(10.dp),
+        color = if (isActive) accent.copy(alpha = 0.10f) else Color.Transparent,
         // TalkBack: "Selected" / "Not selected"
         modifier = modifier.fillMaxWidth().semantics { this.selected = isActive }
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Column(Modifier.heightIn(min = 52.dp).padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         family.baseName,
                         fontSize = 14.sp,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -362,10 +359,10 @@ private fun AgyModelCard(
                 }
                 if (isActive && !editing) {
                     Spacer(Modifier.width(8.dp))
-                    ActiveModelBadge(accent)
+                    Icon(Icons.Outlined.Check, null, Modifier.size(18.dp), tint = accent)
                 }
             }
-            if (variants.size > 1) {
+            if (isActive && !editing && variants.size > 1) {
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -537,7 +534,7 @@ fun QuotaBadgeChip(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.background
+        color = dotColor.copy(alpha = 0.10f)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
