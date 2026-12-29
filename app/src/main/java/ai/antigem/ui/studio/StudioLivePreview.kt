@@ -39,6 +39,7 @@ import ai.antigem.ui.chat.ChatFeedCache
 import ai.antigem.ui.chat.ChatFeedItem
 import ai.antigem.ui.chat.ChatViewModelHolder
 import ai.antigem.ui.chat.StepGroupPill
+import ai.antigem.ui.chat.stepRailX
 import ai.antigem.ui.chat.StepGroups
 import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.components.AssistantMessageFooter
@@ -393,6 +394,7 @@ private fun RealChatPreviewCanvas(
                     )
                     is ChatFeedItem.AssistantBlock -> {
                         val end = feedItem.timelineEnd
+                        val progress = feedItem.block is MarkdownBlock.Paragraph
                         val rail = scheme.primary.copy(alpha = 0.35f)
                         Box(
                             modifier = Modifier
@@ -401,12 +403,14 @@ private fun RealChatPreviewCanvas(
                                 .then(
                                     if (end == null) Modifier else Modifier.drawBehind {
                                         val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
-                                        val x = if (rtl) size.width - 12.dp.toPx() else 12.dp.toPx()
-                                        val y = minOf(center.y, 22.dp.toPx())
+                                        val x = stepRailX()
+                                        val y = center.y
                                         drawLine(rail, Offset(x, 0f), Offset(x, if (end) y else size.height), 1.5.dp.toPx())
-                                        drawLine(rail, Offset(x, y), Offset(x + (if (rtl) -10f else 10f).dp.toPx(), y), 1.5.dp.toPx())
-                                        drawCircle(rail, 3.dp.toPx(), Offset(x, y))
-                                    }.padding(start = 24.dp)
+                                        if (!progress) {
+                                            drawLine(rail, Offset(x, y), Offset(x + (if (rtl) -10f else 10f).dp.toPx(), y), 1.5.dp.toPx())
+                                            drawCircle(rail, 3.dp.toPx(), Offset(x, y))
+                                        }
+                                    }.padding(start = if (progress) 30.dp else 24.dp)
                                 )
                                 .padding(vertical = 2.dp)
                         ) {
@@ -419,6 +423,11 @@ private fun RealChatPreviewCanvas(
                     is ChatFeedItem.AssistantFooter -> AssistantMessageFooter(
                         message = feedItem.message,
                         showStats = true,
+                        modifier = if (!feedItem.onTimeline) Modifier else Modifier.drawBehind {
+                            val x = stepRailX(16.dp)
+                            val rail = scheme.primary.copy(alpha = 0.35f)
+                            drawLine(rail, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
+                        }.padding(start = 30.dp),
                         canRetry = false
                     )
                     else -> Unit
