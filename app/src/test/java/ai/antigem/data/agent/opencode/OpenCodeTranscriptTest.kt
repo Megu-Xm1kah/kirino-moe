@@ -320,5 +320,18 @@ class OpenCodeTranscriptTest {
         assertEquals("msg_a1", t.promptBefore(msgs[1].id)?.id)
     }
 
+    @Test
+    fun adjacentAgentModelAndVariantChangesShareOneNotice() {
+        val t = OpenCodeTranscript("ses_profile")
+        t.apply("session.agent.selected", obj("""{"previous":"build","agent":"notools"}"""))
+        t.apply("session.model.selected", obj("""{"previous":{"id":"old"},"model":{"id":"next","variant":"low"}}"""))
+        t.apply("session.model.selected", obj("""{"previous":{"id":"next","variant":"low"},"model":{"id":"next","variant":"high"}}"""))
+        val notice = t.toChatMessages("ses_profile").flatMap { it.toolCalls }.single()
+        assertTrue(notice.command.contains("next (high)"))
+        assertTrue(notice.command.contains("notools"))
+        assertTrue(notice.output.contains("old"))
+        assertFalse(notice.output.contains("(low)"))
+    }
+
     private fun obj(json: String) = OpenCodeJson.parseToJsonElement(json).jsonObject
 }

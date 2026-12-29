@@ -30,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -101,6 +103,12 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
 
     Row(
         modifier = modifier
+            .drawBehind {
+                val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) 12.dp.toPx() else size.width - 12.dp.toPx()
+                val rail = liveColor.copy(alpha = 0.35f)
+                if (group.expanded) drawLine(rail, Offset(x, center.y + 9.dp.toPx()), Offset(x, size.height), 1.5.dp.toPx())
+                drawCircle(rail, 10.dp.toPx(), Offset(x, center.y))
+            }
             .a11yMinTouchTarget(LocalTalkBackOn.current)
             .heightIn(min = 36.dp)
             .clip(RoundedCornerShape(8.dp))
@@ -170,6 +178,10 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
                     )
                 }
             }
+        }
+        if (!group.live && summary.tools > 0 && summary.latest.isNotBlank()) {
+            Text("  ·  " + summary.latest, modifier = Modifier.weight(1f), style = mutedStyle,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(4.dp))
         Icon(
@@ -242,7 +254,8 @@ private fun summarize(steps: List<ChatFeedItem.AssistantBlock>): StepSummary {
             else -> {}
         }
     }
-    return StepSummary(tools, thoughts, running, thinking, failed, rejected, steps.lastOrNull()?.let { stepLabel(it) }.orEmpty())
+    return StepSummary(tools, thoughts, running, thinking, failed, rejected, steps.lastOrNull { it.block is MarkdownBlock.AgentTool }
+        ?.let { (it.block as MarkdownBlock.AgentTool).toolCall.name.substringAfterLast("__").replace('_', ' ') }.orEmpty())
 }
 
 private fun plural(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"

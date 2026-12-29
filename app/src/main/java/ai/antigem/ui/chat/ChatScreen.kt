@@ -83,6 +83,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
@@ -6104,10 +6105,21 @@ private fun ChatFeedSection(
                         }
                     }
                     is ChatFeedItem.AssistantBlock -> {
+                        val end = feedItem.timelineEnd
+                        val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                         Box(
                             modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null)
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 2.dp)
+                                .padding(horizontal = 16.dp)
+                                .then(if (end == null) Modifier else Modifier.drawBehind {
+                                    val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+                                    val x = if (rtl) size.width - 12.dp.toPx() else 12.dp.toPx()
+                                    val y = minOf(center.y, 22.dp.toPx())
+                                    drawLine(rail, Offset(x, 0f), Offset(x, if (end) y else size.height), 1.5.dp.toPx())
+                                    drawLine(rail, Offset(x, y), Offset(x + (if (rtl) -10f else 10f).dp.toPx(), y), 1.5.dp.toPx())
+                                    drawCircle(rail, 3.dp.toPx(), Offset(x, y))
+                                }.padding(start = 24.dp))
+                                .padding(vertical = 2.dp)
                         ) {
                             val isTool = feedItem.block is MarkdownBlock.AgentTool
                             val blockView: @Composable () -> Unit = {

@@ -23,7 +23,7 @@ sealed class ChatFeedItem(val key: String, val contentType: String) {
     @Immutable
     data class AssistantThinking(val messageId: String, val thoughtText: String, val durationMs: Long?, val isStreaming: Boolean) : ChatFeedItem("thought_$messageId", "THOUGHT")
     @Immutable
-    data class AssistantBlock(val messageId: String, val blockIndex: Int, val block: MarkdownBlock, val isFirst: Boolean, val isLast: Boolean) : ChatFeedItem("block_${messageId}_$blockIndex", block.javaClass.simpleName)
+    data class AssistantBlock(val messageId: String, val blockIndex: Int, val block: MarkdownBlock, val isFirst: Boolean, val isLast: Boolean, val timelineEnd: Boolean? = null) : ChatFeedItem("block_${messageId}_$blockIndex", block.javaClass.simpleName)
     @Immutable
     data class AssistantTyping(val messageId: String, val modelId: String) : ChatFeedItem("active_assistant_typing", "TYPING")
     @Immutable
@@ -168,7 +168,7 @@ object StepGroups {
             }
             val open = key in expandedKeys
             out.add(ChatFeedItem.StepGroup(first.key, run, open, live, started, ended))
-            if (open) out.addAll(run)
+            if (open) run.forEachIndexed { index, step -> out.add(step.copy(timelineEnd = index == run.lastIndex)) }
         }
         return out
     }
@@ -613,6 +613,7 @@ object ChatFeedCache {
         var lastDay: String? = null
         var lastPromptAt = 0L
         var lastModel: String? = null
+        var explicitSwitch = false
         // where the latest prompt's items start: a model divider goes right before that prompt
         var promptStart = -1
         var nextCall = 0
@@ -653,11 +654,16 @@ object ChatFeedCache {
             }
             if (dividers && msg.role == MessageRole.ASSISTANT && msg.modelId != null) {
                 val previous = lastModel
-                if (previous != null && msg.modelId != previous) {
+                if (!explicitSwitch && previous != null && msg.modelId != previous) {
                     val divider = ChatFeedItem.Divider("model_${msg.id}", L.chat.feedCache.switchedToModelname(modelName(msg.modelId)))
                     if (seenKeys.add(divider.key)) result.add(if (promptStart >= 0) promptStart else result.size, divider)
                 }
                 lastModel = msg.modelId
+                explicitSwitch = false
+            }
+            if (dividers && msg.toolCalls.any { it.name == "system_notice" &&
+                    it.command.startsWith(L.agent.openCodeTranscript.modelSwitched + ": ") }) {
+                explicitSwitch = true
             }
             // only the first reply after a prompt may put a divider before that prompt
             if (msg.role == MessageRole.ASSISTANT) promptStart = -1

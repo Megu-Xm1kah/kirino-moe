@@ -95,6 +95,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
     )
 
     class Msg(val id: String, val role: String, var created: Long) {
+        var change: Triple<String, String?, String?>? = null
         // user
         var text: String = ""
         var attachmentNames: List<String> = emptyList()
@@ -329,7 +330,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
                 messages[id] = noticeMsg(id, created, m.str("description") ?: L.agent.openCodeTranscript.systemNote, m.str("text").orEmpty())
             }
             "model-switched" -> messages[id] = switchNotice(id, created, L.agent.openCodeTranscript.modelSwitched,
-                modelRef(m.o("previous")), modelRef(m.o("model")))
+                displayRef(m.o("previous")), displayRef(m.o("model")))
             "agent-switched" -> messages[id] = switchNotice(id, created, L.agent.openCodeTranscript.agentSwitched,
                 m.str("previous"), m.str("agent"))
             "compaction", "summary" -> {
@@ -535,7 +536,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
             "session.model.selected" -> {
                 val id = "live_model_${++liveNotices}"
                 messages[id] = switchNotice(id, System.currentTimeMillis(), L.agent.openCodeTranscript.modelSwitched,
-                    modelRef(d.o("previous")), modelRef(d.o("model")) ?: return false)
+                    displayRef(d.o("previous")), displayRef(d.o("model")) ?: return false)
             }
             "session.agent.selected" -> {
                 val id = "live_agent_${++liveNotices}"
@@ -569,7 +570,47 @@ class OpenCodeTranscript(var sessionId: String = "") {
         }
 
     private fun switchNotice(id: String, created: Long, title: String, from: String?, to: String?): Msg =
-        noticeMsg(id, created, title + ": " + listOfNotNull(from, to).joinToString(" → "), listOfNotNull(from, to).joinToString(" → "))
+        noticeMsg(id, created, title, "").also { it.change = Triple(title, from, to) }
+
+    private fun displayRef(model: JsonObject?): String? = modelRef(model)?.let { ref ->
+        model.str("variant")?.takeIf { it.isNotBlank() }?.let { "$ref ($it)" } ?: ref
+    }
+
+    // Fold only adjacent configuration events. Never discard warnings or changes across a turn.
+    private fun compactChanges(steps: List<Msg>): List<Msg> {
+        if (steps.none { it.change != null }) return steps
+        val result = ArrayList<Msg>()
+        val changes = linkedMapOf<String, Pair<String?, String?>>()
+        var first: Msg? = null
+        fun flushChanges() {
+            val anchor = first ?: return
+            val lines = changes.mapNotNull { (label, pair) ->
+                val (from, to) = pair
+                if (to == null || from == to) null else "$label: " + listOfNotNull(from, to).joinToString(" → ")
+            }
+            if (lines.isNotEmpty()) {
+                val title = changes.entries.sortedBy { it.key != L.agent.openCodeTranscript.modelSwitched }.mapNotNull { (label, pair) ->
+                    pair.second?.takeIf { it != pair.first }?.let { "$label: $it" }
+                }.joinToString(" · ")
+                result.add(noticeMsg(anchor.id, anchor.created, title, lines.joinToString("\n")))
+            }
+            first = null
+            changes.clear()
+        }
+        for (step in steps) {
+            val change = step.change
+            if (change == null) {
+                flushChanges()
+                result.add(step)
+            } else {
+                if (first == null) first = step
+                val (label, from, to) = change
+                changes[label] = Pair(if (label in changes) changes[label]?.first else from, to)
+            }
+        }
+        flushChanges()
+        return result
+    }
 
     /**
      * A synthetic message: a background shell's or image job's result, a subagent's result (linked to its chat), or a
@@ -831,7 +872,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
         // only the reply after the newest prompt streams: right after a new prompt (before its reply has a step) the
         // previous reply is finished and keeps its usage card and actions
         val active = isTurnActive && trailing
-        for (step in steps) {
+        for (step in compactChanges(steps)) {
             model = step.model ?: model
             for (p in step.parts) {
                 when (p.kind) {
