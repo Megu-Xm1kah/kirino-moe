@@ -3,6 +3,7 @@ package ai.antigem.ui.drawer
 import ai.antigem.theme.DrawerBackdrop
 import ai.antigem.theme.rememberMaterialBlurDisabled
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -16,9 +17,14 @@ import androidx.compose.ui.unit.dp
 /** Apply only to siblings behind an in-window panel. Its input and the panel stay sharp. */
 @Composable
 internal fun Modifier.inlineFocus(active: Boolean, target: FocusTarget = FocusTarget.Menu): Modifier {
-    val progress = animateFloatAsState(if (active) 1f else 0f, tween(220), label = "Panel focus")
-    if (!active && progress.value == 0f) return this
     val options = panelOptions()
+    val exitMs = options.exitMs
+    val progress = animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = if (active) tween(220) else if (exitMs <= 0) snap() else tween(exitMs),
+        label = "Panel focus"
+    )
+    if (!active && (exitMs <= 0 || progress.value == 0f)) return this
     val spec = options.resolved(target)
     val allowed = DrawerBackdrop.contentBlurAllowed(options.eco || rememberMaterialBlurDisabled())
     val tint = spec.scrim(allowed)

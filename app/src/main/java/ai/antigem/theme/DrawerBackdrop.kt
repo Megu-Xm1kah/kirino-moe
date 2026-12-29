@@ -143,25 +143,29 @@ internal fun Modifier.drawerContentBackdrop(
     sdkInt: Int = Build.VERSION.SDK_INT,
     focusDp: Int? = null,
     coreOpen: Boolean = false,
-    instant: Boolean = false
+    instant: Boolean = false,
+    exitMs: Int = ai.antigem.ui.drawer.DEFAULT_FOCUS_EXIT_MS
 ): Modifier {
     if (focusDp != null) {
         if (focusDp <= 0 || !DrawerBackdrop.contentBlurAllowed(materialBlurDisabled, sdkInt)) return this
         val radius = with(androidx.compose.ui.platform.LocalDensity.current) { focusDp.dp.toPx() }
+        val active = coreOpen || drawerVisible.value
         if (instant) return graphicsLayer {
-            val active = coreOpen || drawerVisible.value
             renderEffect = if (active) BlurEffect(radius, radius, TileMode.Clamp) else null
             clip = active
         }
         val amount = androidx.compose.animation.core.animateFloatAsState(
-            if (coreOpen || drawerVisible.value) radius else 0f,
-            animationSpec = androidx.compose.animation.core.tween(220), label = "Drawer focus"
+            if (active) radius else 0f,
+            animationSpec = if (active) androidx.compose.animation.core.tween(220)
+                else if (exitMs <= 0) androidx.compose.animation.core.snap()
+                else androidx.compose.animation.core.tween(exitMs),
+            label = "Drawer focus"
         )
         return graphicsLayer {
-            val px = amount.value
-            val active = px >= .5f
-            renderEffect = if (active) BlurEffect(px, px, TileMode.Clamp) else null
-            clip = active
+            val px = if (!active && exitMs <= 0) 0f else amount.value
+            val blurred = px >= .5f
+            renderEffect = if (blurred) BlurEffect(px, px, TileMode.Clamp) else null
+            clip = blurred
         }
     }
     if (!DrawerBackdrop.usesContentBlur(hasSidebarWallpaper, material) ||

@@ -191,7 +191,15 @@ internal fun OverlaySettings() {
                 Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.menuFocus))
         }
         key(target) { FocusFields(options, target) }
-            PanelToggle(L.workspacePanel.eco, options.eco, Modifier.searchableSetting(
+        FocusExitScale(
+            Modifier.searchableSetting(
+                SettingsSection.APPEARANCE,
+                L.workspacePanel.exitDuration,
+                keywords = "blur exit speed duration out animation fade instant"
+            ),
+            options.exitMs
+        ) { options.exitDuration(it) }
+        PanelToggle(L.workspacePanel.eco, options.eco, Modifier.searchableSetting(
                 SettingsSection.APPEARANCE, L.workspacePanel.eco
             )) { options.performance(it, options.pause) }
             PanelToggle(L.workspacePanel.pause, options.pause, Modifier.searchableSetting(
@@ -280,6 +288,18 @@ private fun FocusFields(options: PanelOptions, target: FocusTarget) {
         Modifier.searchableSetting(SettingsSection.APPEARANCE, L.workspacePanel.restoreFocus)) {
         Text(L.workspacePanel.restoreFocus)
     }
+}
+
+@Composable
+private fun FocusExitScale(modifier: Modifier, value: Int, save: (Int) -> Unit) {
+    var pending by remember(value) { mutableFloatStateOf(value.toFloat()) }
+    val ms = pending.roundToInt()
+    Text(
+        "${L.workspacePanel.exitDuration}  ·  " + if (ms == 0) L.workspacePanel.instant else "$ms ms",
+        modifier
+    )
+    Slider(pending, { pending = it }, valueRange = 0f..220f, steps = 21,
+        onValueChangeFinished = { save(pending.roundToInt()) })
 }
 
 @Composable

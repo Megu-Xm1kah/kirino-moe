@@ -16,6 +16,7 @@ internal const val DEFAULT_DRAWER_WIDTH = 84
 internal const val DETACHED_DRAWER_PADDING_DP = 8
 internal const val DETACHED_DRAWER_CORNER_DP = 24
 internal const val MAX_DRAWER_WIDTH_DP = 420
+internal const val DEFAULT_FOCUS_EXIT_MS = 50
 
 @Composable
 internal fun Modifier.drawerFrame(
@@ -176,11 +177,18 @@ internal class PanelOptions(context: android.content.Context) {
         private set
     var pause by mutableStateOf(prefs.getBoolean("pause", true))
         private set
+    var exitMs by mutableIntStateOf(prefs.getInt("focusExitMs", DEFAULT_FOCUS_EXIT_MS).coerceIn(0, 220))
+        private set
 
     fun performance(ecoMode: Boolean, paused: Boolean) {
         eco = ecoMode
         pause = paused
         prefs.edit().putBoolean("eco", eco).putBoolean("pause", pause).apply()
+    }
+
+    fun exitDuration(ms: Int) {
+        exitMs = ms.coerceIn(0, 220)
+        prefs.edit().putInt("focusExitMs", exitMs).apply()
     }
 
     fun link(value: Boolean) {

@@ -112,6 +112,8 @@
     "workspacePanel.linked": "Link drawers • copy History to Core",
     "workspacePanel.pause": "Pause ambient effects behind overlays",
     "workspacePanel.overlayFocus": "Overlay focus",
+    "workspacePanel.exitDuration": "Blur exit duration",
+    "workspacePanel.instant": "Instant",
     "workspacePanel.focusHint": "Global sets the background behind overlays. Change a value to override it. Tap Global beside a custom value to follow Global again.",
     "workspacePanel.focusNow": "App-wide preferences • saved immediately, separate from this theme",
     "workspacePanel.base": "Global",

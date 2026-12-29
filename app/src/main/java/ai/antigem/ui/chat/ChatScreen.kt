@@ -6570,7 +6570,8 @@ private fun ChatDrawerHost(
                     drawerVisible = drawerVisible,
                     materialBlurDisabled = materialBlurDisabled,
                     focusDp = focus.radius,
-                    coreOpen = coreOpen
+                    coreOpen = coreOpen,
+                    exitMs = panels.exitMs
                 )
         ) {
             CompositionLocalProvider(LocalWorkspacePaused provides

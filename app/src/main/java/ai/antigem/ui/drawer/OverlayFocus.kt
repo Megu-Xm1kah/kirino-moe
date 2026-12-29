@@ -41,7 +41,7 @@ private class Presenter(private val view: View) {
         shade.setBounds(0, 0, view.width, view.height)
     }
 
-    fun change(token: Any, look: Look?) {
+    fun change(token: Any, look: Look?, exitMs: Int = DEFAULT_FOCUS_EXIT_MS) {
         val before = entries.values.lastOrNull()
         if (look == null) entries.remove(token) else entries[token] = look
         val after = entries.values.lastOrNull()
@@ -49,6 +49,15 @@ private class Presenter(private val view: View) {
         if (after?.paused == true) pausedViews[view] = true else pausedViews.remove(view)
         animation?.removeAllListeners()
         animation?.cancel()
+        if (after == null && exitMs <= 0) {
+            radius = 0f
+            tint = 0
+            if (Build.VERSION.SDK_INT >= 31) view.setRenderEffect(null)
+            view.overlay.remove(shade)
+            view.removeOnLayoutChangeListener(bounds)
+            presenters.remove(view)
+            return
+        }
         if (before == null) {
             view.addOnLayoutChangeListener(bounds)
             shade.setBounds(0, 0, view.width, view.height)
@@ -59,7 +68,8 @@ private class Presenter(private val view: View) {
         val end = after?.tint ?: (startTint and 0x00ffffff)
         val target = after?.radius ?: 0f
         animation = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 220
+            duration = if (after == null) exitMs.toLong() else 220L
+            if (after == null) interpolator = android.view.animation.DecelerateInterpolator()
             addUpdateListener {
                 val t = it.animatedFraction
                 tint = androidx.core.graphics.ColorUtils.blendARGB(startTint, end, t)
@@ -93,11 +103,12 @@ internal fun Focus(target: FocusTarget) {
     val allowed = DrawerBackdrop.contentBlurAllowed(options.eco || rememberMaterialBlurDisabled())
     val px = with(LocalDensity.current) { spec.radius.dp.toPx() }
     val look = Look(if (allowed) px else 0f, spec.scrim(allowed).toArgb(), options.pause || options.eco)
+    val exitMs by rememberUpdatedState(options.exitMs)
     val token = remember(parent) { Any() }
     DisposableEffect(parent) {
-        onDispose { presenters[parent]?.change(token, null) }
+        onDispose { presenters[parent]?.change(token, null, exitMs) }
     }
-    SideEffect { presenters.getOrPut(parent) { Presenter(parent) }.change(token, look) }
+    SideEffect { presenters.getOrPut(parent) { Presenter(parent) }.change(token, look, exitMs) }
 }
 
 // The shared shade replaces Android's default dim, including when the user sets dim to zero.
@@ -155,7 +166,7 @@ internal fun FocusSheet(
     contentWindowInsets: @Composable () -> WindowInsets = { BottomSheetDefaults.modalWindowInsets },
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Focus(FocusTarget.Sheet)
+    if (sheetState.targetValue != SheetValue.Hidden) Focus(FocusTarget.Sheet)
     ModalBottomSheet(onDismissRequest = onDismissRequest, sheetState = sheetState,
         shape = shape, containerColor = containerColor, tonalElevation = tonalElevation,
         dragHandle = dragHandle, contentWindowInsets = contentWindowInsets,
