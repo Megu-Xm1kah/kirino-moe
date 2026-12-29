@@ -10,6 +10,13 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class LocalChatStoreTest {
+    @Test fun promotionAndRollbackKeepOnlyTheMatchingLocalDraft() {
+        assertTrue(sameLocalDraft("local-new-abc", "local-abc"))
+        assertTrue(sameLocalDraft("local-abc", "local-new-abc"))
+        assertFalse(sameLocalDraft("local-new-abc", "local-def"))
+        assertFalse(sameLocalDraft("new", "local-abc"))
+    }
+
     @get:Rule val folder = TemporaryFolder()
 
     @Test fun successfulSendPreservesNewAndReplacedChips() {

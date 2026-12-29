@@ -1,5 +1,7 @@
 package ai.antigem.ui.chat
 
+import ai.antigem.data.agent.local.withoutSubmitted
+
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
@@ -1273,6 +1275,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * `/plu:` plugin skills and custom slash commands are expanded here, for every agent. Attached files go along as a
      * hidden list of their paths at the end (the agent opens them in place). Sends once copies still running are done.
      */
+    /** Only clear the input after the local backend accepts this composer's submission. */
+    internal fun submitComposer(key: String, content: String): Boolean {
+        if ((store.currentConversation.value?.id ?: "new") != key) return false
+        if (!isLocalActive) {
+            sendMessage(content)
+            return true
+        }
+        if (_isUploadingAttachment.value || uploadJobs.isNotEmpty()) return false
+        return localBackend.submitComposer(content) { sent ->
+            parkedAttachments.replaceAll { _, parked -> parked.withoutSubmitted(sent) }
+        }
+    }
+
     fun sendMessage(content: String) {
         val pending = uploadJobs.values.toList()
         if (pending.isEmpty() && !_isUploadingAttachment.value) {

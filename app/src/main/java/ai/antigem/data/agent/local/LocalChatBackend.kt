@@ -352,11 +352,26 @@ class LocalChatBackend(
 
     // ------------------------------------------------------------------ sending
 
-    @Synchronized override fun sendMessage(content: String) {
+    private val failures = MutableStateFlow<Map<String, FailedLocalSubmission>>(emptyMap())
+    internal val failedSubmissions = failures.asStateFlow()
+
+    internal fun consumeFailure(id: String, failure: FailedLocalSubmission) {
+        failures.update { if (it[id] === failure) it - id else it }
+    }
+
+    override fun sendMessage(content: String) {
+        submitComposer(content) {}
+    }
+
+    @Synchronized internal fun submitComposer(content: String, prune: (List<ChatAttachment>) -> Unit): Boolean {
         val attachments = store.attachments.value
-        if (!canSend(content, attachments)) return
-        val conv = localConversation() ?: return
+        if (!canSend(content, attachments)) return false
+        val conv = localConversation() ?: return false
+        store.attachments.update { it.withoutSubmitted(attachments) }
+        prune(attachments)
+        failures.update { it - conv.id }
         sendNow(content, attachments, conv, fromComposer = true)
+        return true
     }
 
     /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
@@ -414,7 +429,7 @@ class LocalChatBackend(
             messages = base.messages + LocalMessage(id = UUID.randomUUID().toString(), role = "user", content = text),
             updatedAt = now(), modelId = _selectedModelId.value
         )
-        runTurn(withUser, images, fromComposer)
+        runTurn(withUser, images, if (fromComposer) FailedLocalSubmission(content, images) else null)
     }
 
     /** The bytes of an attached image: its shrunk copy, the file, or the picked content. */
@@ -495,8 +510,7 @@ class LocalChatBackend(
         }
     }
 
-    private fun runTurn(start: LocalChat, images: List<ChatAttachment> = emptyList(), fromComposer: Boolean = false) {
-        val submittedAt = selection
+    private fun runTurn(start: LocalChat, images: List<ChatAttachment> = emptyList(), submission: FailedLocalSubmission? = null) {
         val previous = chat
         val draft = localConversation()
         val fresh = draft?.id?.startsWith(NEW_PREFIX) == true
@@ -519,9 +533,6 @@ class LocalChatBackend(
                     start.copy(messages = start.messages.dropLast(1) + start.messages.last().copy(images = paths))
                 }
                 persist(prepared, fresh, staged)
-                if (fromComposer && images.isNotEmpty()) active(start.id) {
-                    if (selection == submittedAt) store.attachments.update { it.withoutSubmitted(images) }
-                }
                 prepared
             } catch (e: Exception) {
                 if (staged.committed) throw e
@@ -532,6 +543,7 @@ class LocalChatBackend(
                     _conversationError.value = e.message ?: L.agent.localChatBackend.theModelFailed
                     emit()
                 }
+                if (submission != null && draft != null) failures.update { it + (draft.id to submission) }
                 throw e
             } finally {
                 staged.close()

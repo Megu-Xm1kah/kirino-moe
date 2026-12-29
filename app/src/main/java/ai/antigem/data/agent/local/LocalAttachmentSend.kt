@@ -3,6 +3,14 @@ package ai.antigem.data.agent.local
 import ai.antigem.domain.model.ChatAttachment
 import java.io.File
 
+internal data class FailedLocalSubmission(val text: String, val images: List<ChatAttachment>)
+
+internal fun sameLocalDraft(first: String, second: String): Boolean {
+    fun saved(id: String) = LocalChatBackend.CHAT_PREFIX + id.removePrefix(LocalChatBackend.NEW_PREFIX)
+    return (first.startsWith(LocalChatBackend.NEW_PREFIX) && saved(first) == second) ||
+        (second.startsWith(LocalChatBackend.NEW_PREFIX) && saved(second) == first)
+}
+
 internal fun List<ChatAttachment>.withoutSubmitted(sent: List<ChatAttachment>): List<ChatAttachment> =
     filterNot { current -> sent.any { it === current } }
 

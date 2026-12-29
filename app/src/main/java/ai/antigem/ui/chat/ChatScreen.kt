@@ -1530,6 +1530,11 @@ fun ChatScreen(
             syncingComposer = true
             try {
                 when {
+                    ai.antigem.data.agent.local.sameLocalDraft(activeConversationKey, newKey) -> {
+                        // The first local write promotes the draft ID and can roll it back on failure.
+                        viewModel.moveComposerState(activeConversationKey, newKey)
+                        activeConversationKey = newKey
+                    }
                     gainedId || carryToNewChat -> {
                         // the new chat started again with another agent: the text stays in the box and becomes this
                         // chat's draft (the left chat is gone, so is its copy)
@@ -1594,6 +1599,25 @@ fun ChatScreen(
             viewModel.dropParkedComposerAttachments(activeConversationKey)
         }
     }
+    val failedLocalSends by viewModel.localBackend.failedSubmissions.collectAsStateWithLifecycle()
+    val failedLocalSend = failedLocalSends[activeConversationKey]
+    LaunchedEffect(activeConversationKey, currentConv?.id, failedLocalSend, carryingFloatingDraft) {
+        val failure = failedLocalSend ?: return@LaunchedEffect
+        val key = activeConversationKey
+        if (viewModel.currentConversation.value?.id != key || carryingFloatingDraft) return@LaunchedEffect
+        // Navigation may have restored a parked draft, or the user may already be typing again.
+        if (inputState.text.isEmpty() && viewModel.attachments.value.isEmpty() && viewModel.getDraft(key).text.isEmpty()) {
+            val restored = TextFieldValue(failure.text, androidx.compose.ui.text.TextRange(failure.text.length))
+            viewModel.setDraft(key, restored)
+            inputState.edit {
+                replace(0, length, restored.text)
+                selection = restored.selection
+            }
+            failure.images.forEach(viewModel::addAttachment)
+        }
+        viewModel.localBackend.consumeFailure(key, failure)
+    }
+
     // Keep the open chat's draft in step with the input, after each frame rather than inside the key press
     LaunchedEffect(inputState) {
         snapshotFlow {
@@ -6462,7 +6486,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ChatComposerBar(
                     )
                     return@ChatInputBar
                 }
-                viewModel.sendMessage(text)
+                if (!viewModel.submitComposer(activeConversationKey, text)) return@ChatInputBar
                 onUserSentMessage()
             }
             clearDraftIfOwn()
