@@ -22,6 +22,7 @@ import (
 
 	"gemini-server/pkg/config"
 	"gemini-server/pkg/harnesslatch"
+	"gemini-server/pkg/logpipe"
 	"gemini-server/pkg/procgroup"
 	"gemini-server/pkg/security"
 )
@@ -787,7 +788,7 @@ func (m *HubManager) Start() error {
 		streamWg.Add(1)
 		go func() {
 			defer streamWg.Done()
-			scanner := bufio.NewScanner(stdoutPipe)
+			scanner := logpipe.NewScanner(stdoutPipe)
 			for scanner.Scan() {
 				m.handleHubLine(scanner.Text())
 			}
@@ -797,7 +798,7 @@ func (m *HubManager) Start() error {
 		streamWg.Add(1)
 		go func() {
 			defer streamWg.Done()
-			scanner := bufio.NewScanner(stderrPipe)
+			scanner := logpipe.NewScanner(stderrPipe)
 			for scanner.Scan() {
 				m.handleHubLine(scanner.Text())
 			}

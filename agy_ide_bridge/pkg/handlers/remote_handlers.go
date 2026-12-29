@@ -1,11 +1,11 @@
 package handlers
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"gemini-server/pkg/buildinfo"
+	"gemini-server/pkg/logpipe"
 	"gemini-server/pkg/procgroup"
 	"io"
 	"net"
@@ -227,19 +227,7 @@ func (h *Handler) GitCloneHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// git draws progress with carriage returns: split them into lines
-	scanner := bufio.NewScanner(pipe)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
-		for i, b := range data {
-			if b == '\n' || b == '\r' {
-				return i + 1, data[:i], nil
-			}
-		}
-		if atEOF && len(data) > 0 {
-			return len(data), data, nil
-		}
-		return 0, nil, nil
-	})
+	scanner := logpipe.NewProgressScanner(pipe)
 	for scanner.Scan() {
 		if line := strings.TrimSpace(scanner.Text()); line != "" {
 			say(line)

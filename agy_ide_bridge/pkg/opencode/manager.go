@@ -10,7 +10,6 @@
 package opencode
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"debug/elf"
@@ -32,6 +31,7 @@ import (
 	"time"
 
 	"gemini-server/pkg/harnesslatch"
+	"gemini-server/pkg/logpipe"
 	"gemini-server/pkg/procgroup"
 )
 
@@ -383,8 +383,7 @@ func (m *Manager) start() error {
 	}
 	exited := make(chan struct{})
 	go func() {
-		sc := bufio.NewScanner(out)
-		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		sc := logpipe.NewScanner(out)
 		for sc.Scan() {
 			m.addLog(sc.Text())
 		}

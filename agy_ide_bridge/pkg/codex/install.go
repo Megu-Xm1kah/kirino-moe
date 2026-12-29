@@ -2,7 +2,6 @@ package codex
 
 import (
 	"archive/tar"
-	"bufio"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -19,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gemini-server/pkg/logpipe"
 )
 
 // Installing Codex from the app:
@@ -205,8 +206,7 @@ func (m *Manager) runLoggedEnv(ctx context.Context, j *installJob, env []string,
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	sc := bufio.NewScanner(out)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	sc := logpipe.NewScanner(out)
 	for sc.Scan() {
 		j.logf("%s", sc.Text())
 	}

@@ -1,7 +1,6 @@
 package dsh
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -17,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gemini-server/pkg/logpipe"
 )
 
 const (
@@ -670,8 +671,7 @@ func (m *Manager) runCmdLogged(j *installJob, cmd *exec.Cmd, dir string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	sc := bufio.NewScanner(out)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	sc := logpipe.NewScanner(out)
 	for sc.Scan() {
 		// progress lines redraw with \r: keep the last state
 		line := sc.Text()

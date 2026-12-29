@@ -27,6 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gemini-server/pkg/logpipe"
 	"gemini-server/pkg/procgroup"
 )
 
@@ -416,8 +417,7 @@ func (m *Manager) start() (*process, error) {
 	m.addLog(fmt.Sprintf("starting agy acp (pid %d)", cmd.Process.Pid))
 
 	go func() {
-		sc := bufio.NewScanner(stderr)
-		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		sc := logpipe.NewScanner(stderr)
 		for sc.Scan() {
 			if t := strings.TrimSpace(sc.Text()); t != "" {
 				m.addLog(t)

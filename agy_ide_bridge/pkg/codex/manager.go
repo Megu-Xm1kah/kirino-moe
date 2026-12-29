@@ -34,6 +34,7 @@ import (
 
 	"gemini-server/pkg/attention"
 	"gemini-server/pkg/harnesslatch"
+	"gemini-server/pkg/logpipe"
 	"gemini-server/pkg/procgroup"
 )
 
@@ -473,8 +474,7 @@ func (m *Manager) start() (*process, error) {
 	m.mu.Unlock()
 
 	go func() {
-		sc := bufio.NewScanner(stderr)
-		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		sc := logpipe.NewScanner(stderr)
 		for sc.Scan() {
 			m.addLog(sc.Text())
 		}
