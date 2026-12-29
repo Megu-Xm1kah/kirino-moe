@@ -716,11 +716,10 @@ fun BrowserScreen(
         ) {
             // Persistent WebViews in fixed full-screen overlay architecture
             val coveredForTalkBack = ai.antigem.ui.components.LocalCoveredForTalkBack.current
-            tabs.forEach { tab ->
+            tabs.filter { it.id == activeTabId || it.webView != null }.forEach { tab ->
                 key(tab.id) {
                     val isActive = tab.id == activeTabId
                     val tabOnScreen = isActive && isVisible && !isHomePage
-                    if (!isActive && tab.webView == null) return@key
                     SideEffect {
                         tab.isOnScreen = tabOnScreen
                     }
@@ -770,12 +769,13 @@ fun BrowserScreen(
                                 container.importantForAccessibility =
                                     if (tabOnScreen && !isAddressFocused && !coveredForTalkBack) android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                                     else android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                                wv.setBackgroundColor(android.graphics.Color.WHITE)
+                                val darkWeb = sessionManager.darkWebPagesEnabled && isDarkTheme
+                                wv.setBackgroundColor(if (darkWeb) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
                                 @Suppress("DEPRECATION")
                                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                                    wv.settings.isAlgorithmicDarkeningAllowed = false
+                                    wv.settings.isAlgorithmicDarkeningAllowed = darkWeb
                                 } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                                    wv.settings.forceDark = WebSettings.FORCE_DARK_OFF
+                                    wv.settings.forceDark = if (darkWeb) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
                                 }
 
                                 wv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
