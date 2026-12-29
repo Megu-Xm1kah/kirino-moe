@@ -5060,7 +5060,7 @@ private fun AgyCloudModelSheet(
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            Column(
+            ai.antigem.ui.models.CompactModelPickerColumn(
                 Modifier.fillMaxWidth()
                     .heightIn(max = (maxHeight - statusBarTop).coerceAtLeast(0.dp))
                     .padding(horizontal = 18.dp)

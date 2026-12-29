@@ -163,12 +163,13 @@ internal fun ModelDefaultsRow(
                 }
             }
             if (efforts.isNotEmpty()) {
+                val effortAccent = if (LocalCompactModelPicker.current) ai.antigem.theme.LocalWindowColors.current.accentAlt else accent
                 val display = effort?.let { effortNames[it] ?: it } ?: L.common.auto
                 Box {
                     ProfileChip(
                         icon = Icons.Outlined.Psychology,
                         text = "${L.chat.profile.effort} · $display",
-                        accent = if (LocalCompactModelPicker.current) ai.antigem.theme.LocalWindowColors.current.accentAlt else accent,
+                        accent = effortAccent,
                         highlighted = effort != null,
                         enabled = enabled,
                         showChevron = true,
@@ -183,7 +184,7 @@ internal fun ModelDefaultsRow(
                                 DropdownMenuItem(
                                     text = { Text(name) },
                                     trailingIcon = if (isCurrent) {
-                                        { Icon(Icons.Outlined.Check, null, tint = accent, modifier = Modifier.size(16.dp)) }
+                                        { Icon(Icons.Outlined.Check, null, tint = effortAccent, modifier = Modifier.size(16.dp)) }
                                     } else null,
                                     onClick = {
                                         state.save("effort", choice)

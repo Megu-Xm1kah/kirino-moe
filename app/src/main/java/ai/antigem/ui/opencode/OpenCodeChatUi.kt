@@ -16,8 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Compress
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -71,7 +69,7 @@ import ai.antigem.ui.agents.ApprovalChoice
 import ai.antigem.ui.agents.ApprovalItem
 import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.UsageBar
-import ai.antigem.ui.claude.usageColor
+import ai.antigem.ui.components.CompactContextMeter
 import ai.antigem.ui.components.OpenCodeAccent
 import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.launch
@@ -237,30 +235,11 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                     )
                 }
                 contextUsage?.takeIf { it.limit > 0 }?.let { usage ->
-                    val tint = usageColor(usage.fraction, windowColors)
-                    Surface(
-                        onClick = { contextDialog = true },
-                        shape = RoundedCornerShape(10.dp),
-                        color = tint.copy(alpha = 0.10f)
-                    ) {
-                        Row(
-                            Modifier.heightIn(min = 32.dp).padding(horizontal = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                progress = { usage.fraction.toFloat().coerceIn(0f, 1f) },
-                                modifier = Modifier.size(15.dp),
-                                color = tint,
-                                trackColor = tint.copy(alpha = 0.22f),
-                                strokeWidth = 2.dp
-                            )
-                            Text(
-                                L.opencode.chatUi.contextPercent((usage.fraction * 100).toInt()),
-                                fontSize = 12.sp, fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
+                    CompactContextMeter(
+                        fraction = usage.fraction,
+                        label = L.opencode.chatUi.contextPercent((usage.fraction * 100).toInt()),
+                        onClick = { contextDialog = true }
+                    )
                 }
                 ControlChip(
                     text = L.opencode.chatUi.sideQuestion, icon = Icons.Outlined.Info, color = pickerEmerald,

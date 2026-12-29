@@ -154,7 +154,7 @@ fun ModelSelectorBottomSheet(
           scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
       }
       BoxWithConstraints(Modifier.fillMaxWidth()) {
-        Column(
+        CompactModelPickerColumn(
             Modifier.fillMaxWidth()
                 .heightIn(max = (maxHeight - statusBarTop).coerceAtLeast(0.dp))
                 .padding(horizontal = 18.dp)
@@ -315,8 +315,7 @@ private fun NoModelsCard() {
 }
 
 /**
- * One model as a card, styled like the Claude Code picker's rows. Its thinking levels are listed; the level itself is
- * picked with the chat's Thinking chip.
+ * The card proposes a fallback variant. The parent applies the family's saved thinking level when available.
  */
 @Composable
 private fun AgyModelCard(

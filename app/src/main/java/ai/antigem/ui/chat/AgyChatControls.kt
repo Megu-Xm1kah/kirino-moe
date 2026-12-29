@@ -17,9 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Surface
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.CompositionLocalProvider
 import ai.antigem.ui.models.agyBlue
 import ai.antigem.ui.models.agyViolet
@@ -63,7 +60,7 @@ import ai.antigem.ui.claude.ClaudePickerSheet
 import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.PickerOption
 import ai.antigem.ui.claude.UsageBar
-import ai.antigem.ui.claude.usageColor
+import ai.antigem.ui.components.CompactContextMeter
 import exa.language_server_pb.ContextWindowUsage
 
 /** Antigravity's command permission presets, as Settings → Commands & Permissions sets them. */
@@ -214,32 +211,11 @@ fun AgyControlsStrip(
             }
             if (usage != null && usage.estimated_tokens_used > 0 && maxTokens > 0) {
                 val fraction = usage.estimated_tokens_used.toDouble() / maxTokens
-                val tint = usageColor(fraction, windowColors)
-                Surface(
-                    onClick = { contextDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    color = tint.copy(alpha = 0.10f)
-                ) {
-                    Row(
-                        Modifier.heightIn(min = 32.dp).padding(horizontal = 9.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(
-                            progress = { fraction.toFloat().coerceIn(0f, 1f) },
-                            modifier = Modifier.size(15.dp),
-                            color = tint,
-                            trackColor = tint.copy(alpha = 0.2f),
-                            strokeWidth = 2.dp
-                        )
-                        Text(
-                            L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
+                CompactContextMeter(
+                    fraction = fraction,
+                    label = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
+                    onClick = { contextDialog = true }
+                )
             }
             PromptsChip()
             if (browserChip) Box {

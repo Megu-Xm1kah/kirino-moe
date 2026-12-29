@@ -70,7 +70,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -93,7 +92,7 @@ import ai.antigem.ui.agents.ApprovalChoice
 import ai.antigem.ui.agents.ApprovalItem
 import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.UsageBar
-import ai.antigem.ui.claude.usageColor
+import ai.antigem.ui.components.CompactContextMeter
 import ai.antigem.ui.components.CodexAccent
 import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.launch
@@ -272,27 +271,11 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
         val showContext = context != null && context.used > 0L && fraction != null
         val usageChip: @Composable () -> Unit = {
             if (showContext && fraction != null) {
-                val tint = usageColor(fraction, windowColors)
-                Box(
-                    Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { contextDialog = true },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        Modifier.background(
-                            tint.copy(alpha = 0.1f).compositeOver(MaterialTheme.colorScheme.background),
-                            RoundedCornerShape(10.dp)
-                        ).heightIn(min = 32.dp).padding(horizontal = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            progress = { fraction.toFloat() }, modifier = Modifier.size(15.dp),
-                            color = tint, trackColor = tint.copy(alpha = 0.2f), strokeWidth = 2.dp
-                        )
-                        Text(L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
-                            color = tint, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
+                CompactContextMeter(
+                    fraction = fraction,
+                    label = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
+                    onClick = { contextDialog = true }
+                )
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -654,7 +637,7 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
         tonalElevation = 0.dp,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
+        ai.antigem.ui.models.CompactModelPickerColumn(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
             AgentSheetHeader(
                 AgentKind.CODEX,
                 title = L.common.selectModel,

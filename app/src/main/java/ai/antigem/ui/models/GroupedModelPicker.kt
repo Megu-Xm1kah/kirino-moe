@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -32,11 +33,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +50,13 @@ import ai.antigem.domain.model.QuotaWindowUi
 
 /** Top-level tab for multi-provider model sheets (OpenCode, DSH). */
 internal val LocalCompactModelPicker = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+@Composable
+internal fun CompactModelPickerColumn(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    CompositionLocalProvider(LocalCompactModelPicker provides true) {
+        Column(modifier = modifier, content = content)
+    }
+}
 
 enum class ModelPickerTab(val key: String, val label: String) {
     PINNED("pinned", "Pinned"),
@@ -155,9 +166,12 @@ fun ModelPickerTabRow(
                         .weight(1f)
                         .clip(RoundedCornerShape(if (compact) 10.dp else 12.dp))
                         .clickable(role = Role.Tab) { onSelect(tab) }
+                        .then(if (compact) Modifier.semantics { this.selected = isOn } else Modifier)
                 ) {
                     Row(
-                        modifier = if (compact) Modifier.heightIn(min = 32.dp).padding(horizontal = 4.dp)
+                        modifier = if (compact) Modifier
+                            .heightIn(min = if (ai.antigem.ui.components.LocalTalkBackOn.current) 48.dp else 32.dp)
+                            .padding(horizontal = 4.dp)
                         else Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
