@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
@@ -355,8 +356,7 @@ class LocalChatBackend(
         val attachments = store.attachments.value
         if (!canSend(content, attachments)) return
         val conv = localConversation() ?: return
-        store.attachments.value = emptyList()
-        sendNow(content, attachments, conv)
+        sendNow(content, attachments, conv, fromComposer = true)
     }
 
     /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
@@ -397,7 +397,7 @@ class LocalChatBackend(
         return true
     }
 
-    private fun sendNow(content: String, attachments: List<ChatAttachment>, conv: Conversation) {
+    private fun sendNow(content: String, attachments: List<ChatAttachment>, conv: Conversation, fromComposer: Boolean = false) {
         val text = content.trim()
         val images = attachments.filter { it.isImage }
         val persistentId = if (conv.id.startsWith(NEW_PREFIX)) CHAT_PREFIX + conv.id.removePrefix(NEW_PREFIX) else conv.id
@@ -414,7 +414,7 @@ class LocalChatBackend(
             messages = base.messages + LocalMessage(id = UUID.randomUUID().toString(), role = "user", content = text),
             updatedAt = now(), modelId = _selectedModelId.value
         )
-        runTurn(withUser, images)
+        runTurn(withUser, images, fromComposer)
     }
 
     /** The bytes of an attached image: its shrunk copy, the file, or the picked content. */
@@ -495,7 +495,8 @@ class LocalChatBackend(
         }
     }
 
-    private fun runTurn(start: LocalChat, images: List<ChatAttachment> = emptyList()) {
+    private fun runTurn(start: LocalChat, images: List<ChatAttachment> = emptyList(), fromComposer: Boolean = false) {
+        val submittedAt = selection
         val previous = chat
         val draft = localConversation()
         val fresh = draft?.id?.startsWith(NEW_PREFIX) == true
@@ -508,16 +509,22 @@ class LocalChatBackend(
         live = ChatMessage(id = UUID.randomUUID().toString(), conversationId = start.id, role = MessageRole.ASSISTANT, content = "", isStreaming = true)
         emit()
         val initial = disk(start.id) {
+            val staged = StagedLocalImages()
             try {
                 val prepared = if (images.isEmpty()) start else {
                     val paths = images.map { a ->
-                        imageBytes(a)?.let { chats.saveImage(it) } ?: throw java.io.IOException(L.agent.localChatBackend.image)
+                        val path = imageBytes(a)?.let { chats.saveImage(it) } ?: throw java.io.IOException(L.agent.localChatBackend.image)
+                        staged.track(path)
                     }
                     start.copy(messages = start.messages.dropLast(1) + start.messages.last().copy(images = paths))
                 }
-                persist(prepared, fresh)
+                persist(prepared, fresh, staged)
+                if (fromComposer && images.isNotEmpty()) active(start.id) {
+                    if (selection == submittedAt) store.attachments.update { it.withoutSubmitted(images) }
+                }
                 prepared
             } catch (e: Exception) {
+                if (staged.committed) throw e
                 active(start.id) {
                     chat = previous
                     openId = draft?.id
@@ -527,6 +534,7 @@ class LocalChatBackend(
                 }
                 throw e
             } finally {
+                staged.close()
                 reloadList()
             }
         }
@@ -755,12 +763,13 @@ class LocalChatBackend(
     }
 
     // A turn owns the transcript. Metadata may have changed while inference was running.
-    private fun persist(c: LocalChat, fresh: Boolean) {
+    private fun persist(c: LocalChat, fresh: Boolean, staged: StagedLocalImages? = null) {
         val saved = if (fresh) c else {
             val latest = checkNotNull(chats.load(c.id))
             c.copy(title = latest.title, archived = latest.archived, modelId = latest.modelId)
         }
         chats.save(saved)
+        staged?.commit()
         active(c.id) {
             chat = saved
             store.currentConversation.value = saved.toConversation()

@@ -1,5 +1,6 @@
 package ai.antigem.data.agent.local
 
+import ai.antigem.domain.model.ChatAttachment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,6 +11,33 @@ import java.io.File
 
 class LocalChatStoreTest {
     @get:Rule val folder = TemporaryFolder()
+
+    @Test fun successfulSendPreservesNewAndReplacedChips() {
+        val sent = ChatAttachment(name = "image", path = "original", isImage = true)
+        val replacement = sent.copy()
+        val added = sent.copy(id = "new")
+        val remaining = listOf(sent, replacement, added).withoutSubmitted(listOf(sent))
+        assertEquals(listOf(replacement, added), remaining)
+        assertTrue(remaining.first() === replacement)
+    }
+
+    @Test fun onlyUncommittedImageCopiesAreRemoved() {
+        val source = folder.newFile("source.jpg")
+        val partial = folder.newFile("partial.jpg")
+        val saved = folder.newFile("saved.jpg")
+        StagedLocalImages().apply {
+            track(partial.absolutePath)
+            close()
+        }
+        StagedLocalImages().apply {
+            track(saved.absolutePath)
+            commit()
+            close()
+        }
+        assertFalse(partial.exists())
+        assertTrue(source.exists())
+        assertTrue(saved.exists())
+    }
 
     private fun chat(id: String, vararg images: File) = LocalChat(
         id, id, "model", messages = listOf(
