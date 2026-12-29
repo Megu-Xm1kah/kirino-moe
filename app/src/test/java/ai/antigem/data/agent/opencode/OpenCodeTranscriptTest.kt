@@ -341,5 +341,20 @@ class OpenCodeTranscriptTest {
         assertTrue(t.toChatMessages("ses_profile").isEmpty())
     }
 
+    @Test
+    fun localSendFailureEndsTurnAndClearsWaitingState() {
+        val t = OpenCodeTranscript("ses_fail")
+        t.addLocalPrompt("msg_p1", "yo", emptyList())
+        assertTrue(t.isTurnActive)
+        assertTrue(t.isWaitingOnModel)
+        t.failLocalTurn("msg_p1", "Unavailable OpenCode agent: notools", "Agent not configured")
+        assertFalse(t.isTurnActive)
+        assertFalse(t.isWaitingOnModel)
+        val msgs = t.toChatMessages("ses_fail")
+        assertEquals(1, msgs.size)
+        assertFalse(msgs.single().isStreaming)
+        assertTrue(msgs.single().content.contains("Unavailable OpenCode agent: notools"))
+    }
+
     private fun obj(json: String) = OpenCodeJson.parseToJsonElement(json).jsonObject
 }

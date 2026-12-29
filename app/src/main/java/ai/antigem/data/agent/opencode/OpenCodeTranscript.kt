@@ -680,6 +680,17 @@ class OpenCodeTranscript(var sessionId: String = "") {
         messages[id] = msg
     }
 
+    /** Fails a locally queued prompt, showing the error card and clearing active turn state unless another turn was already running. */
+    fun failLocalTurn(promptId: String, title: String, message: String, keepTurnActive: Boolean = false) {
+        removeLocalPrompt(promptId)
+        addError(title, message)
+        if (!keepTurnActive) {
+            isTurnActive = false
+            retryNotice = null
+            compacting = false
+        }
+    }
+
     private fun endTurn(error: JsonObject?) {
         isTurnActive = false
         retryNotice = null

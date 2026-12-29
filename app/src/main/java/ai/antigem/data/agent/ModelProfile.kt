@@ -20,6 +20,9 @@ data class ModelProfile(val mode: String?, val effort: String?) {
                 p.getString("effort/$key", null)?.ifBlank { null })
         }
 
+        fun hasSavedMode(context: Context, kind: AgentKind, id: String): Boolean =
+            prefs(context).contains("mode/${kind.name}/$id")
+
         fun save(context: Context, kind: AgentKind, id: String, field: String, value: String?) {
             prefs(context).edit().putString("$field/${kind.name}/$id", value).apply()
         }
