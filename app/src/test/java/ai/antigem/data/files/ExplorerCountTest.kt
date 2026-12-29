@@ -8,7 +8,7 @@ import org.junit.rules.TemporaryFolder
 class ExplorerCountTest {
     @get:Rule val folder = TemporaryFolder()
 
-    /data/user/0/kirino.moe/files/home/projects/kirino-audit-perf/app/src/test/java/ai/antigemest fun countsHiddenEntriesAndCapsAtOverflowMarker() {
+    @Test fun countsHiddenEntriesAndCapsAtOverflowMarker() {
         assertEquals(0, boundedChildCount(folder.root))
         val hidden = folder.newFile(".hidden")
         assertEquals(0, boundedChildCount(hidden))
