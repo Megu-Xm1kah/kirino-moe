@@ -997,18 +997,28 @@ internal fun SettingsDialog(
         }
         if (quickStudioOpen) {
             val activeTheme = ThemeManager.current
-            var pendingColors by remember(activeTheme.id, activeTheme.colors) { mutableStateOf(activeTheme.colors) }
+            val pendingResume = quickStudioCopyPending
+            val startAppearance = pendingResume?.first ?: (activeTheme.appearance ?: ThemeAppearance())
+            val startColors = pendingResume?.second ?: activeTheme.colors
+            var pendingColors by remember(activeTheme.id, startColors) { mutableStateOf(startColors) }
             AppearanceEditorDialog(
-                theme = activeTheme,
-                initialAppearance = activeTheme.appearance ?: ThemeAppearance(),
-                onDismiss = { quickStudioOpen = false },
+                theme = activeTheme.copy(colors = startColors),
+                initialAppearance = startAppearance,
+                galleryDirty = pendingResume != null,
+                onDismiss = {
+                    quickStudioCopyPending = null
+                    quickStudioOpen = false
+                },
                 onSaveColors = { pendingColors = it },
                 themeMode = deps.themeMode,
                 onSetThemeMode = deps.onSetThemeMode,
                 onPickTheme = { picked ->
+                    quickStudioCopyPending = null
                     ThemeManager.select(picked, switchMode = false)
                     val wantMode = if (picked.dark) "DARK" else "LIGHT"
-                    if (deps.themeMode != "SYSTEM" && deps.themeMode != wantMode) deps.onSetThemeMode(wantMode)
+                    if (picked.dark != ThemeManager.isDark || (deps.themeMode != "SYSTEM" && deps.themeMode != wantMode)) {
+                        deps.onSetThemeMode(wantMode)
+                    }
                 },
                 extraLayoutContent = {
                     StudioInlineLayoutSection(deps = deps, cardBg = cardBg, cardBorder = cardBorder)
@@ -1025,31 +1035,38 @@ internal fun SettingsDialog(
                                 appearance = bounded.takeUnless { it.isEmpty() }
                             )
                         )
+                        quickStudioCopyPending = null
                         Toast.makeText(context, L.settings.themeAppearance.saved, Toast.LENGTH_SHORT).show()
                         quickStudioOpen = false
                     }
                 }
             )
         }
-        quickStudioCopyPending?.let { (draftAppearance, draftColors) ->
-            val base = ThemeManager.current
-            AppearanceCopyDialog(
-                theme = base,
-                onDismiss = { quickStudioCopyPending = null },
-                onCreate = { name ->
-                    quickStudioCopyPending = null
-                    coroutineScope.launch {
-                        duplicateThemeApp(base.copy(colors = draftColors), name, draftAppearance)
-                            .onSuccess { created ->
-                                ThemeManager.select(created, switchMode = false)
-                                Toast.makeText(context, L.settings.themeFonts.copyCreated, Toast.LENGTH_SHORT).show()
-                            }
-                            .onFailure {
-                                Toast.makeText(context, L.settings.themeGallery.themeDuplicateFailed, Toast.LENGTH_LONG).show()
-                            }
+        if (!quickStudioOpen) {
+            quickStudioCopyPending?.let { (draftAppearance, draftColors) ->
+                val base = ThemeManager.current
+                AppearanceCopyDialog(
+                    theme = base,
+                    onDismiss = {
+                        // Reopen Studio with the user's unsaved draft preserved instead of discarding it.
+                        quickStudioOpen = true
+                    },
+                    onCreate = { name ->
+                        coroutineScope.launch {
+                            duplicateThemeApp(base.copy(colors = draftColors), name, draftAppearance)
+                                .onSuccess { created ->
+                                    quickStudioCopyPending = null
+                                    ThemeManager.select(created, switchMode = false)
+                                    Toast.makeText(context, L.settings.themeFonts.copyCreated, Toast.LENGTH_SHORT).show()
+                                }
+                                .onFailure {
+                                    quickStudioOpen = true
+                                    Toast.makeText(context, L.settings.themeGallery.themeDuplicateFailed, Toast.LENGTH_LONG).show()
+                                }
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     }
     } // ProvideBouncyOverscroll

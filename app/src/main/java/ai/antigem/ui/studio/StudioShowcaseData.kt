@@ -277,7 +277,7 @@ internal object StudioShowcaseData {
                     createdAt = BASE_TIME + 5_000L
                 )
             )
-            ChatPreviewScenario.CHAT -> listOf(
+            ChatPreviewScenario.CONVERSATION -> listOf(
                 user1.copy(content = "How do normal chat bubbles look with this wallpaper and bubble style?"),
                 assistant2.copy(
                     id = "studio_a_plain",

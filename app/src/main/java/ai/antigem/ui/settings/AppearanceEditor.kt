@@ -183,8 +183,8 @@ internal fun AppearanceEditorDialog(
 ) {
     val windowColors = LocalWindowColors.current
     val initial = remember(theme.id, initialAppearance) { initialAppearance.bounded() }
-    val history = remember(initial, theme.colors) { AppearanceUndoHistory(initial, initialColors = theme.colors) }
-    var working by remember(initial) { mutableStateOf(initial) }
+    val history = remember(theme.id, initial, theme.colors) { AppearanceUndoHistory(initial, initialColors = theme.colors) }
+    var working by remember(theme.id, initial, theme.colors) { mutableStateOf(initial) }
     var surface by remember { mutableStateOf(AppearanceSurface.CHAT) }
     var category by remember {
         mutableStateOf(AppearanceCategory.entries.getOrElse(initialCategory) { AppearanceCategory.EFFECTS })
@@ -194,6 +194,7 @@ internal fun AppearanceEditorDialog(
     var cropMode by remember { mutableStateOf(false) }
     var dataSource by remember { mutableStateOf(StudioDataSource.SHOWCASE) }
     var themeQuery by remember { mutableStateOf("") }
+    var pendingThemeSwitch by remember { mutableStateOf<AppTheme?>(null) }
     val sectionScroll = androidx.compose.runtime.key(surface, category) { rememberScrollState() }
     val leftScroll = rememberScrollState()
     var selectedComponent by remember(surface) { mutableStateOf<String?>(null) }
@@ -201,7 +202,7 @@ internal fun AppearanceEditorDialog(
     var previewScene by remember { mutableStateOf(PreviewScene.CHAT) }
     var chatScenario by remember { mutableStateOf(ChatPreviewScenario.RICH) }
     var editingFonts by remember { mutableStateOf(false) }
-    var workingColors by remember(theme.id, theme.colors) { mutableStateOf(theme.colors) }
+    var workingColors by remember(theme.id, initial, theme.colors) { mutableStateOf(theme.colors) }
     val hasColorChanges = workingColors != theme.colors
     val previewTheme = remember(theme, workingColors, compareOriginal) {
         if (compareOriginal) theme else theme.copy(colors = workingColors)
@@ -302,12 +303,18 @@ internal fun AppearanceEditorDialog(
                     cropMode &&
                     previewScene.toSurfaceKind() == surfaceKind &&
                     previewAspect != null
+                val cropBaseStyle = displayed?.style ?: effective
                 val gestureModifier = if (canCrop) {
                     Modifier.wallpaperCropGestures(
                         imageAspect = previewAspect!!,
-                        style = style,
+                        style = cropBaseStyle,
                         onChange = { updated ->
-                            val next = working.withSurfaceStyle(surface, updated.bounded())
+                            val localWithCrop = working.surfaceStyle(surface).copy(
+                                zoom = updated.zoom,
+                                offsetX = updated.offsetX,
+                                offsetY = updated.offsetY
+                            )
+                            val next = working.withSurfaceStyle(surface, localWithCrop.bounded())
                             val bucket = System.currentTimeMillis() / 800L
                             commitAppearance(next, "crop:${surface.name}:$bucket")
                         }
@@ -481,7 +488,7 @@ internal fun AppearanceEditorDialog(
                                                     ChatPreviewScenario.THINKING -> L.settings.studio.scenarioThinking
                                                     ChatPreviewScenario.TOOLS -> L.settings.studio.scenarioTools
                                                     ChatPreviewScenario.CODE -> L.settings.studio.scenarioCode
-                                                    ChatPreviewScenario.CHAT -> L.settings.studio.scenarioConversation
+                                                    ChatPreviewScenario.CONVERSATION -> L.settings.studio.scenarioConversation
                                                 }
                                                 AppearanceChoice(label, chatScenario == sc) {
                                                     chatScenario = sc
@@ -596,7 +603,12 @@ internal fun AppearanceEditorDialog(
                                             val isCurrent = t.id == theme.id
                                             val previewCols = remember(t) { ThemeManager.colorsOf(t) }
                                             Surface(
-                                                onClick = { onPickTheme(t) },
+                                                onClick = {
+                                                    if (t.id != theme.id) {
+                                                        if (localDirty) pendingThemeSwitch = t
+                                                        else onPickTheme(t)
+                                                    }
+                                                },
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = if (isCurrent) windowColors.primary.copy(alpha = 0.14f)
                                                     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
@@ -1532,6 +1544,26 @@ internal fun AppearanceEditorDialog(
             },
             dismissButton = {
                 TextButton(onClick = { confirmDiscard = false }) {
+                    Text(L.settings.themeAppearance.keepEditing)
+                }
+            }
+        )
+    }
+
+    pendingThemeSwitch?.let { nextTheme ->
+        AlertDialog(
+            onDismissRequest = { pendingThemeSwitch = null },
+            title = { Text(L.settings.themeAppearance.discardTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(L.settings.themeAppearance.discardBody, fontSize = 12.5.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = nextTheme
+                    pendingThemeSwitch = null
+                    onPickTheme?.invoke(target)
+                }) { Text(L.settings.themeAppearance.discard) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingThemeSwitch = null }) {
                     Text(L.settings.themeAppearance.keepEditing)
                 }
             }

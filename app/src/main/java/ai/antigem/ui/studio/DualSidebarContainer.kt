@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -77,8 +78,10 @@ internal fun DualSidebarContainer(
 
         // Signed progress in [-1f, 1f]: -1f = right sidebar fully open, 0f = closed, +1f = left sidebar fully open.
         val progress = remember { Animatable(0f) }
+        val isDragging = remember { androidx.compose.runtime.mutableStateOf(false) }
 
-        LaunchedEffect(activeSide) {
+        LaunchedEffect(activeSide, isDragging.value) {
+            if (isDragging.value) return@LaunchedEffect
             val target = when (activeSide) {
                 StudioDrawerSide.LEFT -> 1f
                 StudioDrawerSide.RIGHT -> -1f
@@ -93,7 +96,6 @@ internal fun DualSidebarContainer(
         }
 
         val gestureModifier = if (!gesturesEnabled) Modifier else Modifier.pointerInput(
-            activeSide,
             leftWidthPx,
             rightWidthPx,
             maxWidthPx
@@ -119,64 +121,70 @@ internal fun DualSidebarContainer(
                 }
                 if (slopChange == null || dragMode == StudioDrawerSide.NONE) return@awaitEachGesture
 
+                isDragging.value = true
                 val widthPx = if (dragMode == StudioDrawerSide.LEFT) leftWidthPx else rightWidthPx
                 val startProgress = progress.value
                 var lastDx = totalDx
 
-                fun updateFor(dx: Float) {
+                suspend fun snapFor(dx: Float) {
                     val delta = dx / widthPx
                     val next = when (dragMode) {
                         StudioDrawerSide.LEFT -> (startProgress + delta).coerceIn(0f, 1f)
                         StudioDrawerSide.RIGHT -> (startProgress + delta).coerceIn(-1f, 0f)
                         StudioDrawerSide.NONE -> 0f
                     }
-                    scope.launch { progress.snapTo(next) }
+                    progress.snapTo(next)
                 }
 
-                updateFor(totalDx)
-
-                var pointerId = slopChange.id
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                    if (!change.pressed) break
-                    val dx = change.positionChange().x
-                    if (dx != 0f) {
-                        change.consume()
-                        totalDx += dx
-                        lastDx = dx
-                        updateFor(totalDx)
+                try {
+                    snapFor(totalDx)
+                    val pointerId = slopChange.id
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) break
+                        val dx = change.positionChange().x
+                        if (dx != 0f) {
+                            change.consume()
+                            totalDx += dx
+                            lastDx = dx
+                            snapFor(totalDx)
+                        }
                     }
-                }
 
-                val current = progress.value
-                val nextSide = when (dragMode) {
-                    StudioDrawerSide.LEFT -> when {
-                        lastDx > 14f -> StudioDrawerSide.LEFT
-                        lastDx < -14f -> StudioDrawerSide.NONE
-                        current >= 0.35f -> StudioDrawerSide.LEFT
-                        else -> StudioDrawerSide.NONE
+                    val current = progress.value
+                    val nextSide = when (dragMode) {
+                        StudioDrawerSide.LEFT -> when {
+                            lastDx > 14f -> StudioDrawerSide.LEFT
+                            lastDx < -14f -> StudioDrawerSide.NONE
+                            current >= 0.35f -> StudioDrawerSide.LEFT
+                            else -> StudioDrawerSide.NONE
+                        }
+                        StudioDrawerSide.RIGHT -> when {
+                            lastDx < -14f -> StudioDrawerSide.RIGHT
+                            lastDx > 14f -> StudioDrawerSide.NONE
+                            current <= -0.35f -> StudioDrawerSide.RIGHT
+                            else -> StudioDrawerSide.NONE
+                        }
+                        StudioDrawerSide.NONE -> StudioDrawerSide.NONE
                     }
-                    StudioDrawerSide.RIGHT -> when {
-                        lastDx < -14f -> StudioDrawerSide.RIGHT
-                        lastDx > 14f -> StudioDrawerSide.NONE
-                        current <= -0.35f -> StudioDrawerSide.RIGHT
-                        else -> StudioDrawerSide.NONE
-                    }
-                    StudioDrawerSide.NONE -> StudioDrawerSide.NONE
-                }
 
-                onActiveSideChange(nextSide)
-                val settleTarget = when (nextSide) {
-                    StudioDrawerSide.LEFT -> 1f
-                    StudioDrawerSide.RIGHT -> -1f
-                    StudioDrawerSide.NONE -> 0f
-                }
-                scope.launch {
-                    progress.animateTo(
-                        settleTarget,
-                        spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
-                    )
+                    onActiveSideChange(nextSide)
+                    if (nextSide == activeSide) {
+                        val settleTarget = when (nextSide) {
+                            StudioDrawerSide.LEFT -> 1f
+                            StudioDrawerSide.RIGHT -> -1f
+                            StudioDrawerSide.NONE -> 0f
+                        }
+                        scope.launch {
+                            progress.animateTo(
+                                settleTarget,
+                                spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
+                            )
+                        }
+                    }
+                } finally {
+                    isDragging.value = false
                 }
             }
         }
@@ -216,6 +224,7 @@ internal fun DualSidebarContainer(
                         .widthIn(max = leftWidthDp)
                         .fillMaxWidth(0.84f)
                         .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)
+                        .pointerInput(Unit) { detectTapGestures { } }
                 ) {
                     leftSidebar()
                 }
@@ -237,6 +246,7 @@ internal fun DualSidebarContainer(
                         .widthIn(max = rightWidthDp)
                         .fillMaxWidth(0.88f)
                         .padding(start = 4.dp, top = 8.dp, bottom = 8.dp, end = 8.dp)
+                        .pointerInput(Unit) { detectTapGestures { } }
                 ) {
                     rightSidebar()
                 }

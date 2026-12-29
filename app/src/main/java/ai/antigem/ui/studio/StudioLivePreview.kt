@@ -1,5 +1,6 @@
 package ai.antigem.ui.studio
 
+import ai.antigem.data.agent.ModelProfile
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ThinkingPreference
 import ai.antigem.i18n.L
@@ -35,6 +36,7 @@ import ai.antigem.theme.withFontTuning
 import ai.antigem.ui.agents.AgentMark
 import ai.antigem.ui.chat.ChatFeedCache
 import ai.antigem.ui.chat.ChatFeedItem
+import ai.antigem.ui.chat.ChatViewModelHolder
 import ai.antigem.ui.chat.StepGroupPill
 import ai.antigem.ui.chat.StepGroups
 import ai.antigem.ui.claude.ControlChip
@@ -52,13 +54,14 @@ import ai.antigem.ui.drawer.panelOptions
 import ai.antigem.ui.drawer.scrim
 import ai.antigem.ui.models.ActiveModelBadge
 import ai.antigem.ui.models.ModelDefaultsRow
-import ai.antigem.ui.models.rememberModelProfile
+import ai.antigem.ui.models.ModelProfileState
 import ai.antigem.ui.settings.SettingsRowGroup
 import ai.antigem.ui.settings.SettingsRowItem
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -108,8 +111,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,6 +125,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -245,11 +253,23 @@ private fun RealChatPreviewCanvas(
 ) {
     val windowColors = LocalWindowColors.current
     val scheme = MaterialTheme.colorScheme
-    val (messages, usingLive) = remember(dataSource, scenario) {
-        StudioShowcaseData.messagesFor(dataSource, scenario)
+    val vm = remember { ChatViewModelHolder.peek() }
+    val liveMessagesState = if (dataSource == StudioDataSource.LIVE_CHAT && vm != null) {
+        vm.messages.collectAsState().value
+    } else null
+    val liveConvState = if (dataSource == StudioDataSource.LIVE_CHAT && vm != null) {
+        vm.currentConversation.collectAsState().value
+    } else null
+    val usingLive = dataSource == StudioDataSource.LIVE_CHAT && !liveMessagesState.isNullOrEmpty()
+    val messages = remember(usingLive, liveMessagesState, scenario) {
+        if (usingLive) liveMessagesState!! else StudioShowcaseData.showcaseMessages(scenario)
     }
-    val title = remember(dataSource) { StudioShowcaseData.liveTitleOrDefault(dataSource) }
-    val agent = remember(dataSource) { StudioShowcaseData.liveAgentOrDefault(dataSource) }
+    val title = if (usingLive) {
+        liveConvState?.title?.takeIf { it.isNotBlank() } ?: "Kirino theme studio"
+    } else {
+        "Kirino theme studio"
+    }
+    val agent = if (usingLive) liveConvState?.agent ?: AgentKind.AGY else AgentKind.AGY
     val openStepGroups = remember(dataSource, scenario) {
         mutableStateMapOf<String, Boolean>().apply {
             // Start expanded in Tools scenario so tool cards + timeline rail are immediately visible.
@@ -438,20 +458,29 @@ private fun RealChatPreviewCanvas(
             )
         }
 
-        // Real ChatInputBar (sandboxed: no-op callbacks so preview interactions never mutate chats).
-        ChatInputBar(
-            selectedModel = StudioShowcaseData.previewModel,
-            quota = null,
-            thinkingPreference = ThinkingPreference(),
-            textFieldState = inputState,
-            onOpenModelSelector = {},
-            onOpenThinkingSelector = {},
-            isStreaming = false,
-            onSendMessage = {},
-            onStopStreaming = {},
-            voiceEnabled = false,
-            voiceNotesEnabled = false
-        )
+        // Real ChatInputBar (sandboxed: no-op callbacks, and inert when preview is non-interactive).
+        Box(Modifier.fillMaxWidth()) {
+            ChatInputBar(
+                selectedModel = StudioShowcaseData.previewModel,
+                quota = null,
+                thinkingPreference = ThinkingPreference(),
+                textFieldState = inputState,
+                onOpenModelSelector = {},
+                onOpenThinkingSelector = {},
+                isStreaming = false,
+                onSendMessage = {},
+                onStopStreaming = {},
+                voiceEnabled = false,
+                voiceNotesEnabled = false
+            )
+            if (!interactive) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .pointerInput(Unit) { detectTapGestures { } }
+                )
+            }
+        }
     }
 }
 
@@ -473,11 +502,23 @@ private fun RealHistoryOverlayPreview(
         DrawerBackdrop.sheetShape(DrawerBackdrop.cornerRadius(sidebarMaterial))
     }
     val focus = panels.resolved(FocusTarget.History)
-    val conversations = remember(dataSource) { StudioShowcaseData.liveConversationsOrShowcase(dataSource) }
+    val vm = remember { ChatViewModelHolder.peek() }
+    val liveConvs = if (dataSource == StudioDataSource.LIVE_CHAT && vm != null) {
+        vm.conversations.collectAsState().value
+    } else null
+    val conversations = remember(dataSource, liveConvs) {
+        if (dataSource == StudioDataSource.LIVE_CHAT && !liveConvs.isNullOrEmpty()) liveConvs.take(12)
+        else StudioShowcaseData.showcaseConversations
+    }
 
     Box(Modifier.fillMaxSize()) {
         RealChatPreviewCanvas(scenario = scenario, dataSource = dataSource, interactive = false)
-        Box(Modifier.fillMaxSize().background(focus.scrim(scheme.scrim)))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(focus.scrim(scheme.scrim))
+                .pointerInput(Unit) { detectTapGestures { } }
+        )
         Surface(
             shape = sidebarShape,
             color = scheme.surface.copy(alpha = sidebarMaterial.opacity ?: 0.94f),
@@ -667,15 +708,31 @@ private fun RealSheetOverlayPreview(
     val scheme = MaterialTheme.colorScheme
     val windowColors = LocalWindowColors.current
     val focus = panelOptions().resolved(FocusTarget.Sheet)
-    val sampleProfile = rememberModelProfile(
-        kind = AgentKind.OPENCODE,
-        id = "gemini-web/gemini-helium",
-        efforts = listOf("low", "medium", "high")
-    )
+    val sampleEfforts = remember { listOf("low", "medium", "high") }
+    var sandboxProfile by remember { mutableStateOf(ModelProfile("notools", null)) }
+    // Pure in-memory state so interacting with the Studio Sheet preview never mutates real model_profiles_v1 prefs.
+    val sampleProfile = remember {
+        ModelProfileState(
+            read = { sandboxProfile },
+            write = { field, value ->
+                sandboxProfile = when (field) {
+                    "mode" -> sandboxProfile.copy(mode = value?.ifBlank { null })
+                    "effort" -> sandboxProfile.copy(effort = value?.ifBlank { null })
+                    else -> sandboxProfile
+                }
+            },
+            effortsProvider = { sampleEfforts }
+        )
+    }
 
     Box(Modifier.fillMaxSize()) {
         RealChatPreviewCanvas(scenario = scenario, dataSource = dataSource, interactive = false)
-        Box(Modifier.fillMaxSize().background(focus.scrim(scheme.scrim)))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(focus.scrim(scheme.scrim))
+                .pointerInput(Unit) { detectTapGestures { } }
+        )
         Surface(
             shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
             color = scheme.background,
@@ -739,7 +796,12 @@ private fun RealDialogOverlayPreview(
 
     Box(Modifier.fillMaxSize()) {
         RealChatPreviewCanvas(scenario = scenario, dataSource = dataSource, interactive = false)
-        Box(Modifier.fillMaxSize().background(focus.scrim(scheme.scrim)))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(focus.scrim(scheme.scrim))
+                .pointerInput(Unit) { detectTapGestures { } }
+        )
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = scheme.surface,
