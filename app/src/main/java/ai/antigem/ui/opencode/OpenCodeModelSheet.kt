@@ -84,7 +84,15 @@ import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.QuotaWindowUi
 import ai.antigem.i18n.L
-import ai.antigem.ui.agents.AgentSheetHeader
+import ai.antigem.ui.agents.AgentMark
+import ai.antigem.ui.models.LocalCompactModelPicker
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import ai.antigem.ui.components.OpenCodeAccent
 import ai.antigem.ui.models.ModelPickerTab
 import ai.antigem.ui.models.ModelPickerTabRow
@@ -193,32 +201,51 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, beforeNewChat: () -> Unit, 
         tonalElevation = 0.dp,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
-            AgentSheetHeader(
-                AgentKind.OPENCODE,
-                title = L.common.selectModel,
-                detail = if (models.isNotEmpty()) "${models.size} models" else null,
-                refreshing = refreshing,
-                onRefresh = {
+        CompactPickerColumn {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AgentMark(AgentKind.OPENCODE, size = 26.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    L.common.selectModel, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).semantics { heading() }
+                )
+                IconButton(enabled = !refreshing, onClick = {
                     backend.refreshModels()
                     backend.refreshProviderQuotas(force = true)
+                }) {
+                    if (refreshing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = pickerEmerald)
+                    else Icon(Icons.Outlined.Refresh, L.common.refresh, Modifier.size(18.dp), tint = pickerEmerald)
                 }
-            )
-            Spacer(Modifier.height(10.dp))
-            if (models.size > 8) {
-                OutlinedTextField(
+            }
+            if (models.size > 8 || query.isNotEmpty()) {
+                BasicTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
-                    leadingIcon = { Icon(Icons.Outlined.Search, null) }, placeholder = { Text(L.opencode.model.searchModelsOrProviders) },
-                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
+                    textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp),
+                    cursorBrush = SolidColor(pickerEmerald),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f), RoundedCornerShape(10.dp))
+                        .heightIn(min = 40.dp).padding(horizontal = 10.dp),
+                    decorationBox = { field ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Search, L.opencode.model.searchModelsOrProviders, Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Box(Modifier.weight(1f)) {
+                                if (query.isEmpty()) Text(
+                                    L.opencode.model.searchModelsOrProviders, fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                field()
+                            }
+                        }
+                    }
                 )
-                Spacer(Modifier.height(8.dp))
             }
             ModelPickerTabRow(
                 selected = tab,
                 pinnedCount = pinnedCount,
                 allCount = models.size,
                 customCount = customCount,
-                accent = OpenCodeAccent,
+                accent = pickerEmerald,
                 onSelect = {
                     tab = it
                     backend.prefs.setPickerTab(it.key)
@@ -230,8 +257,8 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, beforeNewChat: () -> Unit, 
             lastBackupName?.let { backupFile ->
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = OpenCodeAccent.copy(alpha = 0.12f),
-                    border = BorderStroke(0.75.dp, OpenCodeAccent.copy(alpha = 0.35f)),
+                    color = pickerEmerald.copy(alpha = 0.12f),
+                    border = BorderStroke(0.75.dp, pickerEmerald.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
                 ) {
                     Row(
@@ -271,7 +298,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, beforeNewChat: () -> Unit, 
                                 }
                             }
                         ) {
-                            Text("Undo", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = OpenCodeAccent)
+                            Text("Undo", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = pickerEmerald)
                         }
                         IconButton(onClick = { lastBackupName = null }, modifier = Modifier.size(28.dp)) {
                             Icon(Icons.Outlined.Close, contentDescription = "Dismiss", modifier = Modifier.size(15.dp))
@@ -301,7 +328,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, beforeNewChat: () -> Unit, 
                 Text(L.common.loading, style = MaterialTheme.typography.labelMedium)
                 androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 520.dp)) {
                 sections.forEach { section ->
                     val isFlatPinned = tab == ModelPickerTab.PINNED
                     val isExpanded = isFlatPinned || query.isNotBlank() || sections.size == 1 || section.providerId in expandedProviders
@@ -318,7 +345,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, beforeNewChat: () -> Unit, 
                                 pinnedCount = section.pinnedCount,
                                 expanded = isExpanded,
                                 hasSelected = section.models.any { it.id == selected },
-                                accent = OpenCodeAccent,
+                                accent = pickerEmerald,
                                 quotaWindows = quotaWindows,
                                 balanceBadge = quota?.balanceText,
                                 subtitleBadge = if (providerPrivacy != PrivacyLevel.OFF) {
@@ -418,7 +445,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, beforeNewChat: () -> Unit, 
                             val rowBadge = if (rowQuotaWindows.isEmpty()) rowQuota?.balanceText else null
                             val rowPrivacy = privacyLevels[rowProviderId] ?: PrivacyLevel.OFF
                             val canEditModel = rowModelId.isNotEmpty() && m.id in editableIndex.modelKeys
-                            NestedModelItem(!isFlatPinned, m.id == selected, OpenCodeAccent) {
+                            NestedModelItem(!isFlatPinned, m.id == selected, pickerEmerald) {
                                 val modelModes = agents.map { it.id }.ifEmpty { listOf("build", "plan") }
                                 val modelEfforts = variants[m.id].orEmpty()
                                 val profileState = ai.antigem.ui.models.rememberModelProfile(
@@ -439,7 +466,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, beforeNewChat: () -> Unit, 
                                                 state = profileState,
                                                 modes = modelModes,
                                                 efforts = modelEfforts,
-                                                accent = OpenCodeAccent,
+                                                accent = pickerEmerald,
                                                 enabled = !anyBusy,
                                                 newChat = if (anyBusy || streaming) null else { chosen ->
                                                     val workspace = backend.currentConversation.value?.workspaceUri
@@ -502,7 +529,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, beforeNewChat: () -> Unit, 
             TextButton(enabled = !anyBusy, onClick = { onDismiss(); onOpenSettings() }) {
                 Icon(Icons.Outlined.Settings, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(L.opencode.model.connectProvidersOrAddAnOpenai)
+                Text(L.opencode.model.connectProvidersOrAddAnOpenai, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -644,10 +671,20 @@ private sealed interface ConfigDeleteTarget {
 }
 
 @Composable
+private fun CompactPickerColumn(content: @Composable ColumnScope.() -> Unit) {
+    CompositionLocalProvider(LocalCompactModelPicker provides true) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 10.dp).navigationBarsPadding(),
+            content = content
+        )
+    }
+}
+
+@Composable
 private fun ActionMenu(name: String, busy: Boolean, actions: @Composable (dismiss: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(enabled = !busy, onClick = { open = true }, modifier = Modifier.size(30.dp)) {
+        IconButton(enabled = !busy, onClick = { open = true }, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Outlined.MoreVert, "More actions for $name", Modifier.size(18.dp))
         }
         DropdownMenu(expanded = open, onDismissRequest = { if (!busy) open = false }) {
@@ -863,24 +900,21 @@ private fun OpenCodeModelRow(
     onTogglePin: () -> Unit,
     onPick: () -> Unit
 ) {
+    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (isOn) OpenCodeAccent.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, if (isOn) OpenCodeAccent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 3.dp)
-            .clip(RoundedCornerShape(14.dp))
+        shape = RoundedCornerShape(10.dp),
+        color = if (isOn) pickerEmerald.copy(alpha = 0.10f) else Color.Transparent,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .selectable(selected = isOn, enabled = !busy, role = Role.RadioButton, onClick = onPick)
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp)) {
+            Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             m.displayName,
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -889,13 +923,13 @@ private fun OpenCodeModelRow(
                             Spacer(Modifier.width(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = OpenCodeAccent.copy(alpha = 0.16f)
+                                color = pickerEmerald.copy(alpha = 0.16f)
                             ) {
                                 Text(
                                     badgeText,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = OpenCodeAccent,
+                                    color = pickerEmerald,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
                             }
@@ -932,8 +966,13 @@ private fun OpenCodeModelRow(
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Outlined.Psychology, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(15.dp))
                 }
-                if (onEdit != null || onDelete != null) {
+                if ((!isOn && profileControl != null) || onEdit != null || onDelete != null) {
                     ActionMenu(m.displayName, busy) { dismiss ->
+                        if (!isOn && profileControl != null) {
+                            Box(Modifier.width(256.dp).padding(horizontal = 12.dp)) {
+                                profileControl()
+                            }
+                        }
                         if (onEdit != null) {
                             DropdownMenuItem(
                                 text = { Text("Edit config") },
@@ -950,10 +989,10 @@ private fun OpenCodeModelRow(
                         }
                     }
                 }
-                ModelPinButton(pinned = isPinned, accent = OpenCodeAccent, onToggle = onTogglePin)
+                ModelPinButton(pinned = isPinned, accent = pickerEmerald, onToggle = onTogglePin)
                 if (isOn) {
                     Spacer(Modifier.width(2.dp))
-                    Icon(Icons.Outlined.Check, null, tint = OpenCodeAccent, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.Check, null, tint = pickerEmerald, modifier = Modifier.size(16.dp))
                 }
             }
             if (quotaWindows.isNotEmpty()) {
@@ -966,9 +1005,8 @@ private fun OpenCodeModelRow(
                     quotaWindows.forEach { QuotaMeter(it) }
                 }
             }
-            if (profileControl != null) {
-                Spacer(Modifier.height(7.dp))
-                Box(Modifier.padding(end = 6.dp)) {
+            if (isOn && profileControl != null) {
+                Box(Modifier.padding(end = 6.dp, bottom = 4.dp)) {
                     profileControl()
                 }
             }

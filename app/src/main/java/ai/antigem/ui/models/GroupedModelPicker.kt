@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,6 +45,8 @@ import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.QuotaWindowUi
 
 /** Top-level tab for multi-provider model sheets (OpenCode, DSH). */
+internal val LocalCompactModelPicker = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 enum class ModelPickerTab(val key: String, val label: String) {
     PINNED("pinned", "Pinned"),
     ALL("all", "All"),
@@ -129,6 +132,7 @@ fun ModelPickerTabRow(
     modifier: Modifier = Modifier,
     onSelect: (ModelPickerTab) -> Unit
 ) {
+    val compact = LocalCompactModelPicker.current
     val counts = mapOf(
         ModelPickerTab.PINNED to pinnedCount,
         ModelPickerTab.ALL to allCount,
@@ -136,7 +140,7 @@ fun ModelPickerTabRow(
     )
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(if (compact) 10.dp else 14.dp),
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     ) {
         Row(Modifier.padding(3.dp)) {
@@ -144,22 +148,24 @@ fun ModelPickerTabRow(
                 val isOn = tab == selected
                 val count = counts[tab] ?: 0
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(if (compact) 10.dp else 12.dp),
                     color = if (isOn) accent.copy(alpha = 0.14f) else Color.Transparent,
                     border = if (isOn) BorderStroke(1.dp, accent.copy(alpha = 0.55f)) else null,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(if (compact) 10.dp else 12.dp))
                         .clickable(role = Role.Tab) { onSelect(tab) }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = if (compact) Modifier.heightIn(min = 32.dp).padding(horizontal = 4.dp)
+                        else Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             tab.label,
-                            fontSize = 12.5.sp,
+                            modifier = if (compact) Modifier.weight(1f, fill = false) else Modifier,
+                            fontSize = if (compact) 12.sp else 12.5.sp,
                             fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (isOn) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                             maxLines = 1,
@@ -212,21 +218,22 @@ fun ProviderAccordionHeader(
     subtitleBadge: (@Composable () -> Unit)? = null,
     onToggle: () -> Unit
 ) {
+    val compact = LocalCompactModelPicker.current
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(if (compact) 10.dp else 12.dp),
         color = if (hasSelected) accent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(
+        border = if (compact) null else BorderStroke(
             1.dp,
             if (hasSelected) accent.copy(alpha = 0.35f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 4.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .padding(top = if (compact) 4.dp else 8.dp, bottom = if (compact) 0.dp else 4.dp)
+            .clip(RoundedCornerShape(if (compact) 10.dp else 12.dp))
             .clickable(onClick = onToggle)
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 2.dp else 9.dp)) {
+            Row(Modifier.heightIn(min = if (compact) 48.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (hasSelected) {
@@ -265,6 +272,8 @@ fun ProviderAccordionHeader(
                     ) {
                         Text(
                             balanceBadge,
+                            maxLines = if (compact) 2 else Int.MAX_VALUE,
+                            overflow = TextOverflow.Ellipsis,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = accent,
@@ -304,12 +313,12 @@ fun ModelPinButton(
 ) {
     IconButton(
         onClick = onToggle,
-        modifier = Modifier.size(32.dp)
+        modifier = Modifier.size(if (LocalCompactModelPicker.current) 48.dp else 32.dp)
     ) {
         Icon(
             imageVector = if (pinned) Icons.Filled.Star else Icons.Outlined.StarOutline,
             contentDescription = if (pinned) "Unpin model" else "Pin model",
-            tint = if (pinned) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+            tint = if (pinned) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = if (LocalCompactModelPicker.current) 0.60f else 0.35f),
             modifier = Modifier.size(18.dp)
         )
     }

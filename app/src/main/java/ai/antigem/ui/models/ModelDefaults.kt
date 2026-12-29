@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -167,7 +168,7 @@ internal fun ModelDefaultsRow(
                     ProfileChip(
                         icon = Icons.Outlined.Psychology,
                         text = "${L.chat.profile.effort} · $display",
-                        accent = accent,
+                        accent = if (LocalCompactModelPicker.current) ai.antigem.theme.LocalWindowColors.current.accentAlt else accent,
                         highlighted = effort != null,
                         enabled = enabled,
                         showChevron = true,
@@ -239,6 +240,7 @@ private fun ProfileChip(
     showChevron: Boolean,
     onClick: () -> Unit
 ) {
+    val compact = LocalCompactModelPicker.current
     val containerColor = when {
         highlighted -> accent.copy(alpha = if (enabled) 0.14f else 0.07f)
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.06f else 0.03f)
@@ -254,12 +256,12 @@ private fun ProfileChip(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(if (compact) 10.dp else 8.dp),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
-            modifier = Modifier.padding(
+            modifier = Modifier.heightIn(min = if (compact) 32.dp else 0.dp).padding(
                 start = 7.dp,
                 end = if (showChevron) 4.dp else 7.dp,
                 top = 4.dp,
@@ -267,12 +269,12 @@ private fun ProfileChip(
             ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(13.dp))
+            Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(if (compact) 15.dp else 13.dp))
             Spacer(Modifier.width(4.dp))
             Text(
                 text = text,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
+                fontSize = if (compact) 12.sp else 11.sp,
+                lineHeight = if (compact) 16.sp else 14.sp,
                 fontWeight = FontWeight.Medium,
                 color = contentColor,
                 maxLines = 1,
