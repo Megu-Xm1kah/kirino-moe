@@ -8,16 +8,18 @@ import (
 	"fmt"
 	"gemini-server/pkg/transcript"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 const (
-	archiveLimit  = 64 << 20
+	archiveLimit  = 1 << 30
 	manifestLimit = 1 << 20
-	expandedLimit = 512 << 20
+	expandedLimit = 2 << 30
 	entryLimit    = 10000
 )
 
@@ -65,7 +67,11 @@ func archiveTitle(dir, id string) (string, error) {
 				}
 			}
 		}
-		if err := errors.Join(sc.Err(), f.Close()); err != nil {
+		if err := sc.Err(); err != nil {
+			log.Printf("Archive title scan failed, using conversation ID: %v", err)
+			title = ""
+		}
+		if err := f.Close(); err != nil {
 			return "", err
 		}
 		if title != "" {
@@ -262,6 +268,26 @@ func installArchive(parts []*archivePart, replace bool, finish func() error) (er
 	return finish()
 }
 
+// Only errors from the compressed source indicate bad input. Keep disk write
+// failures separate so that a full destination still produces a server error.
+type archiveSource struct{ io.Reader }
+
+func (s archiveSource) Read(b []byte) (int, error) {
+	n, err := s.Reader.Read(b)
+	var disk *os.PathError
+	if err != nil && err != io.EOF && !errors.As(err, &disk) {
+		err = errors.Join(invalidArchive, err)
+	}
+	return n, err
+}
+
+func stagingError(err error) error {
+	if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EISDIR) || errors.Is(err, os.ErrExist) {
+		return errors.Join(invalidArchive, err)
+	}
+	return err
+}
+
 func restoreArchive(z *zip.Reader, id, brain, base string, replace bool, title *string, finish func() error) (err error) {
 	var parts []*archivePart
 	defer func() {
@@ -272,11 +298,25 @@ func restoreArchive(z *zip.Reader, id, brain, base string, replace bool, title *
 		}
 	}()
 	names := []string{"brain/" + id, "conversations/" + id + ".db", "conversations/" + id + ".db-shm", "conversations/" + id + ".db-wal", "annotations/" + id + ".pbtxt"}
+	targets := make([]string, len(names))
 	for i, name := range names {
 		live := filepath.Join(base, name)
 		if i == 0 {
 			live = filepath.Join(brain, id)
 		}
+		targets[i] = live
+		if !replace {
+			if _, e := os.Lstat(live); e == nil {
+				if *title == "" {
+					*title = id[:min(8, len(id))]
+				}
+				return existingChat
+			} else if !os.IsNotExist(e) {
+				return e
+			}
+		}
+	}
+	for _, live := range targets {
 		parent := filepath.Dir(live)
 		if err := os.MkdirAll(parent, 0755); err != nil {
 			return err
@@ -300,7 +340,9 @@ func restoreArchive(z *zip.Reader, id, brain, base string, replace bool, title *
 		}
 		seen[name] = true
 		isDir := f.FileInfo().IsDir()
-		if !isDir && !f.Mode().IsRegular() {
+		// Legacy exports stored the target bytes with symlink mode. Extract
+		// these as ordinary files only, never create a link.
+		if !isDir && !f.Mode().IsRegular() && f.Mode().Type() != os.ModeSymlink {
 			return invalidArchive
 		}
 		var dest string
@@ -325,7 +367,7 @@ func restoreArchive(z *zip.Reader, id, brain, base string, replace bool, title *
 				return invalidArchive
 			}
 			if err := os.MkdirAll(dest, 0755); err != nil {
-				return err
+				return stagingError(err)
 			}
 			continue
 		}
@@ -333,21 +375,21 @@ func restoreArchive(z *zip.Reader, id, brain, base string, replace bool, title *
 			return invalidArchive
 		}
 		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-			return err
+			return stagingError(err)
 		}
 		mode := f.Mode().Perm()
-		if mode == 0 {
+		if mode == 0 || f.Mode().Type() == os.ModeSymlink {
 			mode = 0644
 		}
 		out, e := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 		if e != nil {
-			return e
+			return stagingError(e)
 		}
 		r, e := f.Open()
 		if e != nil {
 			return errors.Join(invalidArchive, e, out.Close())
 		}
-		n, e := io.Copy(out, io.LimitReader(r, remaining+1))
+		n, e := io.Copy(out, io.LimitReader(archiveSource{r}, remaining+1))
 		if e = errors.Join(e, r.Close(), out.Close()); e != nil {
 			return e
 		}

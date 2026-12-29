@@ -3058,13 +3058,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         sharedConversationLoadJob?.cancel()
         _isSharedConversationLoading.value = true
         sharedConversationLoadJob = viewModelScope.launch(Dispatchers.IO) {
+            var pending: java.io.File? = null
             try {
-                val bytes = context.contentResolver.openInputStream(uri)?.use {
-                    ai.antigem.data.remote.ConversationArchive.read(it)
+                val archive = java.io.File.createTempFile("chat-import-", ".part", context.cacheDir)
+                pending = archive
+                val limits = ai.antigem.data.remote.ConversationArchive
+                val size = context.contentResolver.openInputStream(uri)?.use { input ->
+                    archive.outputStream().use { limits.copyLimited(input, limits.MAX_BYTES, it) }
                 } ?: throw java.io.IOException("Cannot open shared conversation")
-                if (bytes.isEmpty()) throw java.io.IOException("Empty shared conversation")
+                if (size == 0L) throw java.io.IOException("Empty shared conversation")
                 if (isActive) {
-                    val shownTitle = ai.antigem.data.remote.ConversationArchive.title(bytes) ?: name ?: "chat"
+                    val zipped = archive.inputStream().use { it.read() == 80 && it.read() == 75 }
+                    val shownTitle = (if (zipped) limits.title(archive.inputStream()) else null) ?: name ?: "chat"
                     val notImported = suspend {
                         withContext(Dispatchers.Main) {
                             ai.antigem.ui.components.AppToastHelper.showToast(L.chat.viewModel.theChatWasNotImported, ai.antigem.ui.components.ChatToastType.INFO)
@@ -3078,7 +3083,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     // The restore is done by the local server (bridge) alone, but at app launch it may not be up yet:
                     // retry while it is unreachable. An HTTP answer (e.g. not an archive) is final.
-                    var restoreRes = agyBridgeService.restoreConversationArchive(bytes)
+                    var restoreRes = agyBridgeService.restoreConversationArchive(archive)
                     val giveUpAt = System.currentTimeMillis() + 60_000
                     var told = false
                     while (restoreRes.isFailure && restoreRes.exceptionOrNull()?.message?.startsWith("HTTP ") != true &&
@@ -3091,7 +3096,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                         delay(1_500)
-                        restoreRes = agyBridgeService.restoreConversationArchive(bytes)
+                        restoreRes = agyBridgeService.restoreConversationArchive(archive)
                     }
                     // the chat is here already: replace it only when the user says so
                     if (restoreRes.exceptionOrNull()?.message?.startsWith("HTTP 409") == true) {
@@ -3101,7 +3106,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             notImported()
                             return@launch
                         }
-                        restoreRes = agyBridgeService.restoreConversationArchive(bytes, replace = true)
+                        restoreRes = agyBridgeService.restoreConversationArchive(archive, replace = true)
                     }
                     if (restoreRes.isSuccess) {
                         val restored = restoreRes.getOrThrow()
@@ -3127,7 +3132,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         return@launch
                     }
 
-                    val parsed = ai.antigem.ui.components.ConversationShareHelper.parseSharedConversation(bytes.inputStream())
+                    if (zipped) throw restoreRes.exceptionOrNull() ?: java.io.IOException("Archive restore failed")
+                    val parsed = archive.inputStream().use {
+                        ai.antigem.ui.components.ConversationShareHelper.parseSharedConversation(it)
+                    }
                     if (!isActive) return@launch
                     _sharedConversationPreview.value = parsed
                     withContext(Dispatchers.Main) {
@@ -3141,6 +3149,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     ai.antigem.ui.components.AppToastHelper.showToast(L.chat.viewModel.failedToLoadSharedChatFile, ai.antigem.ui.components.ChatToastType.ERROR)
                 }
             } finally {
+                pending?.delete()
                 _isSharedConversationLoading.value = false
             }
         }

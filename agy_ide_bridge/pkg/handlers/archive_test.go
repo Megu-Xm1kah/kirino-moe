@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,6 +31,99 @@ func testConversationZIP(t *testing.T, files map[string]string) *zip.Reader {
 		t.Fatal(err)
 	}
 	return r
+}
+
+func TestLegacyLargeStoredArchive(t *testing.T) {
+	base := t.TempDir()
+	f, err := os.CreateTemp(base, "legacy-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	w := zip.NewWriter(f)
+	entry, err := w.CreateHeader(&zip.FileHeader{Name: "conversations/chat.db", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := make([]byte, 1<<20)
+	for i := 0; i < 65; i++ {
+		if _, err := entry.Write(block); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil || size <= 64<<20 || size > archiveLimit {
+		t.Fatalf("archive size %d: %v", size, err)
+	}
+	z, err := zip.NewReader(f, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	title := ""
+	if err := restoreArchive(z, "chat", filepath.Join(base, "brain"), base, false, &title, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(base, "conversations", "chat.db"))
+	if err != nil || info.Size() != 65<<20 {
+		t.Fatalf("incomplete restore: %v", err)
+	}
+}
+
+func TestArchiveConflictBeforeCorruptDeflate(t *testing.T) {
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	entry, err := w.Create("conversations/chat.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(entry, "payload"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	z, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	offset, err := z.File[0].DataOffset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf.Bytes()[offset] = 7 // reserved DEFLATE block type
+	base := t.TempDir()
+	brain := filepath.Join(base, "brain")
+	if err := os.MkdirAll(filepath.Join(brain, "chat"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	title := ""
+	finish := func() error { return nil }
+	if err := restoreArchive(z, "chat", brain, base, false, &title, finish); !errors.Is(err, existingChat) || title != "chat" {
+		t.Fatalf("expected conflict, got %v and %q", err, title)
+	}
+	if _, err := os.Stat(filepath.Join(base, "conversations")); !os.IsNotExist(err) {
+		t.Fatal("staged before confirmation")
+	}
+	if err := restoreArchive(z, "chat", brain, base, true, &title, finish); !errors.Is(err, invalidArchive) {
+		t.Fatalf("corrupt input misclassified: %v", err)
+	}
+}
+
+func TestArchiveOversizeTitleFallback(t *testing.T) {
+	dir := t.TempDir()
+	logs := filepath.Join(dir, ".system_generated", "logs")
+	if err := os.MkdirAll(logs, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logs, "transcript.jsonl"), make([]byte, (10<<20)+1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if title, err := archiveTitle(dir, "123456789"); err != nil || title != "12345678" {
+		t.Fatalf("title %q, error %v", title, err)
+	}
 }
 
 func TestArchiveReplaceRollback(t *testing.T) {

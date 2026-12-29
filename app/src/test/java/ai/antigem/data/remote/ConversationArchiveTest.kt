@@ -25,6 +25,6 @@ class ConversationArchiveTest {
             it.putNextEntry(ZipEntry("manifest.json"))
             it.write(ByteArray(1024 * 1024 + 1))
         }
-        ConversationArchive.title(bytes.toByteArray())
+            ConversationArchive.title(bytes.toByteArray().inputStream())
     }
 }

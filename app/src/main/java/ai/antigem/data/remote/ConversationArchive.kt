@@ -3,24 +3,25 @@ package ai.antigem.data.remote
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.zip.ZipInputStream
 import org.json.JSONObject
 
 internal object ConversationArchive {
-    const val MAX_BYTES = 64 * 1024 * 1024
+    const val MAX_BYTES = 1L shl 30
     private const val MANIFEST_BYTES = 1024 * 1024
 
-    fun read(input: InputStream, limit: Int = MAX_BYTES): ByteArray {
+    fun read(input: InputStream, limit: Int): ByteArray {
         val output = ByteArrayOutputStream()
-        copyLimited(input, limit, output)
+        copyLimited(input, limit.toLong(), output)
         return output.toByteArray()
     }
 
-    private fun copyLimited(input: InputStream, limit: Int, output: ByteArrayOutputStream?): Int {
+    fun copyLimited(input: InputStream, limit: Long, output: OutputStream?): Long {
         val buffer = ByteArray(8192)
-        var total = 0
+        var total = 0L
         while (true) {
-            val count = input.read(buffer, 0, minOf(buffer.size, limit - total + 1))
+            val count = input.read(buffer, 0, minOf(buffer.size.toLong(), limit - total + 1).toInt())
             if (count < 0) return total
             total += count
             if (total > limit) throw IOException("Conversation archive exceeds size limit")
@@ -28,12 +29,9 @@ internal object ConversationArchive {
         }
     }
 
-    fun title(bytes: ByteArray): String? {
-        require(bytes.size <= MAX_BYTES)
-        // Legacy trajectory files are plain JSON lines.
-        if (bytes.size < 2 || bytes[0] != 80.toByte() || bytes[1] != 75.toByte()) return null
-        ZipInputStream(bytes.inputStream()).use { zip ->
-            var remaining = 512 * 1024 * 1024
+    fun title(input: InputStream): String? {
+        ZipInputStream(input.buffered()).use { zip ->
+            var remaining = 2L shl 30
             var entries = 0
             while (true) {
                 val entry = zip.nextEntry ?: return null

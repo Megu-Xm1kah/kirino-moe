@@ -28,6 +28,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -653,13 +654,13 @@ class AgyBridgeService(
     }
 
     data class ExportedArchiveResult(
-        val bytes: ByteArray,
         val filename: String,
         val title: String
     )
 
     suspend fun downloadConversationArchive(
         conversationId: String,
+        destination: java.io.File,
         httpBaseUrl: String = AuthPreferences.currentBridgeHttpUrl
     ): Result<ExportedArchiveResult> = withContext(Dispatchers.IO) {
         try {
@@ -668,15 +669,17 @@ class AgyBridgeService(
                 .get()
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            client.newBuilder().readTimeout(10, TimeUnit.MINUTES).build().newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(Exception("HTTP ${response.code}"))
                 }
                 val body = checkNotNull(response.body)
                 val length = body.contentLength()
                 require(length <= ConversationArchive.MAX_BYTES)
-                val bytes = body.byteStream().use { ConversationArchive.read(it) }
-                check(bytes.isNotEmpty() && (length < 0 || length == bytes.size.toLong()))
+                val copied = destination.outputStream().use { out ->
+                    ConversationArchive.copyLimited(body.byteStream(), ConversationArchive.MAX_BYTES, out)
+                }
+                check(copied > 0 && (length < 0 || length == copied))
                 val title = response.header("X-Conversation-Title") ?: conversationId
                 val contentDisposition = response.header("Content-Disposition") ?: ""
                 var filename = ""
@@ -690,7 +693,7 @@ class AgyBridgeService(
                     filename = "${sanitized}_${timeStamp}.antigem"
                 }
 
-                Result.success(ExportedArchiveResult(bytes, filename, title))
+                Result.success(ExportedArchiveResult(filename, title))
             }
         } catch (e: Exception) {
             Log.e(TAG, "downloadConversationArchive failed: ${e.message}")
@@ -700,19 +703,19 @@ class AgyBridgeService(
 
     /** Restores a `.antigem` archive. An existing chat with its id answers HTTP 409 unless [replace] (the user agreed). */
     suspend fun restoreConversationArchive(
-        archiveBytes: ByteArray,
+        archive: java.io.File,
         httpBaseUrl: String = AuthPreferences.currentBridgeHttpUrl,
         replace: Boolean = false
     ): Result<AgyConversationSummary> = withContext(Dispatchers.IO) {
         try {
-            require(archiveBytes.isNotEmpty() && archiveBytes.size <= ConversationArchive.MAX_BYTES)
-            val body = archiveBytes.toRequestBody("application/octet-stream".toMediaType())
+            require(archive.length() in 1L..ConversationArchive.MAX_BYTES)
+            val body = archive.asRequestBody("application/octet-stream".toMediaType())
             val request = Request.Builder()
                 .url("$httpBaseUrl/api/conversations/restore" + if (replace) "?replace=1" else "")
                 .post(body)
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            client.newBuilder().readTimeout(10, TimeUnit.MINUTES).build().newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(Exception("HTTP ${response.code}: ${response.body?.string()}"))
                 }

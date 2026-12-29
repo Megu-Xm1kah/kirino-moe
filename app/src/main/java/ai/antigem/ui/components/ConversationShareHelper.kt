@@ -53,12 +53,21 @@ object ConversationShareHelper {
         agyHubClient: AgyHubClient = AgyHubClient(),
         snackbarHostState: SnackbarHostState? = null
     ) = withContext(Dispatchers.IO) {
+        var pending: File? = null
+        var published: File? = null
         try {
-            // First attempt to download complete archive from Go bridge server
-            val bridgeArchiveRes = ai.antigem.data.remote.AgyBridgeService.instance.downloadConversationArchive(conversationId)
-            val (bytes, fileName) = if (bridgeArchiveRes.isSuccess && bridgeArchiveRes.getOrNull()?.bytes?.isNotEmpty() == true) {
-                val res = bridgeArchiveRes.getOrThrow()
-                Pair(res.bytes, res.filename)
+            val cacheDir = File(context.cacheDir, "shared_chats").apply { mkdirs() }
+            // Recipients open the URI asynchronously. Retire old copies on subsequent shares.
+            val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+            cacheDir.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
+            val staged = File.createTempFile("export-", ".part", cacheDir)
+            pending = staged
+            val bridgeArchiveRes = ai.antigem.data.remote.AgyBridgeService.instance
+                .downloadConversationArchive(conversationId, staged)
+            val fileName = if (bridgeArchiveRes.isSuccess) {
+                File(bridgeArchiveRes.getOrThrow().filename).name.also {
+                    require(it.isNotBlank() && it != "." && it != "..")
+                }
             } else {
                 // Fallback to client-side trajectory assembly if bridge server is unreachable
                 var rawSteps: List<Step>? = null
@@ -89,18 +98,14 @@ object ConversationShareHelper {
                 val sanitizedTitle = title.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(40).ifBlank { "conversation" }
                 val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                 val fn = "${sanitizedTitle}_${timeStamp}.antigem"
-                val content = generateAntigemJsonl(title, conversationId, rawSteps, messages)
-                Pair(content.toByteArray(Charsets.UTF_8), fn)
+                staged.bufferedWriter().use { generateAntigemJsonl(title, conversationId, rawSteps, messages, it) }
+                fn
             }
 
-            // 1. Auto-save to Downloads/AntiGem/Exports
-            val savedFileName = saveToDownloadsExports(context, fileName, bytes)
-
-            // 2. Save a copy to cache for sharing via FileProvider
-            val cacheDir = File(context.cacheDir, "shared_chats")
-            if (!cacheDir.exists()) cacheDir.mkdirs()
             val shareFile = File(cacheDir, fileName)
-            shareFile.writeBytes(bytes)
+            check(staged.renameTo(shareFile))
+            published = shareFile
+            val savedFileName = saveToDownloadsExports(context, fileName, shareFile)
 
             val shareUri = try {
                 FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", shareFile)
@@ -110,7 +115,8 @@ object ConversationShareHelper {
             }
 
             withContext(Dispatchers.Main) {
-                launchShareChooser(context, shareUri, title, fileName)
+                if (launchShareChooser(context, shareUri, title, fileName)) published = null
+                if (savedFileName == null) return@withContext
 
                 if (snackbarHostState != null) {
                     kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
@@ -128,10 +134,13 @@ object ConversationShareHelper {
             withContext(Dispatchers.Main) {
                 AppToastHelper.showToast(L.components.conversationShareHelper.shareErrorMessage(e.message), ChatToastType.ERROR)
             }
+        } finally {
+            pending?.delete()
+            published?.delete()
         }
     }
 
-    private fun launchShareChooser(context: Context, uri: Uri, title: String, fileName: String) {
+    private fun launchShareChooser(context: Context, uri: Uri, title: String, fileName: String): Boolean {
         try {
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/octet-stream"
@@ -145,13 +154,15 @@ object ConversationShareHelper {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(chooser)
+            return true
         } catch (e: Exception) {
             Log.w(TAG, "Failed to launch share chooser: ${e.message}")
             AppToastHelper.showToast(L.components.conversationShareHelper.couldNotOpenShareChooser, ChatToastType.ERROR)
+            return false
         }
     }
 
-    private fun saveToDownloadsExports(context: Context, fileName: String, bytes: ByteArray): String {
+    private fun saveToDownloadsExports(context: Context, fileName: String, source: File): String? {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val contentValues = ContentValues().apply {
@@ -162,24 +173,33 @@ object ConversationShareHelper {
                 }
                 val resolver = context.contentResolver
                 val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                val itemUri = resolver.insert(collection, contentValues)
-                if (itemUri != null) {
-                    resolver.openOutputStream(itemUri)?.use { out ->
-                        out.write(bytes)
-                        out.flush()
+                val itemUri = checkNotNull(resolver.insert(collection, contentValues))
+                try {
+                    checkNotNull(resolver.openOutputStream(itemUri)).use { out ->
+                        source.inputStream().use { it.copyTo(out) }
                     }
                     contentValues.clear()
                     contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    resolver.update(itemUri, contentValues, null, null)
+                    check(resolver.update(itemUri, contentValues, null, null) > 0)
+                } catch (e: Exception) {
+                    resolver.delete(itemUri, null, null)
+                    throw e
                 }
             } else {
                 val downloadsDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "AntiGem/Exports")
                 if (!downloadsDir.exists()) downloadsDir.mkdirs()
                 val targetFile = File(downloadsDir, fileName)
-                targetFile.writeBytes(bytes)
+                val partial = File.createTempFile("export-", ".part", downloadsDir)
+                try {
+                    source.copyTo(partial, overwrite = true)
+                    check(partial.renameTo(targetFile))
+                } finally {
+                    partial.delete()
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed saving to Downloads/AntiGem/Exports: ${e.message}", e)
+            return null
         }
         return fileName
     }
@@ -188,9 +208,9 @@ object ConversationShareHelper {
         title: String,
         conversationId: String,
         rawSteps: List<Step>?,
-        messages: List<ChatMessage>
-    ): String {
-        val sb = StringBuilder()
+        messages: List<ChatMessage>,
+        sb: java.io.Writer
+    ) {
         val dateStr = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date())
 
         // Header Line
@@ -228,7 +248,6 @@ object ConversationShareHelper {
             }
         }
 
-        return sb.toString()
     }
 
     /**
