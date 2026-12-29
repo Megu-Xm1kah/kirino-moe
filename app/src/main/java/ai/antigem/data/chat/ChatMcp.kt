@@ -174,6 +174,7 @@ object ChatMcp {
                 "OpenCode, Codex and DSH chats switch without the screen moving; the open chat's chip updates too.",
             listOf("id", "model"),
             "id" to prop("string", "Chat id (required: no default, so another chat is never switched by accident)"),
+            "mode" to prop("string", "OpenCode agent override (build, plan, notools or custom). Otherwise uses the model profile."),
             "model" to prop("string", "The model's id, e.g. provider/model")))
         put(tool("chat_open",
             "Show a chat on screen, by id, so the user sees it. It moves the page, and it refuses a chat that " +
@@ -636,14 +637,15 @@ object ChatMcp {
         val model = args.optString("model").trim()
         if (model.isBlank()) return error("Pass model: the model's id, e.g. provider/model.")
         // whether the switch stopped a running turn is observed after it, not assumed before it
+        if (args.has("mode") && conv.agent != AgentKind.OPENCODE) return error("Only OpenCode accepts mode here. Use chat_mode.")
         val busyBefore = JarvisDriver.isBusy(conv.id)
         val onScreen = conv.id == vm.currentConversation.value?.id
         val applied: Result<Unit>? = when (conv.agent) {
-            AgentKind.OPENCODE -> if (onScreen) {
-                vm.selectModel(model)
-                null
-            } else {
-                vm.openCodeBackendFor(conv.id).switchModelOf(conv.id, model)
+            AgentKind.OPENCODE -> {
+                val profile = ai.antigem.data.agent.ModelProfile.read(vm.getApplication<Application>(), conv.agent, model)
+                val backend = if (onScreen) vm.openCodeBackendFor(conv.id) else
+                    JarvisDriver.openCodeOf(conv.id) ?: JarvisTasks.openCodeBackendOf(conv.id) ?: vm.openCodeBackendFor(conv.id)
+                backend.applyProfile(conv.id, model, profile.copy(mode = args.optString("mode").trim().ifBlank { profile.mode }))
             }
             AgentKind.CODEX -> vm.codexBackendFor(conv.id).switchModelOf(conv.id, model)
             AgentKind.DSH -> vm.dshBackend.switchModelOf(conv.id, model)
@@ -711,6 +713,9 @@ object ChatMcp {
                                 put(JSONObject().put("id", m.id).put("name", m.displayName.ifBlank { m.id }).apply {
                                     if (m.id == selected) put("selected", true)
                                     if (m.isDefault) put("default", true)
+                                    val defaults = ai.antigem.data.agent.ModelProfile.read(vm.getApplication<Application>(), kind, m.id)
+                                    defaults.mode?.let { put("profile_mode", it) }
+                                    defaults.effort?.let { put("profile_effort", it) }
                                 })
                             }
                         })
@@ -1117,7 +1122,12 @@ object ChatMcp {
             put("agent", kind.name.lowercase())
             put("on_screen", onScreen)
             put("modes", modesJson(options))
-            currentMode(vm, chat.id, kind, onScreen)?.let { put("current", it) }
+            val actual = if (kind == AgentKind.OPENCODE) {
+                val backend = if (onScreen) vm.openCodeBackendFor(chat.id) else
+                    JarvisDriver.openCodeOf(chat.id) ?: JarvisTasks.openCodeBackendOf(chat.id) ?: vm.openCodeBackendFor(chat.id)
+                backend.sessionAgent(chat.id).getOrNull()
+            } else currentMode(vm, chat.id, kind, onScreen)
+            actual?.let { put("current", it) }
             if (options.isEmpty()) put("note", "No chat mode is exposed for ${kind.name.lowercase()}.")
             if (rawMode != null) put("applied", true)
         })
@@ -1385,12 +1395,17 @@ object ChatMcp {
         if (agent !in vm.enabledAgents.value) {
             return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
         }
+        val profile = args.optString("model").trim().takeIf { it.isNotBlank() }?.let {
+            ai.antigem.data.agent.ModelProfile.read(vm.getApplication<Application>(), agent, it)
+        }
         val effort = args.optString("effort").trim().lowercase().takeIf { it.isNotBlank() }
+            ?: profile?.effort?.takeIf { agent != AgentKind.AGY }
         if (effort != null && agent !in setOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)) {
             return error("effort is not supported for ${agent.name.lowercase()} chats.")
         }
         val title = args.optString("title").trim().takeIf { it.isNotBlank() }
         val mode = args.optString("mode").trim().takeIf { it.isNotBlank() }
+            ?: profile?.mode?.takeIf { agent == AgentKind.OPENCODE || agent == AgentKind.CODEX }
         if (mode != null) {
             when (agent) {
                 AgentKind.OPENCODE -> Unit // its own agent list is checked when the chat starts

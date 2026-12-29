@@ -609,11 +609,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             AgentKind.OPENCODE -> {
                 val target = openCodeBackendFor(id)
-                if (model.isNotBlank()) {
-                    target.switchModelOf(id, model)
-                    effort?.let { target.setVariantOf(id, model, it) }
+                val restored = if (model.isNotBlank()) {
+                    target.applyProfile(id, model, ai.antigem.data.agent.ModelProfile(mode, effort))
+                } else mode?.let { target.setAgentOf(id, it) }
+                restored?.exceptionOrNull()?.let { failure ->
+                    android.util.Log.w("ChatDraft", "OpenCode configuration restore failed: ${failure.javaClass.simpleName}")
                 }
-                mode?.let { target.setAgentOf(id, it) }
             }
             AgentKind.CODEX -> {
                 if (model.isNotBlank()) codexBackendFor(id).switchModelOf(id, model)
@@ -1306,11 +1307,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val normal = intercepted === expanded
         // ...unless the message starts with the agent's own command: then it goes after the command, or waits
         val placement = if (normal) hiddenPlacement(typed) else HiddenPlacement.FRONT
+        // NoTools has no child-chat tools or project work. Keep explicit commands, files and user context.
+        val plainChat = normal && isOpenCodeActive && routedOpenCodeBackend.agent.value == "notools"
         val send: (String?) -> Unit = { memory ->
             val prompt = when {
                 !normal -> intercepted
                 placement == HiddenPlacement.HOLD -> expanded
-                else -> withGlobalContext(chatId, expanded, after = placement == HiddenPlacement.AFTER)
+                else -> withGlobalContext(chatId, expanded, after = placement == HiddenPlacement.AFTER, plainChat = plainChat)
             }
             val outgoing = when {
                 memory == null -> prompt
@@ -1318,7 +1321,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 else -> PromptExpansion.hidden(memory) + prompt
             }
             // the chat's own id rides along, hidden: chat_new takes it as the parent of a chat it starts
-            dispatch(if (normal && placement != HiddenPlacement.HOLD) {
+            dispatch(if (normal && !plainChat && placement != HiddenPlacement.HOLD) {
                 PromptExpansion.chatIdentity(chatId)?.let { outgoing + "\n\n" + it } ?: outgoing
             } else outgoing)
         }
@@ -1328,7 +1331,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val conv = currentConversation.value
         val hasEarlier = messages.value.any { m -> m.role == MessageRole.USER }
         // (not an Antigravity cloud chat: it runs in Google's cloud and cannot read the memory files)
-        if (!normal || conv == null || conv.cloudProjectId != null || !ai.antigem.data.memory.AgentMemory.wants(conv.agent, chatId, hasEarlier)) {
+        if (plainChat || !normal || conv == null || conv.cloudProjectId != null || !ai.antigem.data.memory.AgentMemory.wants(conv.agent, chatId, hasEarlier)) {
             send(null)
             return
         }
@@ -1448,9 +1451,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Settings → Agents → Global context, hidden in front of the message ([after]: behind it); a new chat is
      * remembered once it has its id.
      */
-    private fun withGlobalContext(chatId: String?, text: String, after: Boolean = false): String {
+    private fun withGlobalContext(chatId: String?, text: String, after: Boolean = false, plainChat: Boolean = false): String {
         val hasEarlier = messages.value.any { m -> m.role == MessageRole.USER }
-        val (prompt, fingerprint) = ai.antigem.data.context.GlobalContext.wrap(chatId, hasEarlier, text, after)
+        val (prompt, fingerprint) = ai.antigem.data.context.GlobalContext.wrap(chatId, hasEarlier, text, after, plainChat)
         if (fingerprint != null && chatId.isNullOrBlank()) {
             viewModelScope.launch {
                 kotlinx.coroutines.withTimeoutOrNull(120_000) { currentConversation.first { !it?.id.isNullOrBlank() } }

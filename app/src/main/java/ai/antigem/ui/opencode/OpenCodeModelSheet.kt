@@ -97,6 +97,10 @@ import ai.antigem.ui.models.buildGroupedModelSections
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
+    val agents by backend.agents.collectAsState()
+    val variants by backend.modelVariants.collectAsState()
+    val loadingChat by backend.isLoadingConversation.collectAsState()
+    val streaming by backend.isStreaming.collectAsState()
     val models by backend.availableModels.collectAsState()
     val selected by backend.selectedModelId.collectAsState()
     val refreshing by backend.isRefreshingModels.collectAsState()
@@ -121,7 +125,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     var editorTarget by remember { mutableStateOf<ConfigEditTarget?>(null) }
     var deleteTarget by remember { mutableStateOf<ConfigDeleteTarget?>(null) }
     var configBusy by remember { mutableStateOf(false) }
-    val anyBusy = configBusy || updatingPrivacyProvider != null
+    val anyBusy = configBusy || updatingPrivacyProvider != null || loadingChat
 
     fun loadConfig(block: suspend () -> Unit) {
         if (configBusy || updatingPrivacyProvider != null) return
@@ -411,6 +415,17 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                             val rowPrivacy = privacyLevels[rowProviderId] ?: PrivacyLevel.OFF
                             val canEditModel = rowModelId.isNotEmpty() && m.id in editableIndex.modelKeys
                             NestedModelItem(!isFlatPinned, m.id == selected, OpenCodeAccent) {
+                                val profile = ai.antigem.ui.models.ModelDefaults(
+                                    ai.antigem.domain.model.AgentKind.OPENCODE, m.id,
+                                    agents.map { it.id }.ifEmpty { listOf("build", "plan") }, variants[m.id].orEmpty(),
+                                    newChat = if (anyBusy || streaming) null else { chosen ->
+                                        val workspace = backend.currentConversation.value?.workspaceUri
+                                        backend.startNewChat()
+                                        workspace?.removePrefix("file://")?.takeIf { it.startsWith("/") }
+                                            ?.let { backend.setWorkspaceOfNewChat(it) }
+                                        backend.pickProfile(m.id, chosen, onDismiss)
+                                    }
+                                )
                                 OpenCodeModelRow(
                                     m = m,
                                     isOn = m.id == selected,
@@ -457,8 +472,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                     onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
                                     onPick = {
                                         if (!anyBusy) {
-                                            backend.selectModel(m.id)
-                                            onDismiss()
+                                            backend.pickProfile(m.id, profile, onDismiss)
                                         }
                                     }
                                 )

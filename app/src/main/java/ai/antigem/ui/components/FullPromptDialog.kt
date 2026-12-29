@@ -72,10 +72,16 @@ fun FullPromptDialog(prompt: String, attachmentCount: Int = 0, onDismiss: () -> 
         }
     }
     val hiddenBlocks = remember(prompt) { Regex("<antigem-expansion\\b").findAll(prompt).count() }
+    val hiddenChars = remember(prompt) {
+        Regex("""<antigem-expansion\b[^>]*>[\s\S]*?</antigem-expansion>""").findAll(prompt).sumOf { it.value.length }
+    }
     val stats = buildString {
         append("%,d characters · ~%,d tokens".format(prompt.length, (prompt.length + 3) / 4))
         if (hiddenBlocks > 0) append(" · $hiddenBlocks hidden block${if (hiddenBlocks == 1) "" else "s"}")
         if (prompt.contains("<attached-files>")) append(" · file list")
+        if (hiddenChars > 0) append("\n" + ai.antigem.i18n.L.chat.profile.breakdown(
+            (prompt.length - hiddenChars).toString(), hiddenChars.toString()
+        ))
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {

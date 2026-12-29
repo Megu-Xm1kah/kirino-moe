@@ -943,7 +943,11 @@ class OpenCodeChatBackend(
         )
         _selectedModelId.value = prefs.model.value.takeIf { p -> _availableModels.value.any { it.id == p } } ?: _selectedModelId.value
         _variant.value = rememberedVariant(_selectedModelId.value)
-        _agent.value = prefs.agent.value
+        val defaults = if (rememberChoices) ai.antigem.data.agent.ModelProfile.read(application, AgentKind.OPENCODE, _selectedModelId.value)
+            else ai.antigem.data.agent.ModelProfile(null, null)
+        _agent.value = defaults.mode?.takeIf { it != "build" } ?: prefs.agent.value
+        defaults.effort?.takeIf { variantsOf(_selectedModelId.value).isEmpty() || it in variantsOf(_selectedModelId.value) }
+            ?.let { _variant.value = it }
         store.currentConversation.value = conv.copy(modelId = _selectedModelId.value)
         _conversationError.value = null
         _isLoadingConversation.value = false
@@ -1021,6 +1025,8 @@ class OpenCodeChatBackend(
         onRemoteChatCreated?.invoke(id)
         val conv = _conversations.value.find { it.id == id }
             ?: Conversation(id = id, title = L.agent.openCodeChatBackend.opencodeChat, sessionId = id, agent = AgentKind.OPENCODE)
+        synchronized(created) { created.add(id) }
+        _agent.value = "build"
         store.currentConversation.value = conv
         if (conv.modelId.isNotBlank()) _selectedModelId.value = conv.modelId
         _variant.value = null
@@ -1037,7 +1043,6 @@ class OpenCodeChatBackend(
             attachedId = id
             attachedScope = if (client.remote) boxScope.attach() else null
             transcriptOf(id).reset(id)
-            synchronized(created) { created.add(id) }
             reload(id)
             _isLoadingConversation.value = false
         }
@@ -1057,6 +1062,7 @@ class OpenCodeChatBackend(
         val scope = attachedScope
         // what the messages don't depend on is asked at the same time as them, not one call after another (a chat that
         // is left meanwhile just drops the answers)
+        val profileVersion = profileChanges.get()
         val sessionInfoQ = backendScope.async(worker) { client.get("/session/$id").getOrNull().obj().o("data") }
         val permsQ = backendScope.async(worker) { client.get("/session/$id/permission").getOrNull().obj().a("data").orEmpty().mapNotNull { it.obj() } }
         val formsQ = backendScope.async(worker) { client.get("/session/$id/form").getOrNull().obj().a("data").orEmpty().mapNotNull { it.obj() } }
@@ -1134,13 +1140,14 @@ class OpenCodeChatBackend(
             transcript.addForm(OpenCodeTranscript.Form(fid, id, f.str("title").orEmpty(), f.a("fields").orEmpty().mapNotNull { it.obj() },
                 f.o("metadata") ?: JsonObject(emptyMap())))
         }
-        sessionInfo?.let { s ->
+        sessionInfo?.takeIf { profileVersion == profileChanges.get() && !profileBusy.get() }?.let { s ->
             OpenCodeTranscript.modelRef(s.o("model"))?.let {
                 _selectedModelId.value = it
                 _variant.value = s.o("model").str("variant")
             }
             // a Teams member's hidden crew agent is internal: never what the visible agent chip shows
-            s.str("agent")?.takeIf { !it.startsWith("crew-") }?.let { _agent.value = it }
+            val reported = s.str("agent")?.takeIf { it.isNotBlank() } ?: "build"
+            if (!reported.startsWith("crew-") && !profileBusy.get()) _agent.value = reported
         }
         if (active) {
             running.add(id)
@@ -1246,6 +1253,10 @@ class OpenCodeChatBackend(
     }
 
     private fun available(): Boolean {
+        if (profileBusy.get()) {
+            _toasts.tryEmit(L.chat.profile.busy)
+            return false
+        }
         if (!_state.value.isBlocking) return true
         _toasts.tryEmit("OpenCode is not available: ${_state.value.label}. Check Settings → OpenCode.")
         return false
@@ -1563,6 +1574,72 @@ class OpenCodeChatBackend(
 
     // ------------------------------------------------------------------ chat controls
 
+    private val profileBusy = java.util.concurrent.atomic.AtomicBoolean()
+    private val profileChanges = java.util.concurrent.atomic.AtomicLong()
+
+    fun pickProfile(modelId: String, profile: ai.antigem.data.agent.ModelProfile, dismiss: () -> Unit) {
+        val id = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE }?.id ?: return
+        backendScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            applyProfile(id, modelId, profile, remember = true)
+                .onSuccess { if (store.currentConversation.value?.id == id) dismiss() }
+                .onFailure { _toasts.tryEmit(it.message ?: L.common.failed) }
+        }
+    }
+
+    suspend fun applyProfile(id: String, modelId: String, profile: ai.antigem.data.agent.ModelProfile,
+                             remember: Boolean = false): Result<Unit> {
+        if (!profileBusy.compareAndSet(false, true)) return Result.failure(IllegalStateException(L.chat.profile.busy))
+        try {
+            val draft = store.currentConversation.value?.id == id && id !in createdSnapshot()
+            val mode = profile.mode
+            if (profile.effort != null && variantsOf(modelId).isNotEmpty() && profile.effort !in variantsOf(modelId))
+                return Result.failure(IllegalArgumentException("Unavailable effort: ${profile.effort}"))
+            val variant = profile.effort ?: rememberedVariant(modelId)
+            if (mode != null && agents.value.isNotEmpty() && agents.value.none { it.id == mode })
+                return Result.failure(IllegalArgumentException("Unavailable OpenCode agent: $mode"))
+            if (modelRefJson(modelId, variant) == null)
+                return Result.failure(IllegalArgumentException("Invalid OpenCode model: $modelId"))
+            if (!draft) {
+                val before = if (mode != null) sessionAgent(id).getOrElse { return Result.failure(it) } else null
+                if (mode != null && mode != before) setAgentOf(id, mode).getOrElse { return Result.failure(it) }
+                setVariantOf(id, modelId, variant).getOrElse { failure ->
+                    if (before != null && before != mode) {
+                        setAgentOf(id, before).exceptionOrNull()?.let {
+                            return Result.failure(IllegalStateException("Model switch and mode rollback failed: ${it.message}", failure))
+                        }
+                    }
+                    return Result.failure(failure)
+                }
+            }
+            store.currentConversation.value?.takeIf { it.id == id }?.let { conv ->
+                _selectedModelId.value = modelId
+                _variant.value = variant
+                mode?.let { _agent.value = it }
+                store.currentConversation.value = conv.copy(modelId = modelId)
+                if (remember && rememberChoices) {
+                    prefs.setModel(modelId)
+                    prefs.setVariant(modelId, variant)
+                }
+                if (!draft) refreshContextUsage()
+                val provider = providerOf(modelId)
+                if (provider in OpenCodeProviderQuota.WEB_QUOTA_PROVIDER_IDS && _providerQuotas.value[provider] == null)
+                    refreshProviderQuotas(force = false)
+            }
+            return Result.success(Unit)
+        } finally {
+            profileChanges.incrementAndGet()
+            profileBusy.set(false)
+        }
+    }
+
+    suspend fun sessionAgent(id: String): Result<String> {
+        if (store.currentConversation.value?.id == id && id !in createdSnapshot()) return Result.success(_agent.value)
+        return client.get("/session/$id").mapCatching {
+            val data = it.obj()?.o("data") ?: error("Missing OpenCode session")
+            data.str("agent")?.takeIf { name -> name.isNotBlank() } ?: "build"
+        }
+    }
+
     override fun selectModel(modelId: String) {
         _selectedModelId.value = modelId
         _variant.value = rememberedVariant(modelId)
@@ -1649,13 +1726,16 @@ class OpenCodeChatBackend(
     suspend fun setAgentOf(sessionId: String, agentId: String): Result<Unit> {
         val shown = store.currentConversation.value?.takeIf { it.id == sessionId }
         // the session's own agent before the switch: the shown one, or what the server has for a background chat
-        val previous = shown?.let { _agent.value }
-            ?: client.get("/session/$sessionId").getOrNull()?.obj()?.o("data")?.str("agent")
-            ?: return Result.failure(IllegalStateException("Could not read $sessionId's current agent; nothing was changed."))
-        if (shown != null) _agent.value = agentId
+        if (shown != null && sessionId !in createdSnapshot()) {
+            _agent.value = agentId
+            return Result.success(Unit)
+        }
+        val previous = sessionAgent(sessionId).getOrElse { return Result.failure(it) }
+        profileChanges.incrementAndGet()
+        if (store.currentConversation.value?.id == sessionId) _agent.value = agentId
         val switched = client.post("/session/$sessionId/agent", buildJsonObject { put("agent", agentId) })
         if (switched.isFailure) {
-            if (shown != null) _agent.value = previous
+            if (store.currentConversation.value?.id == sessionId) _agent.value = previous
             return switched.map { }
         }
         // the same rules selectAgent writes: the agent's own, under the approval mode the user already chose
@@ -1664,7 +1744,7 @@ class OpenCodeChatBackend(
         })
         if (rules.isFailure) {
             // half a switch is worse than none: put the agent back, on the screen and on the session
-            if (shown != null) _agent.value = previous
+            if (store.currentConversation.value?.id == sessionId) _agent.value = previous
             val back = client.post("/session/$sessionId/agent", buildJsonObject { put("agent", previous) })
             val reason = rules.exceptionOrNull()?.message ?: "the permission update failed"
             return Result.failure(IllegalStateException(

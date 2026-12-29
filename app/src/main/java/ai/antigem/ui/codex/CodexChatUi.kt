@@ -663,7 +663,17 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
             }
             error?.let { Text(it, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp)) }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
-                items(ownShown, key = { it.id }) { m -> CodexModelRow(m, m.id == selected) { backend.selectModel(m.id); onDismiss() } }
+                items(ownShown, key = { it.id }) { m ->
+                        val profile = ai.antigem.ui.models.ModelDefaults(
+                            ai.antigem.domain.model.AgentKind.CODEX, m.id, listOf("default", "plan"), backend.effortsOf(m.id)
+                        )
+                        CodexModelRow(m, m.id == selected) {
+                            backend.selectModel(m.id)
+                            profile.mode?.let { backend.setPlanMode(it == "plan") }
+                            profile.effort?.let { backend.selectEffort(it) }
+                            onDismiss()
+                        }
+                    }
                 custom.forEach { (_, list) ->
                     val providerName = list.first().baseName
                     item(key = "provider:" + ai.antigem.data.agent.codex.codexProviderOf(list.first().id)) {
@@ -673,7 +683,17 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
                             modifier = Modifier.padding(top = 12.dp, bottom = 4.dp, start = 4.dp)
                         )
                     }
-                    items(list, key = { it.id }) { m -> CodexModelRow(m, m.id == selected) { backend.selectModel(m.id); onDismiss() } }
+                    items(list, key = { it.id }) { m ->
+                        val profile = ai.antigem.ui.models.ModelDefaults(
+                            ai.antigem.domain.model.AgentKind.CODEX, m.id, listOf("default", "plan"), backend.effortsOf(m.id)
+                        )
+                        CodexModelRow(m, m.id == selected) {
+                            backend.selectModel(m.id)
+                            profile.mode?.let { backend.setPlanMode(it == "plan") }
+                            profile.effort?.let { backend.selectEffort(it) }
+                            onDismiss()
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(6.dp))

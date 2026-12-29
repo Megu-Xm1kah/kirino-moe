@@ -183,11 +183,11 @@ object GlobalContext {
     }
 
     /** The first-message context of a normal chat, or null when there is nothing to send. */
-    fun firstMessageBody(): String? {
+    fun firstMessageBody(plainChat: Boolean = false): String? {
         val parts = mutableListOf<String>()
-        if (_builtInEnabled.value) parts += builtInText()
+        if (!plainChat && _builtInEnabled.value) parts += builtInText()
         // Settings → STEM & diagrams: the extra blocks this chat renders (normal chats only, not Jarvis)
-        ai.antigem.data.render.RenderBundle.promptSection(canReadFiles = canReadAppFiles)?.let { parts += it }
+        if (!plainChat) ai.antigem.data.render.RenderBundle.promptSection(canReadFiles = canReadAppFiles)?.let { parts += it }
         // Settings → Language → AI replies: sent even with the built-in context off
         ai.antigem.i18n.LanguageManager.aiReplyContext()?.let { parts += it }
         val own = active().filter { !it.everyMessage }
@@ -210,9 +210,9 @@ object GlobalContext {
      * [hasEarlierMessages]: the chat already has messages. Returns the prompt and, when the first-message context was
      * included, its fingerprint (record it with [markSent] once the chat id is known).
      */
-    fun wrap(chatId: String?, hasEarlierMessages: Boolean, text: String, after: Boolean = false): Pair<String, String?> {
-        val first = firstMessageBody()
-        val fp = fingerprint()
+    fun wrap(chatId: String?, hasEarlierMessages: Boolean, text: String, after: Boolean = false, plainChat: Boolean = false): Pair<String, String?> {
+        val first = firstMessageBody(plainChat)
+        val fp = Integer.toHexString(first.orEmpty().hashCode())
         val known = chatId?.takeIf { it.isNotBlank() }?.let { id -> synchronized(sent) { sent[id] } }
         // a chat whose first prompt was undone starts over, even while its old messages may still be listed
         val fresh = !hasEarlierMessages || known == RESTARTED

@@ -184,7 +184,7 @@ fun ModelPickerTabRow(
 @Composable
 fun NestedModelItem(nested: Boolean, active: Boolean, accent: Color, content: @Composable () -> Unit) {
     if (!nested) {
-        content()
+        androidx.compose.foundation.layout.Column { content() }
         return
     }
     val rail = if (active) accent.copy(alpha = 0.35f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
@@ -192,7 +192,7 @@ fun NestedModelItem(nested: Boolean, active: Boolean, accent: Color, content: @C
         val x = 4.dp.toPx()
         drawLine(rail, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
     }.padding(start = 10.dp)) {
-        content()
+        androidx.compose.foundation.layout.Column { content() }
     }
 }
 

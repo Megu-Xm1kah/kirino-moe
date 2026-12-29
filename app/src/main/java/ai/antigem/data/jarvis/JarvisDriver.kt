@@ -318,12 +318,15 @@ object JarvisDriver {
                         b.setVariant(l)
                     }
                     name?.let { b.renameConversation(chatId, it) }
-                    chatMode?.let { m ->
+                    val defaults = ai.antigem.data.agent.ModelProfile.read(JarvisController.app, agent, b.selectedModelId.value)
+                    (chatMode ?: defaults.mode)?.let { m ->
                         val known = b.agents.value.map { it.id }
                         require(known.isEmpty() || m in known) { "No OpenCode agent \"$m\". It has: ${known.joinToString()}." }
                         b.selectAgent(m)
                     }
-                    if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
+                    if (!prompt.isNullOrBlank()) {
+                        b.sendMessage(if (b.agent.value == "notools") prompt else identified(chatId, prompt))
+                    }
                 }
                 openCode[chatId] = b
                 JarvisController.scopeForDrivers.launch {

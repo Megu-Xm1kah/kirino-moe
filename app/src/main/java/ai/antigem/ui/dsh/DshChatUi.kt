@@ -664,13 +664,24 @@ fun DshModelSheet(backend: DshChatBackend, onOpenSettings: () -> Unit, onDismiss
                     if (isExpanded) {
                         items(section.models, key = { "${tab.key}:${it.id}" }) { m ->
                             ai.antigem.ui.models.NestedModelItem(!isFlatPinned, m.id == selected, DshAccent) {
+                                val profile = ai.antigem.ui.models.ModelDefaults(
+                                    ai.antigem.domain.model.AgentKind.DSH, m.id, listOf("default", "plan"), backend.effortsOf(m.id)
+                                )
+                                if (profile.mode != null) Text(ai.antigem.i18n.L.chat.profile.command)
                                 DshModelRow(
                                     m = m,
                                     isOn = m.id == selected,
                                     isPinned = m.id in pinnedIds,
                                     showProviderPrefix = isFlatPinned,
                                     onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
-                                    onPick = { backend.selectModel(m.id); onDismiss() }
+                                    onPick = {
+                                        backend.selectModel(m.id)
+                                        profile.effort?.let { backend.selectEffort(it) }
+                                        profile.mode?.let {
+                                            if (backend.planMode.value != (it == "plan")) backend.setPlanMode(it == "plan")
+                                        }
+                                        onDismiss()
+                                    }
                                 )
                             }
                         }

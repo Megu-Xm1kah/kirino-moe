@@ -222,6 +222,11 @@ fun ModelSelectorBottomSheet(
                         }
                         items(section.families, key = { "m_${it.baseId}" }) { family ->
                             val key = AgyQuotaGroups.modelKey(family.variants.first().model)
+                            val profile = ModelDefaults(
+                                ai.antigem.domain.model.AgentKind.AGY, family.baseId, emptyList(),
+                                family.variants.map { it.model.id }.takeIf { it.size > 1 }.orEmpty(),
+                                effortNames = family.variants.associate { it.model.id to levelName(it) }
+                            )
                             AgyModelCard(
                                 family = family,
                                 selectedModelId = selectedModelId,
@@ -241,7 +246,8 @@ fun ModelSelectorBottomSheet(
                                     }
                                 } else null,
                                 onSelect = { id ->
-                                    onSelectModel(id)
+                                    val preferred = family.variants.firstOrNull { it.model.id == profile.effort }
+                                    onSelectModel(preferred?.model?.id ?: id)
                                     onDismiss()
                                 },
                                 modifier = Modifier.padding(vertical = 3.dp).animateItem()

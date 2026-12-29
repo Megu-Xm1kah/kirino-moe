@@ -5051,7 +5051,19 @@ private fun AgyCloudModelSheet(
                                 AgyCloudSheetNote(error, isError = true, onRetry = onRefresh)
                             }
                         }
-                        items(models, key = { it.id }) { model ->
+                        val families = models.groupBy {
+                            if (it.groupKey.isBlank() || it.levelKey.isBlank()) "model/${it.id}" else "family/${it.groupKey}"
+                        }
+                        items(families.keys.toList(), key = { "cloud/$it" }) { key ->
+                            val variants = families.getValue(key)
+                            val active = variants.firstOrNull { it.id == selectedModelId }
+                            val profile = ai.antigem.ui.models.ModelDefaults(
+                                ai.antigem.domain.model.AgentKind.AGY, "cloud/$key", emptyList(),
+                                variants.map { it.id }.takeIf { it.size > 1 }.orEmpty(),
+                                effortNames = variants.associate { it.id to it.tier.orEmpty().ifBlank { it.levelKey } }
+                            )
+                            val model = variants.firstOrNull { it.id == profile.effort } ?: active
+                                ?: variants.firstOrNull { it.isDefault } ?: variants.first()
                             AgyCloudModelRow(
                                 model = model,
                                 selected = model.id == selectedModelId,
