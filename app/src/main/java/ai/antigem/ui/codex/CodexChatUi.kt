@@ -1,6 +1,8 @@
 package ai.antigem.ui.codex
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -22,7 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.DataUsage
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Info
@@ -47,11 +50,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import ai.antigem.ui.drawer.FocusSheet as ModalBottomSheet
-import androidx.compose.material3.Surface
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -62,6 +66,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -222,6 +230,13 @@ fun codexEffortLabel(effort: String): String = when (effort) {
 /** Codex chat controls above the input: reasoning effort, approval mode, and the retry notice. */
 @Composable
 fun CodexControlsStrip(backend: CodexChatBackend) {
+    CompositionLocalProvider(ai.antigem.ui.components.LocalCompactHarness provides true) {
+        CodexControlsContent(backend)
+    }
+}
+
+@Composable
+private fun CodexControlsContent(backend: CodexChatBackend) {
     val windowColors = LocalWindowColors.current
     val efforts by backend.efforts.collectAsState()
     val effort by backend.effort.collectAsState()
@@ -241,8 +256,7 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
     var confirmCompact by remember(currentChat?.id) { mutableStateOf(false) }
     var limitsDialog by remember { mutableStateOf(false) }
     var showMore by remember(currentChat?.id) { mutableStateOf(false) }
-    // 4dp like the Claude and Antigravity rows: the input area keeps its height when switching agents
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         notice?.let {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.5.dp, color = CodexAccent)
@@ -254,12 +268,29 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
         val fraction = context?.fraction
         val showContext = context != null && context.used > 0L && fraction != null
         val usageChip: @Composable () -> Unit = {
-            if (showContext && fraction != null) ControlChip(
-                text = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
-                icon = Icons.Outlined.DataUsage,
-                color = usageColor(fraction, windowColors),
-                onClick = { contextDialog = true }
-            )
+            if (showContext && fraction != null) {
+                val tint = usageColor(fraction, windowColors)
+                Box(
+                    Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { contextDialog = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        Modifier.background(
+                            tint.copy(alpha = 0.1f).compositeOver(MaterialTheme.colorScheme.background),
+                            RoundedCornerShape(10.dp)
+                        ).heightIn(min = 32.dp).padding(horizontal = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            progress = { fraction.toFloat() }, modifier = Modifier.size(15.dp),
+                            color = tint, trackColor = tint.copy(alpha = 0.2f), strokeWidth = 2.dp
+                        )
+                        Text(L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
+                            color = tint, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (contextFirst) usageChip()
@@ -284,8 +315,10 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                 color = if (mode == CodexPreferences.MODE_FULL) codexModeColor(mode) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                 onClick = { modeSheet = true }
             )
+            val reasoningLabel = L.codex.chatUi.reasoningCodexeffortlabel(codexEffortLabel(effort))
             if (efforts.isNotEmpty()) ControlChip(
-                text = L.codex.chatUi.reasoningCodexeffortlabel(codexEffortLabel(effort)),
+                text = codexEffortLabel(effort),
+                modifier = Modifier.semantics { contentDescription = reasoningLabel },
                 icon = Icons.Outlined.Psychology,
                 color = CodexAccent,
                 highlighted = effort == "high" || effort == "xhigh" || effort == "max" || effort == "ultra",
@@ -310,7 +343,8 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                 ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
                 DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
                     DropdownMenuItem(
-                        text = { Text(L.drawer.chatHistoryDrawer.forkConversation) },
+                        text = { Text(L.drawer.chatHistoryDrawer.forkConversation, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                        leadingIcon = { Icon(Icons.Outlined.AccountTree, null, Modifier.size(16.dp)) },
                         enabled = canChangeHistory,
                         onClick = {
                             showMore = false
@@ -318,7 +352,8 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                         }
                     )
                     if (!showContext) DropdownMenuItem(
-                        text = { Text(L.chat.agyChatControls.compactNow) },
+                        text = { Text(L.chat.agyChatControls.compactNow, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                        leadingIcon = { Icon(Icons.Outlined.Compress, null, Modifier.size(16.dp)) },
                         enabled = canChangeHistory,
                         onClick = { showMore = false; confirmCompact = true }
                     )
@@ -620,7 +655,7 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
             AgentSheetHeader(
                 AgentKind.CODEX,
                 title = L.common.selectModel,
-                detail = if (models.isNotEmpty()) "${models.size} models" else null,
+                detail = if (models.isNotEmpty()) "${L.common.models} (${models.size})" else null,
                 refreshing = refreshing,
                 onRefresh = {
                     // the models and the plan limits shown above them
@@ -645,24 +680,44 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
                 .mapValues { (_, list) -> list.filter(::matches) }.filterValues { it.isNotEmpty() }
             if (windows.isNotEmpty() && ownShown.isNotEmpty()) {
                 ai.antigem.ui.models.QuotaGroupHeader(title = L.codex.chatUi.allModels, accent = CodexAccent, count = own.size, windows = windows)
-            } else Spacer(Modifier.height(10.dp))
+            } else Spacer(Modifier.height(4.dp))
             if (models.size > 8) {
-                androidx.compose.material3.OutlinedTextField(
+                val colors = MaterialTheme.colorScheme
+                val searchLabel = L.codex.providers.searchModels
+                BasicTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
-                    leadingIcon = { Icon(Icons.Outlined.Search, null) }, placeholder = { Text(L.codex.providers.searchModels) },
-                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                    cursorBrush = SolidColor(CodexAccent),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .semantics { contentDescription = searchLabel },
+                    decorationBox = { field ->
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Row(
+                                Modifier.fillMaxWidth().background(colors.onSurface.copy(alpha = 0.06f), RoundedCornerShape(10.dp))
+                                    .heightIn(min = 40.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Outlined.Search, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                                Spacer(Modifier.width(8.dp))
+                                Box(Modifier.weight(1f)) {
+                                    if (query.isEmpty()) Text(searchLabel, fontSize = 13.sp, color = colors.onSurfaceVariant,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    field()
+                                }
+                            }
+                        }
+                    }
                 )
-                Spacer(Modifier.height(8.dp))
             }
             if (chips.isNotEmpty()) {
                 ai.antigem.ui.models.ProviderFilterRow(chips, shownProvider, CodexAccent) {
                     filter = it
                     backend.prefs.setPickerProvider(it)
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
             }
             error?.let { Text(it, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp)) }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 520.dp)) {
                 items(ownShown, key = { it.id }) { m ->
                     val efforts = backend.effortsOf(m.id)
                     val modes = listOf("default", "plan")
@@ -745,27 +800,32 @@ private fun CodexModelRow(
     profileControl: (@Composable () -> Unit)? = null,
     onPick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (isOn) CodexAccent.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, if (isOn) CodexAccent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-        // selectable: TalkBack says "Selected" / "Not selected" (same tap and ripple as clickable)
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).selectable(selected = isOn, role = Role.RadioButton, onClick = onPick)
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .background(if (isOn) CodexAccent.copy(alpha = 0.1f) else colors.background)
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(m.displayName + if (m.isDefault) " · default" else "", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (m.description.isNotBlank()) Text(
-                        m.description, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), maxLines = 2, overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (isOn) Icon(Icons.Outlined.Check, null, tint = CodexAccent, modifier = Modifier.size(20.dp))
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                .selectable(selected = isOn, role = Role.RadioButton, onClick = onPick)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(m.displayName + if (m.isDefault) " · ${L.common.default}" else "",
+                    color = colors.onSurface, fontSize = 14.sp, lineHeight = 19.sp,
+                    fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (m.description.isNotBlank()) Text(
+                    m.description, fontSize = 11.5.sp, lineHeight = 16.sp, color = colors.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
             }
-            if (profileControl != null) {
-                Spacer(Modifier.height(7.dp))
-                profileControl()
-            }
+            if (isOn) Icon(Icons.Outlined.Check, null, tint = CodexAccent, modifier = Modifier.size(18.dp))
+        }
+        if (isOn && profileControl != null) {
+            Box(Modifier.padding(horizontal = 10.dp).padding(bottom = 6.dp)) { profileControl() }
         }
     }
+    HorizontalDivider(color = colors.onSurface.copy(alpha = 0.08f))
 }
