@@ -135,7 +135,7 @@ fun AgentToolCallCard(
     }
 
     val isImageOutput = remember(toolCall.output, isGenImg) {
-        isGenImg || toolCall.output.startsWith("data:image/") ||
+        isGenImg || isPreviewImageUri(toolCall.output) ||
         (toolCall.output.startsWith("file://") && toolCall.output.matches(IMAGE_FILE_REGEX))
     }
 
@@ -446,7 +446,9 @@ fun AgentToolCallCard(
         // Always-visible Image Preview for Generate Image tool (once generated)
         if (isImageOutput && !isRunning && (toolCall.output.isNotBlank() || isSuccess)) {
             val displayUri = if (isBoxChat) resolvedImageUri else resolvedImageUri.ifBlank { toolCall.output }
-            val coilData: Any? = remember(displayUri, resolvedImageUri, isBoxChat) {
+            val coilData by produceState<Any?>(null, displayUri, isBoxChat) {
+                value = null
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val cachedFile = if (isBoxChat) null else HubMediaResolver.cachedFile(toolCall.output)
                     when {
                         cachedFile != null -> cachedFile
@@ -469,6 +471,7 @@ fun AgentToolCallCard(
                         else -> null
                     }
                 }
+            }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = if (hasComponentStyle) Color.Transparent else windowColors.terminalBg,
@@ -492,7 +495,7 @@ fun AgentToolCallCard(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (isResolvingImage) {
+                            if (isResolvingImage || (coilData == null && displayUri.startsWith("data:image/"))) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
