@@ -259,8 +259,7 @@ internal fun AppearanceEditorDialog(
             activeSide = StudioDrawerSide.NONE
             return
         }
-        if (hasColorChanges) confirmDiscard = true
-        else if (localDirty) confirmDiscard = true else onDismiss()
+        if (canSave) confirmDiscard = true else onDismiss()
     }
 
     if (editingFonts) {
@@ -280,12 +279,12 @@ internal fun AppearanceEditorDialog(
     val effective = inherited?.mergeWith(style) ?: style
     val radius = SurfaceMaterial.resolveBlurDp(effective.blurDp, effective.blurEnabled)?.value ?: 0f
     val surfaceKind = surface.toSurfaceKind()
-    val displayed = resolveDisplayed(theme, working, surfaceKind)
+    val draft = if (compareOriginal) initial else working
+    val previewAppearance = if (surface == AppearanceSurface.GLOBAL) draft.copy(chat = null) else draft
+    val displayed = resolveDisplayed(theme, previewAppearance, surfaceKind)
     val picture = displayed?.picture
     val displayedImage = displayed?.let { imageToDraw(it.picture, it.style) }
     val previewAspect = displayedImage?.let { aspectOf(it) }
-    val draft = if (compareOriginal) initial else working
-    val previewAppearance = if (surface == AppearanceSurface.GLOBAL) draft.copy(chat = null) else draft
     val canResetScope = !style.isEmpty()
 
     Dialog(
@@ -605,7 +604,7 @@ internal fun AppearanceEditorDialog(
                                             Surface(
                                                 onClick = {
                                                     if (t.id != theme.id) {
-                                                        if (localDirty) pendingThemeSwitch = t
+                                                        if (canSave) pendingThemeSwitch = t
                                                         else onPickTheme(t)
                                                     }
                                                 },
