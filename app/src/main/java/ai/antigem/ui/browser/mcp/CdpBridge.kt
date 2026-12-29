@@ -1,10 +1,8 @@
 package ai.antigem.ui.browser.mcp
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
-import android.util.Base64
 import android.util.Log
 import ai.antigem.ui.browser.BrowserIdentity
 import ai.antigem.ui.browser.BrowserSessionManager
@@ -522,8 +520,8 @@ object CdpBridge {
             val pending = ConcurrentHashMap<Int, Pending>()
             fun send(bytes: ByteArray) = synchronized(clientLock) { out.write(bytes); out.flush() }
 
-            fun answerWithDrawing(id: Int) = scope.launch {
-                val response = runCatching { JSONObject().put("id", id).put("result", JSONObject().put("data", drawTab(tab))) }
+            fun answerWithDrawing(id: Int, params: JSONObject) = scope.launch {
+                val response = runCatching { JSONObject().put("id", id).put("result", JSONObject().put("data", CdpTabs.draw(tab, params))) }
                     .getOrElse { JSONObject().put("id", id).put("error", JSONObject().put("code", -32000).put("message", "Could not draw the tab: ${it.message}")) }
                 runCatching { send(textFrame(response.toString())) }
             }
@@ -568,17 +566,18 @@ object CdpBridge {
                         val message = runCatching { JSONObject(String(text, Charsets.UTF_8)) }.getOrNull()
                         if (message?.optString("method") == "Page.captureScreenshot" && message.has("id")) {
                             val id = message.getInt("id")
+                            val params = message.optJSONObject("params") ?: JSONObject()
                             activity(L.browser.cdp.screenshotOfValue(tab.url.ifBlank { tab.title }))
                             if (!tab.isOnScreen) {
                                 // DevTools only draws what is on screen: the WebView draws background tabs itself
-                                answerWithDrawing(id)
+                                answerWithDrawing(id, params)
                                 continue
                             }
                             val wait = Pending()
                             pending[id] = wait
                             scope.launch {
                                 kotlinx.coroutines.delay(SCREENSHOT_WAIT_MS)
-                                if (wait.state.compareAndSet(0, 2)) answerWithDrawing(id)
+                                if (wait.state.compareAndSet(0, 2)) answerWithDrawing(id, params)
                             }
                         }
                         upOut.write(f.raw); upOut.write(payload); upOut.flush()
@@ -603,20 +602,6 @@ object CdpBridge {
                 runCatching {
                     BrowserCdp.session(tab)?.send("Emulation.setFocusEmulationEnabled", JSONObject().put("enabled", true), 5000)
                 }
-            }
-        }
-    }
-
-    /** The tab's viewport drawn by its WebView, as base64 PNG (what Page.captureScreenshot returns). */
-    private suspend fun drawTab(tab: BrowserTabSession): String {
-        val bitmap = BrowserSessionManager.instance.captureScreenshot(tab.id, false, 100).getOrThrow()
-        return withContext(Dispatchers.Default) {
-            try {
-                val png = ByteArrayOutputStream()
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, png)
-                Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP)
-            } finally {
-                bitmap.recycle()
             }
         }
     }

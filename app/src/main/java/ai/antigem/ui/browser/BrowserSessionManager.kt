@@ -121,6 +121,14 @@ class BrowserJsDialog(
     }
 }
 
+internal fun captureOffset(scroll: Int, fullPage: Boolean) = if (fullPage) 0f else -scroll.toFloat()
+
+private fun WebView.drawCapture(canvas: Canvas, fullPage: Boolean = false) {
+    // Direct draw skips the parent ViewGroup's scroll translation.
+    canvas.translate(captureOffset(scrollX, fullPage), captureOffset(scrollY, fullPage))
+    draw(canvas)
+}
+
 /**
  * Model representing a persistent browser tab.
  */
@@ -203,7 +211,7 @@ class BrowserTabSession(
                 val bitmap = Bitmap.createBitmap(scaledW, scaledH, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bitmap)
                 canvas.scale(scale, scale)
-                wv.draw(canvas)
+                wv.drawCapture(canvas)
                 previewBitmap = bitmap
             }
         } catch (e: Throwable) {
@@ -1831,8 +1839,12 @@ class BrowserSessionManager private constructor() {
                     fun draw(): Bitmap {
                         val bmp = Bitmap.createBitmap(width, rows, Bitmap.Config.ARGB_8888)
                         val canvas = Canvas(bmp)
-                        if (fullPage) canvas.translate(wv.scrollX.toFloat(), wv.scrollY.toFloat())
-                        wv.draw(canvas)
+                        try {
+                            wv.drawCapture(canvas, fullPage)
+                        } catch (failure: Throwable) {
+                            bmp.recycle()
+                            throw failure
+                        }
                         return bmp
                     }
                     var frame = draw()
@@ -1842,8 +1854,13 @@ class BrowserSessionManager private constructor() {
                         kotlinx.coroutines.delay(80)
                         validate()
                         val retry = alternate?.invoke()
-                        validate()
-                        if (retry != null && !retry.looksBlank()) return@withCaptureHost retry
+                        try {
+                            validate()
+                            if (retry != null && !retry.looksBlank()) return@withCaptureHost retry
+                        } catch (failure: Throwable) {
+                            retry?.recycle()
+                            throw failure
+                        }
                         retry?.recycle()
                         frame = draw()
                     }

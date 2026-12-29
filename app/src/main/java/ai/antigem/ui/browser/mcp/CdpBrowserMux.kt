@@ -268,27 +268,37 @@ internal object CdpTabs {
 
     /**
      * What Page.captureScreenshot returns, drawn by the WebView itself: DevTools only draws a tab that is on screen.
-     * Honors format, quality and clip (page coordinates, cut from the visible area) and clip.scale.
+     * Clip coordinates are document CSS pixels, even for a scrolled viewport.
      */
     suspend fun draw(tab: BrowserTabSession, params: JSONObject): String {
-        val metrics = manager.evaluateJs(tab.id, "JSON.stringify([innerWidth,innerHeight,scrollX,scrollY])").getOrNull()
-            ?.let { raw -> runCatching { JSONArray(if (raw.startsWith("\"")) JSONArray("[$raw]").getString(0) else raw) }.getOrNull() }
-        val bitmap = manager.captureScreenshot(tab.id, false, 100).getOrThrow()
+        val clip = params.optJSONObject("clip")
+        val fullPage = params.optBoolean("captureBeyondViewport", false)
+        val generation = tab.navGeneration.get()
+        val metrics = if (clip == null) null else manager.evaluateJs(tab.id,
+            "JSON.stringify(window.visualViewport ? [visualViewport.width,visualViewport.pageLeft,visualViewport.pageTop] : [innerWidth,scrollX,scrollY])"
+        ).getOrThrow().let { raw -> JSONArray(if (raw.startsWith("\"")) JSONArray("[$raw]").getString(0) else raw) }
+        val bitmap = manager.captureScreenshot(tab.id, fullPage, 100).getOrThrow()
         return withContext(Dispatchers.Default) {
             var shot = bitmap
             try {
-                val clip = params.optJSONObject("clip")
-                if (clip != null) {
-                    val cssWidth = metrics?.optDouble(0)?.takeIf { it > 0 } ?: bitmap.width.toDouble()
-                    val ratio = bitmap.width / cssWidth
-                    val left = ((clip.optDouble("x") - (metrics?.optDouble(2) ?: 0.0)) * ratio).roundToInt().coerceIn(0, bitmap.width - 1)
-                    val top = ((clip.optDouble("y") - (metrics?.optDouble(3) ?: 0.0)) * ratio).roundToInt().coerceIn(0, bitmap.height - 1)
-                    val width = (clip.optDouble("width") * ratio).roundToInt().coerceIn(1, bitmap.width - left)
-                    val height = (clip.optDouble("height") * ratio).roundToInt().coerceIn(1, bitmap.height - top)
+                check(tab.navGeneration.get() == generation) { "Navigation during screenshot" }
+                if (clip != null && metrics != null) {
+                    val ratio = bitmap.width / metrics.getDouble(0)
+                    val x = clip.getDouble("x") - (if (fullPage) 0.0 else metrics.getDouble(1))
+                    val y = clip.getDouble("y") - (if (fullPage) 0.0 else metrics.getDouble(2))
+                    val left = (x * ratio).roundToInt().coerceIn(0, bitmap.width)
+                    val top = (y * ratio).roundToInt().coerceIn(0, bitmap.height)
+                    val width = ((x + clip.getDouble("width")) * ratio).roundToInt().coerceIn(0, bitmap.width) - left
+                    val height = ((y + clip.getDouble("height")) * ratio).roundToInt().coerceIn(0, bitmap.height) - top
+                    require(width > 0 && height > 0) { "Clip outside captured area" }
                     shot = Bitmap.createBitmap(bitmap, left, top, width, height)
                     val scale = clip.optDouble("scale", 1.0)
-                    if (scale > 0 && kotlin.math.abs(scale - 1.0) > 0.01) {
-                        val scaled = Bitmap.createScaledBitmap(shot, (shot.width * scale).roundToInt().coerceAtLeast(1), (shot.height * scale).roundToInt().coerceAtLeast(1), true)
+                    require(scale.isFinite() && scale > 0)
+                    val w = (shot.width * scale).roundToInt().coerceAtLeast(1)
+                    val h = (shot.height * scale).roundToInt().coerceAtLeast(1)
+                    require(w.toLong() * h <= 16_000_000) { "Scaled clip too large" }
+                    if (w != shot.width || h != shot.height) {
+                        val scaled = Bitmap.createScaledBitmap(shot, w, h, true)
                         if (shot !== bitmap) shot.recycle()
                         shot = scaled
                     }

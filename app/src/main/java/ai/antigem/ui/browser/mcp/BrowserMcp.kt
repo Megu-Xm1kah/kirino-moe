@@ -95,7 +95,24 @@ object BrowserMcp {
     }
 
     /** The latest screenshot of a tab: its size and the visible page area (CSS px) it shows. */
-    private class Frame(val shotW: Int, val shotH: Int, val cssW: Double, val cssH: Double, val url: String)
+    internal data class Viewport(
+        val generation: Long, val url: String, val width: Double, val height: Double,
+        val x: Double, val y: Double, val scale: Double, val density: Double,
+    ) {
+        constructor(generation: Long, vp: JSONObject) : this(
+            generation, vp.getString("url"), vp.getDouble("w"), vp.getDouble("h"),
+            vp.getDouble("sx") + vp.getDouble("ox"), vp.getDouble("sy") + vp.getDouble("oy"),
+            vp.getDouble("s"), vp.getDouble("dpr"),
+        )
+    }
+
+    private class Frame(val shotW: Int, val shotH: Int, val viewport: Viewport) {
+        val cssW = viewport.width
+        val cssH = viewport.height
+        fun validate(current: Viewport) {
+            if (current != viewport) throw FrameError("The page, scroll position or viewport changed since the last screenshot.")
+        }
+    }
 
     /** Coordinates cannot be used; [computer] answers with a fresh screenshot so the next try can succeed. */
     private class FrameError(message: String) : Exception(message)
@@ -794,14 +811,6 @@ object BrowserMcp {
         }
     }
 
-    /** A note when coordinates come from a screenshot of a page that has since been left. */
-    private fun staleNote(tab: BrowserTabSession, vp: JSONObject): String {
-        val frame = frames[tab.id] ?: return ""
-        val now = vp.optString("url")
-        return if (frame.url.isNotEmpty() && now.isNotEmpty() && frame.url != now)
-            "\nNote: these coordinates come from a screenshot of ${frame.url}; the tab now shows $now. Take a new screenshot if that was not intended." else ""
-    }
-
     private suspend fun computerAction(context: Context, tab: BrowserTabSession, args: JSONObject, batch: Batch?, out: Out) {
         when (val action = args.optString("action")) {
             "screenshot" -> {
@@ -868,7 +877,7 @@ object BrowserMcp {
         val vp = agent(context, tab, "viewport")
         val (x, y) = point(tab, args.optJSONArray("coordinate"), what, vp)
         val hit = agent(context, tab, "hitTest", x, y)
-        return Target(x, y, vp.getDouble("w"), vp.getDouble("h"), hit.optString("desc"), hit.optString("ref"), hit.optBoolean("fileInput"), "", false, staleNote(tab, vp))
+        return Target(x, y, vp.getDouble("w"), vp.getDouble("h"), hit.optString("desc"), hit.optString("ref"), hit.optBoolean("fileInput"), "", false, "")
     }
 
     /** Maps screenshot pixels to visible-area CSS px using the tab's latest screenshot. */
@@ -879,10 +888,7 @@ object BrowserMcp {
         if (x.isNaN() || y.isNaN() || x < 0 || y < 0 || x > frame.shotW + 2 || y > frame.shotH + 2) {
             throw FrameError("Coordinate (${num(x)}, ${num(y)}) is outside the latest screenshot (${frame.shotW}x${frame.shotH}): use pixels of the full-size screenshot.")
         }
-        val w = vp.optDouble("w"); val h = vp.optDouble("h")
-        if (abs(w - frame.cssW) > frame.cssW * 0.03 || abs(h - frame.cssH) > frame.cssH * 0.03) {
-            throw FrameError("The visible page area changed since the last screenshot (zoom, rotation or view mode), so its coordinates no longer fit.")
-        }
+        frame.validate(Viewport(tab.navGeneration.get(), vp))
         return x * frame.cssW / frame.shotW to y * frame.cssH / frame.shotH
     }
 
@@ -1174,7 +1180,7 @@ object BrowserMcp {
 
     // ======================= screenshots =======================
 
-    private class Raw(val bitmap: Bitmap, val vp: JSONObject, val truncated: Boolean)
+    private class Raw(val bitmap: Bitmap, val vp: JSONObject, val truncated: Boolean, val viewport: Viewport)
 
     private suspend fun elementScreenshot(context: Context, tab: BrowserTabSession, ref: String, out: Out) {
         val resolved = agent(context, tab, "resolve", ref, true)
@@ -1190,7 +1196,7 @@ object BrowserMcp {
                 x += box.left + frame.clientLeft;
                 y += box.top + frame.clientTop;
               }
-              return {x,y,w:r.width,h:r.height};
+              return {x,y,w:r.width,h:r.height,vp:window.__antigemAgent.viewport()};
             })()
         """.trimIndent()
         val rect = pageWait(5000) { manager.evaluateJs(tab.id, script) }?.getOrNull()?.let {
@@ -1199,6 +1205,8 @@ object BrowserMcp {
         val raw = captureRaw(context, tab)
         val bitmap = raw.bitmap
         try {
+            if (Viewport(raw.viewport.generation, rect.getJSONObject("vp")) != raw.viewport)
+                throw ToolError("Viewport changed while locating the element. Refresh the ref.")
             val sx = bitmap.width / raw.vp.getDouble("w")
             val sy = bitmap.height / raw.vp.getDouble("h")
             fun x(v: Double, pad: Int) = ((v * sx).roundToInt() + pad).coerceIn(0, bitmap.width)
@@ -1221,11 +1229,14 @@ object BrowserMcp {
         val generation = tab.navGeneration.get()
         val view = tab.webView
         val vp = agent(context, tab, "viewport")
+        val viewport = Viewport(generation, vp)
         val pw = vp.optDouble("pw", vp.optDouble("w", 1.0))
         val ph = vp.optDouble("ph", vp.optDouble("h", 1.0))
         var truncated = false
         suspend fun surface(timeout: Long): Bitmap? = withTimeoutOrNull(timeout) {
             try {
+                if (fullPage && pw * min(ph, MAX_FULL_PAGE_CSS_PX) * viewport.density * viewport.density > 16_000_000)
+                    return@withTimeoutOrNull null
                 val cdp = BrowserCdp.session(tab) ?: return@withTimeoutOrNull null
                 withContext(Dispatchers.Default) {
                     val r = cdp.send("Page.captureScreenshot", JSONObject().put("format", "jpeg").put("quality", 90)
@@ -1265,11 +1276,15 @@ object BrowserMcp {
         }
         try {
             validate()
-        } catch (e: ToolError) {
+            val after = agent(context, tab, "viewport")
+            validate()
+            if (Viewport(generation, after) != viewport)
+                throw ToolError("Viewport changed during capture. Try again.")
+            return Raw(bitmap, vp, truncated, viewport)
+        } catch (e: Throwable) {
             bitmap.recycle()
             throw e
         }
-        return Raw(bitmap, vp, truncated)
     }
 
     /** Largest size with the same aspect that fits model vision: long side <= 1568 px and ~1568 tokens of 28x28 px. */
@@ -1309,12 +1324,12 @@ object BrowserMcp {
             val (fw, fh) = fit(raw.bitmap.width, raw.bitmap.height)
             val s = if (scale.isNaN()) 1.0 else scale.coerceIn(0.1, 1.0)
             val ow = max(1, (fw * s).roundToInt()); val oh = max(1, (fh * s).roundToInt())
-            val frame = Frame(fw, fh, raw.vp.getDouble("w"), raw.vp.getDouble("h"), raw.vp.optString("url"))
-            if (batch != null) batch.frames[tab.id] = frame else frames[tab.id] = frame
+            val frame = Frame(fw, fh, raw.viewport)
             val scaleNote = if (s < 1.0) ", shown at ${num(s)} scale: give coordinates in the full ${fw}x${fh} frame" else ""
             out.text("Screenshot of tab ${tab.id} — \"${clip(raw.vp.optString("title"), 80)}\" ${raw.vp.optString("url")}\n" +
                 "Size ${fw}x${fh}$scaleNote. Coordinates for clicks are pixels in this ${fw}x${fh} image.$fitNote")
             out.image(jpeg(raw.bitmap, ow, oh))
+            if (batch != null) batch.frames[tab.id] = frame else frames[tab.id] = frame
         } finally {
             raw.bitmap.recycle()
         }
@@ -1329,6 +1344,7 @@ object BrowserMcp {
         if (x0 < 0 || y0 < 0 || x1 > frame.shotW + 2 || y1 > frame.shotH + 2) throw FrameError("region is outside the latest screenshot (${frame.shotW}x${frame.shotH}).")
         val raw = captureRaw(context, tab)
         try {
+            frame.validate(raw.viewport)
             // screenshot px -> CSS px -> pixels of this capture
             val kx = frame.cssW / frame.shotW * raw.bitmap.width / raw.vp.getDouble("w")
             val ky = frame.cssH / frame.shotH * raw.bitmap.height / raw.vp.getDouble("h")

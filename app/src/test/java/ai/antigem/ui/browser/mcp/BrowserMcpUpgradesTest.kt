@@ -1,10 +1,42 @@
 package ai.antigem.ui.browser.mcp
 
+import ai.antigem.ui.browser.captureOffset
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
 
 class BrowserMcpUpgradesTest {
+    @Test fun directDrawUsesNativeScrollOnlyForViewport() {
+        assertEquals(-2300f, captureOffset(2300, false), 0f)
+        assertEquals(-42f, captureOffset(42, false), 0f)
+        assertEquals(0f, captureOffset(2300, true), 0f)
+        val manager = source("ui/browser/BrowserSessionManager")
+        assertTrue(manager.contains("canvas.scale(scale, scale)\n                wv.drawCapture(canvas)"))
+        assertTrue(manager.contains("wv.drawCapture(canvas, fullPage)"))
+        assertTrue(manager.contains("captureOffset(scrollX, fullPage), captureOffset(scrollY, fullPage)"))
+    }
+
+    @Test fun staleViewportInvalidatesPointsAndZoom() {
+        val view = BrowserMcp.Viewport(1L, "https://example.org", 360.0, 720.0, 0.0, 2300.0, 1.0, 3.0)
+        assertEquals(view, view.copy())
+        for (changed in listOf(view.copy(generation = 2L), view.copy(url = "https://example.org/new"),
+            view.copy(x = 10.0), view.copy(y = 0.0), view.copy(width = 359.0),
+            view.copy(height = 719.0), view.copy(scale = 1.1), view.copy(density = 2.0))) {
+            assertNotEquals(view, changed)
+        }
+        val mcp = source("ui/browser/mcp/BrowserMcp")
+        assertTrue(mcp.contains("frame.validate(Viewport(tab.navGeneration.get(), vp))"))
+        assertTrue(mcp.contains("frame.validate(raw.viewport)"))
+    }
+
+    @Test fun bothCdpFallbacksRespectDocumentCaptureAndBoundScaling() {
+        assertTrue(source("ui/browser/mcp/CdpBridge").contains("CdpTabs.draw(tab, params)"))
+        val mux = source("ui/browser/mcp/CdpBrowserMux")
+        assertTrue(mux.contains("captureScreenshot(tab.id, fullPage, 100)"))
+        assertTrue(mux.contains("if (fullPage) 0.0 else metrics.getDouble(2)"))
+        assertTrue(mux.contains("require(w.toLong() * h <= 16_000_000)"))
+    }
+
     private fun source(path: String): String {
         val relative = "src/main/java/ai/antigem/$path.kt"
         return listOf(File(relative), File("app", relative)).first { it.isFile }.readText()
