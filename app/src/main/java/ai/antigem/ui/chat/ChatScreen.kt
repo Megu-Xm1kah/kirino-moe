@@ -1604,17 +1604,25 @@ fun ChatScreen(
     LaunchedEffect(activeConversationKey, currentConv?.id, failedLocalSend, carryingFloatingDraft) {
         val failure = failedLocalSend ?: return@LaunchedEffect
         val key = activeConversationKey
-        if (viewModel.currentConversation.value?.id != key || syncingComposer || carryingFloatingDraft) return@LaunchedEffect
-        // Navigation may have restored a parked draft, or the user may already be typing again.
-        if (inputState.text.isNotEmpty() || viewModel.getDraft(key).text.isNotEmpty()) return@LaunchedEffect
-        viewModel.localBackend.restoreFailure(key, failure) {
-            val restored = TextFieldValue(failure.text, androidx.compose.ui.text.TextRange(failure.text.length))
-            viewModel.setDraft(key, restored)
-            inputState.edit {
-                replace(0, length, restored.text)
-                selection = restored.selection
+        snapshotFlow {
+            !syncingComposer && !carryingFloatingDraft && inputState.text.isEmpty() && attachments.isEmpty()
+        }.collectLatest { empty ->
+            if (!empty) return@collectLatest
+            // Let the draft collector below record a clear before checking for a parked draft.
+            androidx.compose.runtime.withFrameNanos { }
+            if (activeConversationKey != key || viewModel.currentConversation.value?.id != key ||
+                syncingComposer || carryingFloatingDraft || inputState.text.isNotEmpty() ||
+                viewModel.getDraft(key).text.isNotEmpty()
+            ) return@collectLatest
+            viewModel.localBackend.restoreFailure(key, failure) {
+                val restored = TextFieldValue(failure.text, androidx.compose.ui.text.TextRange(failure.text.length))
+                viewModel.setDraft(key, restored)
+                inputState.edit {
+                    replace(0, length, restored.text)
+                    selection = restored.selection
+                }
+                failure.images.forEach(viewModel::addAttachment)
             }
-            failure.images.forEach(viewModel::addAttachment)
         }
     }
 

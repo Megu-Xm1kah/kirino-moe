@@ -10,6 +10,13 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class LocalChatStoreTest {
+    @Test fun submittingAnotherNewDraftRetiresTransferredFailure() {
+        val failure = FailedLocalSubmission("old prompt", emptyList())
+        val pending = LocalSendFailures().record("local-new-a", failure)
+        assertTrue(pending.remove("local-existing")["local-new-b"] === failure)
+        assertEquals(null, pending.remove("local-new-b")["local-new-c"])
+    }
+
     @Test fun failedFirstSendSurvivesNavigationUntilClaimedByANewLocalChat() {
         val failure = FailedLocalSubmission("retry", emptyList())
         val pending = LocalSendFailures().record("local-new-a", failure)
