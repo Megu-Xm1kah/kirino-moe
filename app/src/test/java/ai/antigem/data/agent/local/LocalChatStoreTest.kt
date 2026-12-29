@@ -10,6 +10,35 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class LocalChatStoreTest {
+    @Test fun failedFirstSendSurvivesNavigationUntilClaimedByANewLocalChat() {
+        val failure = FailedLocalSubmission("retry", emptyList())
+        val pending = LocalSendFailures().record("local-new-a", failure)
+        assertTrue(pending["local-new-a"] === failure)
+        assertEquals(null, pending["local-a"])
+        assertEquals(null, pending["new"])
+        assertTrue(pending["local-new-b"] === failure)
+        assertEquals(null, pending.consume("local-new-b", failure)["local-new-c"])
+    }
+
+    @Test fun staleOfferCannotConsumeAnIdenticalRetry() {
+        val old = FailedLocalSubmission("retry", emptyList())
+        val retry = FailedLocalSubmission("retry", emptyList())
+        val pending = LocalSendFailures().record("local-new-a", old).record("local-new-b", retry)
+        assertTrue(pending.consume("local-new-b", old)["local-new-c"] === retry)
+        assertEquals(null, pending.remove("local-new-b")["local-new-c"])
+    }
+
+    @Test fun savedFailuresAreBoundedAndPrunedIndependentlyOfFirstSend() {
+        val first = FailedLocalSubmission("first", emptyList())
+        var pending = LocalSendFailures().record("local-new-a", first)
+        for (i in 1..5) pending = pending.record("local-$i", FailedLocalSubmission("$i", emptyList()))
+        assertEquals(null, pending["local-1"])
+        assertEquals("2", pending["local-2"]?.text)
+        pending = pending.remove("local-2")
+        assertEquals(null, pending["local-2"])
+        assertTrue(pending["local-new-b"] === first)
+    }
+
     @Test fun promotionAndRollbackKeepOnlyTheMatchingLocalDraft() {
         assertTrue(sameLocalDraft("local-new-abc", "local-abc"))
         assertTrue(sameLocalDraft("local-abc", "local-new-abc"))

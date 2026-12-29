@@ -1604,9 +1604,10 @@ fun ChatScreen(
     LaunchedEffect(activeConversationKey, currentConv?.id, failedLocalSend, carryingFloatingDraft) {
         val failure = failedLocalSend ?: return@LaunchedEffect
         val key = activeConversationKey
-        if (viewModel.currentConversation.value?.id != key || carryingFloatingDraft) return@LaunchedEffect
+        if (viewModel.currentConversation.value?.id != key || syncingComposer || carryingFloatingDraft) return@LaunchedEffect
         // Navigation may have restored a parked draft, or the user may already be typing again.
-        if (inputState.text.isEmpty() && viewModel.attachments.value.isEmpty() && viewModel.getDraft(key).text.isEmpty()) {
+        if (inputState.text.isNotEmpty() || viewModel.getDraft(key).text.isNotEmpty()) return@LaunchedEffect
+        viewModel.localBackend.restoreFailure(key, failure) {
             val restored = TextFieldValue(failure.text, androidx.compose.ui.text.TextRange(failure.text.length))
             viewModel.setDraft(key, restored)
             inputState.edit {
@@ -1615,7 +1616,6 @@ fun ChatScreen(
             }
             failure.images.forEach(viewModel::addAttachment)
         }
-        viewModel.localBackend.consumeFailure(key, failure)
     }
 
     // Keep the open chat's draft in step with the input, after each frame rather than inside the key press

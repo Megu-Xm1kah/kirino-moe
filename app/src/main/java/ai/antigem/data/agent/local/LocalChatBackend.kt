@@ -271,6 +271,7 @@ class LocalChatBackend(
         }
         disk(id) {
             chats.delete(id)
+            failures.update { it.remove(id) }
             LocalLlmEngine.forget(id)
             reloadList()
         }
@@ -352,11 +353,15 @@ class LocalChatBackend(
 
     // ------------------------------------------------------------------ sending
 
-    private val failures = MutableStateFlow<Map<String, FailedLocalSubmission>>(emptyMap())
+    private val failures = MutableStateFlow(LocalSendFailures())
     internal val failedSubmissions = failures.asStateFlow()
 
-    internal fun consumeFailure(id: String, failure: FailedLocalSubmission) {
-        failures.update { if (it[id] === failure) it - id else it }
+    internal fun restoreFailure(id: String, failure: FailedLocalSubmission, restore: () -> Unit) {
+        active(id) {
+            if (failures.value[id] !== failure || store.attachments.value.isNotEmpty()) return@active
+            restore()
+            failures.update { it.consume(id, failure) }
+        }
     }
 
     override fun sendMessage(content: String) {
@@ -369,7 +374,7 @@ class LocalChatBackend(
         val conv = localConversation() ?: return false
         store.attachments.update { it.withoutSubmitted(attachments) }
         prune(attachments)
-        failures.update { it - conv.id }
+        failures.update { it.remove(conv.id) }
         sendNow(content, attachments, conv, fromComposer = true)
         return true
     }
@@ -543,7 +548,7 @@ class LocalChatBackend(
                     _conversationError.value = e.message ?: L.agent.localChatBackend.theModelFailed
                     emit()
                 }
-                if (submission != null && draft != null) failures.update { it + (draft.id to submission) }
+                if (submission != null && draft != null) failures.update { it.record(draft.id, submission) }
                 throw e
             } finally {
                 staged.close()
