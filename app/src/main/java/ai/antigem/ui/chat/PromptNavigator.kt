@@ -115,13 +115,15 @@ internal object PromptNav {
     }
 }
 
-/** Same rule as the chat's own "at bottom": the last row (or the working row after it) is on screen. */
-private fun isAtEnd(list: LazyListState): Boolean {
-    val info = list.layoutInfo
-    val total = info.totalItemsCount
-    if (total <= 1) return true
-    val last = info.visibleItemsInfo.lastOrNull() ?: return false
-    return last.index >= total - 2
+// A visible thought may still extend several screens below the jumped prompt.
+private fun isAtEnd(list: LazyListState): Boolean = !list.canScrollForward
+
+internal suspend fun jumpToPrompt(list: LazyListState, row: Int) {
+    PromptJumpHold.hold(list)
+    list.scrollToItem(row)
+    withFrameNanos { }
+    snapshotFlow { isAtEnd(list) }.first { it }
+    PromptJumpHold.release(list)
 }
 
 /** The row positions of the prompts in a chat's rows, worked out again only when the rows are a new list. */
@@ -323,14 +325,7 @@ fun PromptNavigator(
     val jumpToRow: (Int) -> Unit = remember(listState) {
         { row: Int ->
             jumpJob[0]?.cancel()
-            jumpJob[0] = scope.launch {
-                PromptJumpHold.hold(listState)
-                listState.scrollToItem(row)
-                // after the jump is laid out: at the end already, or wait until the user gets back there
-                withFrameNanos { }
-                if (!isAtEnd(listState)) snapshotFlow { isAtEnd(listState) }.first { it }
-                PromptJumpHold.release(listState)
-            }
+            jumpJob[0] = scope.launch { jumpToPrompt(listState, row) }
         }
     }
 

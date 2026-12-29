@@ -7,6 +7,18 @@ import org.junit.Test
 
 class StreamingThoughtTest {
     @Test
+    fun everyCandidateInsideAnExtendedGraphemeRevealsTheWholeCluster() {
+        for (cluster in listOf("👨‍👩‍👧‍👦", "🇵🇭", "e\u0301", "✈️", "👍🏽")) {
+            val source = cluster + "x".repeat(80)
+            for (candidate in 1 until cluster.length) {
+                // Force the bounded word search to fall back to this exact UTF-16 offset.
+                val padded = source.take(candidate * 20)
+                assertEquals(cluster, padded.take(thoughtRevealEnd(padded, 0, 20)))
+            }
+        }
+    }
+
+    @Test
     fun smallBurstRevealsWordsWithoutChangingWhitespace() {
         val source = "one two\n  three"
         val first = thoughtRevealEnd(source, 0, 10)

@@ -7,6 +7,8 @@ import android.provider.Settings
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.flow.first
+import java.text.BreakIterator
+import java.util.Locale
 import kotlin.math.ceil
 
 @Composable
@@ -35,8 +37,43 @@ internal fun thoughtRevealEnd(source: String, start: Int, ticksLeft: Int): Int {
     var end = minimum
     while (end < source.length && end - minimum < 12 && !source[end].isWhitespace()) end++
     if (end < source.length && !source[end].isWhitespace()) end = minimum
-    if (end < source.length && Character.isLowSurrogate(source[end])) end++
-    return end
+    return thoughtBoundary(source, start, end)
+}
+
+private val thoughtCharacters = ThreadLocal<BreakIterator>()
+
+private fun thoughtBoundary(text: String, start: Int, candidate: Int): Int {
+    if (candidate == text.length) return candidate
+    if (text[candidate].code < 128 && text[candidate - 1].code < 128 &&
+        !(text[candidate - 1] == '\r' && text[candidate] == '\n')) return candidate
+
+    // Keep the iterator's work and retained text independent of the full reasoning length.
+    val left = maxOf(start, candidate - 128)
+    val right = minOf(text.length, candidate + 128)
+    val iterator = thoughtCharacters.get() ?: BreakIterator.getCharacterInstance(Locale.ROOT)
+        .also { thoughtCharacters.set(it) }
+    iterator.setText(text.substring(left, right))
+    var end = left + iterator.following(candidate - left - 1)
+    while (end < right) {
+        val before = text.codePointBefore(end)
+        val after = text.codePointAt(end)
+        // Older character iterators can break at joiners and between regional indicators.
+        var splitFlag = false
+        if (after in 0x1F1E6..0x1F1FF) {
+            var pos = end
+            while (pos > left && text.codePointBefore(pos) in 0x1F1E6..0x1F1FF) {
+                pos -= 2
+                splitFlag = !splitFlag
+            }
+            if (pos <= left && left > start) return start
+        }
+        if (!splitFlag && before != 0x200D && after != 0x200D &&
+            after !in 0x1F3FB..0x1F3FF && after !in 0xFE00..0xFE0F &&
+            Character.getType(after) != Character.NON_SPACING_MARK.toInt()) return end
+        end = left + iterator.next()
+    }
+    // Defer an exceptionally long cluster until a safe boundary or the final flush.
+    return if (right == text.length) right else start
 }
 
 @Composable
