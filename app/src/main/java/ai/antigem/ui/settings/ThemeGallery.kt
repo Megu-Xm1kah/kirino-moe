@@ -60,7 +60,12 @@ import kotlinx.coroutines.launch
  * Light / Dark / Auto (the mode cards above) decides which of the two shows.
  */
 @Composable
-fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> Unit) {
+fun ThemeGallery(
+    cardBg: Color,
+    themeMode: String,
+    onSetThemeMode: (String) -> Unit,
+    extraLayoutContent: (@Composable () -> Unit)? = null
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lightId = ThemeManager.lightId
@@ -182,6 +187,10 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
             onDuplicate = { duplicateTheme(activeTheme) },
             onOpenBundles = { bundles = true },
             onSaveColors = { colorEdits = it },
+            themeMode = themeMode,
+            onSetThemeMode = onSetThemeMode,
+            onPickTheme = ::pick,
+            extraLayoutContent = extraLayoutContent,
             onSave = { updated ->
                 val bounded = updated.bounded()
                 appearanceDraft = bounded

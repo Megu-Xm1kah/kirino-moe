@@ -74,7 +74,11 @@ fun ThemeAppearanceSettings(
     onSaveColors: ((Map<String, Long>) -> Unit)? = null,
     onOpenFonts: (() -> Unit)? = null,
     onDuplicate: (() -> Unit)? = null,
-    onOpenBundles: (() -> Unit)? = null
+    onOpenBundles: (() -> Unit)? = null,
+    themeMode: String? = null,
+    onSetThemeMode: ((String) -> Unit)? = null,
+    onPickTheme: ((AppTheme) -> Unit)? = null,
+    extraLayoutContent: (@Composable () -> Unit)? = null
 ) {
     var open by remember { mutableStateOf(false) }
     SearchableSetting(
@@ -154,6 +158,10 @@ fun ThemeAppearanceSettings(
             onDismiss = { open = false },
             onSaveColors = onSaveColors,
             onOpenFonts = onOpenFonts,
+            themeMode = themeMode,
+            onSetThemeMode = onSetThemeMode,
+            onPickTheme = onPickTheme,
+            extraLayoutContent = extraLayoutContent,
             onSave = { updated ->
                 open = false
                 onSave(updated)

@@ -253,6 +253,8 @@ internal fun SettingsDialog(
     // Developer options (read once): their pages only while they are on
     remember(context) { ai.antigem.data.debug.DeveloperOptions.init(context) }
     val developerOn = ai.antigem.data.debug.DeveloperOptions.enabled
+    var quickStudioOpen by remember { mutableStateOf(false) }
+    var quickStudioCopyPending by remember { mutableStateOf<Pair<ThemeAppearance, Map<String, Long>>?>(null) }
     // pages that can be opened now (an agent that is off has no pages)
     val searchAvailable: (SettingsSection) -> Boolean = { s ->
         when (s) {
@@ -586,6 +588,8 @@ internal fun SettingsDialog(
                         codex = deps.codex,
                         dsh = deps.dsh,
                         onSearch = { navigator.searchOpen = true },
+                        onOpenStudio = { quickStudioOpen = true },
+                        onSetThemeMode = deps.onSetThemeMode,
                         onNavigate = { openSection(it) }
                     )
 
@@ -600,7 +604,10 @@ internal fun SettingsDialog(
                                 themeMode = deps.themeMode,
                                 cardBg = cardBg,
                                 cardBorder = cardBorder,
-                                onSetThemeMode = deps.onSetThemeMode
+                                onSetThemeMode = deps.onSetThemeMode,
+                                extraLayoutContent = {
+                                    StudioInlineLayoutSection(deps = deps, cardBg = cardBg, cardBorder = cardBorder)
+                                }
                             )
                         }
                     }
@@ -988,6 +995,62 @@ internal fun SettingsDialog(
                 )
             }
         }
+        if (quickStudioOpen) {
+            val activeTheme = ThemeManager.current
+            var pendingColors by remember(activeTheme.id, activeTheme.colors) { mutableStateOf(activeTheme.colors) }
+            AppearanceEditorDialog(
+                theme = activeTheme,
+                initialAppearance = activeTheme.appearance ?: ThemeAppearance(),
+                onDismiss = { quickStudioOpen = false },
+                onSaveColors = { pendingColors = it },
+                themeMode = deps.themeMode,
+                onSetThemeMode = deps.onSetThemeMode,
+                onPickTheme = { picked ->
+                    ThemeManager.select(picked, switchMode = false)
+                    val wantMode = if (picked.dark) "DARK" else "LIGHT"
+                    if (deps.themeMode != "SYSTEM" && deps.themeMode != wantMode) deps.onSetThemeMode(wantMode)
+                },
+                extraLayoutContent = {
+                    StudioInlineLayoutSection(deps = deps, cardBg = cardBg, cardBorder = cardBorder)
+                },
+                onSave = { updated ->
+                    val bounded = updated.bounded()
+                    if (activeTheme.builtIn) {
+                        quickStudioCopyPending = bounded to pendingColors
+                        quickStudioOpen = false
+                    } else {
+                        ThemeManager.saveCustom(
+                            activeTheme.copy(
+                                colors = pendingColors,
+                                appearance = bounded.takeUnless { it.isEmpty() }
+                            )
+                        )
+                        Toast.makeText(context, L.settings.themeAppearance.saved, Toast.LENGTH_SHORT).show()
+                        quickStudioOpen = false
+                    }
+                }
+            )
+        }
+        quickStudioCopyPending?.let { (draftAppearance, draftColors) ->
+            val base = ThemeManager.current
+            AppearanceCopyDialog(
+                theme = base,
+                onDismiss = { quickStudioCopyPending = null },
+                onCreate = { name ->
+                    quickStudioCopyPending = null
+                    coroutineScope.launch {
+                        duplicateThemeApp(base.copy(colors = draftColors), name, draftAppearance)
+                            .onSuccess { created ->
+                                ThemeManager.select(created, switchMode = false)
+                                Toast.makeText(context, L.settings.themeFonts.copyCreated, Toast.LENGTH_SHORT).show()
+                            }
+                            .onFailure {
+                                Toast.makeText(context, L.settings.themeGallery.themeDuplicateFailed, Toast.LENGTH_LONG).show()
+                            }
+                    }
+                }
+            )
+        }
     }
     } // ProvideBouncyOverscroll
 }
@@ -1015,6 +1078,8 @@ private fun MainSettingsMenu(
     dsh: ai.antigem.data.agent.dsh.DshChatBackend? = null,
     enabledAgents: Set<ai.antigem.domain.model.AgentKind> = setOf(ai.antigem.domain.model.AgentKind.AGY),
     onSearch: (() -> Unit)? = null,
+    onOpenStudio: (() -> Unit)? = null,
+    onSetThemeMode: ((String) -> Unit)? = null,
     onNavigate: (SettingsSection) -> Unit
 ) {
     val agyOn = ai.antigem.domain.model.AgentKind.AGY in enabledAgents
@@ -1168,11 +1233,8 @@ private fun MainSettingsMenu(
         else row(SettingsSection.TERMUX_SUPPORT, Icons.Outlined.Cable, c.accentIndigo)
     )
 
-    // Agents & AI card rows (rendered inside the section list's header, see AgentsAiCard): every harness gets
-    // its real mark and the same pill shape; Antigravity keeps its MCP count as a muted subtitle.
-    val agentsAiRows = listOfNotNull(
-        AgentsAiRowData(icon = Icons.Outlined.SmartToy, tint = MaterialTheme.colorScheme.primary,
-            title = SettingsSection.AGENTS.title, value = agentsSummary) { onNavigate(SettingsSection.AGENTS) },
+    // Compact 2-column harness tiles + 3-way footer (All Agents / Teams / Members) inside one sleek card.
+    val harnessTiles = listOfNotNull(
         if (agyOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.AGY, tint = c.info,
             title = SettingsSection.ANTIGRAVITY.title,
             subtitle = if (activeMcp > 0) "$activeMcp MCP" else null,
@@ -1187,19 +1249,13 @@ private fun MainSettingsMenu(
             title = SettingsSection.DSH.title, value = dshRowValue,
             valueColor = dshRowColor) { onNavigate(SettingsSection.DSH) } else null,
         if (localOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.LOCAL, tint = ai.antigem.ui.components.LocalAccent,
-            title = SettingsSection.LOCAL.title) { onNavigate(SettingsSection.LOCAL) } else null,
-        AgentsAiRowData(icon = Icons.Outlined.Groups, tint = c.accentIndigo,
-            title = SettingsSection.TEAMS.title) { onNavigate(SettingsSection.TEAMS) },
-        AgentsAiRowData(icon = Icons.Outlined.People, tint = c.accentPink,
-            title = SettingsSection.MEMBERS.title) { onNavigate(SettingsSection.MEMBERS) }
+            title = SettingsSection.LOCAL.title) { onNavigate(SettingsSection.LOCAL) } else null
     )
 
     val sections = listOf(
         SettingsSectionSpec(
             title = L.settings.dialog.appearance,
             items = listOf(
-                row(SettingsSection.THEMES, Icons.Outlined.Palette, c.accentPink, ai.antigem.theme.ThemeManager.current.name),
-                row(SettingsSection.APPEARANCE, Icons.Outlined.Tune, c.accentAlt),
                 row(SettingsSection.HOME_SCREEN, Icons.Outlined.Widgets, c.accentTeal),
                 row(SettingsSection.LANGUAGE, Icons.Outlined.Translate, c.accentTeal,
                     ai.antigem.i18n.LanguageManager.currentId.let { id -> ai.antigem.i18n.LanguageManager.languages.firstOrNull { it.id == id }?.name ?: if (id == ai.antigem.i18n.LanguageManager.ENGLISH) L.settings.dialog.english else id })
@@ -1260,11 +1316,11 @@ private fun MainSettingsMenu(
         modifier = Modifier
             .fillMaxSize()
             .bouncyVerticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         if (onSearch != null) {
             EditorialSearchBar(onSearch = onSearch)
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
         }
         EditorialStatusStrip(
             runtimeLabel = runtimeTile,
@@ -1273,18 +1329,39 @@ private fun MainSettingsMenu(
             themeLabel = ai.antigem.theme.ThemeManager.current.name,
             onRuntimeClick = { onNavigate(SettingsSection.SERVERS) },
             onAgentsClick = { onNavigate(SettingsSection.AGENTS) },
-            onThemeClick = { onNavigate(SettingsSection.THEMES) }
+            onThemeClick = { onOpenStudio?.invoke() ?: onNavigate(SettingsSection.THEMES) }
         )
-        AgentsAiCard(agentsAiRows)
+        Spacer(Modifier.height(8.dp))
+        UnifiedStudioHeroCard(
+            themeMode = themeMode,
+            onOpenStudio = { onOpenStudio?.invoke() ?: onNavigate(SettingsSection.THEMES) },
+            onOpenThemes = { onNavigate(SettingsSection.THEMES) },
+            onOpenLayout = { onNavigate(SettingsSection.APPEARANCE) },
+            onCycleMode = {
+                val next = when (themeMode.uppercase(Locale.US)) {
+                    "SYSTEM" -> "DARK"
+                    "DARK" -> "LIGHT"
+                    else -> "SYSTEM"
+                }
+                onSetThemeMode?.invoke(next)
+            }
+        )
+        AgentsAiGridCard(
+            harnesses = harnessTiles,
+            agentsSummary = agentsSummary,
+            onOpenAgents = { onNavigate(SettingsSection.AGENTS) },
+            onOpenTeams = { onNavigate(SettingsSection.TEAMS) },
+            onOpenMembers = { onNavigate(SettingsSection.MEMBERS) }
+        )
         sections.filter { it.items.isNotEmpty() }.forEach { section ->
             if (section.collapsible) {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
                 EditorialCollapsibleSectionCard(section)
             } else {
                 EditorialSectionCard(section)
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
     }
 }
 
@@ -1292,7 +1369,7 @@ private fun MainSettingsMenu(
 @Composable
 private fun EditorialSearchBar(onSearch: () -> Unit) {
     val c = ai.antigem.theme.LocalWindowColors.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(13.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1300,19 +1377,19 @@ private fun EditorialSearchBar(onSearch: () -> Unit) {
             .background(c.surface.copy(alpha = 0.72f))
             .border(BorderStroke(0.75.dp, c.border.copy(alpha = 0.25f)), shape)
             .clickable(onClick = onSearch)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = Icons.Outlined.Search,
             contentDescription = null,
             tint = c.textSecondary.copy(alpha = 0.72f),
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(17.dp)
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(9.dp))
         Text(
             text = L.settings.search.searchSettings,
-            fontSize = 14.sp,
+            fontSize = 13.5.sp,
             color = c.textSecondary.copy(alpha = 0.72f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1422,18 +1499,18 @@ private fun EditorialSectionEyebrow(title: String) {
     val c = ai.antigem.theme.LocalWindowColors.current
     Text(
         text = title.uppercase(Locale.getDefault()),
-        fontSize = 11.sp,
+        fontSize = 10.5.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.7.sp,
         color = c.textSecondary.copy(alpha = 0.72f),
-        modifier = Modifier.padding(start = 6.dp, top = 16.dp, bottom = 6.dp)
+        modifier = Modifier.padding(start = 6.dp, top = 12.dp, bottom = 5.dp)
     )
 }
 
 @Composable
 private fun EditorialGroupCard(content: @Composable ColumnScope.() -> Unit) {
     val c = ai.antigem.theme.LocalWindowColors.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(15.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1448,7 +1525,7 @@ private fun EditorialGroupCard(content: @Composable ColumnScope.() -> Unit) {
 private fun EditorialRowDivider() {
     val c = ai.antigem.theme.LocalWindowColors.current
     HorizontalDivider(
-        modifier = Modifier.padding(start = 48.dp, end = 14.dp),
+        modifier = Modifier.padding(start = 48.dp, end = 12.dp),
         thickness = 0.5.dp,
         color = c.border.copy(alpha = 0.14f)
     )
@@ -1559,36 +1636,38 @@ private fun EditorialSettingsRow(item: SettingsRowItem) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = item.onClick)
-            .heightIn(min = 48.dp)
-            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            .heightIn(min = 42.dp)
+            .padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(item.tint.copy(alpha = 0.13f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = item.icon,
                 contentDescription = null,
                 tint = item.tint,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = item.title,
-                fontSize = 14.5.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (!item.subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(1.dp))
                 Text(
                     text = item.subtitle,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     color = c.textSecondary.copy(alpha = 0.72f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1604,11 +1683,11 @@ private fun EditorialSettingsRow(item: SettingsRowItem) {
             } else {
                 Text(
                     text = value,
-                    fontSize = 12.5.sp,
+                    fontSize = 11.5.sp,
                     color = c.textSecondary.copy(alpha = 0.75f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 150.dp)
+                    modifier = Modifier.widthIn(max = 140.dp)
                 )
             }
         }
@@ -1616,12 +1695,146 @@ private fun EditorialSettingsRow(item: SettingsRowItem) {
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
             tint = onSurface.copy(alpha = 0.30f),
-            modifier = Modifier.padding(start = 4.dp).size(18.dp)
+            modifier = Modifier.padding(start = 3.dp).size(16.dp)
         )
     }
 }
 
-/** One row of the main page's Agents & AI card: a harness row carries its [agent] (shown as a real mark), others a plain [icon]. */
+/** Unified Theme & Appearance Studio hero card merging Themes + Appearance into one compact launcher. */
+@Composable
+private fun UnifiedStudioHeroCard(
+    themeMode: String,
+    onOpenStudio: () -> Unit,
+    onOpenThemes: () -> Unit,
+    onOpenLayout: () -> Unit,
+    onCycleMode: () -> Unit
+) {
+    val c = ai.antigem.theme.LocalWindowColors.current
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val active = ThemeManager.current
+    val modeLabel = when (themeMode.uppercase(Locale.US)) {
+        "LIGHT" -> L.settings.dialog.light
+        "DARK" -> L.settings.dialog.dark
+        else -> L.settings.dialog.autoSystem
+    }
+    EditorialGroupCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenStudio)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(c.primary.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Outlined.Palette, null, tint = c.primary, modifier = Modifier.size(19.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Theme & Appearance Studio",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(c.primary))
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(c.accentAlt))
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(c.accentPink))
+                    Text(
+                        "${active.name} · $modeLabel",
+                        fontSize = 11.5.sp,
+                        color = c.textSecondary.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Surface(
+                onClick = onOpenStudio,
+                shape = RoundedCornerShape(10.dp),
+                color = c.primary.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, c.primary.copy(alpha = 0.36f))
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Outlined.Tune, null, tint = c.primary, modifier = Modifier.size(14.dp))
+                    Text("Studio", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = c.primary)
+                }
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = c.border.copy(alpha = 0.14f))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            StudioQuickAction(
+                icon = Icons.Outlined.AutoAwesome,
+                label = L.common.themes,
+                onClick = onOpenThemes,
+                modifier = Modifier.weight(1f)
+            )
+            StudioQuickAction(
+                icon = Icons.Outlined.DashboardCustomize,
+                label = L.settings.dialog.appearance,
+                onClick = onOpenLayout,
+                modifier = Modifier.weight(1f)
+            )
+            StudioQuickAction(
+                icon = Icons.Outlined.DarkMode,
+                label = modeLabel,
+                onClick = onCycleMode,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioQuickAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = onSurface.copy(alpha = 0.68f), modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(
+            label,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = onSurface.copy(alpha = 0.85f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** One row/tile of the main page's Agents & AI card. */
 private class AgentsAiRowData(
     val agent: ai.antigem.domain.model.AgentKind? = null,
     val icon: ImageVector? = null,
@@ -1633,74 +1846,136 @@ private class AgentsAiRowData(
     val onNavigate: () -> Unit
 )
 
-/** The main page's Agents & AI card (same editorial glass frame as other section cards), with real harness marks. */
+/** Compact 2-column harness grid + 3-way footer (All Agents / Teams / Members). */
 @Composable
-private fun AgentsAiCard(rows: List<AgentsAiRowData>) {
+private fun AgentsAiGridCard(
+    harnesses: List<AgentsAiRowData>,
+    agentsSummary: String,
+    onOpenAgents: () -> Unit,
+    onOpenTeams: () -> Unit,
+    onOpenMembers: () -> Unit
+) {
+    val c = ai.antigem.theme.LocalWindowColors.current
+    val onSurface = MaterialTheme.colorScheme.onSurface
     Column(Modifier.fillMaxWidth()) {
         EditorialSectionEyebrow(L.settings.dialog.agentsAi)
         EditorialGroupCard {
-            rows.forEachIndexed { index, row ->
-                HarnessSettingsRow(row)
-                if (index < rows.lastIndex) {
-                    EditorialRowDivider()
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                harnesses.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        pair.forEach { h ->
+                            Surface(
+                                onClick = h.onNavigate,
+                                shape = RoundedCornerShape(11.dp),
+                                color = onSurface.copy(alpha = 0.045f),
+                                border = BorderStroke(0.75.dp, c.border.copy(alpha = 0.16f)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (h.agent != null) {
+                                        AgentMark(h.agent, size = 20.dp)
+                                    } else {
+                                        Icon(h.icon ?: Icons.Outlined.SmartToy, null, tint = h.tint, modifier = Modifier.size(18.dp))
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            h.title,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val statusText = h.value ?: h.subtitle
+                                        if (!statusText.isNullOrBlank()) {
+                                            val dotColor = h.valueColor
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                if (dotColor != null) {
+                                                    Box(Modifier.size(5.5.dp).clip(CircleShape).background(dotColor))
+                                                }
+                                                Text(
+                                                    statusText,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = dotColor ?: c.textSecondary.copy(alpha = 0.72f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
                 }
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = c.border.copy(alpha = 0.14f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                StudioQuickAction(
+                    icon = Icons.Outlined.SmartToy,
+                    label = agentsSummary,
+                    onClick = onOpenAgents,
+                    modifier = Modifier.weight(1f)
+                )
+                StudioQuickAction(
+                    icon = Icons.Outlined.Groups,
+                    label = SettingsSection.TEAMS.title,
+                    onClick = onOpenTeams,
+                    modifier = Modifier.weight(1f)
+                )
+                StudioQuickAction(
+                    icon = Icons.Outlined.People,
+                    label = SettingsSection.MEMBERS.title,
+                    onClick = onOpenMembers,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
 }
 
-/** One Agents & AI row: editorial bare icon layout, with real [AgentMark] for harness rows. */
+/** Renders the Appearance layout & bars settings cleanly inside Studio's Right Sidebar Layout tab. */
 @Composable
-private fun HarnessSettingsRow(row: AgentsAiRowData) {
-    val c = ai.antigem.theme.LocalWindowColors.current
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = row.onNavigate).heightIn(min = 48.dp)
-            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        val agent = row.agent
-        Box(
-            modifier = Modifier.size(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            if (agent != null) {
-                AgentMark(agent, size = 22.dp)
-            } else {
-                Icon(row.icon ?: Icons.Outlined.SmartToy, null, tint = row.tint, modifier = Modifier.size(20.dp))
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                row.title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = onSurface,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            if (!row.subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(1.dp))
-                Text(
-                    row.subtitle, fontSize = 12.sp, color = c.textSecondary.copy(alpha = 0.72f),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        val value = row.value
-        if (!value.isNullOrBlank()) {
-            Spacer(Modifier.width(8.dp))
-            val valueColor = row.valueColor
-            if (valueColor != null) {
-                EditorialStatusPill(value, valueColor)
-            } else {
-                Text(
-                    value, fontSize = 12.5.sp, color = c.textSecondary.copy(alpha = 0.75f),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp)
-                )
-            }
-        }
-        Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-            tint = onSurface.copy(alpha = 0.30f), modifier = Modifier.padding(start = 4.dp).size(18.dp)
+private fun StudioInlineLayoutSection(
+    deps: SettingsDeps,
+    cardBg: Color,
+    cardBorder: BorderStroke
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        TypographySettings(
+            chatFontScale = deps.chatFontScale,
+            onSetChatFontScale = deps.onSetChatFontScale,
+            onApplyAppFontScale = deps.onApplyAppFontScale,
+            groupAgentSteps = deps.groupAgentSteps,
+            onToggleGroupAgentSteps = deps.onToggleGroupAgentSteps,
+            groupStepsMin = deps.groupStepsMin,
+            onSetGroupStepsMin = deps.onSetGroupStepsMin,
+            showMessageStats = deps.showMessageStats,
+            onToggleShowMessageStats = deps.onToggleShowMessageStats,
+            cardBg = cardBg,
+            cardBorder = cardBorder
         )
+        FloatingNavigationRows()
     }
 }
 
@@ -1932,7 +2207,8 @@ private fun ThemesSubScreen(
     themeMode: String,
     cardBg: Color,
     cardBorder: BorderStroke,
-    onSetThemeMode: (String) -> Unit
+    onSetThemeMode: (String) -> Unit,
+    extraLayoutContent: (@Composable () -> Unit)? = null
 ) {
     val c = ai.antigem.theme.LocalWindowColors.current
     Column(
@@ -1966,7 +2242,12 @@ private fun ThemesSubScreen(
         }
 
         // Which light theme and which dark theme (built-in and custom ones)
-        ThemeGallery(cardBg = cardBg, themeMode = themeMode, onSetThemeMode = onSetThemeMode)
+        ThemeGallery(
+            cardBg = cardBg,
+            themeMode = themeMode,
+            onSetThemeMode = onSetThemeMode,
+            extraLayoutContent = extraLayoutContent
+        )
     }
 }
 

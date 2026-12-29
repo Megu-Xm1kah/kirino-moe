@@ -851,7 +851,7 @@ internal fun AppearanceSubScreen(
 }
 
 @Composable
-private fun TypographySettings(
+internal fun TypographySettings(
     chatFontScale: Float, onSetChatFontScale: (Float) -> Unit, onApplyAppFontScale: (Float) -> Unit,
     groupAgentSteps: Boolean, onToggleGroupAgentSteps: (Boolean) -> Unit, groupStepsMin: Int,
     onSetGroupStepsMin: (Int) -> Unit, showMessageStats: Boolean, onToggleShowMessageStats: (Boolean) -> Unit,

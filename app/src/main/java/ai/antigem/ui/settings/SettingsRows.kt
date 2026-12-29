@@ -63,8 +63,8 @@ fun SettingsRowList(
     Column(
         modifier.fillMaxSize()
             .bouncyVerticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         header?.invoke()
         groups.filter { it.isNotEmpty() }.forEach { SettingsRowGroup(it, cardBg) }
@@ -98,8 +98,8 @@ fun SettingsSectionList(
     Column(
         modifier.fillMaxSize()
             .bouncyVerticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         header?.invoke()
         sections.filter { it.items.isNotEmpty() }.forEach { section ->
@@ -183,7 +183,7 @@ private fun CollapsibleSectionCard(section: SettingsSectionSpec, cardBg: Color) 
 /** Rows in one rounded card, split by thin dividers that start after the icon. */
 @Composable
 fun SettingsRowGroup(items: List<SettingsRowItem>, cardBg: Color) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(16.dp)
     Column(
         Modifier
             .fillMaxWidth()
@@ -202,7 +202,7 @@ private fun SettingsRowColumn(items: List<SettingsRowItem>) {
         SettingsRow(item)
         if (i < items.lastIndex) {
             HorizontalDivider(
-                modifier = Modifier.padding(start = 60.dp),
+                modifier = Modifier.padding(start = 52.dp),
                 thickness = 0.6.dp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
             )
@@ -217,26 +217,26 @@ private fun SettingsRow(item: SettingsRowItem) {
         Modifier
             .fillMaxWidth()
             .clickable(onClick = item.onClick)
-            .heightIn(min = 52.dp)
-            .padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+            .heightIn(min = 46.dp)
+            .padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(item.tint.copy(alpha = 0.14f)),
+            Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(item.tint.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(item.icon, null, tint = item.tint, modifier = Modifier.size(19.dp))
+            Icon(item.icon, null, tint = item.tint, modifier = Modifier.size(17.dp))
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                item.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = onSurface,
+                item.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = onSurface,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             if (!item.subtitle.isNullOrBlank()) {
                 Spacer(Modifier.height(1.dp))
                 Text(
-                    item.subtitle, fontSize = 12.sp, color = onSurface.copy(alpha = 0.5f),
+                    item.subtitle, fontSize = 11.5.sp, color = onSurface.copy(alpha = 0.5f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -254,23 +254,23 @@ private fun SettingsRow(item: SettingsRowItem) {
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(valueColor))
+                    Box(Modifier.size(5.5.dp).clip(CircleShape).background(valueColor))
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        value, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = valueColor,
+                        value, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = valueColor,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 130.dp)
                     )
                 }
             } else {
                 Text(
-                    value, fontSize = 12.5.sp, color = onSurface.copy(alpha = 0.55f),
+                    value, fontSize = 12.sp, color = onSurface.copy(alpha = 0.55f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp)
                 )
             }
         }
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-            tint = onSurface.copy(alpha = 0.35f), modifier = Modifier.padding(start = 2.dp).size(20.dp)
+            tint = onSurface.copy(alpha = 0.35f), modifier = Modifier.padding(start = 2.dp).size(18.dp)
         )
     }
 }
