@@ -930,27 +930,38 @@ class BrowserSessionManager private constructor() {
         return true
     }
 
+    private fun disposeTab(tab: BrowserTabSession, clearData: Boolean = false) {
+        tab.pendingDialog?.answer(false)
+        tab.pendingDialog = null
+        BrowserCdp.forget(tab.id)
+        WebDebug.forgetSignIn(tab.id)
+        BrowserAgentIndicator.clear(tab.id)
+        BrowserAgentLock.forget(tab.id)
+
+        fun releaseView() {
+            restoreAutomationInput(tab.id)
+            val view = tab.webView ?: return
+            tab.webView = null
+            fun attempt(action: () -> Unit) {
+                runCatching(action).onFailure { Log.w(TAG, "WebView cleanup failed for tab ${tab.id}", it) }
+            }
+            attempt { view.onPause() }
+            if (clearData) {
+                attempt { view.stopLoading() }
+                attempt { view.clearHistory() }
+                attempt { view.clearFormData() }
+                attempt { view.clearSslPreferences() }
+            }
+            attempt { (view.parent as? ViewGroup)?.removeView(view) }
+            attempt { view.destroy() }
+        }
+        // Data clearing already runs on main and must finish before shared storage is wiped.
+        if (clearData) releaseView() else mainHandler.post { releaseView() }
+    }
+
     fun closeAllTabs() {
         exitFullscreen()
-        // tabs is cleared below, before this post runs: work on a copy
-        val closing = tabs.toList()
-        mainHandler.post {
-            closing.forEach { tabToRemove ->
-                WebDebug.forgetSignIn(tabToRemove.id)
-                try {
-                    // now, not posted again: the WebView is destroyed just below
-                    restoreAutomationInput(tabToRemove.id)
-                    tabToRemove.webView?.onPause()
-                    tabToRemove.webView?.let { wv ->
-                        (wv.parent as? ViewGroup)?.removeView(wv)
-                        wv.destroy()
-                    }
-                    tabToRemove.webView = null
-                } catch (e: Exception) {
-                    Log.w(TAG, "Error destroying WebView", e)
-                }
-            }
-        }
+        tabs.toList().forEach { disposeTab(it) }
         tabs.clear()
         activeTabId = null
         persistTabs()
@@ -961,25 +972,7 @@ class BrowserSessionManager private constructor() {
         if (index == -1) return false
         val tabToRemove = tabs[index]
         if (fullscreenTab == tabId) exitFullscreen()
-        setAutomationInput(tabToRemove, false)
-        tabToRemove.pendingDialog?.answer(false)
-        tabToRemove.pendingDialog = null
-        BrowserCdp.forget(tabId)
-        WebDebug.forgetSignIn(tabId)
-        BrowserAgentIndicator.clear(tabId)
-        BrowserAgentLock.forget(tabId)
-        mainHandler.post {
-            try {
-                tabToRemove.webView?.onPause()
-                tabToRemove.webView?.let { wv ->
-                    (wv.parent as? ViewGroup)?.removeView(wv)
-                    wv.destroy()
-                }
-                tabToRemove.webView = null
-            } catch (e: Exception) {
-                Log.w(TAG, "Error destroying WebView for tab $tabId", e)
-            }
-        }
+        disposeTab(tabToRemove)
         tabs.removeAt(index)
 
         if (tabs.isEmpty()) {
@@ -1001,25 +994,12 @@ class BrowserSessionManager private constructor() {
         mainHandler.post {
             exitFullscreen()
             val ctx = context.applicationContext
-            tabs.forEach { restoreAutomationInput(it.id) }
             // HTTP cache is shared by all WebViews, but clearing it needs an instance
             val tabView = tabs.firstNotNullOfOrNull { it.webView }
             val cacheView = tabView ?: WebView(ctx)
             cacheView.clearCache(true)
             if (tabView == null) runCatching { cacheView.destroy() }
-            tabs.forEach { tab ->
-                tab.webView?.let { wv ->
-                    runCatching {
-                        wv.stopLoading()
-                        wv.clearHistory()
-                        wv.clearFormData()
-                        wv.clearSslPreferences()
-                        (wv.parent as? ViewGroup)?.removeView(wv)
-                        wv.destroy()
-                    }
-                }
-                tab.webView = null
-            }
+            tabs.toList().forEach { disposeTab(it, clearData = true) }
             tabs.clear()
             activeTabId = null
             BrowserBookmarksStore(ctx).state = PersistedTabState(emptyList(), null)
