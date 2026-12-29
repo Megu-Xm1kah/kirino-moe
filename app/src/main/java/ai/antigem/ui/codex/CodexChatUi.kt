@@ -27,6 +27,8 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
@@ -48,6 +50,7 @@ import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import ai.antigem.ui.drawer.FocusSheet as ModalBottomSheet
 import androidx.compose.material3.HorizontalDivider
@@ -800,19 +803,24 @@ private fun CodexModelRow(
     profileControl: (@Composable () -> Unit)? = null,
     onPick: () -> Unit
 ) {
+    var expanded by remember(m.id) { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
             .background(if (isOn) CodexAccent.copy(alpha = 0.1f) else colors.background)
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                .selectable(selected = isOn, role = Role.RadioButton, onClick = onPick)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Modifier.fillMaxWidth().then(
+                if (isOn) Modifier.selectable(selected = true, role = Role.RadioButton, onClick = onPick) else Modifier
+            ),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier.weight(1f).heightIn(min = 52.dp)
+                    .then(if (isOn) Modifier else Modifier.selectable(selected = false, role = Role.RadioButton, onClick = onPick))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
                 Text(m.displayName + if (m.isDefault) " · ${L.common.default}" else "",
                     color = colors.onSurface, fontSize = 14.sp, lineHeight = 19.sp,
                     fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -821,9 +829,22 @@ private fun CodexModelRow(
                     maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
             }
-            if (isOn) Icon(Icons.Outlined.Check, null, tint = CodexAccent, modifier = Modifier.size(18.dp))
+            if (isOn) {
+                Icon(Icons.Outlined.Check, null, tint = CodexAccent,
+                    modifier = Modifier.padding(15.dp).size(18.dp))
+            } else if (profileControl != null) {
+                val action = if (expanded) L.common.collapse else L.common.expand
+                IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = "$action · ${L.common.default} · ${m.displayName}",
+                        tint = if (expanded) CodexAccent else colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
-        if (isOn && profileControl != null) {
+        if ((isOn || expanded) && profileControl != null) {
             Box(Modifier.padding(horizontal = 10.dp).padding(bottom = 6.dp)) { profileControl() }
         }
     }
