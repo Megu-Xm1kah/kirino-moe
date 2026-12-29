@@ -63,7 +63,9 @@ sealed class ChatFeedItem(val key: String, val contentType: String) {
         val expanded: Boolean,
         val live: Boolean,
         val startedAt: Long,
-        val endedAt: Long
+        val endedAt: Long,
+        val connectedAbove: Boolean = false,
+        val connectedBelow: Boolean = false
     ) : ChatFeedItem("steps_$id", "STEP_GROUP")
 }
 
@@ -96,6 +98,9 @@ object StepGroups {
 
     private const val GROUP_KEY_PREFIX = "steps_block_"
 
+    private fun MarkdownBlock.AgentTool.isNotice() =
+        toolCall.toolType == ToolType.SYSTEM_NOTIFICATION || toolCall.name == "system_notice"
+
     fun isStep(item: ChatFeedItem): Boolean {
         if (item !is ChatFeedItem.AssistantBlock) return false
         return when (val block = item.block) {
@@ -104,7 +109,7 @@ object StepGroups {
                 val t = block.toolCall
                 t.status != "PENDING_APPROVAL" && t.status != "AWAITING_CHOICE" &&
                     t.toolType != ToolType.ASK_CHOICE && t.toolType != ToolType.GENERATE_IMAGE &&
-                    t.toolType != ToolType.SYSTEM_NOTIFICATION && t.name != "system_notice" &&
+                    !block.isNotice() &&
                     !t.output.startsWith("data:image/") && !(t.output.startsWith("file://") && t.output.matches(IMAGE_FILE))
             }
             else -> false
@@ -126,16 +131,25 @@ object StepGroups {
         val byId by lazy { messages.associateBy { it.id } }
         val out = ArrayList<ChatFeedItem>(items.size)
         val messagesWithRun = HashSet<String>()
+        var previousHeader = -1
         var i = 0
         while (i < items.size) {
             val item = items[i]
+            val previous = out.getOrNull(previousHeader) as? ChatFeedItem.StepGroup
+            if (item !is ChatFeedItem.AssistantBlock || item.messageId != previous?.steps?.first()?.messageId) {
+                previousHeader = -1
+            }
             if (!isStep(item)) {
+                if (((item as? ChatFeedItem.AssistantBlock)?.block as? MarkdownBlock.AgentTool)?.isNotice() != true) {
+                    previousHeader = -1
+                }
                 out.add(item)
                 i++
                 continue
             }
             var j = i
-            while (j < items.size && isStep(items[j])) j++
+            val messageId = (item as ChatFeedItem.AssistantBlock).messageId
+            while (j < items.size && (items[j] as? ChatFeedItem.AssistantBlock)?.messageId == messageId && isStep(items[j])) j++
             @Suppress("UNCHECKED_CAST")
             val run = items.subList(i, j).toList() as List<ChatFeedItem.AssistantBlock>
             val next = items.getOrNull(j)
@@ -143,6 +157,7 @@ object StepGroups {
             val first = run.first()
             val firstOfReply = messagesWithRun.add(first.messageId)
             if (run.size < minSteps) {
+                previousHeader = -1
                 out.addAll(run)
                 continue
             }
@@ -167,7 +182,17 @@ object StepGroups {
                 ended = if (started > 0) endedAt.getOrPut(key) { now } else 0L
             }
             val open = key in expandedKeys
-            out.add(ChatFeedItem.StepGroup(first.key, run, open, live, started, ended))
+            // Only extend the rail once a second header confirms the intervening notices belong on it.
+            val connected = previousHeader >= 0
+            if (connected && previous != null) {
+                out[previousHeader] = previous.copy(connectedBelow = true)
+                val lastChild = previousHeader + if (previous.expanded) previous.steps.size else 0
+                for (index in maxOf(previousHeader + 1, lastChild) until out.size) {
+                    out[index] = (out[index] as ChatFeedItem.AssistantBlock).copy(timelineEnd = false)
+                }
+            }
+            previousHeader = out.size
+            out.add(ChatFeedItem.StepGroup(first.key, run, open, live, started, ended, connectedAbove = connected))
             if (open) run.forEachIndexed { index, step -> out.add(step.copy(timelineEnd = index == run.lastIndex)) }
         }
         return out

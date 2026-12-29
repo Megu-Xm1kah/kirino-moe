@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -68,6 +69,7 @@ import ai.antigem.ui.components.a11yMinTouchTarget
  */
 @Composable
 fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
     val summary = remember(group.steps) { summarize(group.steps) }
     val liveText = remember(group.steps) {
         liveStepLabel(group.steps) ?: when {
@@ -104,10 +106,10 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
     Row(
         modifier = modifier
             .drawBehind {
-                val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) 12.dp.toPx() else size.width - 12.dp.toPx()
-                val rail = liveColor.copy(alpha = 0.35f)
-                if (group.expanded) drawLine(rail, Offset(x, center.y + 9.dp.toPx()), Offset(x, size.height), 1.5.dp.toPx())
-                if (group.expanded) drawCircle(rail, 8.dp.toPx(), Offset(x, center.y))
+                val x = stepRailX()
+                if (group.connectedAbove) drawLine(rail, Offset(x, 0f), Offset(x, center.y - 8.dp.toPx()), 1.5.dp.toPx())
+                if (group.expanded || group.connectedBelow) drawLine(rail, Offset(x, center.y + 8.dp.toPx()), Offset(x, size.height), 1.5.dp.toPx())
+                drawCircle(rail, 8.dp.toPx(), Offset(x, center.y))
             }
             .a11yMinTouchTarget(LocalTalkBackOn.current)
             .heightIn(min = 36.dp)
@@ -123,17 +125,19 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
             )
             // TalkBack: "…, Collapsed, Button, double-tap to show steps" (the ticking clock is not in here on purpose)
             .semantics { stateDescription = if (group.expanded) L.components.a11y.expanded else L.components.a11y.collapsed }
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        when {
-            group.live -> Box(Modifier.size(7.dp).background(liveColor, CircleShape))
-            summary.failed > 0 -> Icon(Icons.Default.Warning, contentDescription = null, tint = errorColor, modifier = Modifier.size(13.dp))
-            // rejected is not success: a neutral X, never the green double check
-            summary.rejected > 0 -> Icon(Icons.Default.Close, contentDescription = null, tint = mutedColor, modifier = Modifier.size(13.dp))
-            else -> Icon(Icons.Default.DoneAll, contentDescription = null, tint = successColor, modifier = Modifier.size(13.dp))
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            when {
+                group.live -> Box(Modifier.size(7.dp).background(liveColor, CircleShape))
+                summary.failed > 0 -> Icon(Icons.Default.Warning, contentDescription = null, tint = errorColor, modifier = Modifier.size(13.dp))
+                // rejected is not success: a neutral X, never the green double check
+                summary.rejected > 0 -> Icon(Icons.Default.Close, contentDescription = null, tint = mutedColor, modifier = Modifier.size(13.dp))
+                else -> Icon(Icons.Default.DoneAll, contentDescription = null, tint = successColor, modifier = Modifier.size(13.dp))
+            }
         }
-        Spacer(Modifier.width(5.dp))
+        Spacer(Modifier.width(6.dp))
         Row(if (group.live) Modifier.weight(1f, fill = false) else Modifier, verticalAlignment = Alignment.CenterVertically) {
             if (group.live) {
                 if (group.startedAt > 0) {
@@ -201,6 +205,11 @@ private fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>): String? {
         is MarkdownBlock.AgentThought -> if (block.isStreaming) L.chat.stepGroupPill.thinking else null
         else -> null
     }
+}
+
+internal fun DrawScope.stepRailX(): Float {
+    val inset = 24.dp.roundToPx() / 2f
+    return if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) inset else size.width - inset
 }
 
 /** "Working 12s": the only text that changes every second, so a tick redraws just this (once, right on the second). */

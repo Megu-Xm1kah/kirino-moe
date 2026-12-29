@@ -1,0 +1,59 @@
+package ai.antigem.ui.chat
+
+import ai.antigem.domain.model.ToolCall
+import ai.antigem.domain.model.ToolType
+import ai.antigem.ui.chat.ChatFeedItem.AssistantBlock
+import ai.antigem.ui.chat.ChatFeedItem.StepGroup
+import ai.antigem.ui.components.MarkdownBlock
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class StepGroupsTest {
+    private fun row(index: Int, block: MarkdownBlock = MarkdownBlock.AgentThought("thinking")) =
+        AssistantBlock("reply", index, block, false, false)
+
+    private val notice = MarkdownBlock.AgentTool(ToolCall(command = "", toolType = ToolType.SYSTEM_NOTIFICATION))
+    private val named = MarkdownBlock.AgentTool(ToolCall(command = "", name = "system_notice"))
+    private val rows = listOf(row(0), row(1, notice), row(2, named), row(3), row(4, notice))
+
+    @Test fun connectsOnlyBoundedNoticesForEveryExpansionCombination() {
+        for (first in listOf(false, true)) for (last in listOf(false, true)) {
+            val open = buildSet {
+                if (first) add("steps_${rows[0].key}")
+                if (last) add("steps_${rows[3].key}")
+            }
+            val feed = StepGroups.apply(rows, true, 1, open, emptyList())
+            val headers = feed.filterIsInstance<StepGroup>()
+            assertEquals(2, headers.size)
+            assertFalse(headers.first().connectedAbove)
+            assertTrue(headers.first().connectedBelow)
+            assertTrue(headers.last().connectedAbove)
+            assertFalse(headers.last().connectedBelow)
+            val blocks = feed.filterIsInstance<AssistantBlock>()
+            assertEquals(rows.filter { it.blockIndex != 0 || first }.filter { it.blockIndex != 3 || last }.map { it.key },
+                blocks.map { it.key })
+            for (block in blocks) when (block.blockIndex) {
+                4 -> assertNull(block.timelineEnd)
+                3 -> assertEquals(true, block.timelineEnd)
+                else -> assertEquals(false, block.timelineEnd)
+            }
+        }
+    }
+
+    @Test fun textAndMessageChangesBreakConnections() {
+        val feed = StepGroups.apply(listOf(row(0), row(1, notice), row(2, MarkdownBlock.Paragraph("answer")),
+            row(3), row(0).copy(messageId = "next")), true, 1, emptySet(), emptyList())
+        val headers = feed.filterIsInstance<StepGroup>()
+        assertEquals(3, headers.size)
+        assertTrue(headers.none { it.connectedAbove || it.connectedBelow })
+        assertTrue(feed.filterIsInstance<AssistantBlock>().all { it.timelineEnd == null })
+    }
+
+    @Test fun disabledAndBelowThresholdRowsStayUntouched() {
+        assertEquals(rows, StepGroups.apply(rows, false, 1, emptySet(), emptyList()))
+        assertEquals(rows, StepGroups.apply(rows, true, 2, emptySet(), emptyList()))
+    }
+}

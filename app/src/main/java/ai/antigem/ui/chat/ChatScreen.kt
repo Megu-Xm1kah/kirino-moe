@@ -6182,8 +6182,8 @@ private fun ChatFeedSection(
                                 .padding(horizontal = 16.dp)
                                 .then(if (end == null) Modifier else Modifier.drawBehind {
                                     val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
-                                    val x = if (rtl) size.width - 12.dp.toPx() else 12.dp.toPx()
-                                    val y = minOf(center.y, 22.dp.toPx())
+                                    val x = stepRailX()
+                                    val y = center.y
                                     drawLine(rail, Offset(x, 0f), Offset(x, if (end) y else size.height), 1.5.dp.toPx())
                                     drawLine(rail, Offset(x, y), Offset(x + (if (rtl) -10f else 10f).dp.toPx(), y), 1.5.dp.toPx())
                                     drawCircle(rail, 3.dp.toPx(), Offset(x, y))
