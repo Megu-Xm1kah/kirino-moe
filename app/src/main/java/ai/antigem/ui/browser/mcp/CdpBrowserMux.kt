@@ -203,6 +203,16 @@ internal class UpstreamSocket private constructor(private val socket: LocalSocke
 }
 
 /** The browser tabs AntiGem's DevTools endpoint shows, and what it does to them. */
+/** Round both edges once, allowing subpixel noise but never clipping a requested pixel. */
+internal fun captureSpan(start: Double, extent: Double, ratio: Double, limit: Int): IntRange {
+    val first = (start * ratio).roundToInt()
+    val end = ((start + extent) * ratio).roundToInt()
+    require(first >= 0 && end <= limit && end > first && ratio.isFinite() && ratio > 0) {
+        "Requested clip is empty or extends outside the captured bitmap"
+    }
+    return first until end
+}
+
 internal object CdpTabs {
     private val manager get() = BrowserSessionManager.instance
 
@@ -286,12 +296,9 @@ internal object CdpTabs {
                     val ratio = bitmap.width / metrics.getDouble(0)
                     val x = clip.getDouble("x") - (if (fullPage) 0.0 else metrics.getDouble(1))
                     val y = clip.getDouble("y") - (if (fullPage) 0.0 else metrics.getDouble(2))
-                    val left = (x * ratio).roundToInt().coerceIn(0, bitmap.width)
-                    val top = (y * ratio).roundToInt().coerceIn(0, bitmap.height)
-                    val width = ((x + clip.getDouble("width")) * ratio).roundToInt().coerceIn(0, bitmap.width) - left
-                    val height = ((y + clip.getDouble("height")) * ratio).roundToInt().coerceIn(0, bitmap.height) - top
-                    require(width > 0 && height > 0) { "Clip outside captured area" }
-                    shot = Bitmap.createBitmap(bitmap, left, top, width, height)
+                    val horizontal = captureSpan(x, clip.getDouble("width"), ratio, bitmap.width)
+                    val vertical = captureSpan(y, clip.getDouble("height"), ratio, bitmap.height)
+                    shot = Bitmap.createBitmap(bitmap, horizontal.first, vertical.first, horizontal.count(), vertical.count())
                     val scale = clip.optDouble("scale", 1.0)
                     require(scale.isFinite() && scale > 0)
                     val w = (shot.width * scale).roundToInt().coerceAtLeast(1)

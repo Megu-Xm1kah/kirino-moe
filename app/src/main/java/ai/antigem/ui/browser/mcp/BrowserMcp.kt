@@ -106,7 +106,11 @@ object BrowserMcp {
         )
     }
 
-    private class Frame(val shotW: Int, val shotH: Int, val viewport: Viewport) {
+    internal class Frame(val shotW: Int, val shotH: Int, val viewport: Viewport) {
+        suspend fun validateDispatch(readViewport: suspend () -> Viewport) {
+            validate(readViewport())
+        }
+
         val cssW = viewport.width
         val cssH = viewport.height
         fun validate(current: Viewport) {
@@ -115,7 +119,7 @@ object BrowserMcp {
     }
 
     /** Coordinates cannot be used; [computer] answers with a fresh screenshot so the next try can succeed. */
-    private class FrameError(message: String) : Exception(message)
+    internal class FrameError(message: String) : Exception(message)
 
     /** In a batch, coordinates refer to the screenshot taken before the batch; new frames apply after it. */
     private class Batch { val frames = HashMap<String, Frame>() }
@@ -555,15 +559,24 @@ object BrowserMcp {
         ?: context.assets.open("browser-mcp/page-agent.js").bufferedReader().use { it.readText() }.also { agentSource = it }
 
     /** Calls window.__antigemAgent.[fn] in the page (injecting the helper when missing) and returns its JSON result. */
-    private suspend fun agent(context: Context, tab: BrowserTabSession, fn: String, vararg args: Any?): JSONObject {
+    private suspend fun agent(context: Context, tab: BrowserTabSession, fn: String, vararg args: Any?, frame: Frame? = null): JSONObject {
+        // Guard JS fallback input in the same evaluation as the event, including helper retries.
+        val guard = frame?.viewport?.let { v ->
+            "var p=a.viewport();if(p.url!==${JSONObject.quote(v.url)}||p.w!==${v.width}||p.h!==${v.height}" +
+                "||p.sx+p.ox!==${v.x}||p.sy+p.oy!==${v.y}||p.s!==${v.scale}||p.dpr!==${v.density})" +
+                "return JSON.stringify({__stale:true});"
+        }.orEmpty()
         val call = "(function(){try{var a=window.__antigemAgent;if(!a||a.version!==$AGENT_VERSION)return JSON.stringify({__missing:true});" +
-            "return JSON.stringify(a.$fn.apply(a,${JSONArray(args.toList())}));}catch(e){return JSON.stringify({ok:false,error:String(e&&e.message||e)});}})()"
+            guard + "return JSON.stringify(a.$fn.apply(a,${JSONArray(args.toList())}));}catch(e){return JSON.stringify({ok:false,error:String(e&&e.message||e)});}})()"
         repeat(3) {
+            if (frame != null && tab.navGeneration.get() != frame.viewport.generation)
+                throw FrameError("Navigation before input dispatch.")
             val raw = pageWait(10_000) { manager.evaluateJs(tab.id, call) }
                 ?: throw ToolError("The page did not answer within 10 s: it may be busy or still loading. Take a screenshot to see it.")
             val text = raw.getOrElse { throw ToolError("Could not run in the page: ${it.message}") }
             val json = runCatching { JSONObject(text) }.getOrNull()
                 ?: if (text == "null") null else throw ToolError("The page returned something unexpected: ${text.take(200)}")
+            if (json?.optBoolean("__stale") == true) throw FrameError("Viewport changed before input dispatch.")
             if (json != null && !json.optBoolean("__missing")) return json
             // Missing (new page) or the page is between documents: (re)inject the helper and try again
             pageWait(10_000) { manager.evaluateJs(tab.id, agentSource(context) + "\n;true") }
@@ -807,7 +820,7 @@ object BrowserMcp {
             computerAction(context, tab, args, batch, out)
         } catch (e: FrameError) {
             screenshot(context, tab, 1.0, batch, out)
-            throw ToolError("${e.message} Nothing was sent. A fresh screenshot is attached above: use its pixels and try again.")
+            throw ToolError("${e.message} Action stopped. Check the fresh screenshot above before retrying.")
         }
     }
 
@@ -863,7 +876,15 @@ object BrowserMcp {
     }
 
     private class Target(val x: Double, val y: Double, val vw: Double, val vh: Double, val desc: String, val ref: String,
-                         val fileInput: Boolean, val coveredBy: String, val byRef: Boolean, val note: String)
+                         val fileInput: Boolean, val coveredBy: String, val byRef: Boolean, val note: String,
+                         val frame: Frame? = null)
+
+    private suspend fun revalidate(context: Context, tab: BrowserTabSession, frame: Frame?) {
+        frame?.validateDispatch {
+            val vp = agent(context, tab, "viewport")
+            Viewport(tab.navGeneration.get(), vp)
+        }
+    }
 
     /** Where ref or coordinate points, in visible-area CSS px (what DevTools input uses). */
     private suspend fun target(context: Context, tab: BrowserTabSession, args: JSONObject, what: String): Target {
@@ -875,15 +896,16 @@ object BrowserMcp {
                 r.optBoolean("fileInput"), r.optString("coveredBy"), true, r.optString("note"))
         }
         val vp = agent(context, tab, "viewport")
-        val (x, y) = point(tab, args.optJSONArray("coordinate"), what, vp)
+        val frame = frames[tab.id]
+        val (x, y) = point(tab, args.optJSONArray("coordinate"), what, vp, frame)
         val hit = agent(context, tab, "hitTest", x, y)
-        return Target(x, y, vp.getDouble("w"), vp.getDouble("h"), hit.optString("desc"), hit.optString("ref"), hit.optBoolean("fileInput"), "", false, "")
+        return Target(x, y, vp.getDouble("w"), vp.getDouble("h"), hit.optString("desc"), hit.optString("ref"), hit.optBoolean("fileInput"), "", false, "", frame)
     }
 
     /** Maps screenshot pixels to visible-area CSS px using the tab's latest screenshot. */
-    private fun point(tab: BrowserTabSession, coordinate: JSONArray?, what: String, vp: JSONObject): Pair<Double, Double> {
+    private fun point(tab: BrowserTabSession, coordinate: JSONArray?, what: String, vp: JSONObject, frame: Frame?): Pair<Double, Double> {
         if (coordinate == null || coordinate.length() != 2) throw ToolError("$what needs ref, or coordinate [x, y] in pixels of the latest screenshot.")
-        val frame = frames[tab.id] ?: throw FrameError("There is no screenshot of this tab yet, so coordinates have no meaning (or pass ref from browser_find / browser_read_page instead).")
+        frame ?: throw FrameError("There is no screenshot of this tab yet, so coordinates have no meaning (or pass ref from browser_find / browser_read_page instead).")
         val x = coordinate.optDouble(0); val y = coordinate.optDouble(1)
         if (x.isNaN() || y.isNaN() || x < 0 || y < 0 || x > frame.shotW + 2 || y > frame.shotH + 2) {
             throw FrameError("Coordinate (${num(x)}, ${num(y)}) is outside the latest screenshot (${frame.shotW}x${frame.shotH}): use pixels of the full-size screenshot.")
@@ -912,9 +934,11 @@ object BrowserMcp {
         val cdp = BrowserCdp.session(tab)
         if (cdp != null) {
             try {
+                revalidate(context, tab, t.frame)
                 mouse(cdp, "mouseMoved", t.x, t.y, modifiers = modifiers)
                 val mask = if (button == "right") 2 else 1
                 for (i in 1..count) {
+                    revalidate(context, tab, t.frame)
                     mouse(cdp, "mousePressed", t.x, t.y, button, mask, i, modifiers)
                     mouse(cdp, "mouseReleased", t.x, t.y, button, 0, i, modifiers)
                     if (i < count) delay(70)
@@ -926,9 +950,10 @@ object BrowserMcp {
                 return
             }
         } else if (button == "right") {
-            agent(context, tab, "pointerEvent", t.x, t.y, "context")
+            agent(context, tab, "pointerEvent", t.x, t.y, "context", frame = t.frame)
         } else {
             repeat(count) { i ->
+                revalidate(context, tab, t.frame)
                 manager.dispatchTap(tab.id, (t.x / t.vw).toFloat(), (t.y / t.vh).toFloat()).getOrElse { throw ToolError("Tap failed: ${it.message}") }
                 if (i < count - 1) delay(90)
             }
@@ -944,7 +969,10 @@ object BrowserMcp {
         val t = target(context, tab, args, "hover")
         showPointer(tab, t, summary(args) ?: "Pointing at ${short(t.desc)}")
         val cdp = BrowserCdp.session(tab)
-        if (cdp != null) mouse(cdp, "mouseMoved", t.x, t.y) else agent(context, tab, "pointerEvent", t.x, t.y, "hover")
+        if (cdp != null) {
+            revalidate(context, tab, t.frame)
+            mouse(cdp, "mouseMoved", t.x, t.y)
+        } else agent(context, tab, "pointerEvent", t.x, t.y, "hover", frame = t.frame)
         delay(150)
         out.text("Moved the mouse over ${t.desc}${if (t.ref.isNotEmpty()) " [${t.ref}]" else ""}${t.note}")
     }
@@ -952,17 +980,20 @@ object BrowserMcp {
     private suspend fun drag(context: Context, tab: BrowserTabSession, args: JSONObject, out: Out) {
         ensureUnlocked(tab)
         val vp = agent(context, tab, "viewport")
-        val (sx, sy) = point(tab, args.optJSONArray("start_coordinate"), "left_click_drag start_coordinate", vp)
-        val (ex, ey) = point(tab, args.optJSONArray("coordinate"), "left_click_drag coordinate", vp)
+        val frame = frames[tab.id]
+        val (sx, sy) = point(tab, args.optJSONArray("start_coordinate"), "left_click_drag start_coordinate", vp, frame)
+        val (ex, ey) = point(tab, args.optJSONArray("coordinate"), "left_click_drag coordinate", vp, frame)
         val w = vp.getDouble("w"); val h = vp.getDouble("h")
         val label = summary(args) ?: "Dragging"
         BrowserAgentIndicator.moveTo(tab.id, sx / w, sy / h, label)
         if (tab.isOnScreen) delay(230)
-        BrowserAgentIndicator.press(tab.id, true)
         val steps = 12
         val cdp = BrowserCdp.session(tab)
         if (cdp != null) {
+            revalidate(context, tab, frame)
             mouse(cdp, "mouseMoved", sx, sy)
+            revalidate(context, tab, frame)
+            BrowserAgentIndicator.press(tab.id, true)
             mouse(cdp, "mousePressed", sx, sy, "left", 1, 1)
             for (i in 1..steps) {
                 val x = sx + (ex - sx) * i / steps; val y = sy + (ey - sy) * i / steps
@@ -972,6 +1003,8 @@ object BrowserMcp {
             }
             mouse(cdp, "mouseReleased", ex, ey, "left", 0, 1)
         } else {
+            revalidate(context, tab, frame)
+            BrowserAgentIndicator.press(tab.id, true)
             touchDrag(tab, sx / w, sy / h, ex / w, ey / h, steps)
             BrowserAgentIndicator.moveTo(tab.id, ex / w, ey / h, null)
         }
@@ -1155,7 +1188,9 @@ object BrowserMcp {
         val amount = args.optInt("scroll_amount", 3).coerceIn(1, 10)
         val vp = agent(context, tab, "viewport")
         val w = vp.getDouble("w"); val h = vp.getDouble("h")
-        val (x, y) = if (args.optJSONArray("coordinate") != null) point(tab, args.optJSONArray("coordinate"), "scroll", vp) else (w / 2) to (h / 2)
+        val coordinate = args.optJSONArray("coordinate")
+        val frame = if (coordinate != null) frames[tab.id] else null
+        val (x, y) = if (coordinate != null) point(tab, coordinate, "scroll", vp, frame) else (w / 2) to (h / 2)
         val ticks = amount * 100.0
         val (dx, dy) = when (direction) {
             "up" -> 0.0 to -ticks; "down" -> 0.0 to ticks; "left" -> -ticks to 0.0; "right" -> ticks to 0.0
@@ -1164,9 +1199,10 @@ object BrowserMcp {
         BrowserAgentIndicator.moveTo(tab.id, x / w, y / h, summary(args) ?: "Scrolling $direction")
         val cdp = BrowserCdp.session(tab)
         if (cdp != null) {
+            revalidate(context, tab, frame)
             cdpCall(cdp, "Input.dispatchMouseEvent", JSONObject().put("type", "mouseWheel").put("x", x).put("y", y).put("deltaX", dx).put("deltaY", dy))
         } else {
-            agent(context, tab, "scrollAt", x, y, dx, dy)
+            agent(context, tab, "scrollAt", x, y, dx, dy, frame = frame)
         }
         delay(350)
         val after = agent(context, tab, "viewport")

@@ -2,6 +2,7 @@ package ai.antigem.ui.browser.mcp
 
 import ai.antigem.ui.browser.captureOffset
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -16,17 +17,45 @@ class BrowserMcpUpgradesTest {
         assertTrue(manager.contains("captureOffset(scrollX, fullPage), captureOffset(scrollY, fullPage)"))
     }
 
-    @Test fun staleViewportInvalidatesPointsAndZoom() {
+    @Test fun staleViewportInvalidatesPointsAndZoom() = runBlocking {
         val view = BrowserMcp.Viewport(1L, "https://example.org", 360.0, 720.0, 0.0, 2300.0, 1.0, 3.0)
-        assertEquals(view, view.copy())
+        val original = BrowserMcp.Frame(1080, 2160, view)
+        original.validate(view)
+        var live = view
+        var presses = 0
+        suspend fun press() {
+            original.validateDispatch { live }
+            presses++
+        }
+        press()
         for (changed in listOf(view.copy(generation = 2L), view.copy(url = "https://example.org/new"),
             view.copy(x = 10.0), view.copy(y = 0.0), view.copy(width = 359.0),
             view.copy(height = 719.0), view.copy(scale = 1.1), view.copy(density = 2.0))) {
-            assertNotEquals(view, changed)
+            // Simulate a change after point mapping, while waiting for hover or CDP.
+            live = changed
+            val failure = runCatching { press() }.exceptionOrNull()
+            assertTrue(failure is BrowserMcp.FrameError)
+            assertEquals(1, presses)
         }
         val mcp = source("ui/browser/mcp/BrowserMcp")
         assertTrue(mcp.contains("frame.validate(Viewport(tab.navGeneration.get(), vp))"))
         assertTrue(mcp.contains("frame.validate(raw.viewport)"))
+    }
+
+    @Test fun clipEdgesRoundOnceAndNeverSilentlyTruncate() {
+        assertEquals(0 until 1080, captureSpan(-0.01, 360.02, 3.0, 1080))
+        assertEquals(7997 until 8000, captureSpan(3998.5, 1.5, 2.0, 8000))
+        assertEquals(1 until 3, captureSpan(0.6, 2.8, 1.0, 1080))
+        fun rejected(start: Double, size: Double, limit: Int) {
+            val error = runCatching { captureSpan(start, size, 2.0, limit) }.exceptionOrNull()
+            assertTrue(error is IllegalArgumentException)
+        }
+        rejected(-0.5, 10.0, 1080)
+        rejected(530.0, 10.5, 1080)
+        rejected(0.0, 541.0, 1080)
+        rejected(3999.0, 2.0, 8000)
+        rejected(4001.0, 1.0, 8000)
+        rejected(0.0, 0.1, 8000)
     }
 
     @Test fun bothCdpFallbacksRespectDocumentCaptureAndBoundScaling() {
