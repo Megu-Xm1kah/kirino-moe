@@ -664,16 +664,30 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
             error?.let { Text(it, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp)) }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
                 items(ownShown, key = { it.id }) { m ->
-                        val profile = ai.antigem.ui.models.ModelDefaults(
-                            ai.antigem.domain.model.AgentKind.CODEX, m.id, listOf("default", "plan"), backend.effortsOf(m.id)
-                        )
-                        CodexModelRow(m, m.id == selected) {
-                            backend.selectModel(m.id)
-                            profile.mode?.let { backend.setPlanMode(it == "plan") }
-                            profile.effort?.let { backend.selectEffort(it) }
-                            onDismiss()
+                    val efforts = backend.effortsOf(m.id)
+                    val modes = listOf("default", "plan")
+                    val profileState = ai.antigem.ui.models.rememberModelProfile(
+                        ai.antigem.domain.model.AgentKind.CODEX, m.id, efforts
+                    )
+                    CodexModelRow(
+                        m = m,
+                        isOn = m.id == selected,
+                        profileControl = {
+                            ai.antigem.ui.models.ModelDefaultsRow(
+                                state = profileState,
+                                modes = modes,
+                                efforts = efforts,
+                                accent = CodexAccent
+                            )
                         }
+                    ) {
+                        val profile = profileState.profile
+                        backend.selectModel(m.id)
+                        profile.mode?.let { backend.setPlanMode(it == "plan") }
+                        profile.effort?.let { backend.selectEffort(it) }
+                        onDismiss()
                     }
+                }
                 custom.forEach { (_, list) ->
                     val providerName = list.first().baseName
                     item(key = "provider:" + ai.antigem.data.agent.codex.codexProviderOf(list.first().id)) {
@@ -684,10 +698,24 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
                         )
                     }
                     items(list, key = { it.id }) { m ->
-                        val profile = ai.antigem.ui.models.ModelDefaults(
-                            ai.antigem.domain.model.AgentKind.CODEX, m.id, listOf("default", "plan"), backend.effortsOf(m.id)
+                        val efforts = backend.effortsOf(m.id)
+                        val modes = listOf("default", "plan")
+                        val profileState = ai.antigem.ui.models.rememberModelProfile(
+                            ai.antigem.domain.model.AgentKind.CODEX, m.id, efforts
                         )
-                        CodexModelRow(m, m.id == selected) {
+                        CodexModelRow(
+                            m = m,
+                            isOn = m.id == selected,
+                            profileControl = {
+                                ai.antigem.ui.models.ModelDefaultsRow(
+                                    state = profileState,
+                                    modes = modes,
+                                    efforts = efforts,
+                                    accent = CodexAccent
+                                )
+                            }
+                        ) {
+                            val profile = profileState.profile
                             backend.selectModel(m.id)
                             profile.mode?.let { backend.setPlanMode(it == "plan") }
                             profile.effort?.let { backend.selectEffort(it) }
@@ -711,7 +739,12 @@ private const val OWN_MODELS = "_own"
 
 /** One model of the picker; [onPick] selects it. */
 @Composable
-private fun CodexModelRow(m: ai.antigem.domain.model.AiModel, isOn: Boolean, onPick: () -> Unit) {
+private fun CodexModelRow(
+    m: ai.antigem.domain.model.AiModel,
+    isOn: Boolean,
+    profileControl: (@Composable () -> Unit)? = null,
+    onPick: () -> Unit
+) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (isOn) CodexAccent.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
@@ -719,14 +752,20 @@ private fun CodexModelRow(m: ai.antigem.domain.model.AiModel, isOn: Boolean, onP
         // selectable: TalkBack says "Selected" / "Not selected" (same tap and ripple as clickable)
         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).selectable(selected = isOn, role = Role.RadioButton, onClick = onPick)
     ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(m.displayName + if (m.isDefault) " · default" else "", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (m.description.isNotBlank()) Text(
-                    m.description, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), maxLines = 2, overflow = TextOverflow.Ellipsis
-                )
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(m.displayName + if (m.isDefault) " · default" else "", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (m.description.isNotBlank()) Text(
+                        m.description, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), maxLines = 2, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (isOn) Icon(Icons.Outlined.Check, null, tint = CodexAccent, modifier = Modifier.size(20.dp))
             }
-            if (isOn) Icon(Icons.Outlined.Check, null, tint = CodexAccent, modifier = Modifier.size(20.dp))
+            if (profileControl != null) {
+                Spacer(Modifier.height(7.dp))
+                profileControl()
+            }
         }
     }
 }

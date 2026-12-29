@@ -5073,17 +5073,28 @@ private fun AgyCloudModelSheet(
                         items(families.keys.toList(), key = { "cloud/$it" }) { key ->
                             val variants = families.getValue(key)
                             val active = variants.firstOrNull { it.id == selectedModelId }
-                            val profile = ai.antigem.ui.models.ModelDefaults(
-                                ai.antigem.domain.model.AgentKind.AGY, "cloud/$key", emptyList(),
-                                variants.map { it.id }.takeIf { it.size > 1 }.orEmpty(),
-                                effortNames = variants.associate { it.id to it.tier.orEmpty().ifBlank { it.levelKey } }
+                            val efforts = variants.map { it.id }.takeIf { it.size > 1 }.orEmpty()
+                            val effortNames = variants.associate { it.id to it.tier.orEmpty().ifBlank { it.levelKey } }
+                            val profileState = ai.antigem.ui.models.rememberModelProfile(
+                                ai.antigem.domain.model.AgentKind.AGY, "cloud/$key", efforts
                             )
-                            val preferred = variants.firstOrNull { it.id == profile.effort }
+                            val preferred = variants.firstOrNull { it.id == profileState.profile.effort }
                             val visible = if (preferred == null) variants else listOf(preferred)
-                            for (model in visible) {
+                            visible.forEachIndexed { idx, model ->
                                 AgyCloudModelRow(
                                     model = model,
                                     selected = if (preferred == null) model.id == selectedModelId else active != null,
+                                    profileControl = if (idx == 0 && efforts.isNotEmpty()) {
+                                        {
+                                            ai.antigem.ui.models.ModelDefaultsRow(
+                                                state = profileState,
+                                                modes = emptyList(),
+                                                efforts = efforts,
+                                                accent = ai.antigem.ui.components.AgyAccent,
+                                                effortNames = effortNames
+                                            )
+                                        }
+                                    } else null,
                                     onSelect = { onSelectModel(model.id) }
                                 )
                             }
@@ -5245,7 +5256,12 @@ private fun AgyCloudSheetNote(
 }
 
 @Composable
-private fun AgyCloudModelRow(model: AiModel, selected: Boolean, onSelect: () -> Unit) {
+private fun AgyCloudModelRow(
+    model: AiModel,
+    selected: Boolean,
+    profileControl: (@Composable () -> Unit)? = null,
+    onSelect: () -> Unit
+) {
     val windowColors = LocalWindowColors.current
     val accent = ai.antigem.ui.components.AgyAccent
     Surface(
@@ -5258,28 +5274,34 @@ private fun AgyCloudModelRow(model: AiModel, selected: Boolean, onSelect: () -> 
         ),
         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).semantics { this.selected = selected }
     ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    model.displayName.ifBlank { model.id },
-                    fontSize = 14.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (model.description.isNotBlank()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        model.description,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                        maxLines = 2,
+                        model.displayName.ifBlank { model.id },
+                        fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (model.description.isNotBlank()) {
+                        Text(
+                            model.description,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (selected) {
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
                 }
             }
-            if (selected) {
-                Spacer(Modifier.width(8.dp))
-                Icon(Icons.Filled.Check, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            if (profileControl != null) {
+                Spacer(Modifier.height(7.dp))
+                profileControl()
             }
         }
     }

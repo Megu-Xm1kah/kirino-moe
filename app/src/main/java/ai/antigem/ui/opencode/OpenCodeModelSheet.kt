@@ -419,17 +419,10 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, beforeNewChat: () -> Unit, 
                             val rowPrivacy = privacyLevels[rowProviderId] ?: PrivacyLevel.OFF
                             val canEditModel = rowModelId.isNotEmpty() && m.id in editableIndex.modelKeys
                             NestedModelItem(!isFlatPinned, m.id == selected, OpenCodeAccent) {
-                                val profile = ai.antigem.ui.models.ModelDefaults(
-                                    ai.antigem.domain.model.AgentKind.OPENCODE, m.id,
-                                    agents.map { it.id }.ifEmpty { listOf("build", "plan") }, variants[m.id].orEmpty(),
-                                    newChat = if (anyBusy || streaming) null else { chosen ->
-                                        val workspace = backend.currentConversation.value?.workspaceUri
-                                        beforeNewChat()
-                                        backend.startNewChat()
-                                        workspace?.removePrefix("file://")?.takeIf { it.startsWith("/") }
-                                            ?.let { backend.setWorkspaceOfNewChat(it) }
-                                        backend.pickProfile(m.id, chosen, onDismiss)
-                                    }
+                                val modelModes = agents.map { it.id }.ifEmpty { listOf("build", "plan") }
+                                val modelEfforts = variants[m.id].orEmpty()
+                                val profileState = ai.antigem.ui.models.rememberModelProfile(
+                                    ai.antigem.domain.model.AgentKind.OPENCODE, m.id, modelEfforts
                                 )
                                 OpenCodeModelRow(
                                     m = m,
@@ -440,6 +433,25 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, beforeNewChat: () -> Unit, 
                                     privacyLevel = rowPrivacy,
                                     quotaWindows = rowQuotaWindows,
                                     busy = anyBusy,
+                                    profileControl = if (modelModes.isNotEmpty() || modelEfforts.isNotEmpty()) {
+                                        {
+                                            ai.antigem.ui.models.ModelDefaultsRow(
+                                                state = profileState,
+                                                modes = modelModes,
+                                                efforts = modelEfforts,
+                                                accent = OpenCodeAccent,
+                                                enabled = !anyBusy,
+                                                newChat = if (anyBusy || streaming) null else { chosen ->
+                                                    val workspace = backend.currentConversation.value?.workspaceUri
+                                                    beforeNewChat()
+                                                    backend.startNewChat()
+                                                    workspace?.removePrefix("file://")?.takeIf { it.startsWith("/") }
+                                                        ?.let { backend.setWorkspaceOfNewChat(it) }
+                                                    backend.pickProfile(m.id, chosen, onDismiss)
+                                                }
+                                            )
+                                        }
+                                    } else null,
                                     onEdit = if (canEditModel) {
                                         {
                                             loadConfig {
@@ -477,7 +489,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, beforeNewChat: () -> Unit, 
                                     onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
                                     onPick = {
                                         if (!anyBusy) {
-                                            backend.pickProfile(m.id, profile, onDismiss)
+                                            backend.pickProfile(m.id, profileState.profile, onDismiss)
                                         }
                                     }
                                 )
@@ -845,6 +857,7 @@ private fun OpenCodeModelRow(
     privacyLevel: PrivacyLevel = PrivacyLevel.OFF,
     quotaWindows: List<QuotaWindowUi> = emptyList(),
     busy: Boolean,
+    profileControl: (@Composable () -> Unit)? = null,
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onTogglePin: () -> Unit,
@@ -951,6 +964,12 @@ private fun OpenCodeModelRow(
                     modifier = Modifier.padding(end = 6.dp)
                 ) {
                     quotaWindows.forEach { QuotaMeter(it) }
+                }
+            }
+            if (profileControl != null) {
+                Spacer(Modifier.height(7.dp))
+                Box(Modifier.padding(end = 6.dp)) {
+                    profileControl()
                 }
             }
         }

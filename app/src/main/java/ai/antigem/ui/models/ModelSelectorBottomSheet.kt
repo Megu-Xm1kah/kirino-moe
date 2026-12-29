@@ -222,17 +222,31 @@ fun ModelSelectorBottomSheet(
                         }
                         items(section.families, key = { "m_${it.baseId}" }) { family ->
                             val key = AgyQuotaGroups.modelKey(family.variants.first().model)
-                            val profile = ModelDefaults(
-                                ai.antigem.domain.model.AgentKind.AGY, family.baseId, emptyList(),
-                                family.variants.map { it.model.id }.takeIf { it.size > 1 }.orEmpty(),
-                                effortNames = family.variants.associate { it.model.id to levelName(it) }
-                            )
+                            val sortedVariants = remember(family) { family.variants.sortedBy { tierRank(it.tierLabel) } }
+                            val efforts = remember(sortedVariants) {
+                                sortedVariants.map { it.model.id }.takeIf { it.size > 1 }.orEmpty()
+                            }
+                            val effortNames = remember(sortedVariants) {
+                                sortedVariants.associate { it.model.id to levelName(it) }
+                            }
+                            val profileState = rememberModelProfile(AgentKind.AGY, family.baseId, efforts)
                             AgyModelCard(
                                 family = family,
                                 selectedModelId = selectedModelId,
                                 currentLevel = currentLevel,
                                 accent = accent,
                                 editing = editing,
+                                profileControl = if (!editing && efforts.isNotEmpty()) {
+                                    {
+                                        ModelDefaultsRow(
+                                            state = profileState,
+                                            modes = emptyList(),
+                                            efforts = efforts,
+                                            accent = accent,
+                                            effortNames = effortNames
+                                        )
+                                    }
+                                } else null,
                                 groupControl = if (editing) {
                                     {
                                         GroupMoveButton(
@@ -246,7 +260,7 @@ fun ModelSelectorBottomSheet(
                                     }
                                 } else null,
                                 onSelect = { id ->
-                                    val preferred = family.variants.firstOrNull { it.model.id == profile.effort }
+                                    val preferred = family.variants.firstOrNull { it.model.id == profileState.profile.effort }
                                     onSelectModel(preferred?.model?.id ?: id)
                                     onDismiss()
                                 },
@@ -302,6 +316,7 @@ private fun AgyModelCard(
     currentLevel: String,
     accent: Color,
     editing: Boolean,
+    profileControl: (@Composable () -> Unit)?,
     groupControl: (@Composable () -> Unit)?,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -373,6 +388,10 @@ private fun AgyModelCard(
                         }
                     }
                 }
+            }
+            if (profileControl != null) {
+                Spacer(Modifier.height(7.dp))
+                profileControl()
             }
             if (groupControl != null) {
                 Spacer(Modifier.height(10.dp))

@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -664,17 +665,28 @@ fun DshModelSheet(backend: DshChatBackend, onOpenSettings: () -> Unit, onDismiss
                     if (isExpanded) {
                         items(section.models, key = { "${tab.key}:${it.id}" }) { m ->
                             ai.antigem.ui.models.NestedModelItem(!isFlatPinned, m.id == selected, DshAccent) {
-                                val profile = ai.antigem.ui.models.ModelDefaults(
-                                    ai.antigem.domain.model.AgentKind.DSH, m.id, listOf("default", "plan"), backend.effortsOf(m.id)
+                                val efforts = backend.effortsOf(m.id)
+                                val modes = listOf("default", "plan")
+                                val profileState = ai.antigem.ui.models.rememberModelProfile(
+                                    ai.antigem.domain.model.AgentKind.DSH, m.id, efforts
                                 )
-                                if (profile.mode != null) Text(ai.antigem.i18n.L.chat.profile.command)
                                 DshModelRow(
                                     m = m,
                                     isOn = m.id == selected,
                                     isPinned = m.id in pinnedIds,
                                     showProviderPrefix = isFlatPinned,
+                                    profileControl = {
+                                        ai.antigem.ui.models.ModelDefaultsRow(
+                                            state = profileState,
+                                            modes = modes,
+                                            efforts = efforts,
+                                            accent = DshAccent,
+                                            note = if (profileState.profile.mode != null) ai.antigem.i18n.L.chat.profile.command else null
+                                        )
+                                    },
                                     onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
                                     onPick = {
+                                        val profile = profileState.profile
                                         backend.selectModel(m.id)
                                         profile.effort?.let { backend.selectEffort(it) }
                                         profile.mode?.let {
@@ -704,6 +716,7 @@ private fun DshModelRow(
     isOn: Boolean,
     isPinned: Boolean,
     showProviderPrefix: Boolean,
+    profileControl: (@Composable () -> Unit)? = null,
     onTogglePin: () -> Unit,
     onPick: () -> Unit
 ) {
@@ -713,27 +726,35 @@ private fun DshModelRow(
         border = BorderStroke(1.dp, if (isOn) DshAccent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.5.dp).clip(RoundedCornerShape(14.dp)).selectable(selected = isOn, role = Role.RadioButton, onClick = onPick)
     ) {
-        Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(m.displayName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    listOf(
-                        m.baseName.takeIf { showProviderPrefix && it.isNotBlank() },
-                        DshPreferences.modelOf(m.id).takeIf { it != m.displayName },
-                        m.description.ifBlank { null }
-                    ).filterNotNull().joinToString(" · "),
-                    fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), maxLines = 2, overflow = TextOverflow.Ellipsis
-                )
+        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(m.displayName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOf(
+                            m.baseName.takeIf { showProviderPrefix && it.isNotBlank() },
+                            DshPreferences.modelOf(m.id).takeIf { it != m.displayName },
+                            m.description.ifBlank { null }
+                        ).filterNotNull().joinToString(" · "),
+                        fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), maxLines = 2, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (m.supportsImages == true) Icon(Icons.Outlined.Image, L.dsh.chatUi.readsImages, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(16.dp))
+                if (m.supportsThinking) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Outlined.Psychology, L.dsh.chatUi.reasoning, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(16.dp))
+                }
+                ai.antigem.ui.models.ModelPinButton(pinned = isPinned, accent = DshAccent, onToggle = onTogglePin)
+                if (isOn) {
+                    Spacer(Modifier.width(2.dp))
+                    Icon(Icons.Outlined.Check, null, tint = DshAccent, modifier = Modifier.size(20.dp))
+                }
             }
-            if (m.supportsImages == true) Icon(Icons.Outlined.Image, L.dsh.chatUi.readsImages, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(16.dp))
-            if (m.supportsThinking) {
-                Spacer(Modifier.width(4.dp))
-                Icon(Icons.Outlined.Psychology, L.dsh.chatUi.reasoning, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(16.dp))
-            }
-            ai.antigem.ui.models.ModelPinButton(pinned = isPinned, accent = DshAccent, onToggle = onTogglePin)
-            if (isOn) {
-                Spacer(Modifier.width(2.dp))
-                Icon(Icons.Outlined.Check, null, tint = DshAccent, modifier = Modifier.size(20.dp))
+            if (profileControl != null) {
+                Spacer(Modifier.height(7.dp))
+                Box(Modifier.padding(end = 6.dp)) {
+                    profileControl()
+                }
             }
         }
     }
