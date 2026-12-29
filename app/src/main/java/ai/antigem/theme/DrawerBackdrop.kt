@@ -149,7 +149,9 @@ internal fun Modifier.drawerContentBackdrop(
         if (focusDp <= 0 || !DrawerBackdrop.contentBlurAllowed(materialBlurDisabled, sdkInt)) return this
         val radius = with(androidx.compose.ui.platform.LocalDensity.current) { focusDp.dp.toPx() }
         if (instant) return graphicsLayer {
-            renderEffect = if (coreOpen || drawerVisible.value) BlurEffect(radius, radius, TileMode.Clamp) else null
+            val active = coreOpen || drawerVisible.value
+            renderEffect = if (active) BlurEffect(radius, radius, TileMode.Clamp) else null
+            clip = active
         }
         val amount = androidx.compose.animation.core.animateFloatAsState(
             if (coreOpen || drawerVisible.value) radius else 0f,
@@ -157,7 +159,9 @@ internal fun Modifier.drawerContentBackdrop(
         )
         return graphicsLayer {
             val px = amount.value
-            renderEffect = if (px >= .5f) BlurEffect(px, px, TileMode.Clamp) else null
+            val active = px >= .5f
+            renderEffect = if (active) BlurEffect(px, px, TileMode.Clamp) else null
+            clip = active
         }
     }
     if (!DrawerBackdrop.usesContentBlur(hasSidebarWallpaper, material) ||

@@ -20,6 +20,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -1114,7 +1115,7 @@ class MainActivity : ComponentActivity() {
                                             else openPageFromOverview(id)
                                         }
                                     }
-                                    Box(Modifier.weight(1f).fillMaxSize(), content = screens)
+                                    Box(Modifier.weight(1f).fillMaxSize().clipToBounds(), content = screens)
                                 }
 
                                 val pageOverviewScope = rememberCoroutineScope()

@@ -5,14 +5,14 @@ import org.junit.Test
 
 class StudioSheetTest {
     @Test fun releaseSettlesAtNearestStop() {
-        assertEquals(.10f, studioAnchor(.20f, 0f), .001f)
-        assertEquals(.53f, studioAnchor(.47f, 0f), .001f)
-        assertEquals(.79f, studioAnchor(.75f, 0f), .001f)
+        assertEquals(.08f, studioAnchor(.15f, 0f), .001f)
+        assertEquals(.36f, studioAnchor(.34f, 0f), .001f)
+        assertEquals(.68f, studioAnchor(.60f, 0f), .001f)
     }
 
     @Test fun fastVerticalReleasesRespectDirectionAndBounds() {
-        assertEquals(.10f, studioAnchor(.53f, 2f), .001f)
-        assertEquals(.79f, studioAnchor(.53f, -2f), .001f)
-        assertEquals(.53f, studioAnchor(.10f, -30f), .001f)
+        assertEquals(.08f, studioAnchor(.36f, 2f), .001f)
+        assertEquals(.68f, studioAnchor(.36f, -2f), .001f)
+        assertEquals(.36f, studioAnchor(.08f, -30f), .001f)
     }
 }

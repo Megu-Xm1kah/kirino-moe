@@ -144,12 +144,12 @@ internal fun AppearanceEditorDialog(
     var working by remember(initial) { mutableStateOf(initial) }
     var surface by remember { mutableStateOf(AppearanceSurface.CHAT) }
     var category by remember { mutableStateOf(AppearanceCategory.EFFECTS) }
-    val sheet = remember { androidx.compose.animation.core.Animatable(.53f) }
+    val sheet = remember { androidx.compose.animation.core.Animatable(.36f) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var drag by remember { mutableFloatStateOf(-1f) }
     var available by remember { mutableFloatStateOf(1f) }
     val fraction = remember { { if (drag >= 0f) drag else sheet.value } }
-    val sheetExpanded by remember { androidx.compose.runtime.derivedStateOf { fraction() > .18f } }
+    val sheetExpanded by remember { androidx.compose.runtime.derivedStateOf { fraction() > .14f } }
     val sectionScroll = androidx.compose.runtime.key(surface, category) { rememberScrollState() }
     suspend fun settle(target: Float) {
         if (drag >= 0f) {
@@ -158,9 +158,9 @@ internal fun AppearanceEditorDialog(
         }
         sheet.animateTo(target, androidx.compose.animation.core.spring(dampingRatio = .92f, stiffness = 480f))
     }
-    fun toggleSheet() { scope.launch { settle(if (sheetExpanded) .10f else .53f) } }
+    fun toggleSheet() { scope.launch { settle(if (sheetExpanded) .08f else .36f) } }
     val resize = rememberDraggableState { delta ->
-        drag = (fraction() - delta / available).coerceIn(.10f, .82f)
+        drag = (fraction() - delta / available).coerceIn(.08f, .72f)
     }
     var selectedComponent by remember(surface) { mutableStateOf<String?>(null) }
     var compareOriginal by remember { mutableStateOf(false) }
@@ -360,21 +360,21 @@ internal fun AppearanceEditorDialog(
                         scenario = chatScenario,
                         interactive = !compareOriginal && category != AppearanceCategory.WALLPAPER
                     )
-                    Column(
-                        Modifier.align(Alignment.BottomCenter).padding(6.dp).clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.93f)).padding(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        PreviewChoices(previewScene, chatScenario, { previewScene = it }, { chatScenario = it },
-                            includeDialog = true)
-                    }
                 }
 
-                val sheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    PreviewChoices(previewScene, chatScenario, { previewScene = it }, { chatScenario = it },
+                        includeDialog = true)
+                }
+
+                val sheetShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                         .layout { measurable, constraints ->
                             val height = (constraints.maxHeight * fraction()).roundToInt()
                                 .coerceIn(constraints.minHeight, constraints.maxHeight)
@@ -400,13 +400,13 @@ internal fun AppearanceEditorDialog(
                                     scope.launch { settle(target) }
                                 })
                             .clickable { toggleSheet() }
-                            .height(32.dp),
+                            .height(22.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             Modifier
-                                .size(width = 52.dp, height = 5.dp)
+                                .size(width = 44.dp, height = 4.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f))
                         )
@@ -421,8 +421,8 @@ internal fun AppearanceEditorDialog(
                     }
 
                     if (sheetExpanded) Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AppearanceSurface.values().forEach { scope ->
@@ -446,8 +446,8 @@ internal fun AppearanceEditorDialog(
                     if (sheetExpanded) {
                         // Category tabs row.
                         Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val categories = AppearanceCategory.values().filterNot {
@@ -458,10 +458,10 @@ internal fun AppearanceEditorDialog(
                                 val active = category == item
                                 Text(
                                     categoryLabel(item),
-                                    fontSize = 13.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                                     color = if (active) windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
                                         .background(if (active) windowColors.primary.copy(alpha = .13f) else Color.Transparent)
                                         .clickable {
                                             category = item
@@ -472,7 +472,7 @@ internal fun AppearanceEditorDialog(
                                                 previewScene = surfaceKind.toPreviewScene()
                                             }
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
                                 )
                             }
                         }
@@ -483,8 +483,8 @@ internal fun AppearanceEditorDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .verticalScroll(sectionScroll)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             when (category) {
                                 AppearanceCategory.COLORS -> AppearancePaletteEditor(
@@ -1080,12 +1080,12 @@ private fun ScopeChip(
                 RoundedCornerShape(14.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = when {
                 selected -> windowColors.primary
@@ -1152,8 +1152,8 @@ internal fun EditorCard(content: @Composable () -> Unit) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             content()
         }
@@ -1912,9 +1912,9 @@ private fun AmbientCard(
 internal fun studioAnchor(fraction: Float, velocity: Float): Float {
     val projected = fraction - velocity.coerceIn(-2f, 2f) * .13f
     return when {
-        projected < .315f -> .10f
-        projected < .66f -> .53f
-        else -> .79f
+        projected < .22f -> .08f
+        projected < .52f -> .36f
+        else -> .68f
     }
 }
 
