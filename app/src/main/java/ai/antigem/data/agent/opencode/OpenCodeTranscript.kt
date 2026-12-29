@@ -589,7 +589,8 @@ class OpenCodeTranscript(var sessionId: String = "") {
                 if (to == null || from == to) null else "$label: " + listOfNotNull(from, to).joinToString(" → ")
             }
             if (lines.isNotEmpty()) {
-                val title = changes.entries.sortedBy { it.key != L.agent.openCodeTranscript.modelSwitched }.mapNotNull { (label, pair) ->
+                // Keep a single transition visible without expanding the notice.
+                val title = lines.singleOrNull() ?: changes.entries.sortedBy { it.key != L.agent.openCodeTranscript.modelSwitched }.mapNotNull { (label, pair) ->
                     pair.second?.takeIf { it != pair.first }?.let { "$label: $it" }
                 }.joinToString(" · ")
                 result.add(noticeMsg(anchor.id, anchor.created, title, lines.joinToString("\n")))
