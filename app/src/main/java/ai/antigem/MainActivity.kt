@@ -1110,11 +1110,8 @@ class MainActivity : ComponentActivity() {
                                     ) else Modifier.fillMaxSize()).companionGlass().inlineFocus(switcherExpanded || showPageOverview)
                                 ) {
                                     if (switcherDocked) {
-                                        val compactChat = currentViewMode == AppViewMode.CHAT &&
-                                            androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp in 1 until 600 &&
-                                            ai.antigem.ui.chat.experimentalLayoutEnabled()
                                         ai.antigem.ui.components.DockedSwitcher(
-                                            currentViewMode, floatingSwitcherItems, compactChat = compactChat
+                                            currentViewMode, floatingSwitcherItems
                                         ) { id ->
                                             if (id == "settings") settingsWindow.open = true
                                             else openPageFromOverview(id)
