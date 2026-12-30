@@ -45,7 +45,7 @@ internal fun sessionWorkers(
 
 @Composable
 internal fun ExperimentalSessionBar(vm: ChatViewModel, previewOnly: Boolean) {
-    if (previewOnly || !experimentalLayoutEnabled()) return
+    if (!experimentalLayoutEnabled()) return
     val chat = vm.currentConversation.collectAsStateWithLifecycle().value ?: return
     val chats by vm.conversations.collectAsStateWithLifecycle()
     val jarvis by vm.jarvisConversations.collectAsStateWithLifecycle()
@@ -63,7 +63,7 @@ internal fun ExperimentalSessionBar(vm: ChatViewModel, previewOnly: Boolean) {
 
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val expandable = workers.isNotEmpty() && !keyboard
-    var expanded by remember(chat.id, expandable) { mutableStateOf(false) }
+    var expanded by remember(chat.id, expandable, previewOnly) { mutableStateOf(false) }
     val remote by vm.activeRemoteTarget.collectAsStateWithLifecycle()
     val model by vm.selectedModelId.collectAsStateWithLifecycle()
     val quotas by vm.quotas.collectAsStateWithLifecycle()
@@ -75,7 +75,7 @@ internal fun ExperimentalSessionBar(vm: ChatViewModel, previewOnly: Boolean) {
     val label = MaterialTheme.typography.labelSmall
     Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().clickable(enabled = expandable, role = Role.Button) {
+            Modifier.fillMaxWidth().clickable(enabled = expandable && !previewOnly, role = Role.Button) {
                 expanded = !expanded
             }.padding(horizontal = 12.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -107,7 +107,7 @@ internal fun ExperimentalSessionBar(vm: ChatViewModel, previewOnly: Boolean) {
                 )
             }
         }
-        if (expanded) {
+        if (expanded && !previewOnly) {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 192.dp)) {
                 items(workers, key = { it.id }) { worker ->
                     Row(
