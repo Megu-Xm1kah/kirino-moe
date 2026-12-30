@@ -725,7 +725,6 @@ fun ChatScreen(
     val claudeCompacting by claudeBackend.isCompacting.collectAsStateWithLifecycle()
     // Antigravity: a /compact the user sent is running; the chat's context window reading (/context, its chip)
     val agyCompacting by viewModel.agyBackend.isCompacting.collectAsStateWithLifecycle()
-    val agyContextUsage by viewModel.agyBackend.contextUsage.collectAsStateWithLifecycle()
     var showAgyContext by remember { mutableStateOf(false) }
     var showOpenCodeContext by remember { mutableStateOf(false) }
     var openCodeSideQuestion by remember { mutableStateOf<String?>(null) }
@@ -4035,7 +4034,11 @@ fun ChatScreen(
         ai.antigem.ui.claude.ClaudeUsageDialog(viewModel.claudeAccount, viewModel.claudeBackend) { showClaudeUsage = false }
     }
     if (showAgyContext) {
-        AgyContextDialog(agyContextUsage?.usage, currentModel.contextLimit, agyCompact) { showAgyContext = false }
+        val reading = if (agyOnBox) viewModel.remoteAgyBackend.contextUsage.collectAsStateWithLifecycle().value
+            else viewModel.agyBackend.contextUsage.collectAsStateWithLifecycle().value
+        val usage = reading?.takeIf { it.conversationId == currentConv?.id }?.usage
+        val limit = if (agyOnBox) usage?.max_context_tokens ?: 0 else currentModel.contextLimit
+        AgyContextDialog(usage, limit, agyCompact) { showAgyContext = false }
     }
     if (showOpenCodeContext) {
         ai.antigem.ui.opencode.OpenCodeContextDialog(openCodeBackend) { showOpenCodeContext = false }

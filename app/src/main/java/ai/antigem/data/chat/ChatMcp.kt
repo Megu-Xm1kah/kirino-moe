@@ -2578,7 +2578,10 @@ object ChatMcp {
         AgentKind.DSH -> dshOf(vm, conv.id)?.contextInfo?.value?.takeIf { it.tokens > 0 || it.window > 0 }
             ?.let { it.tokens to it.window }
         AgentKind.AGY -> if (vm.currentConversation.value?.id == conv.id) {
-            vm.agyBackend.contextUsage.value?.usage?.let { it.estimated_tokens_used.toLong() to it.max_context_tokens.toLong() }
+            val reading = if (vm.remoteAgyBackend.isBoxChat(conv.id)) vm.remoteAgyBackend.contextUsage.value
+                else vm.agyBackend.contextUsage.value
+            reading?.takeIf { it.conversationId == conv.id }?.usage
+                ?.let { it.estimated_tokens_used.toLong() to it.max_context_tokens.toLong() }
         } else null
         AgentKind.LOCAL -> if (vm.currentConversation.value?.id == conv.id) {
             vm.localBackend.contextUsed.value.takeIf { it > 0 }?.let { it.toLong() to 0L }
