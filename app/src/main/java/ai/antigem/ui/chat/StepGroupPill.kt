@@ -2,22 +2,16 @@ package ai.antigem.ui.chat
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,7 +25,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -60,12 +62,7 @@ import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
 
 /**
- * A run of agent steps folded into one borderless compact row, matching the Teams step chip: while the agent works
- * it shows the live dot, the elapsed clock and what is running now; when done it shows the outcome (thoughts, tools
- * or failures) and the elapsed time. A tap opens the steps below it.
- *
- * Kept cheap: no animation while working (a still dot, not a spinner), the counts are worked out only when the steps
- * change, and the clock is its own small text, so the once-a-second tick redraws only the clock.
+ * Static step status and a trailing clock. Only the live clock ticks.
  */
 @Composable
 fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier = Modifier) {
@@ -84,7 +81,6 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
     // every foreground is adjusted to stay readable (>= 4.5:1) on both themes
     val textColor = MaterialTheme.colorScheme.onSurface.readableAccentOn(background)
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant.readableAccentOn(background)
-    val successColor = windowColors.success.readableAccentOn(background)
     val errorColor = windowColors.danger.readableAccentOn(background)
     val liveColor = windowColors.primary.readableAccentOn(background)
 
@@ -92,9 +88,42 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
     val textStyle = remember(textColor) {
         TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = textColor, fontFeatureSettings = "tnum")
     }
-    val liveStyle = remember(liveColor, textStyle) { textStyle.copy(color = liveColor) }
-    val errorStyle = remember(errorColor, textStyle) { textStyle.copy(color = errorColor) }
     val mutedStyle = remember(mutedColor, textStyle) { textStyle.copy(color = mutedColor) }
+    val node = when {
+        group.live -> StepNode.Active
+        summary.failed > 0 -> StepNode.Failed
+        summary.rejected > 0 -> StepNode.Rejected
+        summary.tools == 0 && summary.thoughts > 0 -> StepNode.Reasoning
+        else -> StepNode.Done
+    }
+    val accent = when (node) {
+        StepNode.Active -> liveColor
+        StepNode.Failed -> errorColor
+        StepNode.Rejected -> mutedColor
+        StepNode.Reasoning -> Color(0xFFB9A2FF).readableAccentOn(background)
+        StepNode.Done -> Color(0xFF60DDB1).readableAccentOn(background)
+    }
+    val label = when (node) {
+        StepNode.Active -> liveText ?: L.chat.stepGroupPill.working
+        StepNode.Failed -> "${summary.failed} ${L.common.failed}"
+        StepNode.Rejected -> "${summary.rejected} ${L.chat.stepGroupPill.rejected}"
+        StepNode.Reasoning -> plural(summary.thoughts, "thought", "thoughts")
+        StepNode.Done -> if (summary.tools > 0) {
+            plural(summary.tools, L.chat.stepGroupPill.toolCall, L.chat.stepGroupPill.toolCalls)
+        } else L.common.done
+    }
+    val primary = if (node == StepNode.Done) textColor else accent
+    val detail = if (group.live) "" else summary.latest
+    val title = remember(label, detail, primary, mutedColor) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = primary)) { append(label) }
+            if (detail.isNotBlank()) withStyle(SpanStyle(color = mutedColor)) {
+                append("  ·  ")
+                append(detail)
+            }
+        }
+    }
+
 
     val rotation by animateFloatAsState(
         targetValue = if (group.expanded) 180f else 0f,
@@ -107,9 +136,10 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
         modifier = modifier
             .drawBehind {
                 val x = stepRailX()
-                if (group.connectedAbove) drawLine(rail, Offset(x, 0f), Offset(x, center.y - 8.dp.toPx()), 1.5.dp.toPx())
-                if (group.expanded || group.connectedBelow) drawLine(rail, Offset(x, center.y + 8.dp.toPx()), Offset(x, size.height), 1.5.dp.toPx())
-                drawCircle(rail, 8.dp.toPx(), Offset(x, center.y))
+                val radius = 8.4.dp.toPx()
+                if (group.connectedAbove) drawLine(rail, Offset(x, 0f), Offset(x, center.y - radius), 1.5.dp.toPx())
+                if (group.expanded || group.connectedBelow) drawLine(rail, Offset(x, center.y + radius), Offset(x, size.height), 1.5.dp.toPx())
+                drawStepNode(node, Offset(x, center.y), radius, accent)
             }
             .a11yMinTouchTarget(LocalTalkBackOn.current)
             .heightIn(min = 36.dp)
@@ -128,64 +158,33 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
             .padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            when {
-                group.live -> Box(Modifier.size(7.dp).background(liveColor, CircleShape))
-                summary.failed > 0 -> Icon(Icons.Default.Warning, contentDescription = null, tint = errorColor, modifier = Modifier.size(13.dp))
-                // rejected is not success: a neutral X, never the green double check
-                summary.rejected > 0 -> Icon(Icons.Default.Close, contentDescription = null, tint = mutedColor, modifier = Modifier.size(13.dp))
-                else -> Icon(Icons.Default.DoneAll, contentDescription = null, tint = successColor, modifier = Modifier.size(13.dp))
-            }
-        }
+        Spacer(Modifier.width(24.dp))
         Spacer(Modifier.width(6.dp))
-        Row(if (group.live) Modifier.weight(1f, fill = false) else Modifier, verticalAlignment = Alignment.CenterVertically) {
-            if (group.live) {
+        Layout(
+            modifier = Modifier.weight(1f),
+            content = {
+                Text(title, style = textStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (group.startedAt > 0) {
-                    WorkingClock(group.startedAt, liveStyle)
-                    if (liveText != null) {
-                        Text(" · ", style = textStyle, maxLines = 1)
-                        Text(liveText, style = liveStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (group.live) {
+                        WorkingClock(group.startedAt, mutedStyle)
+                    } else if (group.endedAt > group.startedAt) {
+                        Text(formatDuration(group.endedAt - group.startedAt), style = mutedStyle,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                } else {
-                    Text(L.chat.stepGroupPill.working, style = liveStyle, maxLines = 1)
-                }
-            } else {
-                val duration = if (group.startedAt > 0 && group.endedAt > group.startedAt) {
-                    formatDuration(group.endedAt - group.startedAt)
-                } else ""
-                when {
-                    summary.failed > 0 -> {
-                        if (duration.isNotEmpty()) {
-                            Text(duration, style = textStyle, maxLines = 1)
-                            Text(" · ", style = textStyle, maxLines = 1)
-                        }
-                        Text("${summary.failed} failed", style = errorStyle, maxLines = 1)
-                    }
-                    summary.rejected > 0 -> {
-                        if (duration.isNotEmpty()) {
-                            Text(duration, style = textStyle, maxLines = 1)
-                            Text(" · ", style = textStyle, maxLines = 1)
-                        }
-                        Text("${summary.rejected} ${L.chat.stepGroupPill.rejected}", style = mutedStyle, maxLines = 1)
-                    }
-                    summary.tools > 0 -> {
-                        if (duration.isNotEmpty()) {
-                            Text(duration, style = textStyle, maxLines = 1)
-                            Text(" · ", style = textStyle, maxLines = 1)
-                        }
-                        Text(plural(summary.tools, L.chat.stepGroupPill.toolCall, L.chat.stepGroupPill.toolCalls), style = textStyle, maxLines = 1)
-                    }
-                    else -> Text(
-                        if (duration.isNotEmpty()) duration else if (summary.thoughts > 0) plural(summary.thoughts, "thought", "thoughts") else L.common.done,
-                        style = textStyle,
-                        maxLines = 1
-                    )
                 }
             }
-        }
-        if (!group.live && summary.tools > 0 && summary.latest.isNotBlank()) {
-            Text("  ·  " + summary.latest, modifier = Modifier.weight(1f, fill = false), style = mutedStyle,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ) { children, constraints ->
+            // Reserve the chevron outside this layout. Give short clocks only their natural width.
+            val width = constraints.maxWidth
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val time = children.getOrNull(1)?.measure(loose.copy(maxWidth = width / 2))
+            val gap = if (time == null) 0 else time.width + 8.dp.roundToPx()
+            val action = children.first().measure(loose.copy(maxWidth = (width - gap).coerceAtLeast(0)))
+            val height = maxOf(action.height, time?.height ?: 0, constraints.minHeight)
+            layout(width, height) {
+                action.placeRelative(0, (height - action.height) / 2)
+                time?.placeRelative(width - time.width, (height - time.height) / 2)
+            }
         }
         Spacer(Modifier.width(4.dp))
         Icon(
@@ -197,7 +196,33 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
     }
 }
 
-/** What the live row says after the clock: the running tool, or that a thought is streaming (never its text). */
+private enum class StepNode { Active, Failed, Rejected, Reasoning, Done }
+
+private fun DrawScope.drawStepNode(node: StepNode, at: Offset, radius: Float, accent: Color) {
+    val ring = Stroke(width = 1.2.dp.toPx())
+    drawCircle(accent.copy(alpha = if (node == StepNode.Active) 0.25f else 0.65f), radius, at, style = ring)
+    val stroke = 1.6.dp.toPx()
+    val d = 3.dp.toPx()
+    when (node) {
+        StepNode.Active -> drawArc(
+            accent, -70f, 215f, false, at - Offset(radius, radius), Size(radius * 2, radius * 2),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        StepNode.Failed -> {
+            drawLine(accent, at - Offset(0f, d), at, stroke, StrokeCap.Round)
+            drawCircle(accent, 1.dp.toPx(), at + Offset(0f, d))
+        }
+        StepNode.Rejected -> drawLine(accent, at - Offset(d, 0f), at + Offset(d, 0f), stroke, StrokeCap.Round)
+        StepNode.Reasoning -> {
+            drawLine(accent, at - Offset(0f, d), at + Offset(0f, d), stroke, StrokeCap.Round)
+            drawLine(accent, at - Offset(d, 0f), at + Offset(d, 0f), stroke, StrokeCap.Round)
+            drawCircle(accent, 1.6.dp.toPx(), at)
+        }
+        StepNode.Done -> drawCircle(accent, 2.5.dp.toPx(), at)
+    }
+}
+
+/** Running tool or streaming thought label, never the thought text. */
 private fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>): String? {
     val step = steps.lastOrNull() ?: return null
     return when (val block = step.block) {
@@ -226,7 +251,7 @@ private fun WorkingClock(startedAt: Long, style: TextStyle) {
             }
         }
     }
-    Text(L.chat.stepGroupPill.workingElapsed(elapsed(now - startedAt)), style = style, maxLines = 1)
+    Text(elapsed(now - startedAt), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 /** What the pill says about its steps. */
