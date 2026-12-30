@@ -1,6 +1,11 @@
 package ai.antigem.ui.codex
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.outlined.Schedule
+import ai.antigem.data.agent.codex.CodexRateLimits
+import ai.antigem.ui.models.quotaLeftColor
+import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.selection.selectable
@@ -463,25 +468,91 @@ private fun SheetNote(text: String) {
     }
 }
 
-/** Codex's plan limits as quota meters ("5h ▬▬▭ 72% · 2h 4m"): the primary window, then the secondary one. */
-fun codexQuotaWindows(limits: ai.antigem.data.agent.codex.CodexRateLimits?): List<ai.antigem.domain.model.QuotaWindowUi> =
-    listOfNotNull(limits?.primary, limits?.secondary).map { w ->
-        val label = w.windowMinutes?.let { m ->
-            when {
-                m >= 60 * 24 -> "${m / (60 * 24)}d"
-                m >= 60 -> "${m / 60}h"
-                else -> "${m}m"
-            }
-        } ?: L.codex.chatUi.limit
-        ai.antigem.domain.model.QuotaWindowUi(
-            label = label,
-            remaining = (1f - (w.usedPercent / 100.0).toFloat()).coerceIn(0f, 1f),
-            resetIso = w.resetsAt?.let { secs ->
-                java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
-                    .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(secs * 1000))
+private data class CodexMeter(val label: String, val percent: Int, val reset: String?)
+
+private fun codexDuration(minutes: Long): String {
+    val days = minutes / 1440
+    val hours = minutes / 60 % 24
+    val mins = minutes % 60
+    val units = L.models.modelSelectorBottom
+    return when {
+        days > 0 && hours > 0 -> units.daysDHoursH(days, hours)
+        days > 0 -> units.daysD(days)
+        hours > 0 && mins > 0 -> units.hoursHMinsM(hours, mins)
+        hours > 0 -> units.hoursH(hours)
+        else -> units.minsM(mins)
+    }
+}
+
+private fun codexMeters(limits: CodexRateLimits?, now: Long): List<CodexMeter> =
+    listOfNotNull(limits?.primary, limits?.secondary).mapNotNull { window ->
+        if (!window.usedPercent.isFinite()) return@mapNotNull null
+        CodexMeter(
+            label = window.windowMinutes?.let(::codexDuration) ?: L.codex.chatUi.limit,
+            percent = (100.0 - window.usedPercent).coerceIn(0.0, 100.0).roundToInt(),
+            reset = window.resetsAt?.let { target ->
+                val seconds = target - now
+                if (seconds <= 0) L.codex.settings.resetsNow
+                else codexDuration((seconds + 59) / 60)
             }
         )
     }
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun CodexLimitMeter(meter: CodexMeter, compact: Boolean, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val fraction = meter.percent / 100f
+    val tint = quotaLeftColor(fraction, LocalWindowColors.current)
+    Column(modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start)
+        ) {
+            Text(meter.label, color = colors.onBackground, fontWeight = FontWeight.SemiBold,
+                fontSize = if (compact) 13.sp else 16.sp, modifier = Modifier.weight(1f))
+            Text(L.codex.chatUi.percentRemaining(meter.percent), color = tint,
+                fontWeight = FontWeight.Bold, fontSize = if (compact) 13.sp else 16.sp)
+        }
+        val pill = RoundedCornerShape(50)
+        Box(Modifier.fillMaxWidth().height(if (compact) 5.dp else 8.dp)
+            .background(colors.onBackground.copy(alpha = 0.13f), pill)) {
+            if (fraction > 0f) Box(Modifier.fillMaxWidth(fraction).height(if (compact) 5.dp else 8.dp)
+                .background(tint, pill))
+        }
+        meter.reset?.let { reset ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Schedule, null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
+                Spacer(Modifier.width(4.dp))
+                Text(reset, color = colors.onSurfaceVariant, fontSize = if (compact) 12.sp else 13.sp,
+                    lineHeight = 17.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodexLimitsSummary(meters: List<CodexMeter>, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp))
+            .background(colors.primary.copy(alpha = 0.09f))
+            .clickable(role = Role.Button, onClickLabel = L.codex.settings.usageLimits, onClick = onClick)
+            .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${L.codex.providers.chatgpt} · ${L.codex.chatUi.limits}", Modifier.weight(1f),
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
+            Icon(Icons.Outlined.Info, null, Modifier.size(18.dp), tint = colors.primary)
+        }
+        if (meters.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                meters.forEach { CodexLimitMeter(it, compact = true, modifier = Modifier.weight(1f)) }
+            }
+        }
+    }
+}
 
 @Composable
 private fun CodexContextDialog(
@@ -522,8 +593,7 @@ private fun CodexContextDialog(
 }
 
 @Composable
-private fun CodexChatLimitsDialog(backend: CodexChatBackend, onDismiss: () -> Unit) {
-    val limits by backend.rateLimits.collectAsState()
+private fun CodexChatLimitsDialog(backend: CodexChatBackend, meters: List<CodexMeter>, onDismiss: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     LaunchedEffect(backend) {
         backend.refreshRateLimits()
@@ -531,12 +601,12 @@ private fun CodexChatLimitsDialog(backend: CodexChatBackend, onDismiss: () -> Un
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(L.codex.settings.usageLimits) },
+        containerColor = MaterialTheme.colorScheme.background,
+        title = { Text(L.codex.settings.usageLimits, fontSize = 20.sp, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                val windows = listOfNotNull(limits?.primary, limits?.secondary)
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 when {
-                    windows.isNotEmpty() -> windows.forEach { LimitRow(it, showRemaining = true) }
+                    meters.isNotEmpty() -> meters.forEach { CodexLimitMeter(it, compact = false) }
                     loading -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = CodexAccent)
                     else -> Text(L.codex.settings.noLimitsReportedForThisAccount)
                 }
@@ -634,8 +704,17 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
         backend.refreshModels()
         backend.refreshRateLimits()
     }
-    // the plan's limits count every Codex model together: one group, its meters above the list
-    val windows = remember(limits) { codexQuotaWindows(limits) }
+    // Both surfaces use the same clock, including while a refresh is in flight.
+    var now by remember { mutableStateOf(System.currentTimeMillis() / 1000) }
+    LaunchedEffect(limits) {
+        do {
+            now = System.currentTimeMillis() / 1000
+            val next = listOfNotNull(limits?.primary?.resetsAt, limits?.secondary?.resetsAt)
+                .filter { it > now }.minOfOrNull { (it - now - 1) % 60 + 1 } ?: break
+            kotlinx.coroutines.delay(next * 1000)
+        } while (true)
+    }
+    val meters = codexMeters(limits, now)
     var limitsDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -649,7 +728,7 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
             AgentSheetHeader(
                 AgentKind.CODEX,
                 title = L.common.selectModel,
-                detail = if (models.isNotEmpty()) "${L.common.models} (${models.size})" else null,
+                detail = null,
                 refreshing = refreshing,
                 onRefresh = {
                     // the models and the plan limits shown above them
@@ -657,12 +736,8 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
                     scope.launch { backend.refreshRateLimits() }
                 }
             )
-            TextButton(onClick = { limitsDialog = true }) {
-                Icon(Icons.Outlined.Info, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(L.codex.chatUi.limits)
-            }
-            if (limitsDialog) CodexChatLimitsDialog(backend) { limitsDialog = false }
+            CodexLimitsSummary(meters) { limitsDialog = true }
+            if (limitsDialog) CodexChatLimitsDialog(backend, meters) { limitsDialog = false }
             // Codex's own models (under the plan's limits) and one group per custom provider ("@provider/model")
             val own = remember(models) { models.filter { ai.antigem.data.agent.codex.codexProviderOf(it.id).isEmpty() } }
             val byProvider = remember(models) { models.filter { ai.antigem.data.agent.codex.codexProviderOf(it.id).isNotEmpty() }.groupBy { ai.antigem.data.agent.codex.codexProviderOf(it.id) } }
@@ -678,9 +753,6 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
             val ownShown = if (shownProvider.isEmpty() || shownProvider == OWN_MODELS) own.filter(::matches) else emptyList()
             val custom = byProvider.filterKeys { shownProvider.isEmpty() || it == shownProvider }
                 .mapValues { (_, list) -> list.filter(::matches) }.filterValues { it.isNotEmpty() }
-            if (windows.isNotEmpty() && ownShown.isNotEmpty()) {
-                ai.antigem.ui.models.QuotaGroupHeader(title = L.codex.chatUi.allModels, accent = CodexAccent, count = own.size, windows = windows)
-            } else Spacer(Modifier.height(4.dp))
             if (models.size > 8) {
                 val colors = MaterialTheme.colorScheme
                 val searchLabel = L.codex.providers.searchModels
@@ -803,8 +875,8 @@ private fun CodexModelRow(
     var expanded by remember(m.id) { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-            .background(if (isOn) CodexAccent.copy(alpha = 0.1f) else colors.background)
+        Modifier.fillMaxWidth().padding(vertical = if (isOn) 4.dp else 0.dp).clip(RoundedCornerShape(10.dp))
+            .background(if (isOn) colors.primary.copy(alpha = 0.14f) else colors.background)
     ) {
         Row(
             Modifier.fillMaxWidth().then(
@@ -827,7 +899,7 @@ private fun CodexModelRow(
                 )
             }
             if (isOn) {
-                Icon(Icons.Outlined.Check, null, tint = CodexAccent,
+                Icon(Icons.Outlined.Check, null, tint = colors.primary,
                     modifier = Modifier.padding(15.dp).size(18.dp))
             } else if (profileControl != null) {
                 val action = if (expanded) L.common.collapse else L.common.expand
