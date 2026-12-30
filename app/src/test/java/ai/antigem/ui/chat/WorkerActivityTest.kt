@@ -32,7 +32,9 @@ class WorkerActivityTest {
             first.cancelAndJoin()
             yield()
             assertEquals(1, stops)
-            assertNull(observe().first())
+            assertEquals("turn", observe().first()?.id)
+            assertNull(sources.observe(request.copy(started = 20L)) { emptyFlow() }.first())
+            assertNull(sources.observe(request.copy(agent = AgentKind.OPENCODE)) { emptyFlow() }.first())
             assertEquals(1, starts)
         }
     }
@@ -44,6 +46,23 @@ class WorkerActivityTest {
         thoughtText = "private", isStreaming = true)
     private val read = ToolCall(id = "read", command = "private", toolType = ToolType.VIEW_FILE)
     private val edit = ToolCall(id = "edit", command = "private", toolType = ToolType.EDIT_FILE)
+
+    @Test fun detachedSnapshotsRequireEvidenceForTheActivePrompt() {
+        val stored = reply.copy(isStreaming = false, createdAt = 1300L,
+            toolCalls = listOf(read.copy(status = "SUCCESS")))
+        for (agent in listOf(AgentKind.CODEX, AgentKind.OPENCODE)) {
+            val request = WorkerRequest("child", agent, true, 1234L, 0L, 0)
+            val history = listOf(prompt, stored)
+            val current = requireNotNull(workerTurn("child", history, activeRequest = request))
+            assertEquals(1, current.tools)
+            assertEquals(2, current.thoughts)
+            val later = request.copy(started = 2000L)
+            assertNull(workerTurn("child", history, activeRequest = later))
+            assertNull(workerTurn("child", history, activeRequest = request.copy(started = 0L)))
+            assertEquals(current, workerTurn("child", history, activeRequest = later, knownPrompt = prompt.id))
+            assertNull(workerTurn("child", history + prompt.copy(id = "new"), activeRequest = later, knownPrompt = prompt.id))
+        }
+    }
 
     @Test fun agyWorkerAndFeedAgreeOnThirtySevenToolsAndTenThoughts() {
         val tools = (1..37).map { read.copy(id = "t$it", status = "SUCCESS") }
