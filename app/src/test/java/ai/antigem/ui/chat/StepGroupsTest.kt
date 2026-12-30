@@ -18,6 +18,31 @@ class StepGroupsTest {
     private fun row(index: Int, block: MarkdownBlock = MarkdownBlock.AgentThought("thinking")) =
         AssistantBlock("reply", index, block, false, false)
 
+    @Test fun latestRunningToolWinsOverLaterCompletionAndStreamingThought() {
+        val older = row(0, MarkdownBlock.AgentTool(ToolCall(command = "first", status = "RUNNING")))
+        val current = row(1, MarkdownBlock.AgentTool(ToolCall(command = "second\nprivate", status = "RUNNING")))
+        val done = row(2, MarkdownBlock.AgentTool(ToolCall(command = "finished", status = "DONE")))
+        val thought = row(3, MarkdownBlock.AgentThought("private", isStreaming = true))
+        val steps = listOf(older, current, done, thought)
+        assertEquals(stepLabel(current), liveStepLabel(steps))
+        assertFalse(liveStepLabel(steps).orEmpty().contains("private"))
+        assertEquals(L.chat.stepGroupPill.thinking, liveStepLabel(listOf(thought, done)))
+        assertNull(liveStepLabel(listOf(row(0), done)))
+    }
+
+    @Test fun latestGroupKeepsKeyWhenStepsArriveAndExpansionChanges() {
+        val running = row(3, MarkdownBlock.AgentTool(ToolCall(command = "first", status = "RUNNING")))
+        val initial = listOf(row(0), row(1, MarkdownBlock.Paragraph("progress")), running)
+        val key = StepGroups.apply(initial, true, 1, emptySet(), emptyList())
+            .filterIsInstance<StepGroup>().last().key
+        val latest = StepGroups.apply(initial + row(4), true, 1, setOf(key), emptyList())
+            .filterIsInstance<StepGroup>().last()
+        assertEquals(key, latest.key)
+        assertTrue(latest.expanded)
+        assertTrue(latest.live)
+        assertEquals(2, latest.steps.size)
+    }
+
     private val notice = MarkdownBlock.AgentTool(ToolCall(command = "", toolType = ToolType.SYSTEM_NOTIFICATION))
     private val named = MarkdownBlock.AgentTool(ToolCall(command = "", name = "system_notice"))
     private val rows = listOf(row(0), row(1, notice), row(2, named), row(3), row(4, notice))

@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -103,12 +104,8 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
 private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier, hasWorkers: Boolean = false) {
     val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
     val summary = remember(group.steps) { summarize(group.steps) }
-    val liveText = remember(group.steps) {
-        liveStepLabel(group.steps) ?: when {
-            summary.running > 0 -> "${summary.running} running"
-            summary.thinking -> L.chat.stepGroupPill.thinking
-            else -> null
-        }
+    val liveText = remember(group.live, group.steps) {
+        if (group.live) liveStepLabel(group.steps) else null
     }
 
     val background = MaterialTheme.colorScheme.background
@@ -187,7 +184,9 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
     ) else null
     val haptic = LocalHapticFeedback.current
 
-    Row(
+    // Only drawing reads this offset. A wrapped header still anchors the node to its first line.
+    val nodeY = remember { mutableFloatStateOf(0f) }
+    Layout(
         modifier = modifier
             .drawBehind {
                 val x = stepRailX()
@@ -196,9 +195,10 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
                 val strength = activity?.value ?: if (group.live) 1f else 0f
                 val pulse = if (spin) 1f - kotlin.math.abs(2f * turn - 1f) else 0f
                 val line = rail.copy(alpha = rail.alpha + strength * (0.06f + 0.12f * pulse))
-                if (group.connectedAbove) drawLine(line, Offset(x, 0f), Offset(x, center.y - radius), 1.5.dp.toPx())
-                if (hasWorkers || group.expanded || group.connectedBelow) drawLine(line, Offset(x, center.y + radius), Offset(x, size.height), 1.5.dp.toPx())
-                val at = Offset(x, center.y)
+                val y = if (group.live) nodeY.floatValue else center.y
+                if (group.connectedAbove) drawLine(line, Offset(x, 0f), Offset(x, y - radius), 1.5.dp.toPx())
+                if (hasWorkers || group.expanded || group.connectedBelow) drawLine(line, Offset(x, y + radius), Offset(x, size.height), 1.5.dp.toPx())
+                val at = Offset(x, y)
                 if (strength > 0f) {
                     drawCircle(liveColor.copy(alpha = strength * 0.09f), radius + (2f + pulse).dp.toPx(), at)
                 }
@@ -218,74 +218,77 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
             )
             // TalkBack: "…, Collapsed, Button, double-tap to show steps" (the ticking clock is not in here on purpose)
             .semantics { stateDescription = if (group.expanded) L.components.a11y.expanded else L.components.a11y.collapsed }
-            .padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Spacer(Modifier.width(24.dp))
-        Spacer(Modifier.width(6.dp))
-        Layout(
-            modifier = Modifier.weight(1f),
-            content = {
-                Text(title, style = textStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (group.startedAt > 0) {
-                    if (group.live) {
-                        WorkingClock(group.startedAt, mutedStyle)
-                    } else if (group.endedAt > group.startedAt) {
-                        Text(formatDuration(group.endedAt - group.startedAt), style = mutedStyle,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (group.live) {
-                    val highlight = Color(0xFF16A34A).readableAccentOn(background)
-                    val enabled = spin && LocalLifecycleOwner.current.lifecycle.currentStateFlow
-                        .collectAsState().value == Lifecycle.State.RESUMED
-                    LiveCount(group.key, summary.tools, true, enabled, mutedStyle, highlight)
-                    LiveCount(group.key, summary.thoughts, false, enabled, mutedStyle, highlight)
+            .padding(end = 6.dp),
+        content = {
+            if (group.live) {
+                val highlight = Color(0xFF16A34A).readableAccentOn(background)
+                val enabled = spin && LocalLifecycleOwner.current.lifecycle.currentStateFlow
+                    .collectAsState().value == Lifecycle.State.RESUMED
+                LiveCount(group.key, summary.tools, true, enabled, textStyle, highlight)
+                LiveCount(group.key, summary.thoughts, false, enabled, textStyle, highlight)
+            }
+            if (group.startedAt > 0) {
+                if (group.live) WorkingClock(group.startedAt, mutedStyle)
+                else if (group.endedAt > group.startedAt) {
+                    Text(formatDuration(group.endedAt - group.startedAt), Modifier.layoutId(Slot.Time),
+                        style = mutedStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-        ) { children, constraints ->
-            // Reserve the chevron outside this layout. Give short clocks only their natural width.
-            val width = constraints.maxWidth
-            val loose = constraints.copy(minWidth = 0, minHeight = 0)
-            val clockIndex = if (group.live && group.startedAt <= 0) null else 1
-            val time = clockIndex?.let { children.getOrNull(it)?.measure(loose.copy(maxWidth = width / 2)) }
-            val gap = if (time == null) 0 else time.width + 8.dp.roundToPx()
-            val available = (width - gap).coerceAtLeast(0)
-            val spacing = 6.dp.roundToPx()
-            val counts = if (group.live) children.takeLast(2).map { it.measure(loose) } else emptyList()
-            val pairWidth = counts.sumOf { it.width } + spacing
-            val stack = pairWidth > width
-            val wrap = group.live && available < pairWidth + spacing + 64.sp.roundToPx()
-            val inline = if (group.live && !wrap) pairWidth + spacing else 0
-            val action = children.first().measure(loose.copy(maxWidth = available - inline))
-            val top = maxOf(action.height, time?.height ?: 0, constraints.minHeight,
-                if (wrap) 0 else counts.maxOfOrNull { it.height } ?: 0)
-            val extra = when {
-                !wrap -> 0
-                stack -> counts.sumOf { it.height }
-                else -> counts.maxOf { it.height }
-            }
-            val height = top + extra
+            Icon(Icons.Default.KeyboardArrowDown, null, tint = mutedColor,
+                modifier = Modifier.layoutId(Slot.Arrow).size(14.dp).graphicsLayer {
+                    rotationZ = rotation?.value ?: if (group.expanded) 180f else 0f
+                })
+            Text(title, Modifier.layoutId(Slot.Title), style = textStyle,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    ) { children, constraints ->
+        val slots = children.associateBy { it.layoutId }
+        val width = constraints.maxWidth
+        val start = 30.dp.roundToPx()
+        val body = (width - start).coerceAtLeast(0)
+        val loose = constraints.copy(minWidth = 0, minHeight = 0, maxWidth = body)
+        val arrow = slots.getValue(Slot.Arrow).measure(loose)
+        val header = (body - arrow.width - 4.dp.roundToPx()).coerceAtLeast(0)
+        val time = slots[Slot.Time]?.measure(loose.copy(maxWidth = if (group.live) header else header / 2))
+        val gap = 8.dp.roundToPx()
+        val padding = 4.dp.roundToPx()
+        val titleSlot = slots.getValue(Slot.Title)
+        if (!group.live) {
+            val available = header - (time?.let { it.width + gap } ?: 0)
+            val action = titleSlot.measure(loose.copy(maxWidth = available.coerceAtLeast(0)))
+            val height = maxOf(constraints.minHeight, maxOf(action.height, time?.height ?: 0, arrow.height) + padding * 2)
             layout(width, height) {
-                action.placeRelative(0, (top - action.height) / 2)
-                time?.placeRelative(width - time.width, (top - time.height) / 2)
-                var x = if (wrap) 0 else available - pairWidth
-                var y = if (wrap) top else 0
-                for (count in counts) {
-                    count.placeRelative(x, if (wrap) y else (top - count.height) / 2)
-                    if (stack) y += count.height else x += count.width + spacing
-                }
+                action.placeRelative(start, (height - action.height) / 2)
+                time?.placeRelative(start + header - time.width, (height - time.height) / 2)
+                arrow.placeRelative(width - arrow.width, (height - arrow.height) / 2)
+            }
+        } else {
+            val tools = slots.getValue(Slot.Tools).measure(loose.copy(maxWidth = header))
+            val thoughts = slots.getValue(Slot.Thoughts).measure(loose.copy(maxWidth = header))
+            val action = titleSlot.measure(loose)
+            // Keep the arrow on line one. Flow whole counters and the clock only when necessary.
+            val split = tools.width + gap + thoughts.width > header
+            val used = if (split) thoughts.width else tools.width + gap + thoughts.width
+            val wrapTime = time != null && used + gap + time.width > header
+            val first = maxOf(arrow.height, tools.height, if (split) 0 else thoughts.height,
+                if (split || wrapTime) 0 else time?.height ?: 0)
+            val second = if (split) maxOf(thoughts.height, if (wrapTime) 0 else time?.height ?: 0) else 0
+            val rows = first + second + if (wrapTime) time?.height ?: 0 else 0
+            val height = maxOf(constraints.minHeight, rows + action.height + padding * 2)
+            val top = (height - rows - action.height) / 2
+            nodeY.floatValue = top + first / 2f
+            layout(width, height) {
+                tools.placeRelative(start, top + (first - tools.height) / 2)
+                arrow.placeRelative(width - arrow.width, top + (first - arrow.height) / 2)
+                val lineTop = if (split) top + first else top
+                val lineHeight = if (split) second else first
+                thoughts.placeRelative(if (split) start else start + tools.width + gap,
+                    lineTop + (lineHeight - thoughts.height) / 2)
+                time?.placeRelative(start + header - time.width,
+                    if (wrapTime) lineTop + lineHeight else lineTop + (lineHeight - time.height) / 2)
+                action.placeRelative(start, top + rows)
             }
         }
-        Spacer(Modifier.width(4.dp))
-        Icon(
-            imageVector = Icons.Default.KeyboardArrowDown,
-            contentDescription = null,
-            tint = mutedColor,
-            modifier = Modifier.size(14.dp).graphicsLayer {
-                rotationZ = rotation?.value ?: if (group.expanded) 180f else 0f
-            }
-        )
     }
 }
 
@@ -307,16 +310,23 @@ private fun LiveCount(
     val delta = if (burst.count == count) burst.delta else 0
     val label = if (tools) plural(count, L.chat.stepGroupPill.toolCall, L.chat.stepGroupPill.toolCalls)
         else "${L.chat.stepGroupPill.thinking} $count"
-    Row(Modifier.clearAndSetSemantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.layoutId(if (tools) Slot.Tools else Slot.Thoughts)
+        .clearAndSetSemantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
         Icon(if (tools) Icons.Default.Build else Icons.Outlined.Psychology, null,
-            modifier = Modifier.size(15.dp), tint = style.color)
+            modifier = Modifier.size(16.dp), tint = style.color)
         Spacer(Modifier.width(2.dp))
-        Text(count.toString(), style = style, color = if (delta > 0) highlight else style.color, maxLines = 1)
-        // Reserve a single-digit increment so the adjacent counter stays still.
-        Text(if (delta > 0) "+$delta" else "+0", style = style, fontSize = 10.sp,
-            color = if (delta > 0) highlight else Color.Transparent, maxLines = 1)
+        val digits = buildAnnotatedString {
+            append(count.toString())
+            // Reserve a single-digit increment so the adjacent counter stays still.
+            withStyle(SpanStyle(color = if (delta > 0) highlight else Color.Transparent, fontSize = 10.sp)) {
+                append(if (delta > 0) "+$delta" else "+0")
+            }
+        }
+        Text(digits, style = style)
     }
 }
+
+private enum class Slot { Tools, Thoughts, Time, Arrow, Title }
 
 private enum class StepNode { Active, Failed, Rejected, Reasoning, Done }
 
@@ -345,13 +355,13 @@ private fun DrawScope.drawStepNode(node: StepNode, at: Offset, radius: Float, ac
 }
 
 /** Running tool or streaming thought label, never the thought text. */
-private fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>): String? {
-    val step = steps.lastOrNull() ?: return null
-    return when (val block = step.block) {
-        is MarkdownBlock.AgentTool -> if (block.toolCall.status == "RUNNING") stepLabel(step) else null
-        is MarkdownBlock.AgentThought -> if (block.isStreaming) L.chat.stepGroupPill.thinking else null
-        else -> null
+internal fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>): String? {
+    val running = steps.lastOrNull {
+        (it.block as? MarkdownBlock.AgentTool)?.toolCall?.status == "RUNNING"
     }
+    if (running != null) return stepLabel(running)
+    return if (steps.any { (it.block as? MarkdownBlock.AgentThought)?.isStreaming == true })
+        L.chat.stepGroupPill.thinking else null
 }
 
 private fun Modifier.timelineBranch(rail: Color, above: Boolean, below: Boolean, outer: Boolean) =
@@ -421,7 +431,7 @@ private fun WorkingClock(startedAt: Long, style: TextStyle) {
             }
         }
     }
-    Text(elapsed(now - startedAt), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(elapsed(now - startedAt), Modifier.layoutId(Slot.Time).clearAndSetSemantics {}, style = style)
 }
 
 /** What the pill says about its steps. */
