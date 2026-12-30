@@ -114,6 +114,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
         var completed: Long? = null
         var finish: String? = null
         var liveStep = false
+        var seenInHistory = false
         var error: String? = null
         var errorTitle: String? = null
         /** The provider rejected the account (expired sign-in, invalid key): the card offers to reconnect. */
@@ -186,11 +187,14 @@ class OpenCodeTranscript(var sessionId: String = "") {
         it.liveStep && (active || isTurnActive || it.error != null || it.parts.any { p -> p.kind == Part.Kind.REASONING })
     }
 
-    private fun restoreSteps(steps: List<Msg>, active: Boolean) {
+    private fun restoreSteps(steps: List<Msg>, active: Boolean, preserveMissing: Boolean) {
         for (old in steps) {
             val stored = messages[old.id]
             if (stored == null) {
-                if (active && isTurnActive) messages[old.id] = old
+                // Once history has acknowledged a message, its disappearance can mean a revert.
+                val pendingFinal = preserveMissing && !old.seenInHistory &&
+                    (old.error != null || old.parts.any { it.kind == Part.Kind.REASONING })
+                if ((active && isTurnActive) || pendingFinal) messages[old.id] = old
                 continue
             }
             if (stored === old || stored.role != "assistant") continue
@@ -217,7 +221,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
     // ------------------------------------------------------------------ history
 
     /** Replaces everything with the stored messages ([items] newest or oldest first, both work). */
-    fun loadHistory(items: List<JsonObject>, active: Boolean) {
+    fun loadHistory(items: List<JsonObject>, active: Boolean, preserveMissing: Boolean = false) {
         val live = liveSteps(active)
         // prompts sent a moment ago (and the app's own error cards) that the stored list does not show yet stay visible:
         // without this a prompt sent while the previous turn's history was loading vanished, and its reply was glued
@@ -232,7 +236,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
             messages.clear()
             for (m in merged) messages[m.id] = m
         }
-        restoreSteps(live, active)
+        restoreSteps(live, active, preserveMissing)
         isTurnActive = active
         if (!active) {
             waitingNotice = null
@@ -260,11 +264,11 @@ class OpenCodeTranscript(var sessionId: String = "") {
      * too), older messages stay as they are. Prompts sent a moment ago and the app's own error cards stay until the
      * stored list has them, as in [loadHistory].
      */
-    fun mergeHistory(items: List<JsonObject>, active: Boolean) {
+    fun mergeHistory(items: List<JsonObject>, active: Boolean, preserveMissing: Boolean = true) {
         val sorted = items.sortedWith(STORED_ORDER)
         val from = sorted.firstOrNull { it.str("type") in MESSAGE_TYPES }?.o("time").long("created")
         if (from == null) {
-            loadHistory(items, active)
+            loadHistory(items, active, preserveMissing)
             return
         }
         val storedIds = items.mapNotNull { it.str("id") }.toHashSet()
@@ -279,7 +283,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
         val ordered = messages.values.sortedBy { it.created }
         messages.clear()
         for (m in ordered) messages[m.id] = m
-        restoreSteps(live, active)
+        restoreSteps(live, active, preserveMissing)
         isTurnActive = active
         if (!active) {
             waitingNotice = null
@@ -316,6 +320,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
             }
             "assistant" -> {
                 val msg = Msg(id, "assistant", created)
+                msg.seenInHistory = true
                 msg.model = modelRef(m.o("model"))
                 msg.agent = m.str("agent")
                 msg.completed = m.o("time").long("completed")

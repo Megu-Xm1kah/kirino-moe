@@ -51,6 +51,33 @@ class OpenCodeTranscriptTest {
     }
 
     @Test
+    fun missingFinalReplySurvivesLatestRefreshUntilStoredOrReverted() {
+        val prompt = obj("""{"id":"u","type":"user","text":"hello","time":{"created":1}}""")
+        val reply = obj("""{"id":"a","type":"assistant","time":{"created":2},"content":[]}""")
+        for (merge in listOf(true, false)) {
+            val t = OpenCodeTranscript("s")
+            t.loadHistory(listOf(prompt), active = false)
+            t.apply("session.execution.started", obj("{}"))
+            t.apply("session.reasoning.delta", obj("""{"assistantMessageID":"a","delta":"partial"}"""))
+            t.apply("session.step.ended", obj("""{"assistantMessageID":"a","finish":"error","message":"upstream unavailable"}"""))
+            t.apply("session.idle", obj("{}"))
+            if (merge) t.mergeHistory(listOf(prompt), active = false)
+            else t.loadHistory(listOf(prompt), active = false, preserveMissing = true)
+            val finalReply = t.toChatMessages("s").last()
+            assertEquals("partial", finalReply.thoughtText)
+            assertTrue(finalReply.content.contains("upstream unavailable"))
+            assertFalse(finalReply.isStreaming)
+            if (merge) {
+                t.mergeHistory(listOf(prompt, reply), active = false)
+                t.mergeHistory(listOf(prompt), active = false)
+            } else {
+                t.mergeHistory(listOf(prompt), active = false, preserveMissing = false)
+            }
+            assertEquals("hello", t.toChatMessages("s").single().content)
+        }
+    }
+
+    @Test
     fun explicitErrorFinishAndFailureWithoutPayloadAreVisible() {
         val t = OpenCodeTranscript("s")
         t.apply("session.step.ended", obj("""{"assistantMessageID":"a","finish":"error","message":"upstream unavailable"}"""))

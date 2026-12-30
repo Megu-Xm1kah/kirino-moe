@@ -1156,8 +1156,9 @@ class OpenCodeChatBackend(
             val index = items.indexOfFirst { it.str("id") == boundary }
             if (index >= 0) items.subList(0, index + 1).clear()
         }
-        if (merge) transcript.mergeHistory(items, active) else {
-            transcript.loadHistory(items, active)
+        val preserveMissing = latestOnly && _stagedUndo.value[id] == null
+        if (merge) transcript.mergeHistory(items, active, preserveMissing) else {
+            transcript.loadHistory(items, active, preserveMissing)
             if (olderLeft) olderNotLoaded.add(id) else olderNotLoaded.remove(id)
         }
         ai.antigem.ui.chat.ChatPerf.mark("history applied", "items=${items.size} pages=$pages merge=$merge", id)
