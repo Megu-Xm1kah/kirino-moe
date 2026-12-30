@@ -54,9 +54,13 @@ internal class WorkerSession(
     fun busy(worker: Conversation) =
         worker.id !in waiting && ((worker.isRunning && (online || worker.agent != AgentKind.AGY)) ||
             (online && (worker.notFullyIdle || worker.hasActivity || worker.id in active)))
+
+    fun readOnly(): WorkerSession =
+        if (open == null) this else WorkerSession(parentId, workers, online, active, null, waiting)
 }
 
 internal val LocalWorkerSession = compositionLocalOf<WorkerSession?> { null }
+internal val LocalStudioWorkerSession = compositionLocalOf<WorkerSession?> { null }
 
 @Composable
 internal fun workerSession(vm: ChatViewModel, chat: Conversation, open: ((String, Conversation) -> Unit)?): WorkerSession {
@@ -84,14 +88,18 @@ internal fun workerSession(vm: ChatViewModel, chat: Conversation, open: ((String
 }
 
 @Composable
-internal fun ActiveWorkerStrip(vm: ChatViewModel) {
+internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession? = null) {
     val chat = vm.currentConversation.collectAsStateWithLifecycle().value ?: return
-    val session = if (LocalStudioReadOnly.current) workerSession(vm, chat, null)
-        else LocalWorkerSession.current ?: return
+    val studio = LocalStudioReadOnly.current
+    val session = if (studio) {
+        previewSession ?: LocalStudioWorkerSession.current ?: workerSession(vm, chat, null)
+    } else {
+        LocalWorkerSession.current ?: return
+    }
     if (session.parentId != chat.id) return
     val workers = session.activeWorkers
     if (workers.isEmpty()) return
-    val onOpenWorker = session.open
+    val onOpenWorker = if (studio) null else session.open
     val previewOnly = onOpenWorker == null
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val expandable = !keyboard && !previewOnly

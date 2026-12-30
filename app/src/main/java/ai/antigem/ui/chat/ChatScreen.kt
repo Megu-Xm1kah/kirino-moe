@@ -4004,20 +4004,23 @@ fun ChatScreen(
         )
     }
 
-    ChatSettingsSurface(
-        vm = viewModel,
-        visible = showSettingsDialog,
-        initialSection = requestedSettingsSection
-            ?: if (openOpenCodeSettings) ai.antigem.ui.settings.SettingsSection.OPENCODE
-            else if (openCodexSettings) ai.antigem.ui.settings.SettingsSection.CODEX else null,
-        agyStatus = agyEntry,
-        claudeSettingsDeps = claudeSettingsDeps,
-        settingsPages = settingsPages,
-        onDismiss = { showSettingsDialog = false },
-        onOpenTerminal = onNavigateToTerminal,
-        onInstallLocalTools = { showLocalToolsInstallDialog = true },
-        onOpenNetworkInspector = { showNetworkInspectorDialog = true }
-    )
+    val studioWorkerSession = if (showSettingsDialog) remember(session) { session?.readOnly() } else null
+    CompositionLocalProvider(LocalStudioWorkerSession provides studioWorkerSession) {
+        ChatSettingsSurface(
+            vm = viewModel,
+            visible = showSettingsDialog,
+            initialSection = requestedSettingsSection
+                ?: if (openOpenCodeSettings) ai.antigem.ui.settings.SettingsSection.OPENCODE
+                else if (openCodexSettings) ai.antigem.ui.settings.SettingsSection.CODEX else null,
+            agyStatus = agyEntry,
+            claudeSettingsDeps = claudeSettingsDeps,
+            settingsPages = settingsPages,
+            onDismiss = { showSettingsDialog = false },
+            onOpenTerminal = onNavigateToTerminal,
+            onInstallLocalTools = { showLocalToolsInstallDialog = true },
+            onOpenNetworkInspector = { showNetworkInspectorDialog = true }
+        )
+    }
 
     if (showClaudeLogin) {
         ai.antigem.ui.claude.ClaudeLoginDialog(viewModel.claudeAccount) { showClaudeLogin = false }

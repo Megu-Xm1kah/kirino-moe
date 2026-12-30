@@ -486,6 +486,8 @@ private fun RealChatPreviewCanvas(
                 onOpenModelSelector = {},
                 onOpenThinkingSelector = {},
                 isStreaming = false,
+                composerLocked = false,
+                onToggleComposerLock = {},
                 onSendMessage = {},
                 onStopStreaming = {},
                 voiceEnabled = false,
