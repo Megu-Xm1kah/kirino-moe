@@ -1,5 +1,6 @@
 package ai.antigem.ui.chat
 
+import ai.antigem.data.attention.AttentionHub
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
 import org.junit.Assert.assertEquals
@@ -43,6 +44,69 @@ class ExperimentalSessionBarTest {
     }
 
     private val root = Conversation(id = "root")
+
+    @Test fun activeTotalsFollowIndividualCompletionsAndKeepHistorySeparate() {
+        fun child(id: String, agent: AgentKind) = Conversation(id = id, parentConversationId = root.id,
+            agent = agent, isRunning = true, updatedAt = 100L)
+        val a = child("a", AgentKind.AGY)
+        val b = child("b", AgentKind.CODEX)
+        val c = child("c", AgentKind.CODEX)
+        val d = child("d", AgentKind.OPENCODE)
+        val e = child("e", AgentKind.AGY)
+        val workers = listOf(a, b, c, d, e)
+        fun turn(worker: Conversation, tools: Int, thoughts: Int) =
+            WorkerTurn(worker.id, 100L, tools, thoughts, null, false, null, null)
+        val turns = listOf(turn(a, 37, 10), turn(b, 24, 6), turn(c, 12, 3),
+            turn(d, 45, 8), turn(e, 9, 2)).associateBy { it.id }
+        fun terminal(worker: Conversation, state: String) = AttentionHub.ChatState(
+            worker.agent, worker.id, state, null, emptyList(), 100L, 200L, "", "", 1L)
+        fun session(finished: List<Conversation>): WorkerSession {
+            val states = (finished + d).associate { it.id to terminal(it, AttentionHub.DONE) } +
+                (e.id to terminal(e, AttentionHub.STOPPED))
+            return WorkerSession(root.id, workers + b, true, turns.keys, null,
+                setOf(c.id), states)
+        }
+        val initial = session(emptyList())
+        assertEquals(listOf(a, b, c), initial.activeWorkers)
+        assertEquals(WorkerTotals(2, 1, 73, 19), initial.totals(initial.activeWorkers, turns))
+        assertEquals(WorkerTotals(2, 1, 127, 29), initial.totals(initial.workers, turns))
+        val remaining = session(listOf(a))
+        assertEquals(listOf(b, c), remaining.activeWorkers)
+        assertEquals(WorkerTotals(1, 1, 36, 9), remaining.totals(remaining.activeWorkers, turns))
+        val single = session(listOf(a, b))
+        assertEquals(listOf(c), single.activeWorkers)
+        assertEquals(WorkerTotals(0, 1, 12, 3), single.totals(single.activeWorkers, turns))
+        val completed = session(listOf(a, b, c))
+        assertEquals(emptyList<Conversation>(), completed.activeWorkers)
+        assertEquals(WorkerTotals(0, 0, 127, 29), completed.totals(completed.workers, turns))
+        assertEquals(d, completed.byId[d.id])
+        assertEquals(e, completed.byId[e.id])
+    }
+
+    @Test fun pendingTranscriptOverridesBusyButDoesNotReviveSettledWorker() {
+        val worker = Conversation(id = "child", agent = AgentKind.OPENCODE, isRunning = true)
+        val session = WorkerSession(root.id, listOf(worker), true, emptySet(), null)
+        val pending = WorkerTurn("turn", 100L, 12, 3, null, false, null, AttentionHub.QUESTION)
+        val turns = mapOf(worker.id to pending)
+        assertEquals(WorkerTotals(0, 1, 12, 3), session.totals(session.activeWorkers, turns))
+        val idle = WorkerSession(root.id, listOf(worker.copy(isRunning = false)), true, emptySet(), null)
+        assertEquals(WorkerTotals(0, 0, 12, 3), idle.totals(idle.workers, turns))
+        assertEquals(WorkerTotals(0, 0, 0, 0), idle.totals(idle.activeWorkers, turns))
+    }
+
+    @Test fun reassignedWorkerOnlyBelongsToItsCurrentParentAndCanStartAgain() {
+        val other = Conversation(id = "other")
+        val child = Conversation(id = "worker", isRunning = true, agent = AgentKind.CODEX, updatedAt = 300L)
+        val chats = listOf(root, other, child)
+        val links = mapOf(child.id to other.id)
+        assertEquals(emptyList<Conversation>(), sessionWorkers(root.id, chats, links, emptySet()))
+        val moved = sessionWorkers(other.id, chats, links, emptySet())
+        val old = AttentionHub.ChatState(child.agent, child.id, AttentionHub.STOPPED, null,
+            emptyList(), 100L, 200L, "", "", 1L)
+        val session = WorkerSession(other.id, moved, true, emptySet(), null, activity = mapOf(child.id to old))
+        assertEquals(listOf(child), session.activeWorkers)
+        assertEquals(null, session.activity[child.id])
+    }
 
     @Test
     fun waitingOverridesRunningAndIdleWorkersStayInHistoryOnly() {

@@ -23,11 +23,8 @@ import ai.antigem.ui.components.rememberReducedMotion
 import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.chatMcpOperation
 import ai.antigem.ui.components.chatMcpTargetId
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -52,7 +49,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -60,26 +56,51 @@ import ai.antigem.ui.teams.readableAccentOn
 
 @Composable
 internal fun reduceWorkerMotion(): Boolean =
-    rememberReducedMotion() || LocalWorkspacePaused.current || LocalStudioReadOnly.current || ai.antigem.ui.drawer.panelOptions().eco
+    rememberReducedMotion() || LocalWorkspacePaused.current || LocalStudioReadOnly.current || ai.antigem.ui.drawer.panelOptions().eco ||
+        LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value != Lifecycle.State.RESUMED
 
 @Composable
-internal fun WorkerMark(session: WorkerSession, worker: Conversation, diameter: Dp) {
-    if (!session.busy(worker)) {
-        AgentMark(worker.agent, size = diameter)
+internal fun WorkerMarks(
+    session: WorkerSession, workers: List<Conversation>, turns: Map<String, WorkerTurn?>, diameter: Dp
+) {
+    workers.forEach { worker ->
+        key(session.parentId, worker.id) {
+            WorkerMark(session, worker, diameter, session.waitingFor(worker, turns[worker.id]))
+        }
+    }
+}
+
+@Composable
+internal fun WorkerMark(session: WorkerSession, worker: Conversation, diameter: Dp, waiting: Boolean) {
+    val busy = !waiting && session.busy(worker)
+    val label = worker.title.ifBlank { worker.id }
+    val status = when {
+        waiting -> L.drawer.chatHistoryDrawer.needsYou
+        busy -> L.drawer.chatHistoryDrawer.running
+        else -> L.components.localServerOutput.idle
+    }
+    val mark = Modifier.semantics { contentDescription = "$label · $status" }
+    if (!busy && !waiting) {
+        AgentMark(worker.agent, size = diameter, modifier = mark)
         return
     }
-    val accent = worker.agent.accent()
-    val angle = if (reduceWorkerMotion()) null
-    else rememberInfiniteTransition(label = "Running worker").animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)),
-        label = "Worker arc"
-    )
-    AgentMark(worker.agent, size = diameter, modifier = Modifier.drawWithContent {
+    val accent = if (waiting) LocalWindowColors.current.warning.readableAccentOn(MaterialTheme.colorScheme.background)
+        else worker.agent.accent()
+    val angle = if (busy && !reduceWorkerMotion()) {
+        val phase = remember { mutableFloatStateOf(0f) }
+        // Use frame time so moving from a group to the single-worker layout preserves rotation.
+        LaunchedEffect(phase) {
+            while (true) withFrameNanos { now ->
+                phase.floatValue = (now % 1_800_000_000L) / 5_000_000f
+            }
+        }
+        phase
+    } else null
+    AgentMark(worker.agent, size = diameter, modifier = mark.drawWithContent {
         drawContent()
         val width = if (diameter <= 20.dp) 1.25.dp.toPx() else 1.75.dp.toPx()
         drawArc(
-            color = accent, startAngle = (angle?.value ?: 0f) - 90f, sweepAngle = 95f, useCenter = false,
+            color = accent, startAngle = (angle?.floatValue ?: 0f) - 90f, sweepAngle = if (waiting) 360f else 95f, useCenter = false,
             topLeft = Offset(width / 2, width / 2),
             size = Size(size.width - width, size.height - width),
             style = Stroke(width, cap = StrokeCap.Round)
@@ -163,16 +184,15 @@ internal fun chatMcpWorkerIds(steps: List<ChatFeedItem.AssistantBlock>): List<St
     })
 
 @Composable
-private fun WorkerStatus(session: WorkerSession, worker: Conversation) {
-    val style = MaterialTheme.typography.labelMedium
-    when {
-        worker.id in session.waiting -> Text(L.drawer.chatHistoryDrawer.needsYou,
-            style = style, color = LocalWindowColors.current.warning)
-        session.busy(worker) -> Text(L.drawer.chatHistoryDrawer.running,
-            style = style, color = worker.agent.accent())
-        else -> Text(L.components.localServerOutput.idle,
-            style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun WorkerStatus(session: WorkerSession, worker: Conversation, turn: WorkerTurn?) {
+    val (label, waiting) = workerStatusLabel(session, worker, turn)
+    val color = when {
+        waiting -> LocalWindowColors.current.warning
+        session.busy(worker) -> worker.agent.accent()
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    Text(label, style = MaterialTheme.typography.labelMedium,
+        color = color.readableAccentOn(MaterialTheme.colorScheme.surface))
 }
 
 private const val MAX_EXPANDED_WORKER_GROUPS = 256
@@ -193,8 +213,9 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
     }
     var peek by remember(session.parentId, key) { mutableStateOf<String?>(null) }
     val label = MaterialTheme.typography.labelMedium
-    val running = workers.count(session::busy)
-    val waiting = workers.count { it.id in session.waiting }
+    val paused = LocalWorkspacePaused.current || LocalStudioReadOnly.current
+    val snapshots = workerSnapshots(session, workers, paused)
+    val (running, waiting, totalTools, totalThoughts) = session.totals(workers, snapshots)
     val talkBack = LocalTalkBackOn.current
     val background = MaterialTheme.colorScheme.background
     val guideRail = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
@@ -204,25 +225,10 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
     val dispatch = workers.firstOrNull { it.id in targets }
     Column(if (dispatch != null) Modifier.workerTimelineNode(dispatch.agent) else Modifier) {
         if (workers.size > 1) {
-            val paused = LocalWorkspacePaused.current || LocalStudioReadOnly.current
-            var totalTools = 0
-            var totalThoughts = 0
-            if (!expanded) {
-                workers.forEach { worker ->
-                    val turn = key(worker.id) { observeWorkerTurn(session, worker, paused) }
-                    totalTools += turn?.tools ?: 0
-                    totalThoughts += turn?.thoughts ?: 0
-                }
-            }
             val countStyle = MaterialTheme.typography.labelSmall.copy(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.readableAccentOn(background)
             )
             val countGreen = Color(0xFF16A34A).readableAccentOn(background)
-            val statusTint = when {
-                waiting > 0 -> LocalWindowColors.current.warning.readableAccentOn(background)
-                running > 0 -> MaterialTheme.colorScheme.primary.readableAccentOn(background)
-                else -> countStyle.color
-            }
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -244,20 +250,8 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (!expanded) {
-                        Row(
-                            Modifier
-                                .widthIn(max = 148.dp)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            workers.forEach { WorkerMark(session, it, 14.dp) }
-                        }
-                    }
                     Text(
-                        if (waiting == 0 && running == 0) "${workers.size} ${L.chat.experimentalWorkers.lowercase()}"
-                        else L.chat.experimentalWorkers,
+                        "${workers.size} ${L.chat.experimentalWorkers.lowercase()}",
                         Modifier.weight(1f),
                         style = label,
                         color = if (waiting == 0 && running == 0) countStyle.color
@@ -265,20 +259,6 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (!expanded && (waiting > 0 || running > 0)) {
-                        Text(
-                            text = if (waiting > 0) "$waiting ${L.drawer.chatHistoryDrawer.needsYou.lowercase()}"
-                            else "$running/${workers.size} ${L.drawer.chatHistoryDrawer.running.lowercase()}",
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(statusTint.copy(alpha = 0.12f))
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = statusTint,
-                            maxLines = 1
-                        )
-                    }
                     Icon(
                         if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                         contentDescription = null,
@@ -286,12 +266,19 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                         modifier = Modifier.size(16.dp)
                     )
                 }
-                if (!expanded && (totalTools > 0 || totalThoughts > 0)) {
+                if (!expanded) {
                     FlowRow(
                         Modifier.fillMaxWidth().padding(top = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        Row(
+                            Modifier.widthIn(max = 148.dp).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) { WorkerMarks(session, workers, snapshots, 14.dp) }
+                        if (running > 0) WorkerCountBadge(false, running, background)
+                        if (waiting > 0) WorkerCountBadge(true, waiting, background)
                         if (totalTools > 0) {
                             LiveCount("${expandKey}:tools", totalTools, true, false, countStyle, countGreen, background)
                         }
@@ -328,61 +315,62 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
             ) {
                 val windowColors = LocalWindowColors.current
                 workers.forEach { worker ->
-                    val isWaiting = worker.id in session.waiting
-                    val isRunning = session.busy(worker)
-                    val agentAccent = worker.agent.accent()
-                    val gradientColors = when {
-                        isWaiting -> listOf(
-                            windowColors.warning.copy(alpha = 0.14f),
-                            windowColors.warning.copy(alpha = 0.03f),
-                            Color.Transparent
-                        )
-                        isRunning -> listOf(
-                            agentAccent.copy(alpha = 0.13f),
-                            agentAccent.copy(alpha = 0.03f),
-                            Color.Transparent
-                        )
-                        else -> listOf(
-                            agentAccent.copy(alpha = 0.055f),
-                            agentAccent.copy(alpha = 0.01f),
-                            Color.Transparent
-                        )
-                    }
-                    val barColor = when {
-                        isWaiting -> windowColors.warning.copy(alpha = 0.85f)
-                        isRunning -> agentAccent.copy(alpha = 0.85f)
-                        else -> agentAccent.copy(alpha = 0.40f)
-                    }
-                    val barWidthDp = if (isWaiting || isRunning) 2.5.dp else 1.5.dp
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .a11yMinTouchTarget(talkBack)
-                            .clip(RoundedCornerShape(10.dp))
-                            .drawBehind {
-                                val isRtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
-                                val gradient = Brush.horizontalGradient(
-                                    colors = gradientColors,
-                                    startX = if (isRtl) size.width else 0f,
-                                    endX = if (isRtl) 0f else size.width
-                                )
-                                drawRect(brush = gradient)
-                                val barW = barWidthDp.toPx()
-                                val barX = if (isRtl) size.width - barW else 0f
-                                drawRect(
-                                    color = barColor,
-                                    topLeft = Offset(barX, 0f),
-                                    size = Size(barW, size.height)
-                                )
-                            }
-                            .clickable(role = Role.Button) { open(session.parentId, worker) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        key(worker.id) {
+                    key(session.parentId, worker.id) {
+                        val isWaiting = session.waitingFor(worker, snapshots[worker.id])
+                        val isRunning = !isWaiting && session.busy(worker)
+                        val agentAccent = worker.agent.accent()
+                        val gradientColors = when {
+                            isWaiting -> listOf(
+                                windowColors.warning.copy(alpha = 0.14f),
+                                windowColors.warning.copy(alpha = 0.03f),
+                                Color.Transparent
+                            )
+                            isRunning -> listOf(
+                                agentAccent.copy(alpha = 0.13f),
+                                agentAccent.copy(alpha = 0.03f),
+                                Color.Transparent
+                            )
+                            else -> listOf(
+                                agentAccent.copy(alpha = 0.055f),
+                                agentAccent.copy(alpha = 0.01f),
+                                Color.Transparent
+                            )
+                        }
+                        val barColor = when {
+                            isWaiting -> windowColors.warning.copy(alpha = 0.85f)
+                            isRunning -> agentAccent.copy(alpha = 0.85f)
+                            else -> agentAccent.copy(alpha = 0.40f)
+                        }
+                        val barWidthDp = if (isWaiting || isRunning) 2.5.dp else 1.5.dp
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .a11yMinTouchTarget(talkBack)
+                                .clip(RoundedCornerShape(10.dp))
+                                .drawBehind {
+                                    val isRtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+                                    val gradient = Brush.horizontalGradient(
+                                        colors = gradientColors,
+                                        startX = if (isRtl) size.width else 0f,
+                                        endX = if (isRtl) 0f else size.width
+                                    )
+                                    drawRect(brush = gradient)
+                                    val barW = barWidthDp.toPx()
+                                    val barX = if (isRtl) size.width - barW else 0f
+                                    drawRect(
+                                        color = barColor,
+                                        topLeft = Offset(barX, 0f),
+                                        size = Size(barW, size.height)
+                                    )
+                                }
+                                .clickable(role = Role.Button) { open(session.parentId, worker) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
                             WorkerActivityRow(
                                 session = session,
                                 worker = worker,
                                 inline = true,
+                                turn = snapshots[worker.id],
                                 trailing = {
                                     Box(
                                         modifier = Modifier
@@ -415,7 +403,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
         title = { Text(child.title.ifBlank { child.id }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                WorkerStatus(session, child)
+                WorkerStatus(session, child, snapshots[child.id])
                 Text(child.id)
                 if (child.modelId.isNotBlank()) Text(child.modelId)
                 child.summary?.takeIf { it.isNotBlank() }?.let { Text(it) }

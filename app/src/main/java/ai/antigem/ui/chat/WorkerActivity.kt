@@ -276,7 +276,20 @@ private fun workerTurns(request: WorkerRequest, current: StateFlow<WorkerTurn?>)
 }
 
 @Composable
-internal fun observeWorkerTurn(
+internal fun workerSnapshots(
+    session: WorkerSession, workers: List<Conversation>, paused: Boolean
+): Map<String, WorkerTurn?> {
+    val snapshots = mutableMapOf<String, WorkerTurn?>()
+    for (worker in workers) {
+        snapshots[worker.id] = key(session.parentId, worker.id, worker.agent) {
+            observeWorkerTurn(session, worker, paused)
+        }
+    }
+    return snapshots
+}
+
+@Composable
+private fun observeWorkerTurn(
     session: WorkerSession,
     worker: Conversation,
     paused: Boolean
@@ -286,7 +299,7 @@ internal fun observeWorkerTurn(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     if (lifecycle.currentStateFlow.collectAsState().value != Lifecycle.State.RESUMED) return null
     val state = session.activity[worker.id]
-    val active = session.busy(worker) || worker.id in session.waiting || state?.isWaiting == true
+    val active = session.busy(worker) || worker.id in session.waiting
     val started = state?.takeIf { !active || it.state == AttentionHub.WORKING || it.isWaiting }?.started ?: 0L
     val request = WorkerRequest(worker.id, worker.agent, active, started,
         if (active) 0L else worker.updatedAt, if (active) 0 else worker.stepCount)
@@ -304,9 +317,8 @@ internal fun workerStatusLabel(
 ): Pair<String, Boolean> {
     val state = session.activity[worker.id]
     val busy = session.busy(worker)
-    val inWaiting = worker.id in session.waiting || state?.isWaiting == true
     val reason = state?.waiting?.firstOrNull()?.kind ?: turn?.waiting
-    val waiting = inWaiting || reason != null
+    val waiting = session.waitingFor(worker, turn)
     val active = busy || waiting
     val running = if (active) workerAction(turn, state?.step?.kind) else null
     val label = when {
@@ -316,7 +328,11 @@ internal fun workerStatusLabel(
             AttentionHub.PLAN -> L.attention.notifier.planReady
             else -> L.drawer.chatHistoryDrawer.needsYou
         }
-        !active -> L.components.localServerOutput.idle
+        !active -> when (state?.state) {
+            AttentionHub.STOPPED -> L.common.stopped
+            AttentionHub.FAILED -> L.common.failed
+            else -> L.components.localServerOutput.idle
+        }
         running != null -> actionLabel(running, true)
         turn?.thinking == true -> L.chat.stepGroupPill.thinking
         turn?.recent != null -> actionLabel(turn.recent, false)
@@ -332,11 +348,11 @@ internal fun WorkerActivityRow(
     session: WorkerSession,
     worker: Conversation,
     inline: Boolean,
+    turn: WorkerTurn?,
     trailing: (@Composable () -> Unit)? = null
 ) {
     val state = session.activity[worker.id]
     val paused = LocalWorkspacePaused.current || LocalStudioReadOnly.current
-    val turn = observeWorkerTurn(session, worker, paused)
     val (label, waiting) = workerStatusLabel(session, worker, turn)
     val active = session.busy(worker) || waiting
     val started = turn?.started?.takeIf { it > 0 } ?: state?.started ?: 0L
@@ -351,7 +367,7 @@ internal fun WorkerActivityRow(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        WorkerMark(session, worker, if (inline) 16.dp else 18.dp)
+        WorkerMark(session, worker, if (inline) 16.dp else 18.dp, waiting)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

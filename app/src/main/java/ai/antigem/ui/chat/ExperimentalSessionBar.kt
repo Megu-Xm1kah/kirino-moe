@@ -85,7 +85,7 @@ internal fun sessionWorkers(
     if (parentId !in byId || parentId in trashed) return emptyList()
     return byId.values.filter { chat ->
         val native = chat.parentConversationId?.takeIf { it != chat.id && it in byId }
-        chat.id != parentId && !chat.archived && chat.id !in trashed &&
+        chat.id.isNotBlank() && chat.id != parentId && !chat.archived && chat.id !in trashed &&
             (native ?: summoned[chat.id]) == parentId
     }
 }
@@ -96,20 +96,53 @@ internal class WorkerSession(
     private val online: Boolean,
     private val active: Set<String?>,
     val open: ((String, Conversation) -> Unit)?,
-    val waiting: Set<String> = emptySet(),
-    val activity: Map<String, AttentionHub.ChatState> = emptyMap(),
+    waiting: Set<String> = emptySet(),
+    activity: Map<String, AttentionHub.ChatState> = emptyMap(),
     val sources: WorkerSources? = null
 ) {
     val byId = workers.associateBy { it.id }
-    val activeWorkers = workers.filter { it.id in waiting || busy(it) }
+    val activity = activity.filter { (id, state) ->
+        val worker = byId[id]
+        worker != null && state.id == id && state.agent == worker.agent &&
+            !(worker.isRunning && state.ended > 0L && worker.updatedAt > state.ended)
+    }
+    private val settled = this.activity.filterValues {
+        it.state == AttentionHub.DONE || it.state == AttentionHub.STOPPED || it.state == AttentionHub.FAILED
+    }.keys
+    val waiting = (waiting + this.activity.filterValues { it.isWaiting }.keys).intersect(byId.keys) - settled
+    val activeWorkers = byId.values.filter { it.id in this.waiting || busy(it) }
 
-    fun busy(worker: Conversation) =
-        worker.id !in waiting && ((worker.isRunning && (online || worker.agent != AgentKind.AGY)) ||
-            (online && (worker.notFullyIdle || worker.hasActivity || worker.id in active)))
+    fun busy(worker: Conversation): Boolean {
+        if (worker.id in waiting || worker.id in settled || (!online && worker.agent == AgentKind.AGY)) return false
+        return activity[worker.id]?.state == AttentionHub.WORKING || worker.isRunning ||
+            (online && (worker.notFullyIdle || worker.hasActivity || worker.id in active))
+    }
+
+    fun waitingFor(worker: Conversation, turn: WorkerTurn?): Boolean =
+        worker.id in waiting || (busy(worker) && turn?.waiting != null)
+
+    fun totals(group: List<Conversation>, turns: Map<String, WorkerTurn?>): WorkerTotals {
+        var running = 0
+        var pending = 0
+        var tools = 0
+        var thoughts = 0
+        val seen = hashSetOf<String>()
+        for (item in group) {
+            val worker = byId[item.id] ?: continue
+            if (!seen.add(worker.id)) continue
+            val turn = turns[worker.id]
+            if (waitingFor(worker, turn)) pending++ else if (busy(worker)) running++
+            tools += turn?.tools ?: 0
+            thoughts += turn?.thoughts ?: 0
+        }
+        return WorkerTotals(running, pending, tools, thoughts)
+    }
 
     fun readOnly(): WorkerSession =
         if (open == null) this else WorkerSession(parentId, workers, online, active, null, waiting, activity, sources)
 }
+
+internal data class WorkerTotals(val running: Int, val waiting: Int, val tools: Int, val thoughts: Int)
 
 internal val LocalWorkerSession = compositionLocalOf<WorkerSession?> { null }
 internal val LocalStudioWorkerSession = compositionLocalOf<WorkerSession?> { null }
@@ -129,11 +162,6 @@ internal fun workerSession(vm: ChatViewModel, chat: Conversation, open: ((String
         instances.filter { it.isBusy }.mapTo(hashSetOf()) { it.conversationId }
     }
     val attention by AttentionHub.chats.collectAsStateWithLifecycle()
-    val waiting = remember(workers, attention) {
-        workers.filter { worker ->
-            attention[worker.id]?.let { it.agent == worker.agent && it.isWaiting } == true
-        }.mapTo(hashSetOf()) { it.id }
-    }
     val activity = remember(workers, attention) {
         workers.mapNotNull { worker ->
             attention[worker.id]?.takeIf {
@@ -143,8 +171,8 @@ internal fun workerSession(vm: ChatViewModel, chat: Conversation, open: ((String
     }
     val scope = rememberCoroutineScope()
     val sources = remember(chat.id, scope) { WorkerSources(scope) }
-    return remember(chat.id, workers, online, active, open, waiting, activity, sources) {
-        WorkerSession(chat.id, workers, online, active, open, waiting, activity, sources)
+    return remember(chat.id, workers, online, active, open, activity, sources) {
+        WorkerSession(chat.id, workers, online, active, open, activity = activity, sources = sources)
     }
 }
 
@@ -167,8 +195,6 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
     val singleDirectOpen = workers.size == 1 && !keyboard && onOpenWorker != null
     val expandable = workers.size > 1 && !keyboard && !previewOnly
     var expanded by remember(chat.id, expandable) { mutableStateOf(false) }
-    val waiting = workers.count { it.id in session.waiting }
-    val running = workers.size - waiting
     val colors = MaterialTheme.colorScheme
     val stripSurface = colors.onSurface.copy(alpha = 0.04f).compositeOver(colors.background)
     val mutedStyle = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant.readableAccentOn(stripSurface))
@@ -180,12 +206,8 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
     val target = if (expanded) 180f else 0f
     val angle = if (reduced) target else animateFloatAsState(target, label = "Workers").value
 
-    val snapshots = mutableMapOf<String, WorkerTurn?>()
-    if (!expanded) {
-        workers.forEach { worker ->
-            snapshots[worker.id] = key(worker.id) { observeWorkerTurn(session, worker, paused) }
-        }
-    }
+    val snapshots = workerSnapshots(session, workers, paused)
+    val (running, waiting, totalTools, totalThoughts) = session.totals(workers, snapshots)
 
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp),
@@ -237,6 +259,7 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                     )
                     Text(
                         L.chat.experimentalWorkers,
+                        modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -253,7 +276,6 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                         color = mutedStyle.color,
                         maxLines = 1
                     )
-                    Spacer(Modifier.weight(1f))
                     if (expandable) {
                         Icon(
                             Icons.Default.KeyboardArrowDown,
@@ -277,7 +299,7 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = if (keyboard) Alignment.CenterVertically else Alignment.Top
                 ) {
-                    WorkerMark(session, single, 18.dp)
+                    key(chat.id, single.id) { WorkerMark(session, single, 18.dp, isWaiting) }
                     if (keyboard) {
                         Text(
                             single.title.ifBlank { single.id },
@@ -352,23 +374,21 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                 }
             } else {
                 // Multi-worker collapsed dock: faithful spinning marks + aggregate counts + lead action + clock.
-                val totalTools = workers.sumOf { snapshots[it.id]?.tools ?: 0 }
-                val totalThoughts = workers.sumOf { snapshots[it.id]?.thoughts ?: 0 }
                 val longestStarted = workers.mapNotNull { w ->
                     snapshots[w.id]?.started?.takeIf { it > 0L }
                         ?: session.activity[w.id]?.started?.takeIf { it > 0L }
                 }.minOrNull() ?: 0L
-                val lead = workers.firstOrNull { it.id in session.waiting }
+                val lead = workers.firstOrNull { session.waitingFor(it, snapshots[it.id]) }
                     ?: workers.firstOrNull { snapshots[it.id]?.running != null || snapshots[it.id]?.thinking == true }
                     ?: workers.first()
                 val leadTurn = snapshots[lead.id]
                 val (leadAction, leadWaiting) = workerStatusLabel(session, lead, leadTurn)
 
                 if (keyboard) {
-                    Row(
+                    FlowRow(
                         headerModifier,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(
                             Modifier
@@ -377,27 +397,26 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            workers.forEach { WorkerMark(session, it, 15.dp) }
+                            WorkerMarks(session, workers, snapshots, 15.dp)
                         }
-                        if (running > 0) WorkerStatus(false, running, stripSurface)
-                        if (waiting > 0) WorkerStatus(true, waiting, stripSurface)
+                        if (running > 0) WorkerCountBadge(false, running, stripSurface)
+                        if (waiting > 0) WorkerCountBadge(true, waiting, stripSurface)
                         if (totalTools > 0) {
                             LiveCount("dock_tools_${chat.id}", totalTools, true, false, mutedStyle, greenTint, stripSurface)
                         }
                         if (totalThoughts > 0) {
                             LiveCount("dock_thoughts_${chat.id}", totalThoughts, false, false, mutedStyle, greenTint, stripSurface)
                         }
-                        Spacer(Modifier.weight(1f))
                         if (longestStarted > 0L && longestStarted <= System.currentTimeMillis()) {
                             WorkingClock(longestStarted, mutedStyle, paused)
                         }
                     }
                 } else {
                     Column(headerModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
+                        FlowRow(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Row(
                                 Modifier
@@ -406,11 +425,10 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                workers.forEach { WorkerMark(session, it, 16.dp) }
+                                WorkerMarks(session, workers, snapshots, 16.dp)
                             }
-                            Spacer(Modifier.weight(1f))
-                            if (running > 0) WorkerStatus(false, running, stripSurface)
-                            if (waiting > 0) WorkerStatus(true, waiting, stripSurface)
+                            if (running > 0) WorkerCountBadge(false, running, stripSurface)
+                            if (waiting > 0) WorkerCountBadge(true, waiting, stripSurface)
                             if (longestStarted > 0L && longestStarted <= System.currentTimeMillis()) {
                                 WorkingClock(longestStarted, mutedStyle, paused)
                             }
@@ -458,7 +476,7 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                     Column {
                         HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.45f))
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 192.dp)) {
-                            itemsIndexed(workers, key = { _, worker -> worker.id }) { index, worker ->
+                            itemsIndexed(workers, key = { _, worker -> "${chat.id}:${worker.id}" }) { index, worker ->
                                 if (index > 0) {
                                     HorizontalDivider(
                                         thickness = 0.5.dp,
@@ -477,7 +495,7 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    WorkerActivityRow(session, worker, inline = false)
+                                    WorkerActivityRow(session, worker, inline = false, turn = snapshots[worker.id])
                                 }
                             }
                         }
@@ -489,11 +507,11 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
 }
 
 @Composable
-private fun WorkerStatus(waiting: Boolean, count: Int? = null, surface: Color = MaterialTheme.colorScheme.background) {
+internal fun WorkerCountBadge(waiting: Boolean, count: Int, surface: Color) {
     val label = if (waiting) L.jarvis.commandCenter.waitingForYou else L.drawer.chatHistoryDrawer.running
     val colors = MaterialTheme.colorScheme
     val tint = (if (waiting) Color(0xFFFFC857) else colors.primary).readableAccentOn(surface)
-    val animateDot = !waiting && count != null && !reduceWorkerMotion()
+    val animateDot = !waiting && !reduceWorkerMotion()
     val pulse = if (animateDot) {
         rememberInfiniteTransition(label = "worker_status_dot").animateFloat(
             initialValue = 0.45f,
@@ -506,7 +524,6 @@ private fun WorkerStatus(waiting: Boolean, count: Int? = null, surface: Color = 
         ).value
     } else 1f
     val badgeText = when {
-        count == null -> label
         waiting -> "$count ${L.drawer.chatHistoryDrawer.needsYou.lowercase()}"
         else -> "$count ${L.drawer.chatHistoryDrawer.running.lowercase()}"
     }
@@ -516,14 +533,14 @@ private fun WorkerStatus(waiting: Boolean, count: Int? = null, surface: Color = 
             .background(tint.copy(alpha = 0.12f))
             .padding(horizontal = 7.dp, vertical = 2.dp)
             .clearAndSetSemantics {
-                contentDescription = if (count == null) label else "$label $count"
+                contentDescription = "$label $count"
             },
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (waiting) {
             Icon(Icons.Default.HourglassEmpty, null, Modifier.size(12.dp), tint = tint)
-        } else if (count != null) {
+        } else {
             Box(Modifier.size(10.dp), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier
@@ -546,11 +563,10 @@ private fun WorkerStatus(waiting: Boolean, count: Int? = null, surface: Color = 
         }
         Text(
             badgeText,
-            Modifier.widthIn(max = 110.dp),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = tint,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }
