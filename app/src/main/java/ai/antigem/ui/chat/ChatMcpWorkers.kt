@@ -37,13 +37,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 @Composable
+internal fun reduceWorkerMotion(): Boolean =
+    rememberReducedMotion() || LocalWorkspacePaused.current || ai.antigem.ui.drawer.panelOptions().eco
+
+@Composable
 internal fun WorkerMark(session: WorkerSession, worker: Conversation, diameter: Dp) {
     if (!session.busy(worker)) {
         AgentMark(worker.agent, size = diameter)
         return
     }
     val accent = worker.agent.accent()
-    val angle = if (rememberReducedMotion() || LocalWorkspacePaused.current) null
+    val angle = if (reduceWorkerMotion()) null
     else rememberInfiniteTransition(label = "Running worker").animateFloat(
         initialValue = 0f, targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)),

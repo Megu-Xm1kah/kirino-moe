@@ -5,8 +5,6 @@ import ai.antigem.data.preferences.TrashedChats
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
 import ai.antigem.i18n.L
-import ai.antigem.theme.LocalWorkspacePaused
-import ai.antigem.ui.components.rememberReducedMotion
 import ai.antigem.ui.teams.readableAccentOn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -147,7 +145,7 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
     val waiting = workers.count { it.id in session.waiting }
     val running = workers.size - waiting
     val colors = MaterialTheme.colorScheme
-    val reduced = rememberReducedMotion() || LocalWorkspacePaused.current
+    val reduced = reduceWorkerMotion()
     val target = if (expanded) 180f else 0f
     val angle = if (reduced) target else animateFloatAsState(target, label = "Workers").value
     Surface(
@@ -228,7 +226,7 @@ private fun WorkerStatus(waiting: Boolean, count: Int? = null) {
         if (waiting) {
             Icon(Icons.Default.HourglassEmpty, null, Modifier.size(18.dp), tint = tint)
         } else if (count != null) {
-            if (rememberReducedMotion() || LocalWorkspacePaused.current) {
+            if (reduceWorkerMotion()) {
                 CircularProgressIndicator(progress = { 0.75f }, modifier = Modifier.size(16.dp),
                     color = tint, strokeWidth = 2.dp, trackColor = Color.Transparent)
             } else {
