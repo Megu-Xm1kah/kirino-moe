@@ -5,6 +5,7 @@ import ai.antigem.i18n.L
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.agents.AgentMark
 import ai.antigem.ui.components.MarkdownBlock
+import ai.antigem.ui.components.rememberReducedMotion
 import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.chatMcpOperation
 import ai.antigem.ui.components.chatMcpTargetId
@@ -41,8 +42,7 @@ internal fun WorkerMark(session: WorkerSession, worker: Conversation, diameter: 
         return
     }
     val accent = worker.agent.accent()
-    val transition = rememberInfiniteTransition(label = "Running worker")
-    val angle by transition.animateFloat(
+    val angle = if (rememberReducedMotion()) null else rememberInfiniteTransition(label = "Running worker").animateFloat(
         initialValue = 0f, targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)),
         label = "Worker arc"
@@ -51,7 +51,7 @@ internal fun WorkerMark(session: WorkerSession, worker: Conversation, diameter: 
         drawContent()
         val width = if (diameter <= 20.dp) 1.25.dp.toPx() else 1.75.dp.toPx()
         drawArc(
-            color = accent, startAngle = angle - 90f, sweepAngle = 95f, useCenter = false,
+            color = accent, startAngle = (angle?.value ?: 0f) - 90f, sweepAngle = 95f, useCenter = false,
             topLeft = Offset(width / 2, width / 2),
             size = Size(size.width - width, size.height - width),
             style = Stroke(width, cap = StrokeCap.Round)

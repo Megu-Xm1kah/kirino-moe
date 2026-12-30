@@ -5465,9 +5465,9 @@ private fun ChatTopBar(
             val showAgentStatus = showHeaderStatus(context, isLocalToolsInstalled, systemConnectionState)
 
             val projectMaxWidth = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380) 84.dp else 112.dp
-            val statusDescription = L.components.a11y.agentStatusValue(
+            val statusDescription = if (showAgentStatus && agentEntries.isNotEmpty()) L.components.a11y.agentStatusValue(
                 agentEntries.joinToString { "${it.agent.label()}: ${it.label}" }
-            )
+            ) else ""
             val openStatus = {
                 onFocusedStatusAgentChange(null)
                 onStatusMenuOpenChange(true)
@@ -5667,7 +5667,7 @@ private fun ChatTopBar(
                         }
                     }
                 }
-                if (!nativeHeader && "core" in chatHeaderItems) {
+                if (headerCoreVisible(chatHeaderItems, nativeHeader)) {
                     Spacer(modifier = Modifier.width(4.dp))
                     Box(
                         modifier = Modifier
@@ -5904,7 +5904,8 @@ private fun ChatHeaderSurface(
     TopAppBar(
         // Allow both lines to grow with system text scaling, keeping the normal bar compact.
         expandedHeight = if (nativeHeader) with(LocalDensity.current) {
-            maxOf(64.dp, 36.sp.toDp() + 24.dp)
+            maxOf(64.dp, maxOf(24.dp, 20.sp.toDp()) +
+                maxOf(if (LocalTalkBackOn.current) 48.dp else 28.dp, 16.sp.toDp()) + 8.dp)
         } else 52.dp,
         modifier = Modifier
             .then(materialModifier)
@@ -6039,6 +6040,23 @@ private fun ChatTitleLabel(
 }
 
 @Composable
+private fun headerCoreVisible(items: List<String>, native: Boolean) = showCoreButton(
+    items, native, ai.antigem.ui.drawer.panelOptions().coreZone == ai.antigem.ui.drawer.SwipeZone.Disabled,
+    LocalTalkBackOn.current
+)
+
+@Composable
+private fun WorkspaceRow(content: @Composable RowScope.(Boolean) -> Unit) {
+    BoxWithConstraints {
+        val compact = maxWidth < with(LocalDensity.current) { 224.sp.toDp() }
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)) {
+            content(compact)
+        }
+    }
+}
+
+@Composable
 private fun WorkspaceLine(
     agent: AgentKind, remote: Boolean, project: String, started: Boolean,
     statusDescription: String,
@@ -6046,42 +6064,44 @@ private fun WorkspaceLine(
     choose: (() -> Unit)? = null,
     agents: Collection<AgentKind> = emptyList(),
     pick: ((AgentKind) -> Unit)? = null,
-    focusAgent: (() -> Unit)? = null,
-    interactive: Boolean = true
+    focusAgent: (() -> Unit)? = null
 ) {
     val tint = MaterialTheme.colorScheme.onSurfaceVariant
     val target = if (remote) L.chat.remoteTarget.cloud else L.chat.remoteTarget.phone
     var picking by remember(agent, started, agents) { mutableStateOf(false) }
     val switchable = !started && agents.size > 1 && pick != null
     val action = if (switchable) ({ picking = true }) else focusAgent
+    // clickable expands touch bounds to the platform minimum without increasing line height.
     val segment = Modifier.heightIn(min = if (LocalTalkBackOn.current) 48.dp else 28.dp)
+    val projectCap = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380) 84.dp else 112.dp
+    val canChoose = !started && choose != null
+    val agentName = agent.label()
     val center = Alignment.CenterVertically
     val gap = Arrangement.spacedBy(4.dp)
     val style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
-    Row(
-        Modifier.horizontalScroll(rememberScrollState(), enabled = interactive),
-        verticalAlignment = center, horizontalArrangement = gap
-    ) {
+    WorkspaceRow { compact ->
+        val identity = if (compact) segment.widthIn(min = 36.dp) else segment
         Row(
-            segment.then(if (openStatus != null) Modifier.headerPress(
+            identity.then(if (openStatus != null) Modifier.headerPress(
                 onClickLabel = L.components.a11y.agentsStatus, onClick = openStatus
-            ) else Modifier).semantics {
-                if (statusDescription.isNotBlank()) contentDescription = "$target, $statusDescription"
+            ) else Modifier).clearAndSetSemantics {
+                contentDescription = if (statusDescription.isBlank()) target else "$target, $statusDescription"
             },
-            verticalAlignment = center, horizontalArrangement = gap
+            verticalAlignment = center, horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
         ) {
             Icon(if (remote) Icons.Filled.Cloud else Icons.Outlined.Smartphone,
                 null, Modifier.size(14.dp), tint = tint)
-            Text(target, color = tint, style = style, maxLines = 1)
+            if (!compact) Text(target, color = tint, style = style, maxLines = 1)
         }
-        Text("·", color = tint, style = style)
+        Text("·", Modifier.clearAndSetSemantics {}, color = tint, style = style)
         Box {
             Row(
-                segment.then(if (action != null) Modifier.headerPress(onClick = action) else Modifier),
-                verticalAlignment = center, horizontalArrangement = gap
+                identity.then(if (action != null) Modifier.headerPress(onClick = action) else Modifier)
+                    .clearAndSetSemantics { contentDescription = agentName },
+                verticalAlignment = center, horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
             ) {
                 AgentMark(agent, size = 14.dp)
-                Text(agent.label(), color = tint, style = style, maxLines = 1)
+                if (!compact) Text(agentName, color = tint, style = style, maxLines = 1)
             }
             if (switchable && picking) DropdownMenu(true, { picking = false }) {
                 agents.forEach { option ->
@@ -6093,17 +6113,17 @@ private fun WorkspaceLine(
                 }
             }
         }
-        Text("·", color = tint, style = style)
+        Text("·", Modifier.clearAndSetSemantics {}, color = tint, style = style)
         Row(
-            segment.then(if (!started && choose != null) Modifier.headerPress(
+            segment.weight(1f, fill = false).then(if (!started && choose != null) Modifier.headerPress(
                 onClickLabel = L.chat.screen.chooseProject, onClick = choose
             ) else Modifier),
             verticalAlignment = center, horizontalArrangement = gap
         ) {
-            Icon(Icons.Outlined.Folder, null, Modifier.size(14.dp), tint = tint)
-            Text(project, Modifier.widthIn(max = 112.dp), color = tint, style = style,
+            if (!compact) Icon(Icons.Outlined.Folder, null, Modifier.size(14.dp), tint = tint)
+            Text(project, Modifier.weight(1f, fill = false).widthIn(max = projectCap), color = tint, style = style,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(14.dp), tint = tint)
+            if (canChoose) Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(14.dp), tint = tint)
         }
     }
 }
@@ -6291,11 +6311,12 @@ private fun StudioHeader(vm: ChatViewModel, list: LazyListState, messages: List<
                         ChatTitleLabel(agent, cloud, title, nativeHeader = true)
                     }
                     WorkspaceLine(agent, cloudWorkspace || conversation?.isCloud == true, project,
-                        messages.isNotEmpty(), entries.joinToString { "${it.agent.label()}: ${it.label}" },
-                        interactive = interactive)
+                        messages.isNotEmpty(), if (entries.isEmpty()) "" else L.components.a11y.agentStatusValue(
+                            entries.joinToString { "${it.agent.label()}: ${it.label}" }))
                 }
                 Spacer(Modifier.width(6.dp))
                 Row(Modifier.chatHeaderControls(true, interactive), verticalAlignment = Alignment.CenterVertically) {
+                    if (headerCoreVisible(items, native = true)) StudioHeaderIcon(Icons.Outlined.Dashboard)
                     if (!conversation?.id.isNullOrBlank()) {
                         StudioHeaderIcon(if (companion) Icons.Outlined.AutoAwesome else Icons.Outlined.PictureInPictureAlt)
                     }

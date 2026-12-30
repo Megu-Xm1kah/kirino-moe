@@ -7,6 +7,16 @@ import org.junit.Test
 
 class ExperimentalSessionBarTest {
     @Test
+    fun coreRequiresPreferenceAndFallsBackWhenNativeSwipeIsUnavailable() {
+        val saved = listOf("core")
+        assertEquals(false, showCoreButton(saved, true, false, false))
+        assertEquals(true, showCoreButton(saved, true, true, false))
+        assertEquals(true, showCoreButton(saved, true, false, true))
+        assertEquals(true, showCoreButton(saved, false, false, false))
+        assertEquals(false, showCoreButton(emptyList(), true, true, true))
+    }
+
+    @Test
     fun nativeShortcutsLeaveSavedCorePreferenceIntact() {
         val saved = mutableListOf("newchat", "core")
         assertEquals(listOf("newchat"), chatHeaderShortcuts(saved, native = true))

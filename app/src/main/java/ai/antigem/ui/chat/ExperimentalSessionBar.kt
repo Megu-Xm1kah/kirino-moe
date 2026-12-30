@@ -5,7 +5,15 @@ import ai.antigem.data.preferences.TrashedChats
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
 import ai.antigem.i18n.L
+import ai.antigem.ui.components.rememberReducedMotion
+import ai.antigem.ui.teams.readableAccentOn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,7 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +41,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
+internal fun showCoreButton(items: List<String>, native: Boolean, gestureDisabled: Boolean, talkBack: Boolean) =
+    "core" in items && (!native || gestureDisabled || talkBack)
+
 internal fun chatHeaderShortcuts(
     items: List<String>, native: Boolean, notes: Boolean = true, files: Boolean = true
 ) = items.filter { id ->
@@ -42,7 +52,7 @@ internal fun chatHeaderShortcuts(
         "notes" -> notes
         "files" -> files
         "run" -> native
-        else -> false // Core has a separate floating-window button and native gesture.
+        else -> false // Core has a separate button when needed.
     }
 }
 
@@ -128,7 +138,9 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
     val waiting = workers.count { it.id in session.waiting }
     val running = workers.size - waiting
     val colors = MaterialTheme.colorScheme
-    val angle by animateFloatAsState(if (expanded) 180f else 0f, label = "Workers")
+    val reduced = rememberReducedMotion()
+    val target = if (expanded) 180f else 0f
+    val angle = if (reduced) target else animateFloatAsState(target, label = "Workers").value
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
         shape = RoundedCornerShape(20.dp),
@@ -160,7 +172,11 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                 )
             }
             if (expandable) {
-                AnimatedVisibility(visible = expanded) {
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = if (reduced) EnterTransition.None else fadeIn() + expandVertically(),
+                    exit = if (reduced) ExitTransition.None else fadeOut() + shrinkVertically()
+                ) {
                     Column {
                         HorizontalDivider(color = colors.outlineVariant)
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 192.dp)) {
@@ -197,11 +213,9 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
 @Composable
 private fun WorkerStatus(waiting: Boolean, count: Int? = null) {
     val label = if (waiting) L.jarvis.commandCenter.waitingForYou else L.drawer.chatHistoryDrawer.running
-    val tint = when {
-        !waiting -> MaterialTheme.colorScheme.primary
-        MaterialTheme.colorScheme.surfaceContainerHigh.luminance() < 0.3f -> Color(0xFFFFC857)
-        else -> Color(0xFF855000)
-    }
+    val colors = MaterialTheme.colorScheme
+    val tint = (if (waiting) Color(0xFFFFC857) else colors.primary)
+        .readableAccentOn(colors.surfaceContainerHigh)
     Row(
         Modifier.clearAndSetSemantics {
             contentDescription = if (count == null) label else "$label $count"
@@ -212,7 +226,12 @@ private fun WorkerStatus(waiting: Boolean, count: Int? = null) {
         if (waiting) {
             Icon(Icons.Default.HourglassEmpty, null, Modifier.size(18.dp), tint = tint)
         } else if (count != null) {
-            CircularProgressIndicator(Modifier.size(16.dp), color = tint, strokeWidth = 2.dp)
+            if (rememberReducedMotion()) {
+                CircularProgressIndicator(progress = { 0.75f }, modifier = Modifier.size(16.dp),
+                    color = tint, strokeWidth = 2.dp, trackColor = Color.Transparent)
+            } else {
+                CircularProgressIndicator(Modifier.size(16.dp), color = tint, strokeWidth = 2.dp)
+            }
         }
         Text(
             count?.toString() ?: label, Modifier.widthIn(max = 100.dp),
