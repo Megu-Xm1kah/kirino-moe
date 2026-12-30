@@ -741,8 +741,12 @@ fun ChatInputBar(
     }
     val pillShape = RoundedCornerShape(if (compactPills) 10.dp else 18.dp)
     val pillBackground = if (compactPills) {
-        familyColor.copy(alpha = 0.08f).compositeOver(MaterialTheme.colorScheme.background)
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.075f).compositeOver(composerSurfaceColor)
     } else MaterialTheme.colorScheme.background
+    val actionPillBorder = BorderStroke(
+        if (compactPills) 0.5.dp else 1.dp,
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+    )
     val pillWeight = if (compactPills) FontWeight.Medium else FontWeight.SemiBold
     val fileLinkHandler = LocalFileLinkHandler.current
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
@@ -1428,7 +1432,7 @@ fun ChatInputBar(
                                 },
                                 shape = pillShape,
                                 color = pillBackground,
-                                border = if (compactPills) null else BorderStroke(
+                                border = if (compactPills) actionPillBorder else BorderStroke(
                                     1.dp,
                                     MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                 )
@@ -1442,7 +1446,7 @@ fun ChatInputBar(
                                     Icon(
                                         imageVector = Icons.Outlined.AutoAwesome,
                                         contentDescription = null,
-                                        tint = familyColor,
+                                        tint = if (compactPills) MaterialTheme.colorScheme.primary else familyColor,
                                         modifier = Modifier.size(if (compactPills) 15.dp else 13.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -1489,7 +1493,7 @@ fun ChatInputBar(
                                         Icon(
                                             imageVector = Icons.Default.KeyboardArrowDown,
                                             contentDescription = L.components.chatInputBar.switchModel,
-                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (compactPills) 0.75f else 0.5f),
                                             modifier = Modifier.size(14.dp)
                                         )
                                     }
@@ -1511,7 +1515,7 @@ fun ChatInputBar(
                                     shape = pillShape,
                                     color = if (slashCommandsOpen) MaterialTheme.colorScheme.secondaryContainer
                                         else pillBackground,
-                                    border = if (compactPills) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                    border = actionPillBorder
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
@@ -1520,6 +1524,7 @@ fun ChatInputBar(
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = pillWeight,
                                             color = if (slashCommandsOpen) MaterialTheme.colorScheme.onSecondaryContainer
+                                                else if (compactPills) MaterialTheme.colorScheme.primary
                                                 else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
@@ -1532,7 +1537,7 @@ fun ChatInputBar(
                                         .semantics { contentDescription = L.components.a11y.viewArtifacts(artifactsCount) },
                                     shape = pillShape,
                                     color = pillBackground,
-                                    border = if (compactPills) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                    border = actionPillBorder
                                 ) {
                                     Row(
                                         modifier = if (compactPills) Modifier.heightIn(min = 32.dp).padding(horizontal = 8.dp)
