@@ -3595,14 +3595,12 @@ private fun buildRichAnnotatedString(
                         fontWeight = FontWeight.Normal,
                         fontSize = 13.sp
                     ).withFontTuning(codeTuning).copy(
-                        // a whisper of the theme's fill: readable in both themes without a dark sticker.
-                        // Dark mode gets a touch more tint (0.38 vs 0.32) so code reads as code on OLED.
-                        background = palette.fill.copy(alpha = if (isDark) 0.38f else 0.48f),
+                        background = palette.fill.copy(alpha = if (isDark) 0.22f else 0.32f),
                         // dark: a lavender-white that stays brighter than the body text; light keeps the themed ink
                         color = if (isDark) Color(0xFFEDE9F7) else palette.onBackground.copy(alpha = 0.90f)
                     ).toSpanStyle()
                 )
-                builder.append(" $codeContent ")
+                builder.append(codeContent)
                 builder.pop()
             }
         } else if ((fullMatch.startsWith("$") && fullMatch.endsWith("$") && fullMatch.length > 2) || (fullMatch.startsWith("\\(") && fullMatch.endsWith("\\)"))) {

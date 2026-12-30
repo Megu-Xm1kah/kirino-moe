@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -420,7 +421,7 @@ fun MessageBubble(
                                 Icon(
                                     imageVector = Icons.Outlined.ContentCopy,
                                     contentDescription = L.components.messageBubble.copyMessage,
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                                    tint = messageActionTint(0.4f),
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
@@ -434,7 +435,7 @@ fun MessageBubble(
                                 Icon(
                                     imageVector = Icons.Outlined.Refresh,
                                     contentDescription = L.components.messageBubble.regenerateResponse,
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                                    tint = messageActionTint(0.4f),
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -771,7 +772,7 @@ fun UserMessageBubble(
                     Icon(
                         imageVector = Icons.Outlined.ContentCopy,
                         contentDescription = L.common.copy,
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        tint = messageActionTint(0.5f),
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -789,7 +790,7 @@ fun UserMessageBubble(
                         imageVector = Icons.Outlined.Visibility,
                         contentDescription = L.components.messageBubble.viewFullPrompt,
                         // coloured when AntiGem added context to this prompt
-                        tint = if (contextBlocks > 0) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        tint = if (contextBlocks > 0) windowColors.primary else messageActionTint(0.5f),
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -838,7 +839,7 @@ fun UserMessageBubble(
                     Icon(
                         imageVector = Icons.Outlined.Refresh,
                         contentDescription = L.components.messageBubble.retryPrompt,
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        tint = messageActionTint(0.5f),
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -986,7 +987,9 @@ private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, mo
                             if (expanded) onCollapse()
                             expanded = !expanded
                         }
-                        .padding(vertical = 14.dp, horizontal = 2.dp)
+                        .a11yMinTouchTarget(LocalTalkBackOn.current)
+                        .widthIn(min = 48.dp)
+                        .padding(vertical = 5.dp, horizontal = 2.dp)
                         .semantics { stateDescription = if (expanded) L.components.a11y.expanded else L.components.a11y.collapsed }
                 )
             }
@@ -1051,7 +1054,7 @@ fun AssistantMessageFooter(
                 Icon(
                     imageVector = Icons.Outlined.ContentCopy,
                     contentDescription = L.components.messageBubble.copyMessage,
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                    tint = messageActionTint(0.4f),
                     modifier = Modifier.size(15.dp)
                 )
             }
@@ -1067,7 +1070,7 @@ fun AssistantMessageFooter(
                 Icon(
                     imageVector = Icons.Outlined.SelectAll,
                     contentDescription = L.components.messageBubble.selectText,
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                    tint = messageActionTint(0.4f),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -1086,7 +1089,7 @@ fun AssistantMessageFooter(
                 Icon(
                     imageVector = Icons.Outlined.Refresh,
                     contentDescription = L.components.messageBubble.regenerateResponse,
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                    tint = messageActionTint(0.4f),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -1220,6 +1223,12 @@ fun formatDuration(durationMs: Long): String {
     }
 }
 
+@Composable
+private fun messageActionTint(lightAlpha: Float): Color {
+    val colors = MaterialTheme.colorScheme
+    return colors.onSurface.copy(alpha = if (colors.surface.luminance() < 0.5f) 0.72f else lightAlpha)
+}
+
 private fun formatCompactTokens(count: Int): String {
     return when {
         count >= 1_000_000 -> String.format(Locale.US, "%.1fM", count / 1_000_000f).replace(".0M", "M")
@@ -1278,7 +1287,7 @@ fun TokenUsageTelemetryPill(
             TelemetryMetric(Icons.Outlined.ArrowDownward, formatCompactTokens(usage.promptTokens), inputOnSurface)
             TelemetryMetric(Icons.Outlined.ArrowUpward, formatCompactTokens(usage.outputTokens), outputOnSurface)
             if (usage.cachedTokens > 0) {
-                TelemetryMetric(Icons.Outlined.Bolt, "${formatCompactTokens(usage.cachedTokens)} ($cachePct%)", cacheOnSurface)
+                TelemetryMetric(Icons.Outlined.Bolt, "${L.components.tokenUsageDetails.cacheRead} ${formatCompactTokens(usage.cachedTokens)} ($cachePct%)", cacheOnSurface)
             }
             if (usage.durationMs > 0) {
                 TelemetryMetric(Icons.Outlined.Schedule, formatDuration(usage.durationMs), durationColor)
