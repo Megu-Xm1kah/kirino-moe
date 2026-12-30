@@ -94,6 +94,12 @@ class WorkerActivityTest {
         assertEquals(4_500L, completed.durationMs)
     }
 
+    @Test fun assistantStartDoesNotImplyACompletionDuration() {
+        val message = reply.copy(createdAt = 6234L, isStreaming = false)
+        val turn = requireNotNull(workerTurn("child", listOf(prompt, message), includeCompleted = true))
+        assertEquals(0L, turn.durationMs)
+    }
+
     @Test fun timedMarkersWithoutThoughtTextAndSystemNotices() {
         val message = reply.copy(
             content = "<!-- thought:42 -->one<!-- /thought --><!-- thought:streaming:78 -->two<!-- /thought -->",

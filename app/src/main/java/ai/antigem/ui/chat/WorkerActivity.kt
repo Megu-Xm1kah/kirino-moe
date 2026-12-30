@@ -144,7 +144,7 @@ private suspend fun fetchSettledAgyWorker(workerId: String, stepCount: Int) {
     val mutex = agyMutex(workerId)
     mutex.withLock {
         val alreadyFetched = synchronized(cacheLock) {
-            agySettledFetched[workerId] == stepCount
+            agySettledFetched[workerId] == stepCount && workerTurnCache.containsKey(workerId)
         }
         if (alreadyFetched) return
         val steps = withContext(Dispatchers.IO) {
@@ -163,7 +163,7 @@ private suspend fun fetchSettledAgyWorker(workerId: String, stepCount: Int) {
             }
         } else null
         synchronized(cacheLock) {
-            agySettledFetched[workerId] = stepCount
+            if (turn != null) agySettledFetched[workerId] = stepCount
             if (steps.isNotEmpty()) {
                 agyLastRawStepCount[workerId] = steps.size
             }
@@ -190,13 +190,11 @@ internal fun workerTurn(
     var thinking = false
     var streaming = false
     var usageDurationMs = 0L
-    var lastTimestamp = user.createdAt
     val calls = linkedMapOf<String, ToolCall>()
     for (i in start + 1 until messages.size) {
         val message = messages[i]
         if (message.conversationId != id) return null
         if (message.role != MessageRole.ASSISTANT && message.role != MessageRole.TOOL) continue
-        if (message.createdAt > lastTimestamp) lastTimestamp = message.createdAt
         for (call in message.toolCalls) {
             if (call.toolType != ToolType.SYSTEM_NOTIFICATION && call.name != "system_notice") calls[call.id] = call
         }
@@ -221,11 +219,7 @@ internal fun workerTurn(
     // A pending request can pause streaming. Otherwise reject the previous completed reply unless requested.
     if (!streaming && waiting == null && !includeCompleted) return null
     val settled = !streaming && waiting == null
-    val durationMs = when {
-        usageDurationMs > 0L -> usageDurationMs
-        user.createdAt > 0 && lastTimestamp > user.createdAt -> lastTimestamp - user.createdAt
-        else -> 0L
-    }
+    // Assistant timestamps can be start times. Only recorded usage gives a transcript duration.
     return WorkerTurn(
         id = user.id,
         started = user.createdAt,
@@ -235,7 +229,7 @@ internal fun workerTurn(
         thinking = if (settled) false else thinking,
         recent = calls.values.lastOrNull()?.takeIf { it.status == "SUCCESS" }?.toolType,
         waiting = waiting,
-        durationMs = durationMs
+        durationMs = usageDurationMs
     )
 }
 
