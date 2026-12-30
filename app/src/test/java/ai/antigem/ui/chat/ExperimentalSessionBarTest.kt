@@ -9,6 +9,18 @@ class ExperimentalSessionBarTest {
     private val root = Conversation(id = "root")
 
     @Test
+    fun waitingOverridesRunningAndIdleWorkersStayInHistoryOnly() {
+        val idle = Conversation(id = "idle")
+        val running = Conversation(id = "running", isRunning = true)
+        val waiting = running.copy(id = "question")
+        val session = WorkerSession(root.id, listOf(idle, running, waiting), true,
+            emptySet(), null, setOf(waiting.id))
+        assertEquals(listOf(running, waiting), session.activeWorkers)
+        assertEquals(false, session.busy(waiting))
+        assertEquals(idle, session.byId[idle.id])
+    }
+
+    @Test
     fun validNativeParentWinsAndOnlyDirectChildrenAppear() {
         val child = Conversation(id = "child", parentConversationId = root.id)
         val nested = Conversation(id = "nested", parentConversationId = child.id)
