@@ -8,6 +8,7 @@ import ai.antigem.data.agent.long
 import ai.antigem.data.agent.o
 import ai.antigem.data.agent.obj
 import ai.antigem.data.agent.str
+import ai.antigem.domain.chat.ChatMarkup
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.ChoiceOption
 import ai.antigem.domain.model.ChoiceQuestion
@@ -962,11 +963,11 @@ class OpenCodeTranscript(var sessionId: String = "") {
                         val t = p.text.toString().trim()
                         if (t.isNotBlank()) {
                             val tag = if (p.streaming && active) ":streaming" else ""
-                            content.add("<!-- thought$tag -->\n$t\n<!-- /thought -->")
+                            content.add(ChatMarkup.thought(t, tag))
                             thoughts.add(t)
                         }
                     }
-                    Part.Kind.TEXT -> p.text.toString().trim().takeIf { it.isNotBlank() }?.let { content.add(it) }
+                    Part.Kind.TEXT -> p.text.toString().trim().takeIf { it.isNotBlank() }?.let { content.add(ChatMarkup.text(it)) }
                     Part.Kind.TOOL -> {
                         // a question waiting for its answer: the form's card takes the tool card's place (once the tool
                         // has finished it is answered, even if the form's "replied" event never came)

@@ -2,6 +2,7 @@ package ai.antigem.data.agent.claude
 
 import ai.antigem.data.media.InlineMediaStore
 import ai.antigem.data.preferences.AuthPreferences
+import ai.antigem.domain.chat.ChatMarkup
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.ChoiceOption
@@ -942,11 +943,11 @@ class ClaudeTranscript {
                     val t = part.trimmed()
                     if (t.isNotBlank()) {
                         val tag = if (part.streaming && turn.isStreaming) ":streaming" else ""
-                        contentParts.add("<!-- thought$tag -->\n$t\n<!-- /thought -->")
+                        contentParts.add(ChatMarkup.thought(t, tag))
                         thoughts.add(t)
                     }
                 }
-                is Part.Text -> part.trimmed().takeIf { it.isNotBlank() }?.let { contentParts.add(it) }
+                is Part.Text -> part.trimmed().takeIf { it.isNotBlank() }?.let { contentParts.add(ChatMarkup.text(it)) }
                 is Part.Tool -> {
                     val tool = tools[part.toolUseId] ?: continue
                     if (tool.name in HIDDEN_TOOLS) continue

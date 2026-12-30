@@ -1174,7 +1174,7 @@ class TrajectoryEngine(
                     val streamTag = if (block.isStreaming) ":streaming" else ""
                     val durTag = if (block.durationMs != null && block.durationMs > 0) ":${block.durationMs}" else ""
                     if (thoughtText.isNotBlank()) {
-                        contentParts.add("<!-- thought$streamTag$durTag -->\n$thoughtText\n<!-- /thought -->")
+                        contentParts.add(ChatMarkup.thought(thoughtText, "$streamTag$durTag"))
                         thoughts.add(thoughtText)
                     }
                     if (block.durationMs != null && block.durationMs > 0) {
@@ -1183,7 +1183,7 @@ class TrajectoryEngine(
                 }
                 is TurnBlock.Text -> {
                     if (block.markdown.isNotBlank()) {
-                        contentParts.add(block.markdown.trim())
+                        contentParts.add(ChatMarkup.text(block.markdown.trim()))
                     }
                 }
                 is TurnBlock.Tool -> {

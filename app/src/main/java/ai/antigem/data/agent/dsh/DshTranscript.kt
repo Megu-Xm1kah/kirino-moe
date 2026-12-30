@@ -7,6 +7,7 @@ import ai.antigem.data.agent.o
 import ai.antigem.data.agent.obj
 import ai.antigem.data.agent.str
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import ai.antigem.domain.chat.ChatMarkup
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.ChoiceOption
@@ -760,10 +761,10 @@ class DshTranscript(var sessionId: String = "") {
                         val block = b.obj() ?: continue
                         when (block.str("type")) {
                             "reasoning" -> block.str("text")?.trim()?.takeIf { it.isNotBlank() }?.let {
-                                content.add("<!-- thought -->\n$it\n<!-- /thought -->")
+                                content.add(ChatMarkup.thought(it))
                                 thoughts.add(it)
                             }
-                            "text" -> block.str("text")?.trim()?.takeIf { it.isNotBlank() }?.let { content.add(it) }
+                            "text" -> block.str("text")?.trim()?.takeIf { it.isNotBlank() }?.let { content.add(ChatMarkup.text(it)) }
                             "tool-call" -> block.str("id")?.let { addTool(it, block.str("name").orEmpty(), argText(block), t) }
                         }
                     }
@@ -844,10 +845,11 @@ class DshTranscript(var sessionId: String = "") {
             val text = liveText.toString().trim()
             if (reasoning.isNotBlank()) {
                 // still thinking until the text starts
-                content.add("<!-- thought${if (text.isEmpty() && liveTools.isEmpty()) ":streaming" else ""} -->\n$reasoning\n<!-- /thought -->")
+                val tag = if (text.isEmpty() && liveTools.isEmpty()) ":streaming" else ""
+                content.add(ChatMarkup.thought(reasoning, tag))
                 thoughts.add(reasoning)
             }
-            if (text.isNotBlank()) content.add(text)
+            if (text.isNotBlank()) content.add(ChatMarkup.text(text))
             for ((callId, call) in liveTools) {
                 if (callId in seen) continue
                 val c = liveToolCall(callId, call.first, call.second)

@@ -5,6 +5,7 @@ import ai.antigem.data.agent.long
 import ai.antigem.data.agent.o
 import ai.antigem.data.agent.obj
 import ai.antigem.data.agent.str
+import ai.antigem.domain.chat.ChatMarkup
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChoiceOption
@@ -718,7 +719,7 @@ class CodexTranscript(var threadId: String = "") {
                     // an async question (request_user_input_async) is an agent message carrying its questions
                     val questions = if (item.type == "agentMessage") questionsOf(item.json) else emptyList()
                     val text = if (questions.isEmpty()) item.text.toString().trim() else visibleQuestionText(item.text.toString(), questions)
-                    text.takeIf { it.isNotBlank() }?.let { content.add(it) }
+                    text.takeIf { it.isNotBlank() }?.let { content.add(ChatMarkup.text(it)) }
                     if (questions.isNotEmpty()) asyncQuestionnaireOf(questions)?.let { q ->
                         val id = asyncQuestionToolId(item.id)
                         val active = isQuestionActive(item)
@@ -733,12 +734,12 @@ class CodexTranscript(var threadId: String = "") {
                     val text = item.summary.joinToString("\n\n") { it.toString().trim() }.trim().ifBlank { item.reasoning.toString().trim() }
                     if (text.isNotBlank()) {
                         val tag = if (item.streaming && running) ":streaming" else ""
-                        content.add("<!-- thought$tag -->\n$text\n<!-- /thought -->")
+                        content.add(ChatMarkup.thought(text, tag))
                         thoughts.add(text)
                     }
                 }
                 "enteredReviewMode" -> content.add("*Reviewing: ${item.json.str("review").orEmpty()}*")
-                "exitedReviewMode" -> item.json.str("review")?.takeIf { it.isNotBlank() }?.let { content.add(it) }
+                "exitedReviewMode" -> item.json.str("review")?.takeIf { it.isNotBlank() }?.let { content.add(ChatMarkup.text(it)) }
                 "userMessage", "contextCompaction", "hookPrompt", "sleep" -> Unit
                 else -> toolCall(item, t, awaiting, running)?.let { call ->
                     if (tools.none { it.id == call.id }) {

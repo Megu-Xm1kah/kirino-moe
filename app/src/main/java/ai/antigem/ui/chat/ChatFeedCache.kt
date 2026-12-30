@@ -1,6 +1,7 @@
 package ai.antigem.ui.chat
 
 import androidx.compose.runtime.Immutable
+import ai.antigem.domain.chat.ChatMarkup
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolType
@@ -330,7 +331,7 @@ object ChatFeedCache {
             MessageRole.ASSISTANT -> {
                 val durTag = if (msg.thoughtDurationMs != null && msg.thoughtDurationMs > 0) ":${msg.thoughtDurationMs}" else ""
                 val contentToParse = if (!msg.thoughtText.isNullOrEmpty() && !hasEmbeddedThoughtBlock(msg.content)) {
-                    "<!-- thought$durTag -->\n${msg.thoughtText}\n<!-- /thought -->\n${msg.content}"
+                    ChatMarkup.thought(msg.thoughtText.orEmpty(), durTag) + "\n" + ChatMarkup.text(msg.content)
                 } else {
                     msg.content
                 }
@@ -736,10 +737,11 @@ object ChatFeedCache {
                 }
                 val durTag = if (msg.thoughtDurationMs != null && msg.thoughtDurationMs > 0) ":${msg.thoughtDurationMs}" else ""
                 val contentToParse = if (!msg.thoughtText.isNullOrEmpty() && !hasEmbeddedThoughtBlock(msg.content)) {
+                    val thought = ChatMarkup.thought(msg.thoughtText.orEmpty(), ":streaming$durTag")
                     if (msg.content.isBlank()) {
-                        "<!-- thought:streaming$durTag -->\n${msg.thoughtText}"
+                        thought
                     } else {
-                        "<!-- thought:streaming$durTag -->\n${msg.thoughtText}\n<!-- /thought -->\n${msg.content}"
+                        thought + "\n" + ChatMarkup.text(msg.content)
                     }
                 } else {
                     msg.content
