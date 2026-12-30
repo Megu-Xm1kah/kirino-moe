@@ -159,9 +159,9 @@ fun ControlChip(
     val chipBackground = if (compactHarness) {
         ai.antigem.ui.components.harnessSurface(active)
     } else if (active) {
-        color.copy(alpha = 0.14f).compositeOver(MaterialTheme.colorScheme.background)
+        color.copy(alpha = 0.09f).compositeOver(MaterialTheme.colorScheme.background)
     } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f).compositeOver(MaterialTheme.colorScheme.background)
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.035f).compositeOver(MaterialTheme.colorScheme.background)
     }
     // the accent keeps its hue but is blended only as far as 4.5:1 against the pill needs (never dimmed by opacity)
     val contentColor = color.copy(alpha = 1f).readableAccentOn(chipBackground)
@@ -185,7 +185,7 @@ fun ControlChip(
         color = chipBackground,
         border = when {
             compactHarness -> ai.antigem.ui.components.harnessBorder(if (active) contentColor else null)
-            active -> BorderStroke(1.dp, contentColor.copy(alpha = 0.45f))
+            active -> BorderStroke(1.dp, contentColor.copy(alpha = 0.26f))
             else -> null
         }
     ) {

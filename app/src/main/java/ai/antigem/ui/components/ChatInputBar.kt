@@ -1409,7 +1409,7 @@ fun ChatInputBar(
                                     val badgeColor = if (left != null) {
                                         ai.antigem.ui.models.quotaLeftColor(left, windowColors)
                                     } else windowColors.success
-                                    val badgeBackground = badgeColor.copy(alpha = 0.15f).compositeOver(pillBackground)
+                                    val badgeBackground = badgeColor.copy(alpha = 0.11f).compositeOver(pillBackground)
                                     val quotaLabel = when {
                                         quota?.pillTextOverride != null -> pctText
                                         quota?.pillIsWeekly == true -> L.components.a11y.quotaLeftWeekly(pctText)
@@ -1792,10 +1792,10 @@ private fun ComposerShortcut(
     count: Int? = null
 ) {
     val scheme = MaterialTheme.colorScheme
-    val neutral = scheme.onSurface.readableAccentOn(surface)
-    val accent = scheme.primary.readableAccentOn(surface)
-    val fill = if (active) accent.copy(alpha = 0.18f).compositeOver(surface)
-        else neutral.copy(alpha = 0.09f).compositeOver(surface)
+    val darkBase = harnessSurface(active)
+    val neutral = scheme.onSurface.readableAccentOn(darkBase)
+    val accent = scheme.primary.readableAccentOn(darkBase)
+    val fill = if (active) accent.copy(alpha = 0.08f).compositeOver(darkBase) else darkBase
     val ink = (if (active) accent else neutral).readableAccentOn(fill)
     Surface(
         onClick = onClick,
@@ -1807,8 +1807,8 @@ private fun ComposerShortcut(
             },
         shape = RoundedCornerShape(13.dp),
         color = fill,
-        border = BorderStroke(1.dp, ink.copy(alpha = if (active) 0.65f else 0.19f)),
-        shadowElevation = 1.dp
+        border = if (active) BorderStroke(1.dp, ink.copy(alpha = 0.30f)) else harnessBorder(),
+        shadowElevation = 0.dp
     ) {
         Row(
             modifier = if (count == null) Modifier else Modifier.padding(horizontal = 8.dp),

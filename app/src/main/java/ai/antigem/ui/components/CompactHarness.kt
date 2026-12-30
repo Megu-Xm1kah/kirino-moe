@@ -33,18 +33,18 @@ import androidx.compose.ui.unit.sp
 
 internal val HarnessMode = Color(0xFF45D9D0)
 internal val HarnessPermission = Color(0xFFFFBA58)
-internal val HarnessEffort = Color(0xFFB59AFF)
+internal val HarnessEffort = Color(0xFF8B7AD6)
 
 @Composable
 internal fun harnessSurface(active: Boolean = false): Color {
     val scheme = MaterialTheme.colorScheme
-    return scheme.onSurface.copy(alpha = if (active) 0.065f else 0.045f).compositeOver(scheme.background)
+    return scheme.onSurface.copy(alpha = if (active) 0.045f else 0.03f).compositeOver(scheme.background)
 }
 
 @Composable
 internal fun harnessBorder(accent: Color? = null) = BorderStroke(
     1.dp,
-    accent?.copy(alpha = 0.22f) ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+    accent?.copy(alpha = 0.20f) ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
 )
 
 internal val LocalCompactHarness = staticCompositionLocalOf { false }
