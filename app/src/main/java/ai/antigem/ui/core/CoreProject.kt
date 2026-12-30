@@ -50,7 +50,7 @@ internal suspend fun searchProject(path: String, query: String): ProjectMatches 
 }
 
 @Composable
-internal fun ProjectActivity(project: String?) {
+internal fun ProjectActivity(project: String?, previewOnly: Boolean = false) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var repo by remember { mutableStateOf("") }
@@ -61,9 +61,11 @@ internal fun ProjectActivity(project: String?) {
     val empty = L.workspacePanel.noRuns
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(project ?: L.workspacePanel.noProject)
+        Text(L.workspacePanel.workspace, style = MaterialTheme.typography.labelLarge)
+        Text(project ?: L.workspacePanel.noProject, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (project != null) {
-            FilledTonalButton(onClick = {
+            TextButton(onClick = {
                 busy = true
                 scope.launch {
                     try {
@@ -75,12 +77,13 @@ internal fun ProjectActivity(project: String?) {
                     catch (_: Exception) { status = error }
                     finally { busy = false }
                 }
-            }, enabled = !busy) { Text(L.workspacePanel.changes) }
+            }, enabled = !previewOnly && !busy) { Text(L.workspacePanel.changes) }
             if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .25f))
         OutlinedTextField(repo, { repo = it }, label = { Text(L.workspacePanel.repo) },
-            singleLine = true, enabled = !busy)
-        FilledTonalButton(onClick = {
+            modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !busy && !previewOnly)
+        TextButton(onClick = {
             busy = true
             scope.launch {
                 try {
@@ -94,7 +97,7 @@ internal fun ProjectActivity(project: String?) {
                 catch (_: Exception) { workflow = error }
                 finally { busy = false }
             }
-        }, enabled = !busy && repo.contains('/')) { Text(L.workspacePanel.ci) }
+        }, enabled = !previewOnly && !busy && repo.contains('/')) { Text(L.workspacePanel.ci) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (workflow.isNotEmpty()) Text(workflow)
     }

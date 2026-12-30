@@ -9,6 +9,16 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,35 +43,31 @@ internal fun CoreToolbox(
     agents: () -> Unit,
     logs: () -> Unit,
     open: (String, CoreScope, Boolean) -> Unit,
+    previewOnly: Boolean = false,
     commands: @Composable (String) -> Unit
 ) {
     val context = LocalContext.current.applicationContext
     var tab by remember { mutableStateOf(Tool.Files) }
     var commandFilter by remember { mutableStateOf("") }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup()
+        .padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         for (tool in Tool.values()) {
-            Surface(onClick = { commandFilter = ""; tab = tool }, modifier = Modifier.weight(1f).padding(2.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = if (tab == tool) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent) {
-                Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(when (tool) {
-                        Tool.Files -> Icons.Outlined.Folder
-                        Tool.Memory -> Icons.Outlined.Bookmarks
-                        Tool.Commands -> Icons.Outlined.Terminal
-                        Tool.Project -> Icons.Outlined.Dashboard
-                    }, null, Modifier.size(19.dp))
-                    Text(when (tool) {
-                Tool.Project -> L.workspacePanel.workspace
+            CoreChoice(tab == tool, when (tool) {
                 Tool.Files -> L.workspacePanel.files
                 Tool.Memory -> L.workspacePanel.memory
                 Tool.Commands -> L.workspacePanel.run
-                    }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+                Tool.Project -> L.workspacePanel.workspace
+            }, when (tool) {
+                Tool.Files -> Icons.Outlined.Folder
+                Tool.Memory -> Icons.Outlined.Bookmarks
+                Tool.Commands -> Icons.Outlined.Terminal
+                Tool.Project -> Icons.Outlined.Dashboard
+            }) { commandFilter = ""; tab = tool }
         }
     }
     if (tab == Tool.Commands) {
-        commands(commandFilter)
+        if (previewOnly) CoreCommands(commandFilter, previewOnly = true)
+        else commands(commandFilter)
         return
     }
     var machine by remember { mutableStateOf(CoreScope.PHONE) }
@@ -97,21 +103,22 @@ internal fun CoreToolbox(
     }
     val root = localProject.firstOrNull()?.path
     if (tab == Tool.Project) {
-        key(root) { ProjectActivity(root) }
+        key(root, previewOnly) { ProjectActivity(root, previewOnly) }
         return
     }
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        for (target in CoreScope.values()) {
-            FilterChip(machine == target, { machine = target }, {
-                Text(if (target == CoreScope.PHONE) L.workspacePanel.phone else L.workspacePanel.lab)
-            })
-            Spacer(Modifier.width(6.dp))
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup()) {
+            for (target in CoreScope.values()) {
+                CoreChoice(machine == target,
+                    if (target == CoreScope.PHONE) L.workspacePanel.phone else L.workspacePanel.lab
+                ) { machine = target }
+            }
         }
-        IconButton(agents) { Icon(Icons.Outlined.Groups, L.workspacePanel.agents) }
-        IconButton(logs) { Icon(Icons.Outlined.ReceiptLong, L.workspacePanel.logs) }
+        IconButton(agents, enabled = !previewOnly) { Icon(Icons.Outlined.Groups, L.workspacePanel.agents, Modifier.size(20.dp)) }
+        IconButton(logs, enabled = !previewOnly) { Icon(Icons.Outlined.ReceiptLong, L.workspacePanel.logs, Modifier.size(20.dp)) }
     }
-    val folder = directory
+    val folder = directory.takeUnless { previewOnly }
     val source = machine
     val metadata = remember(catalog, source) {
         catalog.mapNotNull { item -> item.pathFor(source)?.let { it to item } }.toMap()
@@ -131,7 +138,7 @@ internal fun CoreToolbox(
             }
         }.filterNot { CoreCatalog.isNeverListed(it.path, source) }.distinctBy { it.path }
     }
-    key(folder, source, tab, root) {
+    key(folder, source, tab, root, previewOnly) {
         var listing by remember { mutableStateOf(if (folder == null) rows else emptyList()) }
         var loading by remember { mutableStateOf(folder != null) }
         var failed by remember { mutableStateOf(false) }
@@ -163,14 +170,8 @@ internal fun CoreToolbox(
                 loading = false
             }
         }
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            shape = RoundedCornerShape(18.dp),
-            leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            trailingIcon = if (query.isBlank()) null else ({
-                IconButton({ query = "" }) { Icon(Icons.Outlined.Close, L.common.close) }
-            }),
-            singleLine = true, placeholder = { Text(if (folder == null && source == CoreScope.PHONE)
-                L.workspacePanel.filter else L.workspacePanel.search) })
+        CoreSearch(query, if (folder == null && source == CoreScope.PHONE)
+            L.workspacePanel.filter else L.workspacePanel.search, Modifier.padding(horizontal = 12.dp)) { query = it }
         val data = if (folder == null) rows else listing
         val term = query.trim()
         var deep by remember(term) { mutableStateOf(false) }
@@ -201,7 +202,7 @@ internal fun CoreToolbox(
             }
         }
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
-            if (root != null && folder == null && tab == Tool.Files && source == CoreScope.PHONE && term.length >= 2) item {
+            if (!previewOnly && root != null && folder == null && tab == Tool.Files && source == CoreScope.PHONE && term.length >= 2) item {
                 TextButton({ scanError = false; deep = !deep }) {
                     Text(if (deep) L.workspacePanel.stop else L.workspacePanel.deep)
                 }
@@ -233,13 +234,13 @@ internal fun CoreToolbox(
                         isFolder -> Icons.Outlined.Folder
                         else -> Icons.Outlined.Description
                     }, null, Modifier.padding(end = 10.dp).size(19.dp), tint = MaterialTheme.colorScheme.primary)
-                    Column(Modifier.weight(1f).clickable {
+                    Column(Modifier.weight(1f).clickable(enabled = !previewOnly) {
                         if (isFolder) {
                             query = ""
                             trail.add(row.path)
                             directory = row.path
                         } else open(row.path, source, false)
-                    }.padding(vertical = 12.dp)) {
+                    }.padding(vertical = 8.dp)) {
                         Text(row.label + if (isFolder) "  ›" else "", maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleSmall)
                         val role = when (entry?.roleFor(source)) {
@@ -258,7 +259,7 @@ internal fun CoreToolbox(
                     IconButton({
                         if (pinned) CorePinnedStore.remove(row.path, source)
                         else CorePinnedStore.add(row.path, row.label, row.kind, source)
-                    }) { Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                    }, enabled = !previewOnly) { Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                         if (pinned) L.workspacePanel.unpin else L.workspacePanel.pin,
                         Modifier.size(18.dp), tint = if (pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline) }
                 }
@@ -293,15 +294,46 @@ private fun CoreSection(id: String, count: Int, closed: Boolean, toggle: () -> U
         "GENERATED" -> L.workspacePanel.copiesGroup
         else -> L.workspacePanel.configGroup
     }
-    Surface(onClick = toggle, shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (agent != null) AgentMark(agent, size = 20.dp)
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            Text(count.toString(), color = MaterialTheme.colorScheme.primary)
-            Icon(if (closed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, null)
-        }
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().semantics {
+        if (closed) expand { toggle(); true } else collapse { toggle(); true }
+    }.clickable(onClick = toggle)
+        .heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (agent != null) AgentMark(agent, size = 20.dp)
+        Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
+            color = colors.onSurfaceVariant)
+        Text(count.toString(), style = MaterialTheme.typography.labelSmall, color = colors.primary)
+        HorizontalDivider(Modifier.weight(1f), thickness = 0.dp, color = colors.outline.copy(alpha = .32f))
+        Icon(if (closed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, null,
+            Modifier.size(18.dp), tint = colors.onSurfaceVariant)
     }
+}
+
+@Composable
+private fun CoreChoice(selected: Boolean, label: String, icon: ImageVector? = null, click: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tint = if (selected) colors.primary else colors.onSurfaceVariant
+    Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
+        .background(if (selected) colors.primary.copy(alpha = .13f) else Color.Transparent)
+        .selectable(selected, role = Role.Tab, onClick = click).padding(horizontal = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) Icon(icon, null, Modifier.size(17.dp), tint = tint)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
+    }
+}
+
+@Composable
+internal fun CoreSearch(value: String, hint: String, modifier: Modifier = Modifier, change: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val fill = colors.onSurface.copy(alpha = .055f)
+    TextField(value, change, modifier.fillMaxWidth(), singleLine = true,
+        shape = RoundedCornerShape(16.dp), textStyle = MaterialTheme.typography.bodyMedium,
+        colors = TextFieldDefaults.colors(focusedContainerColor = fill, unfocusedContainerColor = fill,
+            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+        placeholder = { Text(hint, style = MaterialTheme.typography.bodyMedium) },
+        leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(19.dp)) },
+        trailingIcon = if (value.isEmpty()) null else ({
+            IconButton({ change("") }) { Icon(Icons.Outlined.Close, L.common.close, Modifier.size(18.dp)) }
+        }))
 }

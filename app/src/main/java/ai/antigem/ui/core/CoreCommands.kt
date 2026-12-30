@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,7 +29,7 @@ import kotlinx.coroutines.withContext
 private val reviewed = mutableStateMapOf<String, SavedCommand>()
 
 @Composable
-internal fun CoreCommands(initialFilter: String) {
+internal fun CoreCommands(initialFilter: String, previewOnly: Boolean = false) {
     var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
     val context = LocalContext.current.applicationContext
     val home = remember(context) { CoreCatalog.home(context).absolutePath }
@@ -39,7 +40,7 @@ internal fun CoreCommands(initialFilter: String) {
     LaunchedEffect(context) { withContext(Dispatchers.IO) { CoreCommandsStore.init(context) } }
 
     fun launch(command: SavedCommand) {
-        if (running != null || command.scope != CommandScope.PHONE ||
+        if (previewOnly || running != null || command.scope != CommandScope.PHONE ||
             CoreCommandsStore.find(command.id) != command) return
         running = IdeExecutionRequest(profileName = command.label, command = command.command,
             workingDir = home, phoneOnly = true)
@@ -49,31 +50,31 @@ internal fun CoreCommands(initialFilter: String) {
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text(L.workspacePanel.local, style = MaterialTheme.typography.labelLarge)
-            Text(home, style = MaterialTheme.typography.bodySmall)
-            FilledTonalButton({ editing = SavedCommand("", "", "") }) { Text(L.workspacePanel.newCommand) }
+            Text(home, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton({ editing = SavedCommand("", "", "") }, enabled = !previewOnly) { Text(L.workspacePanel.newCommand) }
         }
         item {
-            OutlinedTextField(filter, { filter = it }, singleLine = true, label = { Text(L.workspacePanel.run) })
+            CoreSearch(filter, L.workspacePanel.run) { filter = it }
         }
         items(commands.filter { it.scope == CommandScope.PHONE && it.label.contains(filter.trim(), true) },
             key = { it.id }) { command ->
-            Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).clickable { editing = command }.padding(vertical = 12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Terminal, null, Modifier.padding(end = 10.dp).size(19.dp),
+                    tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f).clickable(enabled = !previewOnly) { editing = command }.padding(vertical = 8.dp)) {
                     Text(command.label, style = MaterialTheme.typography.titleSmall)
                     Text(if (reviewed[command.id] == command) L.workspacePanel.play else L.workspacePanel.review,
                         color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                 }
-                FilledTonalIconButton({
+                IconButton({
                     if (reviewed[command.id] == command) launch(command) else pending = command
-                }, enabled = running == null) {
+                }, enabled = !previewOnly && running == null) {
                     Icon(Icons.Filled.PlayArrow, L.workspacePanel.play)
                 }
             }
-            }
         }
     }
+    if (previewOnly) return
     editing?.let { original ->
         var name by remember { mutableStateOf(original.label) }
         var script by remember { mutableStateOf(original.command) }
