@@ -66,7 +66,8 @@ import ai.antigem.ui.components.a11yMinTouchTarget
  */
 @Composable
 fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier = Modifier) {
-    val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+    val experimental = experimentalLayoutEnabled()
+    val rail = MaterialTheme.colorScheme.primary.copy(alpha = if (experimental) 0.18f else 0.35f)
     val summary = remember(group.steps) { summarize(group.steps) }
     val liveText = remember(group.steps) {
         liveStepLabel(group.steps) ?: when {
@@ -100,8 +101,8 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
         StepNode.Active -> liveColor
         StepNode.Failed -> errorColor
         StepNode.Rejected -> mutedColor
-        StepNode.Reasoning -> Color(0xFFB9A2FF).readableAccentOn(background)
-        StepNode.Done -> Color(0xFF60DDB1).readableAccentOn(background)
+        StepNode.Reasoning -> if (experimental) mutedColor else Color(0xFFB9A2FF).readableAccentOn(background)
+        StepNode.Done -> if (experimental) mutedColor else Color(0xFF60DDB1).readableAccentOn(background)
     }
     val label = when (node) {
         StepNode.Active -> liveText ?: L.chat.stepGroupPill.working
@@ -112,7 +113,7 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
             plural(summary.tools, L.chat.stepGroupPill.toolCall, L.chat.stepGroupPill.toolCalls)
         } else L.common.done
     }
-    val primary = if (node == StepNode.Done) textColor else accent
+    val primary = if (!experimental && node == StepNode.Done) textColor else accent
     val detail = if (group.live) "" else summary.latest
     val title = remember(label, detail, primary, mutedColor) {
         buildAnnotatedString {
@@ -136,7 +137,7 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
         modifier = modifier
             .drawBehind {
                 val x = stepRailX()
-                val radius = 8.4.dp.toPx()
+                val radius = (if (experimental) 6.5.dp else 8.4.dp).toPx()
                 if (group.connectedAbove) drawLine(rail, Offset(x, 0f), Offset(x, center.y - radius), 1.5.dp.toPx())
                 if (group.expanded || group.connectedBelow) drawLine(rail, Offset(x, center.y + radius), Offset(x, size.height), 1.5.dp.toPx())
                 drawStepNode(node, Offset(x, center.y), radius, accent)
@@ -232,6 +233,7 @@ private fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>): String? {
     }
 }
 
+@Composable
 internal fun Modifier.stepTimeline(item: ChatFeedItem, rail: Color): Modifier {
     val footer = item is ChatFeedItem.AssistantFooter
     val end = when (item) {
@@ -242,6 +244,7 @@ internal fun Modifier.stepTimeline(item: ChatFeedItem, rail: Color): Modifier {
     val block = (item as? ChatFeedItem.AssistantBlock)?.block
     val thought = block is MarkdownBlock.AgentThought
     val branch = thought || block is MarkdownBlock.AgentTool
+    val lineColor = if (experimentalLayoutEnabled()) rail.copy(alpha = 0.18f) else rail
     return drawBehind {
         val x = stepRailX(if (footer) 16.dp else 0.dp)
         // Row, MarkdownBlockView, accordion and header insets, then half the disclosure icon.
@@ -252,11 +255,11 @@ internal fun Modifier.stepTimeline(item: ChatFeedItem, rail: Color): Modifier {
             else -> y
         }
         val stroke = 1.5.dp.toPx()
-        drawLine(rail, Offset(x, 0f), Offset(x, bottom), stroke)
+        drawLine(lineColor, Offset(x, 0f), Offset(x, bottom), stroke)
         if (branch) {
             val dx = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) -10.dp.toPx() else 10.dp.toPx()
-            drawLine(rail, Offset(x, y), Offset(x + dx, y), stroke)
-            drawCircle(rail, 3.dp.toPx(), Offset(x, y))
+            drawLine(lineColor, Offset(x, y), Offset(x + dx, y), stroke)
+            drawCircle(lineColor, 3.dp.toPx(), Offset(x, y))
         }
     }.padding(start = if (branch) 24.dp else 30.dp)
 }

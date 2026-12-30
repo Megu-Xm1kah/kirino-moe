@@ -1,5 +1,7 @@
 package ai.antigem.ui.components
 
+import ai.antigem.ui.chat.experimentalLayoutEnabled
+
 import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import ai.antigem.data.clipboard.SafeClipboard
 import ai.antigem.ui.components.feedselect.isInFeedSelection
@@ -101,7 +103,13 @@ import ai.antigem.i18n.L
  * merged shape and fallback width.
  */
 @Composable
-private fun Modifier.bubbleAppearance(bubbleMaterial: ChatBubbleMaterial): Modifier {
+private fun Modifier.bubbleAppearance(bubbleMaterial: ChatBubbleMaterial, callback: Boolean = false): Modifier {
+    if (experimentalLayoutEnabled()) {
+        val shape = if (callback) RoundedCornerShape(12.dp)
+            else RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 5.dp, bottomStart = 18.dp)
+        val tint = if (callback) MaterialTheme.colorScheme.onSurface else LocalWindowColors.current.primary
+        return clip(shape).background(tint.copy(alpha = if (callback) 0.055f else 0.10f))
+    }
     val appearance = LocalWindowTheme.current.appearance
     val rawOverride = appearance?.componentOverride("bubbles")
     val style = appearance?.componentStyle("bubbles")
@@ -517,11 +525,12 @@ fun UserMessageBubble(
             }
         }
 
+        val workerCard = agentPrompt?.isCallback == true && experimentalLayoutEnabled()
         Box(
             modifier = Modifier
-                .widthIn(max = 330.dp)
+                .then(if (workerCard) Modifier.fillMaxWidth() else Modifier.widthIn(max = 330.dp))
                 .bringIntoViewRequester(bubbleBringIntoView)
-                .bubbleAppearance(bubbleMaterial)
+                .bubbleAppearance(bubbleMaterial, callback = workerCard)
                 // TalkBack: the actions under the bubble are also in its actions menu (no need to open the row).
                 // A heading: TalkBack's heading navigation jumps prompt to prompt in a long chat (the reply follows each)
                 .semantics {
@@ -544,7 +553,10 @@ fun UserMessageBubble(
                     }
                 }
                 .clickable(onClickLabel = if (showUserActions) L.components.a11y.hideMessageActions else L.components.a11y.showMessageActions) { showUserActions = !showUserActions }
-                .padding(horizontal = bubbleMaterial.density.contentHorizontal, vertical = bubbleMaterial.density.contentVertical)
+                .padding(
+                    horizontal = if (workerCard) 12.dp else bubbleMaterial.density.contentHorizontal,
+                    vertical = if (workerCard) 8.dp else bubbleMaterial.density.contentVertical
+                )
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // 0. Who sent it, when another agent did: the chip above the clean body
@@ -868,6 +880,7 @@ fun UserMessageBubble(
  */
 @Composable
 private fun CallbackPromptCard(view: AgentPromptView, modifier: Modifier = Modifier) {
+    val experimental = experimentalLayoutEnabled()
     val windowColors = LocalWindowColors.current
     val accent = view.agent?.accent() ?: MaterialTheme.colorScheme.onSurfaceVariant
     val reply = remember(view.latestReply) {
@@ -891,11 +904,13 @@ private fun CallbackPromptCard(view: AgentPromptView, modifier: Modifier = Modif
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            AgentPromptBadge(view)
+            if (experimental) {
+                Box(Modifier.weight(1f, fill = false)) { AgentPromptBadge(view) }
+            } else AgentPromptBadge(view)
             if (statusText.isNotBlank()) {
                 Text(
                     text = statusText,
-                    fontSize = 10.sp,
+                    fontSize = if (experimental) 11.sp else 10.sp,
                     fontWeight = FontWeight.Medium,
                     color = accent,
                     maxLines = 1,
@@ -1204,6 +1219,7 @@ fun TokenUsageTelemetryPill(
     // tap: the reply's full usage and model (the raw payload, when there is one, opens from there)
     var showDetails by remember { mutableStateOf(false) }
     val showCost by ai.antigem.data.preferences.ReplyCostSetting.show.collectAsState()
+    val compact = experimentalLayoutEnabled()
 
     Box(
         modifier = Modifier
@@ -1227,12 +1243,12 @@ fun TokenUsageTelemetryPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            TelemetryMetric(Icons.Outlined.ArrowDownward, formatCompactTokens(usage.promptTokens), inputOnSurface)
-            TelemetryMetric(Icons.Outlined.ArrowUpward, formatCompactTokens(usage.outputTokens), outputOnSurface)
-            if (usage.cachedTokens > 0) {
+            TelemetryMetric(Icons.Outlined.ArrowDownward, formatCompactTokens(usage.promptTokens), if (compact) muted else inputOnSurface)
+            TelemetryMetric(Icons.Outlined.ArrowUpward, formatCompactTokens(usage.outputTokens), if (compact) muted else outputOnSurface)
+            if (!compact && usage.cachedTokens > 0) {
                 TelemetryMetric(Icons.Outlined.Bolt, "${formatCompactTokens(usage.cachedTokens)} ($cachePct%)", cacheOnSurface)
             }
-            if (usage.durationMs > 0) {
+            if (!compact && usage.durationMs > 0) {
                 TelemetryMetric(Icons.Outlined.Schedule, formatDuration(usage.durationMs), muted)
             }
             // what the reply cost, when the agent reports it (OpenCode, Claude) and Settings → Appearance turns it on

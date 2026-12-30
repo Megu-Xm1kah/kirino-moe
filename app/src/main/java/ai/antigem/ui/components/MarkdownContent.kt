@@ -3,6 +3,7 @@ package ai.antigem.ui.components
 import ai.antigem.data.clipboard.SafeClipboard
 import ai.antigem.ui.components.feedselect.FeedBlock
 import ai.antigem.ui.components.feedselect.LocalFeedItem
+import ai.antigem.ui.chat.experimentalLayoutEnabled
 import ai.antigem.ui.components.feedselect.isInFeedSelection
 import ai.antigem.ui.components.feedselect.rememberFeedText
 import android.annotation.SuppressLint
@@ -294,6 +295,7 @@ fun MarkdownBlockView(
     val windowColors = LocalWindowColors.current
     val chatTuning = LocalChatFontTuning.current
     val chatFamily = LocalChatFontFamily.current
+    val editorial = block.isFeedText && useEditorialTypography()
     when (block) {
         is MarkdownBlock.AgentThought -> {
             ThinkingAccordion(
@@ -359,7 +361,12 @@ fun MarkdownBlockView(
             MarkdownDetailsView(details = block, modifier = modifier)
         }
         is MarkdownBlock.Header -> {
-            val (fontSize, topPad, bottomPad) = when (block.level) {
+            val (fontSize, topPad, bottomPad) = if (editorial) when (block.level) {
+                1 -> Triple(23.sp, 16.dp, 6.dp)
+                2 -> Triple(20.sp, 14.dp, 5.dp)
+                3 -> Triple(18.sp, 12.dp, 4.dp)
+                else -> Triple(16.sp, 10.dp, 3.dp)
+            } else when (block.level) {
                 1 -> Triple(20.sp, 10.dp, 5.dp)
                 2 -> Triple(17.5.sp, 9.dp, 4.dp)
                 3 -> Triple(15.5.sp, 8.dp, 4.dp)
@@ -394,8 +401,8 @@ fun MarkdownBlockView(
                     style = TextStyle(
                         fontWeight = FontWeight.Bold,
                         color = windowColors.primary,
-                        fontSize = 14.sp,
-                        lineHeight = 21.sp,
+                        fontSize = if (editorial) 16.sp else 14.sp,
+                        lineHeight = if (editorial) 25.sp else 21.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                         lineHeightStyle = LineHeightStyle(
                             alignment = LineHeightStyle.Alignment.Center,
@@ -435,7 +442,7 @@ fun MarkdownBlockView(
                         fontWeight = FontWeight.Bold,
                         color = windowColors.primary,
                         fontSize = 13.5.sp,
-                        lineHeight = 21.sp,
+                        lineHeight = if (editorial) 25.sp else 21.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                         lineHeightStyle = LineHeightStyle(
                             alignment = LineHeightStyle.Alignment.Center,
@@ -529,7 +536,8 @@ fun MarkdownBlockView(
             FormattedInlineText(
                 text = block.text,
                 isStreaming = isStreaming,
-                modifier = modifier.padding(vertical = 3.dp),
+                modifier = if (editorial) modifier.fillMaxWidth().padding(vertical = 5.dp)
+                    else modifier.padding(vertical = 3.dp),
                 feedPart = 0L
             )
         }
@@ -573,17 +581,7 @@ private fun NumberedItemOneText(block: MarkdownBlock.Numbered, modifier: Modifie
             codeTuning
         )
     }
-    // FormattedInlineText's default style; the number as in the Row: bold terracotta 13.5sp
-    val style = TextStyle(
-        fontSize = 14.sp,
-        lineHeight = 21.sp,
-        platformStyle = PlatformTextStyle(includeFontPadding = false),
-        lineHeightStyle = LineHeightStyle(
-            alignment = LineHeightStyle.Alignment.Center,
-            trim = LineHeightStyle.Trim.None
-        ),
-        color = MaterialTheme.colorScheme.onSurface
-    ).withFontTuning(chatTuning, chatFamily)
+    val style = inlineBodyStyle().withFontTuning(chatTuning, chatFamily)
     val prefix = "${block.number} "
     val textMeasurer = rememberTextMeasurer()
     // the number's width: the text's wrapped lines start there
@@ -3146,20 +3144,30 @@ internal fun AnnotatedString.withMentionHighlights(
     return builder.toAnnotatedString()
 }
 
+// Markdown is also rendered outside the conversation (file previews, IDE, settings).
 @Composable
-fun FormattedInlineText(
-    text: String,
-    modifier: Modifier = Modifier,
-    style: TextStyle = TextStyle(
-        fontSize = 14.sp,
-        lineHeight = 21.sp,
+private fun useEditorialTypography() = LocalFeedItem.current != null && experimentalLayoutEnabled()
+
+@Composable
+private fun inlineBodyStyle(): TextStyle {
+    val editorial = useEditorialTypography()
+    return TextStyle(
+        fontSize = if (editorial) 16.sp else 14.sp,
+        lineHeight = if (editorial) 25.sp else 21.sp,
         platformStyle = PlatformTextStyle(includeFontPadding = false),
         lineHeightStyle = LineHeightStyle(
             alignment = LineHeightStyle.Alignment.Center,
             trim = LineHeightStyle.Trim.None
         ),
         color = MaterialTheme.colorScheme.onSurface
-    ),
+    )
+}
+
+@Composable
+fun FormattedInlineText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = inlineBodyStyle(),
     isStrikethrough: Boolean = false,
     // the chat's text selection: this text's part number in its block (-1 = takes no part) and what goes before it
     // when copied after the block's previous text (see rememberFeedText)
