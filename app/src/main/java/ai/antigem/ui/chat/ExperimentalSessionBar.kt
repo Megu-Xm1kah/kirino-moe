@@ -44,7 +44,8 @@ internal fun sessionWorkers(
 }
 
 @Composable
-internal fun ExperimentalSessionBar(vm: ChatViewModel, previewOnly: Boolean) {
+internal fun ExperimentalSessionBar(vm: ChatViewModel, onOpenWorker: ((String, Conversation) -> Unit)? = null) {
+    val previewOnly = onOpenWorker == null
     if (!experimentalLayoutEnabled()) return
     val chat = vm.currentConversation.collectAsStateWithLifecycle().value ?: return
     val chats by vm.conversations.collectAsStateWithLifecycle()
@@ -114,7 +115,7 @@ internal fun ExperimentalSessionBar(vm: ChatViewModel, previewOnly: Boolean) {
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
                             if (vm.currentConversation.value?.id == chat.id) {
                                 expanded = false
-                                vm.selectConversation(worker.id, worker.agent)
+                                onOpenWorker?.invoke(chat.id, worker)
                             }
                         }.padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,

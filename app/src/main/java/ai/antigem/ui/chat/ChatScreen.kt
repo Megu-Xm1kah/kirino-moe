@@ -3823,7 +3823,13 @@ fun ChatScreen(
                     )
                 // The enclosing column already applies both navigation bar and animated IME insets.
                 if (experimentalLayout && !isReadOnlyChat && !inputExpanded) {
-                    ExperimentalSessionBar(viewModel, previewOnly = false)
+                    ExperimentalSessionBar(viewModel) { parentId, worker ->
+                        if (parentId.isNotBlank() && !parentId.equals(worker.id, ignoreCase = true)) {
+                            ai.antigem.ui.components.ChatViewStash.save(parentId, linkOpenGroups.keys.toSet())
+                            conversationBackStack.add(parentId)
+                            viewModel.selectConversation(worker.id, worker.agent)
+                        }
+                    }
                 }
             }
         }
@@ -6394,7 +6400,7 @@ internal fun StudioChatContent(vm: ChatViewModel, interactive: Boolean) {
                             onStartVoiceCall = if (agy) ({}) else null, voiceCallActive = voice?.active == true,
                             artifactsCount = artifacts.size, onShowArtifacts = {}
                         )
-                        if (experimentalLayout) ExperimentalSessionBar(vm, previewOnly = true)
+                        if (experimentalLayout) ExperimentalSessionBar(vm)
                     }
                 }
                 Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures {} })
