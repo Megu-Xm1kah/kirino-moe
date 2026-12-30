@@ -20,6 +20,8 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,7 +38,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.Lifecycle
@@ -55,6 +57,8 @@ import ai.antigem.domain.model.ToolType
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.MarkdownBlock
 import ai.antigem.ui.components.formatDuration
+import ai.antigem.ui.components.rememberReducedMotion
+import ai.antigem.ui.drawer.panelOptions
 import ai.antigem.ui.teams.readableAccentOn
 import kotlinx.coroutines.delay
 import ai.antigem.i18n.L
@@ -62,7 +66,7 @@ import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
 
 /**
- * Static step status and a trailing clock. Only the live clock ticks.
+ * The live clock ticks separately. Frame updates affect drawing only.
  */
 @Composable
 fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier = Modifier) {
@@ -147,11 +151,33 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
     }
 
 
-    val rotation by animateFloatAsState(
+    // Compose duration scaling handles finite transitions. Only a live arc needs
+    // to observe the system setting explicitly to cancel its frame requests.
+    val motion = !panelOptions().eco && !LocalStudioReadOnly.current
+    val spin = motion && group.live && !rememberReducedMotion()
+    val phase = remember(group.key) { mutableFloatStateOf(0f) }
+    if (spin) {
+        val owner = LocalLifecycleOwner.current
+        LaunchedEffect(owner, phase) {
+            owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val start = withFrameNanos { it }
+                while (true) {
+                    val elapsed = withFrameNanos { it } - start
+                    phase.floatValue = (elapsed % 2_400_000_000L) / 2_400_000_000f
+                }
+            }
+        }
+    }
+    val rotation = if (motion) animateFloatAsState(
         targetValue = if (group.expanded) 180f else 0f,
         animationSpec = tween(durationMillis = 180),
         label = "step_group_chevron"
-    )
+    ) else null
+    val activity = if (motion) animateFloatAsState(
+        targetValue = if (group.live) 1f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "step_group_activity"
+    ) else null
     val haptic = LocalHapticFeedback.current
 
     Row(
@@ -159,9 +185,17 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
             .drawBehind {
                 val x = stepRailX()
                 val radius = 6.5.dp.toPx()
-                if (group.connectedAbove) drawLine(rail, Offset(x, 0f), Offset(x, center.y - radius), 1.5.dp.toPx())
-                if (hasWorkers || group.expanded || group.connectedBelow) drawLine(rail, Offset(x, center.y + radius), Offset(x, size.height), 1.5.dp.toPx())
-                drawStepNode(node, Offset(x, center.y), radius, accent)
+                val turn = if (spin) phase.floatValue else 0f
+                val strength = activity?.value ?: if (group.live) 1f else 0f
+                val pulse = if (spin) 1f - kotlin.math.abs(2f * turn - 1f) else 0f
+                val line = rail.copy(alpha = rail.alpha + strength * (0.06f + 0.12f * pulse))
+                if (group.connectedAbove) drawLine(line, Offset(x, 0f), Offset(x, center.y - radius), 1.5.dp.toPx())
+                if (hasWorkers || group.expanded || group.connectedBelow) drawLine(line, Offset(x, center.y + radius), Offset(x, size.height), 1.5.dp.toPx())
+                val at = Offset(x, center.y)
+                if (strength > 0f) {
+                    drawCircle(liveColor.copy(alpha = strength * 0.09f), radius + (2f + pulse).dp.toPx(), at)
+                }
+                drawStepNode(node, at, radius, accent, turn)
             }
             .a11yMinTouchTarget(LocalTalkBackOn.current)
             .heightIn(min = 36.dp)
@@ -213,21 +247,23 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
             imageVector = Icons.Default.KeyboardArrowDown,
             contentDescription = null,
             tint = mutedColor,
-            modifier = Modifier.size(14.dp).rotate(rotation)
+            modifier = Modifier.size(14.dp).graphicsLayer {
+                rotationZ = rotation?.value ?: if (group.expanded) 180f else 0f
+            }
         )
     }
 }
 
 private enum class StepNode { Active, Failed, Rejected, Reasoning, Done }
 
-private fun DrawScope.drawStepNode(node: StepNode, at: Offset, radius: Float, accent: Color) {
+private fun DrawScope.drawStepNode(node: StepNode, at: Offset, radius: Float, accent: Color, turn: Float) {
     val ring = Stroke(width = 1.2.dp.toPx())
     drawCircle(accent.copy(alpha = if (node == StepNode.Active) 0.25f else 0.65f), radius, at, style = ring)
     val stroke = 1.6.dp.toPx()
     val d = 3.dp.toPx()
     when (node) {
         StepNode.Active -> drawArc(
-            accent, -70f, 215f, false, at - Offset(radius, radius), Size(radius * 2, radius * 2),
+            accent, -70f + 360f * turn, 215f, false, at - Offset(radius, radius), Size(radius * 2, radius * 2),
             style = Stroke(width = stroke, cap = StrokeCap.Round)
         )
         StepNode.Failed -> {
