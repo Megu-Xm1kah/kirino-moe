@@ -158,6 +158,28 @@ class OpenCodeTranscriptTest {
         assertTrue(blocks.none { it is MarkdownBlock.Paragraph && it.text.contains("at end") })
     }
 
+    @Test
+    fun finalAnswerAfterLeakedEncryptedReasoningIsSplitAtTheSectionTag() {
+        val blob = "rt1.1.qSRn0dKrqWSXItt7w3yOO/dHbFA/6e5ypyC6C9ARgdtxThjTMNxF+O8JQvZO5K1bQUZGhGKHtl"
+        val leak = "` (DeepSeek's format) Let me write final."
+        val answer = "[ANSWER] Yes, the earlier screenshot was DeepSeek."
+        val history = listOf(
+            obj(
+                """{"id":"a","type":"assistant","model":{"id":"m","providerID":"p"},"time":{"created":1},"content":[""" +
+                    """{"type":"reasoning","text":"$blob"},""" +
+                    """{"type":"text","text":"$leak$answer"}]}"""
+            )
+        )
+        val t = OpenCodeTranscript("s")
+        t.loadHistory(history, active = false)
+        val reply = t.toChatMessages("s").single()
+        assertEquals(leak, reply.thoughtText)
+        val blocks = parseMarkdownBlocks(reply.content, reply.toolCalls)
+        val thought = blocks.filterIsInstance<MarkdownBlock.AgentThought>().single()
+        assertEquals(leak, thought.thought)
+        assertTrue(blocks.any { it is MarkdownBlock.Paragraph && it.text.contains("[ANSWER] Yes, the earlier screenshot was DeepSeek.") })
+    }
+
     private fun resource(name: String): JsonArray? =
         javaClass.classLoader?.getResource("opencode/$name")?.readText()?.let { OpenCodeJson.parseToJsonElement(it).jsonArray }
 

@@ -4,6 +4,7 @@ import ai.antigem.ui.components.MarkdownBlock
 import ai.antigem.ui.components.parseMarkdownBlocks
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -99,14 +100,25 @@ class ChatMarkupTest {
     }
 
     @Test
-    fun reasoningContinuationIsDetectedButOrdinaryCodeSpansAreNot() {
-        assertTrue(ChatMarkup.isReasoningContinuation("closing think tag `", "` or `<!-- /thought -->`", false))
-        assertFalse(ChatMarkup.isReasoningContinuation("done", "`build.yml` runs on pushes", true))
-        assertFalse(ChatMarkup.isReasoningContinuation("```", "```kotlin\nval x = 1", true))
+    fun reasoningContinuationIsFoldedOrSplitAtTheFinalAnswer() {
+        val plain = ChatMarkup.splitReasoningContinuation("closing think tag `", "` or `<!-- /thought -->`", true)
+        assertEquals("` or `<!-- /thought -->`", plain?.reasoning)
+        assertEquals("", plain?.answer)
+        assertNull(ChatMarkup.splitReasoningContinuation("done", "`build.yml` runs on pushes", true))
+        assertNull(ChatMarkup.splitReasoningContinuation("```", "```kotlin\nval x = 1", true))
+        assertNull(ChatMarkup.splitReasoningContinuation("closing think tag `", "`foo` is a real answer", false))
 
         val blob = "rt1.1.qSRn0dKrqWSXItt7w3yOO/dHbFA/6e5ypyC6C9ARgdtxThjTMNxF+O8JQvZO5K1bQUZGhGKHtl"
-        assertTrue(ChatMarkup.isReasoningContinuation(blob, "` leaked reasoning", true))
-        assertFalse(ChatMarkup.isReasoningContinuation(blob, "` leaked reasoning", false))
-        assertFalse(ChatMarkup.isReasoningContinuation(blob, "`build.yml` runs on pushes", true))
+        val whole = ChatMarkup.splitReasoningContinuation(blob, "` leaked reasoning", true)
+        assertEquals("` leaked reasoning", whole?.reasoning)
+        assertEquals("", whole?.answer)
+        assertNull(ChatMarkup.splitReasoningContinuation(blob, "`build.yml` runs on pushes", true))
+        assertNull(ChatMarkup.splitReasoningContinuation(blob, "`foo` is a real answer", false))
+
+        val mixed = "` (DeepSeek's format) Let me write final.[ANSWER] Yes, it was DeepSeek."
+        val split = ChatMarkup.splitReasoningContinuation(blob, mixed, false)
+        assertEquals("` (DeepSeek's format) Let me write final.", split?.reasoning)
+        assertEquals("[ANSWER] Yes, it was DeepSeek.", split?.answer)
+        assertNull(ChatMarkup.splitReasoningContinuation(blob, "` pure leaked reasoning without a tag", false))
     }
 }

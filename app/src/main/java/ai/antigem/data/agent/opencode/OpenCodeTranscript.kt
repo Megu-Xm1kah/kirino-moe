@@ -972,12 +972,14 @@ class OpenCodeTranscript(var sessionId: String = "") {
                         if (t.isNotBlank()) {
                             val previous = step.parts.getOrNull(index - 1)?.takeIf { it.kind == Part.Kind.REASONING }
                             val hasToolAfter = step.parts.drop(index + 1).any { it.kind == Part.Kind.TOOL }
-                            if (previous != null &&
-                                ChatMarkup.isReasoningContinuation(previous.text.toString(), t, hasToolAfter)
-                            ) {
+                            val continuation = previous?.let {
+                                ChatMarkup.splitReasoningContinuation(it.text.toString(), t, hasToolAfter)
+                            }
+                            if (continuation != null) {
                                 val tag = if (p.streaming && active) ":streaming" else ""
-                                content.add(ChatMarkup.thought(t, tag))
-                                thoughts.add(t)
+                                content.add(ChatMarkup.thought(continuation.reasoning, tag))
+                                thoughts.add(continuation.reasoning)
+                                if (continuation.answer.isNotBlank()) content.add(ChatMarkup.text(continuation.answer))
                             } else {
                                 content.add(ChatMarkup.text(t))
                             }
