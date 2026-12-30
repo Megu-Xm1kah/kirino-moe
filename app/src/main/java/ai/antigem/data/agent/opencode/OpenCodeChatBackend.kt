@@ -122,9 +122,12 @@ class OpenCodeChatBackend(
     private val _isLoadingConversation = MutableStateFlow(false)
     override val isLoadingConversation: StateFlow<Boolean> = _isLoadingConversation.asStateFlow()
 
-    private val _contextUsage = MutableStateFlow<OpenCodeContextUsage?>(null)
+    private val _contextUsage = MutableStateFlow<Pair<String, OpenCodeContextUsage>?>(null)
     /** How full the open chat's context window is and what fills it (null until OpenCode answers). */
-    val contextUsage: StateFlow<OpenCodeContextUsage?> = _contextUsage.asStateFlow()
+    internal val sessionContext = _contextUsage.asStateFlow()
+    val contextUsage: StateFlow<OpenCodeContextUsage?> = combine(_contextUsage, currentConversation) { reading, chat ->
+        reading?.takeIf { it.first == chat?.id }?.second
+    }.stateIn(backendScope, SharingStarted.Eagerly, null)
     private var contextJob: Job? = null
     private val _isCompacting = MutableStateFlow(false)
     /** The chat on screen is compacting (OpenCode is summarizing its history). */
@@ -324,12 +327,13 @@ class OpenCodeChatBackend(
             if (attachedId != id) return@launch
             val window = data.o("window")
             val limit = window.long("limit") ?: 0L
-            if (limit <= 0) {
+            val used = data.long("estimatedTotal")
+            if (limit <= 0 || used == null || used < 0) {
                 _contextUsage.value = null
                 return@launch
             }
-            _contextUsage.value = OpenCodeContextUsage(
-                used = data.long("estimatedTotal") ?: 0L,
+            _contextUsage.value = id to OpenCodeContextUsage(
+                used = used,
                 limit = limit,
                 compactionTrigger = window.long("compactionTrigger") ?: 0L,
                 buckets = data.a("buckets").orEmpty()

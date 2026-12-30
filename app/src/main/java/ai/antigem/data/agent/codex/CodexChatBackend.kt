@@ -83,7 +83,7 @@ data class CodexLimitWindow(val usedPercent: Double, val windowMinutes: Long?, v
 data class CodexRateLimits(val primary: CodexLimitWindow?, val secondary: CodexLimitWindow?, val plan: String?)
 
 /** Codex's last request in the chat, rather than the cumulative token counter for the whole session. */
-data class CodexContextReading(val input: Long, val cached: Long, val output: Long, val used: Long, val limit: Long?) {
+data class CodexContextReading(val input: Long?, val cached: Long, val output: Long?, val used: Long, val limit: Long?) {
     val fraction: Double? get() = limit?.let { (used.toDouble() / it).coerceIn(0.0, 1.0) }
 }
 
@@ -196,6 +196,7 @@ class CodexChatBackend(
     private val _rateLimits = MutableStateFlow<CodexRateLimits?>(null)
     val rateLimits: StateFlow<CodexRateLimits?> = _rateLimits.asStateFlow()
     private val contextByThread = MutableStateFlow<Map<String, CodexContextReading>>(emptyMap())
+    internal val contextReadings = contextByThread.asStateFlow()
     val contextReading: StateFlow<CodexContextReading?> = combine(contextByThread, currentConversation) { readings, chat ->
         chat?.takeIf { it.agent == AgentKind.CODEX }?.let { readings[it.id] }
     }.stateIn(backendScope, SharingStarted.Eagerly, null)
@@ -2363,9 +2364,10 @@ class CodexChatBackend(
                 val last = usage.o("last")
                 val input = last.long("inputTokens")
                 val output = last.long("outputTokens")
-                if (input != null && output != null) {
+                val used = last.long("totalTokens") ?: if (input != null && output != null) input + output else null
+                if (used != null && used >= 0) {
                     val reading = CodexContextReading(input, last.long("cachedInputTokens") ?: 0L, output,
-                        last.long("totalTokens") ?: (input + output), usage.long("modelContextWindow")?.takeIf { it > 0 })
+                        used, usage.long("modelContextWindow")?.takeIf { it > 0 })
                     val readings = contextByThread.value - tid + (tid to reading)
                     if (readings != contextByThread.value) {
                         contextByThread.value = if (readings.size <= 32) readings else readings - readings.keys.first()

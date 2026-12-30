@@ -247,8 +247,9 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
     val plan by backend.planMode.collectAsState()
     val lastPlan by backend.lastPlan.collectAsState()
     val running by backend.isStreaming.collectAsState()
-    val context = backend.contextReading.collectAsState().value
     val currentChat by backend.currentConversation.collectAsState()
+    val readings by backend.contextReadings.collectAsState()
+    val context = currentChat?.id?.let { readings[it] }
     val messages by backend.messages.collectAsState()
     val canChangeHistory = !running && messages.isNotEmpty()
     var effortSheet by remember { mutableStateOf(false) }
@@ -270,13 +271,11 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
         val fraction = context?.fraction
         val showContext = context != null && context.used > 0L && fraction != null
         val usageChip: @Composable () -> Unit = {
-            if (showContext && fraction != null) {
-                CompactContextMeter(
-                    fraction = fraction,
-                    label = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
-                    onClick = { contextDialog = true }
-                )
-            }
+            CompactContextMeter(
+                fraction = fraction,
+                label = { L.chat.agyChatControls.contextPercent(it) },
+                onClick = { contextDialog = true }
+            )
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (contextFirst) usageChip()
@@ -501,9 +500,9 @@ private fun CodexContextDialog(
                         Text(L.codex.chatUi.lastRequestOfWindow(format.format(reading.used), format.format(limit)))
                         UsageBar(L.claude.chatControls.used, fraction, null)
                     } else Text(L.codex.chatUi.lastRequestTokens(format.format(reading.used)))
-                    Text(L.codex.chatUi.contextInputTokens(format.format(reading.input)))
+                    reading.input?.let { Text(L.codex.chatUi.contextInputTokens(format.format(it))) }
                     if (reading.cached > 0) Text(L.codex.chatUi.contextCachedTokens(format.format(reading.cached)))
-                    Text(L.codex.chatUi.contextOutputTokens(format.format(reading.output)))
+                    reading.output?.let { Text(L.codex.chatUi.contextOutputTokens(format.format(it))) }
                 }
             }
         },

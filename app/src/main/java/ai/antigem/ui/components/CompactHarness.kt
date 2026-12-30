@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,8 +31,11 @@ import androidx.compose.ui.unit.sp
 internal val LocalCompactHarness = staticCompositionLocalOf { false }
 
 @Composable
-internal fun CompactContextMeter(fraction: Double, label: String, onClick: () -> Unit) {
-    val tint = usageColor(fraction, LocalWindowColors.current)
+internal fun CompactContextMeter(fraction: Double?, label: (Int) -> String, onClick: () -> Unit) {
+    val tint = if (fraction == null) MaterialTheme.colorScheme.onSurfaceVariant
+        else usageColor(fraction, LocalWindowColors.current)
+    val text = if (fraction == null) "${ai.antigem.i18n.L.dsh.chatUi.context} —"
+        else label((fraction * 100).toInt())
     val background = tint.copy(alpha = 0.10f).compositeOver(MaterialTheme.colorScheme.background)
     val foreground = tint.copy(alpha = 1f).readableAccentOn(background)
     Box(
@@ -45,14 +49,14 @@ internal fun CompactContextMeter(fraction: Double, label: String, onClick: () ->
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             CircularProgressIndicator(
-                progress = { fraction.toFloat().coerceIn(0f, 1f) },
-                modifier = Modifier.size(15.dp),
+                progress = { (fraction ?: 0.0).toFloat().coerceIn(0f, 1f) },
+                modifier = if (fraction == null) Modifier.size(15.dp).clearAndSetSemantics {} else Modifier.size(15.dp),
                 color = foreground,
                 trackColor = tint.copy(alpha = 0.2f),
                 strokeWidth = 2.dp
             )
             Text(
-                label, color = foreground, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                text, color = foreground, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             )
         }

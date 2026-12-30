@@ -429,6 +429,8 @@ class RemoteAgyBackend(
     override val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
     override val currentConversation: StateFlow<Conversation?> = store.currentConversation.asStateFlow()
 
+    private val _contextUsage = MutableStateFlow<AgyChatBackend.ContextUsage?>(null)
+    internal val contextUsage = _contextUsage.asStateFlow()
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     override val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
@@ -1023,6 +1025,12 @@ class RemoteAgyBackend(
 
     private fun applyStatus(id: String, st: AgyRemoteSessionStatus?, perms: List<AgyRemotePermission>) {
         if (st != null) {
+            _contextUsage.value = if (st.context_limit in 1..Int.MAX_VALUE.toLong() &&
+                st.context_used in 0..Int.MAX_VALUE.toLong() && (st.id.isBlank() || st.id == id)
+            ) AgyChatBackend.ContextUsage(id, exa.language_server_pb.ContextWindowUsage(
+                estimated_tokens_used = st.context_used.toInt(),
+                max_context_tokens = st.context_limit.toInt()
+            )) else null
             val running = st.state == "running" || st.state == "waiting"
             _isStreaming.value = running
             if (st.state == "error" && _conversationError.value == null) {

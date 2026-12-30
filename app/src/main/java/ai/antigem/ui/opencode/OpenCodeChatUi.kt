@@ -175,7 +175,7 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
     val models by backend.allModels.collectAsState()
     val variantsByModel by backend.modelVariants.collectAsState()
     val variant by backend.variant.collectAsState()
-    val contextUsage by backend.contextUsage.collectAsState()
+    val contextUsage = currentContextUsage(backend)
     var agentSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
     var effortSheet by remember { mutableStateOf(false) }
@@ -234,13 +234,12 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                         onClick = { backend.setVariant(if (thinkingOff) null else "none") }
                     )
                 }
-                contextUsage?.takeIf { it.limit > 0 }?.let { usage ->
-                    CompactContextMeter(
-                        fraction = usage.fraction,
-                        label = L.opencode.chatUi.contextPercent((usage.fraction * 100).toInt()),
-                        onClick = { contextDialog = true }
-                    )
-                }
+                val fraction = contextUsage?.takeIf { it.limit > 0 }?.fraction
+                CompactContextMeter(
+                    fraction = fraction,
+                    label = { L.opencode.chatUi.contextPercent(it) },
+                    onClick = { contextDialog = true }
+                )
                 ControlChip(
                     text = L.opencode.chatUi.sideQuestion, icon = Icons.Outlined.Info, color = pickerEmerald,
                     onClick = { sideQuestion = true }
@@ -354,8 +353,15 @@ fun OpenCodeSideQuestionDialog(backend: OpenCodeChatBackend, initialQuestion: St
 
 /** This chat's context window: how full it is and what fills it, in OpenCode's own buckets. */
 @Composable
+private fun currentContextUsage(backend: OpenCodeChatBackend): ai.antigem.data.agent.opencode.OpenCodeContextUsage? {
+    val chat by backend.currentConversation.collectAsState()
+    val reading by backend.sessionContext.collectAsState()
+    return reading?.takeIf { it.first == chat?.id }?.second
+}
+
+@Composable
 fun OpenCodeContextDialog(backend: OpenCodeChatBackend, onDismiss: () -> Unit) {
-    val usage by backend.contextUsage.collectAsState()
+    val usage = currentContextUsage(backend)
     val compacting by backend.isCompacting.collectAsState()
     LaunchedEffect(Unit) { backend.refreshContextUsage() }
     AlertDialog(

@@ -211,10 +211,10 @@ class AgyChatBackend(
 
     /** The hub's context window reading for a chat (`/context`, the context chip). */
     data class ContextUsage(val conversationId: String, val usage: exa.language_server_pb.ContextWindowUsage)
-    private val _contextUsage = MutableStateFlow<ContextUsage?>(null)
+    private val contextByChat = MutableStateFlow<Map<String, ContextUsage>>(emptyMap())
     /** The open chat's latest context window reading; null until the hub sent one for it. */
-    val contextUsage: StateFlow<ContextUsage?> = combine(_contextUsage, _currentConversation) { u, conv ->
-        u?.takeIf { it.conversationId == conv?.id }
+    val contextUsage: StateFlow<ContextUsage?> = combine(contextByChat, _currentConversation) { readings, conv ->
+        conv?.let { readings[it.id] }
     }.stateIn(backendScope, SharingStarted.Eagerly, null)
 
     // the chat a sent `/compact` runs in, until its checkpoint arrives or the run ends. Only a compaction the user
@@ -1653,14 +1653,16 @@ class AgyChatBackend(
                                         // the chat may have been left while this frame waited: not this engine's any more
                                         if (activeStreamConversationId != conversationId) return@withLock null
                                         if (update != null) trajectoryEngine.ingestAgentStateUpdate(update)
+                                        update?.context_window_usage?.let { usage ->
+                                            val previous = contextByChat.value
+                                            if (previous[conversationId]?.usage != usage) {
+                                                val next = previous - conversationId + (conversationId to ContextUsage(conversationId, usage))
+                                                contextByChat.value = if (next.size <= 32) next else next - next.keys.first()
+                                            }
+                                        }
                                         if (historyChunk) ai.antigem.ui.chat.ChatPerf.mark("history applied", "", conversationId)
                                         ai.antigem.ui.chat.ChatPerf.emit { trajectoryEngine.toChatMessages(conversationId) } to messagesVersion.incrementAndGet()
                                     } ?: return@collect
-                                    trajectoryEngine.contextUsage?.let { u ->
-                                        if (_contextUsage.value?.let { it.conversationId == conversationId && it.usage == u } != true) {
-                                            _contextUsage.value = ContextUsage(conversationId, u)
-                                        }
-                                    }
                                     // a compaction finished in this running chat
                                     if (trajectoryEngine.takeLiveCheckpoints() > 0) onCompacted(conversationId)
                                     trajectoryEngine.takeCheckpointsToLoad().takeIf { it.isNotEmpty() }?.let { loadCheckpointDetails(conversationId, it) }

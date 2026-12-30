@@ -155,7 +155,10 @@ fun AgyControlsStrip(
     val projects by viewModel.projectsList.collectAsState()
     val models by viewModel.enabledModels.collectAsState()
     val selectedId by viewModel.selectedModelId.collectAsState()
-    val context by viewModel.agyBackend.contextUsage.collectAsState()
+    val chat by viewModel.currentConversation.collectAsState()
+    val remote by viewModel.activeRemoteTarget.collectAsState()
+    val context = if (remote) viewModel.remoteAgyBackend.contextUsage.collectAsState().value
+        else viewModel.agyBackend.contextUsage.collectAsState().value
     // the presets are the hub's settings: read here once the hub answers (the Settings page reads them again when it
     // opens). A hub that just started can miss the first read, so it is tried a few times.
     LaunchedEffect(hubOnline) {
@@ -177,9 +180,9 @@ fun AgyControlsStrip(
         model?.groupKey?.takeIf { it.isNotBlank() }?.let { g -> models.filter { it.groupKey == g }.sortedBy(::levelRank) }.orEmpty()
     }
     val preset = if (isCloud) null else security?.let(::presetOf)
-    val usage = context?.usage
+    val usage = context?.takeIf { it.conversationId == chat?.id }?.usage
     // the chosen model's own limit: switching models changes it at once (the hub's reading follows with the next reply)
-    val maxTokens = model?.contextLimit?.takeIf { it > 0 } ?: usage?.max_context_tokens ?: 0
+    val maxTokens = model?.contextLimit?.takeIf { !remote && it > 0 } ?: usage?.max_context_tokens ?: 0
     // an agy older than AntiGem needs: asks to update it (Settings → Account & CLI), before the strip may leave early
     ai.antigem.ui.agents.AgyUpdateDialog(hubOnline) { viewModel.requestSettingsSection("AGY_CLI") }
     // Browser chip: agy's own web page for local chats (a cloud chat runs in Google's cloud)
@@ -209,14 +212,12 @@ fun AgyControlsStrip(
                     onClick = { levelSheet = true }
                 )
             }
-            if (usage != null && usage.estimated_tokens_used > 0 && maxTokens > 0) {
-                val fraction = usage.estimated_tokens_used.toDouble() / maxTokens
-                CompactContextMeter(
-                    fraction = fraction,
-                    label = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
-                    onClick = { contextDialog = true }
-                )
-            }
+            val fraction = usage?.takeIf { it.estimated_tokens_used >= 0 && maxTokens > 0 }?.let { it.estimated_tokens_used.toDouble() / maxTokens }
+            CompactContextMeter(
+                fraction = fraction,
+                label = { L.chat.agyChatControls.contextPercent(it) },
+                onClick = { contextDialog = true }
+            )
             PromptsChip()
             if (browserChip) Box {
                 ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, color = agyBlue(), onClick = { showMore = true })
