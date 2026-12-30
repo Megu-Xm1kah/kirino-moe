@@ -8,6 +8,11 @@ import ai.antigem.ui.components.MarkdownBlock
 import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.chatMcpOperation
 import ai.antigem.ui.components.chatMcpTargetId
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -19,9 +24,40 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun WorkerMark(session: WorkerSession, worker: Conversation, diameter: Dp) {
+    if (!session.busy(worker)) {
+        AgentMark(worker.agent, size = diameter)
+        return
+    }
+    val accent = worker.agent.accent()
+    val transition = rememberInfiniteTransition(label = "Running worker")
+    val angle by transition.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)),
+        label = "Worker arc"
+    )
+    AgentMark(worker.agent, size = diameter, modifier = Modifier.drawWithContent {
+        drawContent()
+        val width = if (diameter <= 20.dp) 1.25.dp.toPx() else 1.75.dp.toPx()
+        drawArc(
+            color = accent, startAngle = angle - 90f, sweepAngle = 95f, useCenter = false,
+            topLeft = Offset(width / 2, width / 2),
+            size = Size(size.width - width, size.height - width),
+            style = Stroke(width, cap = StrokeCap.Round)
+        )
+    })
+}
 
 internal fun distinctWorkerIds(targets: Sequence<String?>): List<String> =
     targets.filterNotNull().filter { it.isNotBlank() }.distinct().toList()
@@ -60,7 +96,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            workers.take(3).forEach { AgentMark(it.agent, size = 14.dp) }
+            workers.take(3).forEach { WorkerMark(session, it, 14.dp) }
             Text(
                 if (waiting > 0) "${L.chat.experimentalWorkers} ${workers.size} · ${L.drawer.chatHistoryDrawer.needsYou} $waiting"
                 else "${L.chat.experimentalWorkers} $running/${workers.size}",
@@ -82,7 +118,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AgentMark(worker.agent, size = 18.dp)
+                    WorkerMark(session, worker, 18.dp)
                     Column {
                         Text(worker.title.ifBlank { worker.id }, style = label,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)

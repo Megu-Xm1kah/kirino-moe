@@ -5,7 +5,6 @@ import ai.antigem.data.preferences.TrashedChats
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
 import ai.antigem.i18n.L
-import ai.antigem.ui.agents.AgentMark
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -177,7 +176,7 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    AgentMark(worker.agent, size = 32.dp)
+                                    WorkerMark(session, worker, 32.dp)
                                     Text(
                                         worker.title.ifBlank { worker.id }, Modifier.weight(1f),
                                         style = MaterialTheme.typography.bodyMedium,
@@ -212,7 +211,7 @@ private fun WorkerStatus(waiting: Boolean, count: Int? = null) {
     ) {
         if (waiting) {
             Icon(Icons.Default.HourglassEmpty, null, Modifier.size(18.dp), tint = tint)
-        } else {
+        } else if (count != null) {
             CircularProgressIndicator(Modifier.size(16.dp), color = tint, strokeWidth = 2.dp)
         }
         Text(
