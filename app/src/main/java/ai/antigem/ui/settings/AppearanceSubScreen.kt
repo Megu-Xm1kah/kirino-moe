@@ -1265,7 +1265,10 @@ private fun ChatHeaderIconsCard(
             val allAvailable = listOf("newchat", "ide", "terminal", "browser", "notes", "files", "run", "more", "core")
             val currentItems = items.filter { it in allAvailable }
             val availableItems = allAvailable.filterNot { currentItems.contains(it) }
-            fun itemLabel(itemId: String): String = labels[itemId]?.takeIf { it.isNotBlank() } ?: defaultLabel(itemId)
+            fun itemLabel(itemId: String): String {
+                val label = labels[itemId]?.takeIf { it.isNotBlank() } ?: defaultLabel(itemId)
+                return if (itemId == "core") "${L.netcap.settings.floatingTitle} · $label" else label
+            }
             fun itemIcon(itemId: String): ImageVector = when (itemId) {
                 "newchat" -> Icons.Outlined.AddComment
                 "ide" -> Icons.Outlined.Code

@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 internal fun showCoreButton(items: List<String>, native: Boolean, gestureDisabled: Boolean, talkBack: Boolean) =
-    "core" in items && (!native || gestureDisabled || talkBack)
+    if (native) gestureDisabled || talkBack else "core" in items
 
 internal fun chatHeaderShortcuts(
     items: List<String>, native: Boolean, notes: Boolean = true, files: Boolean = true

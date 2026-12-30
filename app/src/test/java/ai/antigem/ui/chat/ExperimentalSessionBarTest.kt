@@ -7,13 +7,23 @@ import org.junit.Test
 
 class ExperimentalSessionBarTest {
     @Test
-    fun coreRequiresPreferenceAndFallsBackWhenNativeSwipeIsUnavailable() {
-        val saved = listOf("core")
-        assertEquals(false, showCoreButton(saved, true, false, false))
-        assertEquals(true, showCoreButton(saved, true, true, false))
-        assertEquals(true, showCoreButton(saved, true, false, true))
-        assertEquals(true, showCoreButton(saved, false, false, false))
-        assertEquals(false, showCoreButton(emptyList(), true, true, true))
+    fun nativeCoreFollowsSwipeAvailabilityRegardlessOfSavedItems() {
+        for (items in listOf(emptyList(), listOf("core"))) {
+            assertEquals(false, showCoreButton(items, true, false, false))
+            assertEquals(true, showCoreButton(items, true, true, false))
+            assertEquals(true, showCoreButton(items, true, false, true))
+            assertEquals(true, showCoreButton(items, true, true, true))
+        }
+    }
+
+    @Test
+    fun floatingCoreFollowsSavedItemsRegardlessOfSwipeAvailability() {
+        for (disabled in listOf(false, true)) {
+            for (talkBack in listOf(false, true)) {
+                assertEquals(true, showCoreButton(listOf("core"), false, disabled, talkBack))
+                assertEquals(false, showCoreButton(emptyList(), false, disabled, talkBack))
+            }
+        }
     }
 
     @Test
