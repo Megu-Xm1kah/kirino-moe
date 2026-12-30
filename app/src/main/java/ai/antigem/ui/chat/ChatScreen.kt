@@ -2493,7 +2493,19 @@ fun ChatScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val workerParent = currentConv
+    val session = if (experimentalLayout && !isReadOnlyChat && workerParent != null && !LocalStudioReadOnly.current) {
+        workerSession(viewModel, workerParent) { parentId, worker ->
+            if (viewModel.currentConversation.value?.id == parentId &&
+                parentId.isNotBlank() && !parentId.equals(worker.id, ignoreCase = true)) {
+                ai.antigem.ui.components.ChatViewStash.save(parentId, linkOpenGroups.keys.toSet())
+                conversationBackStack.add(parentId)
+                viewModel.selectConversation(worker.id, worker.agent)
+            }
+        }
+    } else null
     CompositionLocalProvider(
+        LocalWorkerSession provides session,
         LocalFileLinkHandler provides fileLinkHandler,
         ai.antigem.ui.components.LocalChatWorkspace provides currentConv?.workspaceUri?.takeIf { it.isNotBlank() }?.let { ai.antigem.data.remote.HostFileUri.toPath(it) },
         ai.antigem.ui.components.LocalChatIsBox provides (currentConv?.let { viewModel.isBoxChatId(it.id, it.agent) } == true),
@@ -3823,13 +3835,7 @@ fun ChatScreen(
                     )
                 // The enclosing column already applies both navigation bar and animated IME insets.
                 if (experimentalLayout && !isReadOnlyChat && !inputExpanded) {
-                    ExperimentalSessionBar(viewModel) { parentId, worker ->
-                        if (parentId.isNotBlank() && !parentId.equals(worker.id, ignoreCase = true)) {
-                            ai.antigem.ui.components.ChatViewStash.save(parentId, linkOpenGroups.keys.toSet())
-                            conversationBackStack.add(parentId)
-                            viewModel.selectConversation(worker.id, worker.agent)
-                        }
-                    }
+                    ExperimentalSessionBar(viewModel)
                 }
             }
         }

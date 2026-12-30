@@ -67,6 +67,23 @@ import ai.antigem.ui.components.a11yMinTouchTarget
 @Composable
 fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     val experimental = experimentalLayoutEnabled()
+    val session = if (experimental && !LocalStudioReadOnly.current) LocalWorkerSession.current else null
+    if (session != null && session.workers.isNotEmpty()) {
+        val ids = remember(group.steps) { chatMcpWorkerIds(group.steps) }
+        val workers = remember(ids, session.workers) { ids.mapNotNull(session.byId::get) }
+        if (workers.isNotEmpty()) {
+            androidx.compose.foundation.layout.Column(modifier) {
+                StepGroupRow(group, onToggle, Modifier, experimental)
+                ChatMcpWorkers(group.key, session, workers)
+            }
+            return
+        }
+    }
+    StepGroupRow(group, onToggle, modifier, experimental)
+}
+
+@Composable
+private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier, experimental: Boolean) {
     val rail = MaterialTheme.colorScheme.primary.copy(alpha = if (experimental) 0.18f else 0.35f)
     val summary = remember(group.steps) { summarize(group.steps) }
     val liveText = remember(group.steps) {

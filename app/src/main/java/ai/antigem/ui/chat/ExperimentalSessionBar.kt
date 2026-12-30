@@ -43,11 +43,24 @@ internal fun sessionWorkers(
     }
 }
 
+internal class WorkerSession(
+    val parentId: String,
+    val workers: List<Conversation>,
+    private val online: Boolean,
+    private val active: Set<String?>,
+    val open: ((String, Conversation) -> Unit)?
+) {
+    val byId = workers.associateBy { it.id }
+
+    fun busy(worker: Conversation) =
+        (worker.isRunning && (online || worker.agent != AgentKind.AGY)) ||
+            (online && (worker.notFullyIdle || worker.hasActivity || worker.id in active))
+}
+
+internal val LocalWorkerSession = compositionLocalOf<WorkerSession?> { null }
+
 @Composable
-internal fun ExperimentalSessionBar(vm: ChatViewModel, onOpenWorker: ((String, Conversation) -> Unit)? = null) {
-    val previewOnly = onOpenWorker == null
-    if (!experimentalLayoutEnabled()) return
-    val chat = vm.currentConversation.collectAsStateWithLifecycle().value ?: return
+internal fun workerSession(vm: ChatViewModel, chat: Conversation, open: ((String, Conversation) -> Unit)?): WorkerSession {
     val chats by vm.conversations.collectAsStateWithLifecycle()
     val jarvis by vm.jarvisConversations.collectAsStateWithLifecycle()
     val links by SummonedChatLinks.links.collectAsStateWithLifecycle()
@@ -58,9 +71,21 @@ internal fun ExperimentalSessionBar(vm: ChatViewModel, onOpenWorker: ((String, C
     val online = vm.systemConnectionState.collectAsStateWithLifecycle().value.isHubOnline
     val instances by vm.activeInstances.collectAsStateWithLifecycle()
     val active = remember(instances) { instances.mapTo(hashSetOf()) { it.conversationId } }
-    fun busy(worker: Conversation) =
-        (worker.isRunning && (online || worker.agent != AgentKind.AGY)) ||
-            (online && (worker.notFullyIdle || worker.hasActivity || worker.id in active))
+    return remember(chat.id, workers, online, active, open) {
+        WorkerSession(chat.id, workers, online, active, open)
+    }
+}
+
+@Composable
+internal fun ExperimentalSessionBar(vm: ChatViewModel) {
+    if (!experimentalLayoutEnabled()) return
+    val chat = vm.currentConversation.collectAsStateWithLifecycle().value ?: return
+    val session = if (LocalStudioReadOnly.current) workerSession(vm, chat, null)
+        else LocalWorkerSession.current ?: return
+    if (session.parentId != chat.id) return
+    val workers = session.workers
+    val onOpenWorker = session.open
+    val previewOnly = onOpenWorker == null
 
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val expandable = workers.isNotEmpty() && !keyboard
@@ -95,7 +120,7 @@ internal fun ExperimentalSessionBar(vm: ChatViewModel, onOpenWorker: ((String, C
                 Text(quota, style = label)
             }
             if (workers.isNotEmpty()) {
-                val running = workers.count(::busy)
+                val running = workers.count(session::busy)
                 val status = L.drawer.chatHistoryDrawer.running
                 Text(
                     "${L.chat.experimentalWorkers} $running/${workers.size}",
@@ -127,7 +152,7 @@ internal fun ExperimentalSessionBar(vm: ChatViewModel, onOpenWorker: ((String, C
                             style = MaterialTheme.typography.bodySmall, maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (busy(worker)) Text(
+                        if (session.busy(worker)) Text(
                             L.drawer.chatHistoryDrawer.running, color = worker.agent.accent(), style = label
                         )
                     }
