@@ -97,7 +97,8 @@ internal class WorkerSession(
     private val active: Set<String?>,
     val open: ((String, Conversation) -> Unit)?,
     val waiting: Set<String> = emptySet(),
-    val activity: Map<String, AttentionHub.ChatState> = emptyMap()
+    val activity: Map<String, AttentionHub.ChatState> = emptyMap(),
+    val sources: WorkerSources? = null
 ) {
     val byId = workers.associateBy { it.id }
     val activeWorkers = workers.filter { it.id in waiting || busy(it) }
@@ -107,7 +108,7 @@ internal class WorkerSession(
             (online && (worker.notFullyIdle || worker.hasActivity || worker.id in active)))
 
     fun readOnly(): WorkerSession =
-        if (open == null) this else WorkerSession(parentId, workers, online, active, null, waiting, activity)
+        if (open == null) this else WorkerSession(parentId, workers, online, active, null, waiting, activity, sources)
 }
 
 internal val LocalWorkerSession = compositionLocalOf<WorkerSession?> { null }
@@ -140,8 +141,10 @@ internal fun workerSession(vm: ChatViewModel, chat: Conversation, open: ((String
             }?.let { worker.id to it }
         }.toMap()
     }
-    return remember(chat.id, workers, online, active, open, waiting, activity) {
-        WorkerSession(chat.id, workers, online, active, open, waiting, activity)
+    val scope = rememberCoroutineScope()
+    val sources = remember(chat.id, scope) { WorkerSources(scope) }
+    return remember(chat.id, workers, online, active, open, waiting, activity, sources) {
+        WorkerSession(chat.id, workers, online, active, open, waiting, activity, sources)
     }
 }
 
@@ -177,10 +180,10 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
     val target = if (expanded) 180f else 0f
     val angle = if (reduced) target else animateFloatAsState(target, label = "Workers").value
 
-    // Keep live worker turns fresh when collapsed even if inline timeline rows are scrolled offscreen.
+    val snapshots = mutableMapOf<String, WorkerTurn?>()
     if (!expanded) {
         workers.forEach { worker ->
-            key(worker.id) { observeWorkerTurn(session, worker, paused) }
+            snapshots[worker.id] = key(worker.id) { observeWorkerTurn(session, worker, paused) }
         }
     }
 
@@ -261,14 +264,13 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                     }
                 }
             } else {
-                val snapshots by workerTurnSnapshots.collectAsStateWithLifecycle()
                 if (workers.size == 1) {
                 val single = workers.first()
                 val singleTurn = snapshots[single.id]
                 val (actionText, isWaiting) = workerStatusLabel(session, single, singleTurn)
                 val singleStarted = singleTurn?.started?.takeIf { it > 0L }
                     ?: session.activity[single.id]?.started ?: 0L
-                val liveMotion = !paused && !reduced &&
+                val liveMotion = !isWaiting && !paused && !reduced &&
                     LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value == Lifecycle.State.RESUMED
                 Row(
                     headerModifier,

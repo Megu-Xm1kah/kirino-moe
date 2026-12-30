@@ -4,8 +4,39 @@ import ai.antigem.data.attention.AttentionHub
 import ai.antigem.domain.model.*
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 
 class WorkerActivityTest {
+    @Test fun twoReadersShareOneProducerAndLastReaderReleasesIt() = runBlocking {
+        val sources = WorkerSources(this)
+        val request = WorkerRequest("child", AgentKind.CODEX, true, 10L, 0L, 0)
+        var starts = 0
+        var stops = 0
+        fun observe() = sources.observe(request) {
+            flow {
+                starts++
+                try {
+                    emit(workerTurn("child", listOf(prompt, reply)))
+                    awaitCancellation()
+                } finally {
+                    stops++
+                }
+            }
+        }
+        val first = launch(start = CoroutineStart.UNDISPATCHED) { observe().collect() }
+        withTimeout(2000) {
+            assertEquals("turn", observe().filterNotNull().first().id)
+            assertEquals(1, starts)
+            assertEquals(0, stops)
+            first.cancelAndJoin()
+            yield()
+            assertEquals(1, stops)
+            assertNull(observe().first())
+            assertEquals(1, starts)
+        }
+    }
+
     private val prompt = ChatMessage(id = "turn", conversationId = "child", role = MessageRole.USER,
         content = "", createdAt = 1234L)
     private val reply = ChatMessage(conversationId = "child", role = MessageRole.ASSISTANT,
