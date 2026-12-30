@@ -99,6 +99,7 @@ import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ModelFamily
 import ai.antigem.domain.model.ModelQuota
+import ai.antigem.ui.teams.readableAccentOn
 import ai.antigem.domain.model.ThinkingPreference
 import ai.antigem.theme.*
 import kotlinx.coroutines.Job
@@ -730,7 +731,7 @@ fun ChatInputBar(
     val edgePadding = if (chatComposer) (widthDp * 0.035f).dp.coerceIn(12.dp, 24.dp) else 14.dp
     val pillShape = RoundedCornerShape(18.dp)
     val pillBackground = if (chatComposer) {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.055f).compositeOver(composerSurfaceColor)
+        Color.Black.copy(alpha = 0.16f).compositeOver(composerSurfaceColor)
     } else MaterialTheme.colorScheme.background
     val actionPillBorder = BorderStroke(
         if (chatComposer) 0.5.dp else 1.dp,
@@ -1423,7 +1424,7 @@ fun ChatInputBar(
                             Surface(
                                 modifier = if (chatComposer) Modifier
                                     .a11yMinTouchTarget(LocalTalkBackOn.current)
-                                    .widthIn(max = (widthDp * 0.41f).dp.coerceIn(144.dp, 208.dp))
+                                    .widthIn(max = (widthDp * 0.48f).dp.coerceIn(168.dp, 244.dp))
                                 else Modifier.weight(1f, fill = false),
                                 onClick = {
                                     focusManager.clearFocus(force = true)
@@ -1432,7 +1433,7 @@ fun ChatInputBar(
                                 },
                                 shape = pillShape,
                                 color = pillBackground,
-                                border = if (chatComposer) actionPillBorder else BorderStroke(
+                                border = if (chatComposer) harnessBorder() else BorderStroke(
                                     1.dp,
                                     MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                 )
@@ -1453,7 +1454,7 @@ fun ChatInputBar(
                                     Text(
                                         text = selectedModel.displayName,
                                         fontSize = 12.sp,
-                                        fontWeight = pillWeight,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1469,10 +1470,16 @@ fun ChatInputBar(
                                         val badgeColor = if (left != null) {
                                             ai.antigem.ui.models.quotaLeftColor(left, windowColors)
                                         } else windowColors.success
+                                        val badgeBackground = badgeColor.copy(alpha = 0.15f).compositeOver(pillBackground)
+                                        val badgeText = when {
+                                            !chatComposer -> pctText
+                                            quota?.pillTextOverride != null -> pctText
+                                            else -> L.components.a11y.quotaLeft(pctText)
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
-                                                .background(badgeColor.copy(alpha = 0.15f))
+                                                .background(badgeBackground)
                                                 // TalkBack: "48.8% left" / "75% left this week" instead of "7 d 75%"
                                                 .clearAndSetSemantics {
                                                     contentDescription = if (quota?.pillIsWeekly == true) L.components.a11y.quotaLeftWeekly(pctText) else L.components.a11y.quotaLeft(pctText)
@@ -1480,10 +1487,10 @@ fun ChatInputBar(
                                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                                         ) {
                                             Text(
-                                                text = if (quota?.pillIsWeekly == true) "7d $pctText" else pctText,
+                                                text = if (quota?.pillIsWeekly == true) "7d $badgeText" else badgeText,
                                                 fontSize = 9.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = badgeColor
+                                                color = if (chatComposer) badgeColor.readableAccentOn(badgeBackground) else badgeColor
                                             )
                                         }
                                     }

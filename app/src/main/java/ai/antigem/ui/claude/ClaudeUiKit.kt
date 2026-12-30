@@ -151,7 +151,7 @@ fun ControlChip(
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null
 ) {
-    // passive chips are borderless ghosts; an active mode keeps its accent fill and a crisp edge
+    // Compact controls share an outline, tinted for active modes.
     val active = highlighted
     val compactHarness = ai.antigem.ui.components.LocalCompactHarness.current
     val shape = if (compactHarness) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
@@ -183,7 +183,11 @@ fun ControlChip(
         // the tint mixed onto the background, solid: over a theme's wallpaper a see-through tint let the picture
         // show through and the chip's text got hard to read (OpenCode's green Thinking chip on Mountain Mist)
         color = chipBackground,
-        border = if (active) BorderStroke(1.dp, contentColor.copy(alpha = if (compactHarness) 0.26f else 0.45f)) else null
+        border = when {
+            compactHarness -> ai.antigem.ui.components.harnessBorder(if (active) contentColor else null)
+            active -> BorderStroke(1.dp, contentColor.copy(alpha = 0.45f))
+            else -> null
+        }
     ) {
         val compact = ai.antigem.ui.drawer.panelOptions().dense && !LocalTalkBackOn.current
         val row = if (compactHarness) Modifier.heightIn(min = 32.dp) else Modifier

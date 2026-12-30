@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import ai.antigem.ui.teams.readableAccentOn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,8 +38,14 @@ internal val HarnessEffort = Color(0xFFB59AFF)
 @Composable
 internal fun harnessSurface(active: Boolean = false): Color {
     val scheme = MaterialTheme.colorScheme
-    return scheme.onSurface.copy(alpha = if (active) 0.105f else 0.055f).compositeOver(scheme.background)
+    return scheme.onSurface.copy(alpha = if (active) 0.065f else 0.045f).compositeOver(scheme.background)
 }
+
+@Composable
+internal fun harnessBorder(accent: Color? = null) = BorderStroke(
+    1.dp,
+    accent?.copy(alpha = 0.22f) ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+)
 
 internal val LocalCompactHarness = staticCompositionLocalOf { false }
 
@@ -47,7 +55,7 @@ internal fun CompactContextMeter(fraction: Double?, fresh: Boolean, restored: Bo
     val prefix = if (restored) "~" else ""
     val percent = fraction?.let { (it * 100).toInt() }
     val text = when {
-        percent != null -> "$prefix$percent%"
+        percent != null -> "${L.common.context} $prefix$percent%"
         fresh -> "${L.dsh.chatUi.context} ${L.notes.screen.new}"
         else -> "${L.dsh.chatUi.context} —"
     }
@@ -63,6 +71,7 @@ internal fun CompactContextMeter(fraction: Double?, fresh: Boolean, restored: Bo
         Row(
             Modifier.clearAndSetSemantics { contentDescription = description }
                 .background(background, RoundedCornerShape(50))
+                .border(harnessBorder(), RoundedCornerShape(50))
                 .heightIn(min = 32.dp).padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
