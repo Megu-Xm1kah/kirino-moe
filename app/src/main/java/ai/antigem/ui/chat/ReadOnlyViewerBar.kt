@@ -16,9 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,8 +30,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ai.antigem.i18n.L
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
@@ -45,6 +45,7 @@ import ai.antigem.ui.components.label
 import ai.antigem.ui.components.rememberHarnessContext
 import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
+import ai.antigem.ui.teams.readableAccentOn
 
 private data class WorkerInfo(val model: String, val effort: String?, val context: String?)
 
@@ -131,40 +132,119 @@ private fun WorkerPanel(
 ) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
+    val talkBack = LocalTalkBackOn.current
+    val panelBg = colors.onSurface.copy(alpha = 0.045f).compositeOver(colors.background)
+    val stopBg = colors.error.copy(alpha = 0.16f).compositeOver(panelBg)
+    val stopTint = colors.error.readableAccentOn(stopBg)
+    val takeOverBg = colors.primary.copy(alpha = 0.16f).compositeOver(panelBg)
+    val takeOverAccent = colors.primary.readableAccentOn(takeOverBg)
+
     Surface(
         modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(22.dp), color = colors.surfaceContainerHigh,
-        contentColor = colors.onSurface, border = BorderStroke(1.dp, colors.outlineVariant)
+        shape = RoundedCornerShape(14.dp),
+        color = panelBg,
+        contentColor = colors.onSurface,
+        border = BorderStroke(0.75.dp, colors.outlineVariant.copy(alpha = 0.6f))
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AgentMark(agent, size = 30.dp)
-                Text(info.model, Modifier.weight(1f), style = type.titleMedium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AgentMark(agent, size = 20.dp)
+                Text(
+                    text = info.model,
+                    modifier = Modifier.weight(1f),
+                    style = type.labelLarge.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 info.effort?.let {
-                    Text(it, style = type.labelLarge, color = colors.primary, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 88.dp))
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Outlined.Lock, null, Modifier.size(16.dp))
-                Text(L.chat.screen.readOnlyManaged, Modifier.weight(1f), style = type.labelLarge)
-                info.context?.let { Text(it, style = type.labelMedium, color = colors.onSurfaceVariant) }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(parent?.let { L.chat.screen.readOnlyUnder(it) }.orEmpty(), Modifier.weight(1f),
-                    style = type.bodySmall, color = colors.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (busy) {
-                    FilledIconButton(onClick = onStop, modifier = Modifier.size(48.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = colors.errorContainer, contentColor = colors.onErrorContainer
-                        )) {
-                        Icon(Icons.Default.Stop, L.common.stop)
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = colors.onSurface.copy(alpha = 0.07f),
+                        modifier = Modifier.widthIn(max = 84.dp)
+                    ) {
+                        Text(
+                            text = it,
+                            style = type.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
                     }
                 }
-                Button(onClick = onTakeOver, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(L.chat.screen.takeOver)
+                info.context?.let {
+                    Text(
+                        text = it,
+                        style = type.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = buildString {
+                        append(L.chat.screen.readOnlyManaged)
+                        if (parent != null) append(" · ").append(L.chat.screen.readOnlyUnder(parent))
+                    },
+                    modifier = Modifier.weight(1f),
+                    style = type.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (busy) {
+                    Surface(
+                        onClick = onStop,
+                        shape = CircleShape,
+                        color = stopBg,
+                        contentColor = stopTint,
+                        modifier = Modifier
+                            .a11yMinTouchTarget(talkBack)
+                            .size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Stop,
+                                contentDescription = L.common.stop,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    onClick = onTakeOver,
+                    shape = RoundedCornerShape(10.dp),
+                    color = takeOverBg,
+                    contentColor = takeOverAccent,
+                    border = BorderStroke(0.75.dp, takeOverAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .a11yMinTouchTarget(talkBack)
+                        .heightIn(min = 34.dp)
+                ) {
+                    Box(modifier = Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = L.chat.screen.takeOver,
+                            style = type.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

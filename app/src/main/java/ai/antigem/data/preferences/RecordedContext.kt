@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,6 +42,14 @@ internal data class ContextObservation<T>(
 ) {
     fun current(expected: ContextScope?, now: Long) =
         scope == expected && at > 0 && now >= at && now - at < CONTEXT_TTL_MS
+
+    fun validForDisplay(expected: ContextScope?, now: Long): Boolean {
+        if (expected == null || at <= 0 || now < at || now - at >= CONTEXT_TTL_MS) return false
+        if (scope == expected) return true
+        if (!scope.sameSession(expected)) return false
+        if (expected.revision.startsWith("SUMMARY:") && scope.revision != expected.revision) return false
+        return true
+    }
 }
 
 internal class ContextFeed<T> {
@@ -48,12 +57,17 @@ internal class ContextFeed<T> {
     val observation = latest.asStateFlow()
     private val cleared = MutableStateFlow<Pair<ContextScope, Long>?>(null)
     val reset = cleared.asStateFlow()
+    private val detaches = MutableStateFlow(0L)
+    val detachGen = detaches.asStateFlow()
 
     fun publish(scope: ContextScope, value: T, persistable: Boolean = true) {
         latest.value = ContextObservation(scope, value, persistable = persistable)
     }
 
-    fun detach() { latest.value = null }
+    fun detach() {
+        latest.value = null
+        detaches.update { it + 1L }
+    }
 
     fun invalidate(scope: ContextScope) {
         detach()
@@ -73,6 +87,16 @@ internal data class ContextScope(
     val model: String,
     val revision: String,
 ) {
+    internal fun sameSession(other: ContextScope?): Boolean =
+        other != null &&
+            harness == other.harness &&
+            harness in setOf(AgentKind.CODEX, AgentKind.OPENCODE, AgentKind.AGY) &&
+            listOf(account, target, conversation, model).none { it.isBlank() } &&
+            account == other.account &&
+            target == other.target &&
+            conversation == other.conversation &&
+            model == other.model
+
     internal fun key(): ContextKey? {
         if (harness !in setOf(AgentKind.CODEX, AgentKind.OPENCODE, AgentKind.AGY) ||
             listOf(account, target, conversation, model, revision).any { it.isBlank() }

@@ -110,4 +110,49 @@ class RecordedContextTest {
         assertFalse(isCodexTokenUsageVerified(scope, sameTurn.copy(model = "other"), "m"))
         assertFalse(isCodexTokenUsageVerified(scope, sameTurn.copy(conversation = "other"), "m"))
     }
+
+    @Test fun displayCarriesOverAcrossSameSessionUserSendAndRejectsCompactionOrSwitch() {
+        val prev = ContextScope(AgentKind.AGY, "user@example.com", "phone|hub", "chat-1", "m1", "USER:u1:100")
+        val obs = ContextObservation(prev, 42, 1000)
+
+        // Exact match, optimistic local_ send (blank revision), and confirmed new USER turn stay valid
+        assertTrue(obs.validForDisplay(prev, 1001))
+        assertTrue(obs.validForDisplay(prev.copy(revision = ""), 1001))
+        assertTrue(obs.validForDisplay(prev.copy(revision = "USER:u2:200"), 1001))
+
+        // Compaction SUMMARY checkpoint immediately invalidates carry-over
+        assertFalse(obs.validForDisplay(prev.copy(revision = "SUMMARY:s1:300"), 1001))
+        // Exact SUMMARY match itself is valid once published for that checkpoint
+        val postCompact = prev.copy(revision = "SUMMARY:s1:300")
+        assertTrue(ContextObservation(postCompact, 10, 1500).validForDisplay(postCompact, 1501))
+
+        // Cross-chat, model, account, target, harness switches, blank identity, and TTL expiry are rejected
+        assertFalse(obs.validForDisplay(null, 1001))
+        assertFalse(obs.validForDisplay(prev.copy(conversation = "chat-2"), 1001))
+        assertFalse(obs.validForDisplay(prev.copy(model = "m2"), 1001))
+        assertFalse(obs.validForDisplay(prev.copy(account = "other@example.com"), 1001))
+        assertFalse(obs.validForDisplay(prev.copy(target = "box:b1"), 1001))
+        assertFalse(obs.validForDisplay(prev.copy(harness = AgentKind.CODEX), 1001))
+        assertFalse(obs.validForDisplay(prev.copy(account = ""), 1001))
+        assertFalse(obs.validForDisplay(prev.copy(revision = ""), 999))
+        assertFalse(obs.validForDisplay(prev.copy(revision = ""), 1000 + CONTEXT_TTL_MS))
+    }
+
+    @Test fun feedDetachIncrementsGenerationAndClearsObservation() {
+        val feed = ContextFeed<Int>()
+        assertEquals(0L, feed.detachGen.value)
+        feed.publish(scope, 42)
+        assertEquals(42, feed.observation.value?.value)
+
+        feed.detach()
+        assertNull(feed.observation.value)
+        assertEquals(1L, feed.detachGen.value)
+        assertNull(feed.reset.value)
+
+        feed.publish(scope, 99)
+        feed.invalidate(scope)
+        assertNull(feed.observation.value)
+        assertEquals(2L, feed.detachGen.value)
+        assertEquals(scope, feed.reset.value?.first)
+    }
 }

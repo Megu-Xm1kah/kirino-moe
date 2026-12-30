@@ -2117,6 +2117,19 @@ object ChatMcp {
     }
 
     /** The callback prompt: what the watched chat did and what it waits on, with the identity of that state. */
+    private fun resolveCallbackModel(vm: ChatViewModel, agent: AgentKind, modelId: String): String {
+        val trimmed = modelId.trim()
+        if (agent != AgentKind.AGY && !trimmed.startsWith("MODEL_", ignoreCase = true)) return trimmed
+        val models = vm.agyBackend.availableModels.value +
+            vm.agyBackend.enabledModels.value +
+            vm.remoteAgyBackend.availableModels.value
+        val match = models.firstOrNull {
+            it.id.equals(trimmed, ignoreCase = true) ||
+                (it.key.isNotBlank() && it.key.equals(trimmed, ignoreCase = true))
+        }
+        return match?.displayName?.takeIf { it.isNotBlank() } ?: trimmed
+    }
+
     private suspend fun callbackPrompt(vm: ChatViewModel, rawTarget: String, replyTo: String, timedOut: Boolean): CallbackPrompt {
         val target = resolveId(rawTarget)
         val state = stateOf(vm, target)
@@ -2130,7 +2143,8 @@ object ChatMcp {
         val raw = replyMessage?.content.orEmpty()
         val reply = JarvisText.reply(raw).text.trim()
         val lastAssistant = messages.lastOrNull { it.role == MessageRole.ASSISTANT }
-        val model = replyMessage?.tokenUsage?.model?.takeIf { it.isNotBlank() } ?: replyMessage?.modelId
+        val rawModel = replyMessage?.tokenUsage?.model?.takeIf { it.isNotBlank() } ?: replyMessage?.modelId
+        val model = rawModel?.let { resolveCallbackModel(vm, agent, it) }
         // A live setting at delivery, never evidence of the effort used by an older reply.
         val configuredEffort = when (agent) {
             AgentKind.CLAUDE -> claudeOf(vm, target)?.effort?.value

@@ -16,10 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Compress
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import ai.antigem.ui.components.LocalCompactHarness
+import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -35,18 +32,15 @@ import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.TravelExplore
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
-import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
-import androidx.compose.foundation.layout.Box
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,7 +65,7 @@ import ai.antigem.ui.agents.ApprovalChoice
 import ai.antigem.ui.agents.ApprovalItem
 import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.UsageBar
-import ai.antigem.ui.components.CompactContextMeter
+import ai.antigem.ui.claude.usageColor
 import ai.antigem.ui.components.RestoredContextText
 import ai.antigem.ui.components.rememberHarnessContext
 import ai.antigem.ui.components.HarnessContext
@@ -166,10 +160,10 @@ private fun openCodeAgentDescription(a: ai.antigem.data.agent.opencode.OpenCodeA
     else -> a.description.ifBlank { L.opencode.chatUi.yourOwnAgentFromTheOpencode }
 }
 
-/** OpenCode chat controls above the input: agent (Build / Plan), approval mode, effort and thinking, and the retry / compaction notice. */
 internal val pickerEmerald: Color
     @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() > 0.45f) Color(0xFF006748) else OpenCodeAccent
 
+/** OpenCode chat controls above the input: agent (Build / Plan), approval mode, effort and thinking, and the retry / compaction notice. */
 @Composable
 fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
     val windowColors = LocalWindowColors.current
@@ -187,11 +181,6 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
     var modeSheet by remember { mutableStateOf(false) }
     var effortSheet by remember { mutableStateOf(false) }
     var contextDialog by remember { mutableStateOf(false) }
-    val chat by backend.currentConversation.collectAsState()
-    val messages by backend.messages.collectAsState()
-    val loading by backend.isLoadingConversation.collectAsState()
-    val running by backend.isStreaming.collectAsState()
-    var showMore by remember(chat?.id) { mutableStateOf(false) }
     var sideQuestion by remember { mutableStateOf(false) }
     // thinking levels of the chat's model: "none" (where the model has it) is the Thinking switch, the rest are Effort
     val model = models.firstOrNull { it.id == selectedModel }
@@ -199,76 +188,72 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
     val canTurnOff = "none" in variants
     val levels = variants.filter { it != "none" }
     val thinkingOff = variant == "none"
-    CompositionLocalProvider(LocalCompactHarness provides true) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
-            notice?.let {
-                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.5.dp, color = OpenCodeAccent)
-                    Spacer(Modifier.width(6.dp))
-                    Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+    // 4dp like the Claude and Antigravity rows: the input area keeps its height when switching agents
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+        notice?.let {
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.5.dp, color = OpenCodeAccent)
+                Spacer(Modifier.width(6.dp))
+                Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                val contextFirst = ai.antigem.ui.drawer.panelOptions().contextFirst
-                val usageChip: @Composable () -> Unit = {
-                    CompactContextMeter(
-                        fraction = contextUsage?.takeIf { it.limit > 0 && it.used >= 0 }?.fraction ?: window.restored?.fraction,
-                        restored = window.restored != null,
-                        fresh = contextUsage == null && !running && !loading && messages.isEmpty() && (chat?.stepCount ?: 0) == 0,
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            val contextFirst = ai.antigem.ui.drawer.panelOptions().contextFirst
+            val fraction = contextUsage?.takeIf { it.limit > 0 && it.used >= 0 }?.fraction ?: window.restored?.fraction
+            val usageChip: @Composable () -> Unit = {
+                if (fraction != null) {
+                    ControlChip(
+                        text = (if (window.restored != null) "~" else "") + L.opencode.chatUi.contextPercent((fraction * 100).toInt()),
+                        icon = Icons.Outlined.DataUsage,
+                        color = usageColor(fraction, windowColors),
                         onClick = { contextDialog = true }
                     )
                 }
-                if (contextFirst) usageChip()
-                // a Teams member chat runs a hidden crew agent: no agent chip to change
-                if (!agent.startsWith("crew-")) {
-                    val name = agents.firstOrNull { it.id == agent }?.name ?: agent
-                    ControlChip(
-                        text = name.replaceFirstChar { it.uppercase() },
-                        icon = openCodeAgentIcon(agent),
-                        color = ai.antigem.ui.components.HarnessMode,
-                        highlighted = agent != "build",
-                        onClick = { agentSheet = true }
-                    )
-                }
-                ControlChip(
-                    text = openCodeModeLabel(mode),
-                    icon = Icons.Outlined.Shield,
-                    highlighted = mode == OpenCodePreferences.MODE_AUTO,
-                    color = ai.antigem.ui.components.HarnessPermission,
-                    onClick = { modeSheet = true }
-                )
-                if (levels.isNotEmpty()) {
-                    val level = variant?.takeIf { it != "none" }
-                    ControlChip(
-                        text = ai.antigem.ui.claude.effortLabel(level),
-                        icon = Icons.Outlined.Speed,
-                        color = ai.antigem.ui.components.HarnessEffort,
-                        highlighted = level != null,
-                        onClick = { effortSheet = true }
-                    )
-                }
-                if (canTurnOff) {
-                    ControlChip(
-                        text = if (thinkingOff) L.opencode.chatUi.noThinking else L.common.thinking,
-                        icon = Icons.Outlined.Lightbulb,
-                        color = if (thinkingOff) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) else ai.antigem.ui.components.HarnessEffort,
-                        highlighted = !thinkingOff,
-                        onClick = { backend.setVariant(if (thinkingOff) null else "none") }
-                    )
-                }
-                if (!contextFirst) usageChip()
-                ai.antigem.ui.chat.PromptsChip()
-                Box {
-                    ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
-                    DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                        DropdownMenuItem(
-                            text = { Text(L.opencode.chatUi.sideQuestion) },
-                            leadingIcon = { Icon(Icons.Outlined.Info, null, Modifier.size(16.dp)) },
-                            onClick = { showMore = false; sideQuestion = true }
-                        )
-                    }
-                }
             }
+            if (contextFirst) usageChip()
+            // a Teams member chat runs a hidden crew agent: no agent chip to change
+            if (!agent.startsWith("crew-")) {
+                val name = agents.firstOrNull { it.id == agent }?.name ?: agent
+                ControlChip(
+                    text = name.replaceFirstChar { it.uppercase() },
+                    icon = openCodeAgentIcon(agent),
+                    color = OpenCodeAccent,
+                    highlighted = agent != "build",
+                    onClick = { agentSheet = true }
+                )
+            }
+            ControlChip(
+                text = openCodeModeLabel(mode),
+                icon = openCodeModeIcon(mode),
+                highlighted = mode == OpenCodePreferences.MODE_AUTO,
+                color = if (mode == OpenCodePreferences.MODE_AUTO) openCodeModeColor(mode) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                onClick = { modeSheet = true }
+            )
+            if (levels.isNotEmpty()) {
+                val level = variant?.takeIf { it != "none" }
+                ControlChip(
+                    text = L.opencode.chatUi.effortLabel(ai.antigem.ui.claude.effortLabel(level)),
+                    icon = Icons.Outlined.Speed,
+                    color = if (level != null) OpenCodeAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                    highlighted = level != null,
+                    onClick = { effortSheet = true }
+                )
+            }
+            if (canTurnOff) {
+                ControlChip(
+                    text = if (thinkingOff) L.opencode.chatUi.noThinking else L.common.thinking,
+                    icon = Icons.Outlined.Lightbulb,
+                    color = if (thinkingOff) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) else OpenCodeAccent,
+                    highlighted = !thinkingOff,
+                    onClick = { backend.setVariant(if (thinkingOff) null else "none") }
+                )
+            }
+            if (!contextFirst) usageChip()
+            ControlChip(
+                text = L.opencode.chatUi.sideQuestion, icon = Icons.Outlined.Info, color = OpenCodeAccent,
+                onClick = { sideQuestion = true }
+            )
+            ai.antigem.ui.chat.PromptsChip()
         }
     }
     if (effortSheet) {
@@ -278,7 +263,7 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
             onSelect = { backend.setVariant(it) },
             onDismiss = { effortSheet = false },
             agent = AgentKind.OPENCODE,
-            color = pickerEmerald,
+            color = OpenCodeAccent,
             detail = L.opencode.chatUi.howHardValueThinksOnEach(model?.displayName ?: L.opencode.chatUi.theModel)
         )
     }

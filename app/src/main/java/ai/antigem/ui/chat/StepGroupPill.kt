@@ -1,8 +1,18 @@
 package ai.antigem.ui.chat
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
@@ -11,7 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
@@ -21,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -32,7 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Size
@@ -115,6 +128,7 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant.readableAccentOn(background)
     val errorColor = windowColors.danger.readableAccentOn(background)
     val liveColor = windowColors.primary.readableAccentOn(background)
+    val tealColor = windowColors.accentTeal.readableAccentOn(background)
 
     // tabular digits: clocks and counts never change width as the numbers change
     val textStyle = remember(textColor) {
@@ -132,7 +146,8 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         StepNode.Active -> liveColor
         StepNode.Failed -> errorColor
         StepNode.Rejected -> mutedColor
-        StepNode.Reasoning, StepNode.Done -> mutedColor
+        StepNode.Reasoning -> liveColor
+        StepNode.Done -> tealColor
     }
     val label = when (node) {
         StepNode.Active -> liveText ?: L.chat.stepGroupPill.working
@@ -144,7 +159,7 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         } else L.common.details
     }
     val primary = accent
-    val detail = if (group.live) "" else summary.latest
+    val detail = if (group.live || group.expanded) "" else summary.latest
     val title = remember(label, detail, primary, mutedColor) {
         buildAnnotatedString {
             withStyle(SpanStyle(color = primary)) { append(label) }
@@ -190,7 +205,7 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         modifier = modifier
             .drawBehind {
                 val x = stepRailX()
-                val radius = 6.5.dp.toPx()
+                val radius = 5.75.dp.toPx()
                 val turn = if (spin) phase.floatValue else 0f
                 val strength = activity?.value ?: if (group.live) 1f else 0f
                 val pulse = if (spin) 1f - kotlin.math.abs(2f * turn - 1f) else 0f
@@ -200,9 +215,9 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
                 if (hasWorkers || group.expanded || group.connectedBelow) drawLine(line, Offset(x, y + radius), Offset(x, size.height), 1.5.dp.toPx())
                 val at = Offset(x, y)
                 if (strength > 0f) {
-                    drawCircle(liveColor.copy(alpha = strength * 0.09f), radius + (2f + pulse).dp.toPx(), at)
+                    drawCircle(liveColor.copy(alpha = strength * (0.08f + 0.08f * pulse)), radius + (1.8f + 1.4f * pulse).dp.toPx(), at)
                 }
-                drawStepNode(node, at, radius, accent, turn)
+                drawStepNode(node, at, radius, accent, tealColor, turn)
             }
             .a11yMinTouchTarget(LocalTalkBackOn.current)
             .heightIn(min = 36.dp)
@@ -224,8 +239,8 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
                 val highlight = Color(0xFF16A34A).readableAccentOn(background)
                 val enabled = spin && LocalLifecycleOwner.current.lifecycle.currentStateFlow
                     .collectAsState().value == Lifecycle.State.RESUMED
-                LiveCount(group.key, summary.tools, true, enabled, textStyle, highlight)
-                LiveCount(group.key, summary.thoughts, false, enabled, textStyle, highlight)
+                LiveCount(group.key, summary.tools, true, enabled, textStyle, highlight, background)
+                LiveCount(group.key, summary.thoughts, false, enabled, textStyle, highlight, background)
             }
             if (group.startedAt > 0) {
                 if (group.live) WorkingClock(group.startedAt, mutedStyle)
@@ -294,7 +309,13 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
 
 @Composable
 internal fun LiveCount(
-    groupKey: String, count: Int, tools: Boolean, enabled: Boolean, style: TextStyle, highlight: Color
+    groupKey: String,
+    count: Int,
+    tools: Boolean,
+    enabled: Boolean,
+    style: TextStyle,
+    highlight: Color,
+    surface: Color = MaterialTheme.colorScheme.background
 ) {
     // Leaving the live row or pausing discards the baseline and cancels the timeout.
     var burst by remember(groupKey, enabled) { mutableStateOf(CountBurst(count)) }
@@ -308,21 +329,78 @@ internal fun LiveCount(
         }
     }
     val delta = if (burst.count == count) burst.delta else 0
-    val label = if (tools) plural(count, L.chat.stepGroupPill.toolCall, L.chat.stepGroupPill.toolCalls)
-        else "${L.chat.stepGroupPill.thinking} $count"
-    Row(Modifier.layoutId(if (tools) Slot.Tools else Slot.Thoughts)
-        .clearAndSetSemantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (tools) Icons.Default.Build else Icons.Outlined.Psychology, null,
-            modifier = Modifier.size(16.dp), tint = style.color)
-        Spacer(Modifier.width(2.dp))
-        val digits = buildAnnotatedString {
-            append(count.toString())
-            // Reserve a single-digit increment so the adjacent counter stays still.
-            withStyle(SpanStyle(color = if (delta > 0) highlight else Color.Transparent, fontSize = 10.sp)) {
-                append(if (delta > 0) "+$delta" else "+0")
+    var lastDelta by remember(groupKey, enabled) { mutableIntStateOf(0) }
+    LaunchedEffect(groupKey, count, delta) {
+        if (delta > 0) lastDelta = delta
+    }
+
+    val windowColors = LocalWindowColors.current
+    val badgeAccent = (if (tools) windowColors.accentTeal else windowColors.primary).readableAccentOn(surface)
+    val baseFillAlpha = if (tools) 0.12f else 0.14f
+    val popScale = remember(groupKey, enabled) { Animatable(1f) }
+    if (enabled) {
+        LaunchedEffect(groupKey, count, delta) {
+            if (delta > 0) {
+                popScale.snapTo(1.18f)
+                popScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium))
             }
         }
-        Text(digits, style = style, maxLines = 1)
+    }
+    val fillAlpha = if (enabled) {
+        animateFloatAsState(
+            targetValue = if (delta > 0) baseFillAlpha + 0.10f else baseFillAlpha,
+            animationSpec = tween(durationMillis = 180),
+            label = "live_count_badge_alpha"
+        ).value
+    } else baseFillAlpha
+    val scale = if (enabled) popScale.value else 1f
+
+    val label = if (tools) plural(count, L.chat.stepGroupPill.toolCall, L.chat.stepGroupPill.toolCalls)
+        else "${L.chat.stepGroupPill.thinking} $count"
+    Row(
+        Modifier
+            .layoutId(if (tools) Slot.Tools else Slot.Thoughts)
+            .clearAndSetSemantics { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(RoundedCornerShape(6.dp))
+                .background(badgeAccent.copy(alpha = fillAlpha)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (tools) Icons.Outlined.Build else Icons.Outlined.Psychology,
+                contentDescription = null,
+                modifier = Modifier.size(if (tools) 13.dp else 13.5.dp),
+                tint = badgeAccent
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(count.toString(), style = style, maxLines = 1)
+        AnimatedVisibility(
+            visible = delta > 0,
+            enter = fadeIn(tween(140)) + expandHorizontally(tween(160)),
+            exit = fadeOut(tween(180)) + shrinkHorizontally(tween(180))
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    text = "+$lastDelta",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(highlight.copy(alpha = 0.14f))
+                        .padding(horizontal = 3.5.dp, vertical = 0.5.dp),
+                    style = style.copy(color = highlight, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 
@@ -330,27 +408,69 @@ private enum class Slot { Tools, Thoughts, Time, Arrow, Title }
 
 private enum class StepNode { Active, Failed, Rejected, Reasoning, Done }
 
-private fun DrawScope.drawStepNode(node: StepNode, at: Offset, radius: Float, accent: Color, turn: Float) {
-    val ring = Stroke(width = 1.2.dp.toPx())
-    drawCircle(accent.copy(alpha = if (node == StepNode.Active) 0.25f else 0.65f), radius, at, style = ring)
-    val stroke = 1.6.dp.toPx()
-    val d = 3.dp.toPx()
+private fun DrawScope.drawStepNode(
+    node: StepNode,
+    at: Offset,
+    radius: Float,
+    accent: Color,
+    secondaryAccent: Color,
+    turn: Float
+) {
+    val fillAlpha = when (node) {
+        StepNode.Failed -> 0.16f
+        StepNode.Active -> 0.12f
+        StepNode.Rejected -> 0.10f
+        StepNode.Reasoning, StepNode.Done -> 0.14f
+    }
+    drawCircle(accent.copy(alpha = fillAlpha), radius, at)
+    val ring = Stroke(width = 1.1.dp.toPx())
+    val ringAlpha = when (node) {
+        StepNode.Active -> 0.22f
+        StepNode.Failed -> 0.60f
+        StepNode.Rejected -> 0.45f
+        StepNode.Reasoning, StepNode.Done -> 0.52f
+    }
+    drawCircle(accent.copy(alpha = ringAlpha), radius, at, style = ring)
+    val stroke = 1.45.dp.toPx()
     when (node) {
-        StepNode.Active -> drawArc(
-            accent, -70f + 360f * turn, 215f, false, at - Offset(radius, radius), Size(radius * 2, radius * 2),
-            style = Stroke(width = stroke, cap = StrokeCap.Round)
-        )
+        StepNode.Active -> {
+            val topLeft = at - Offset(radius, radius)
+            val arcSize = Size(radius * 2, radius * 2)
+            val arcStroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+            drawArc(accent, -70f + 360f * turn, 165f, false, topLeft, arcSize, style = arcStroke)
+            drawArc(secondaryAccent.copy(alpha = 0.85f), 115f + 360f * turn, 95f, false, topLeft, arcSize, style = arcStroke)
+        }
         StepNode.Failed -> {
-            drawLine(accent, at - Offset(0f, d), at, stroke, StrokeCap.Round)
-            drawCircle(accent, 1.dp.toPx(), at + Offset(0f, d))
+            val top = 2.4.dp.toPx()
+            val mid = 0.4.dp.toPx()
+            val dot = 2.3.dp.toPx()
+            drawLine(accent, at - Offset(0f, top), at + Offset(0f, mid), stroke, StrokeCap.Round)
+            drawCircle(accent, 0.9.dp.toPx(), at + Offset(0f, dot))
         }
-        StepNode.Rejected -> drawLine(accent, at - Offset(d, 0f), at + Offset(d, 0f), stroke, StrokeCap.Round)
-        StepNode.Reasoning -> {
-            drawLine(accent, at - Offset(0f, d), at + Offset(0f, d), stroke, StrokeCap.Round)
+        StepNode.Rejected -> {
+            val d = 2.6.dp.toPx()
             drawLine(accent, at - Offset(d, 0f), at + Offset(d, 0f), stroke, StrokeCap.Round)
-            drawCircle(accent, 1.6.dp.toPx(), at)
         }
-        StepNode.Done -> drawCircle(accent, 2.5.dp.toPx(), at)
+        StepNode.Reasoning -> {
+            val r = 3.2.dp.toPx()
+            val sparkle = Path().apply {
+                moveTo(at.x, at.y - r)
+                quadraticTo(at.x, at.y, at.x + r, at.y)
+                quadraticTo(at.x, at.y, at.x, at.y + r)
+                quadraticTo(at.x, at.y, at.x - r, at.y)
+                quadraticTo(at.x, at.y, at.x, at.y - r)
+                close()
+            }
+            drawPath(sparkle, accent)
+        }
+        StepNode.Done -> {
+            val check = Path().apply {
+                moveTo(at.x - 2.3.dp.toPx(), at.y + 0.1.dp.toPx())
+                lineTo(at.x - 0.6.dp.toPx(), at.y + 1.8.dp.toPx())
+                lineTo(at.x + 2.4.dp.toPx(), at.y - 1.6.dp.toPx())
+            }
+            drawPath(check, accent, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
     }
 }
 

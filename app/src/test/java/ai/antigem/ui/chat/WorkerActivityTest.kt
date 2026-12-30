@@ -75,4 +75,22 @@ class WorkerActivityTest {
             assertNull(turn.recent)
         }
     }
+
+    @Test fun includeCompletedPreservesFinalCountsAndDurationAfterStreamingFinishes() {
+        val settled = reply.copy(
+            isStreaming = false,
+            createdAt = 6_234L,
+            content = "<!-- thought -->private<!-- /thought -->\n<!-- thought -->done<!-- /thought -->",
+            toolCalls = listOf(read.copy(status = "SUCCESS"), edit.copy(status = "SUCCESS")),
+            tokenUsage = TokenUsage(durationMs = 4_500L)
+        )
+        assertNull(workerTurn("child", listOf(prompt, settled)))
+        val completed = requireNotNull(workerTurn("child", listOf(prompt, settled), includeCompleted = true))
+        assertEquals(2, completed.tools)
+        assertEquals(2, completed.thoughts)
+        assertFalse(completed.thinking)
+        assertNull(completed.running)
+        assertEquals(ToolType.EDIT_FILE, completed.recent)
+        assertEquals(4_500L, completed.durationMs)
+    }
 }

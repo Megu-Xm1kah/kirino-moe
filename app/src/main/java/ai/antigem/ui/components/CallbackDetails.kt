@@ -1,12 +1,16 @@
 package ai.antigem.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import ai.antigem.data.chat.ChatMcp
 import ai.antigem.data.jarvis.JarvisText
@@ -65,29 +69,42 @@ internal fun CallbackDetails(
         loading = false
     }
 
+    val scrollState = rememberScrollState()
+    val dialogSurfaceColor = MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp)
     FocusDialog(onDismissRequest = dismiss) {
         Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
             Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(20.dp)) {
                 Text(L.common.details, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(12.dp))
-                SelectionContainer(Modifier.weight(1f, fill = false)) {
-                    Column(
-                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (view.title.isNotBlank()) Text(view.title, style = MaterialTheme.typography.titleLarge)
-                        CallbackMetadata(view, matchedModel)
-                        view.callbackErrorLabel?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                        if (view.waiting.isNotBlank()) Text(L.components.messageBubble.waitingOn(view.waiting))
-                        if (loading) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                        } else {
-                            if (view.replyTruncated && original == null) {
-                                Text(L.nativefeed.truncated, color = MaterialTheme.colorScheme.error)
+                Box(Modifier.weight(1f, fill = false)) {
+                    SelectionContainer {
+                        Column(
+                            Modifier.fillMaxWidth().verticalScroll(scrollState).padding(bottom = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (view.title.isNotBlank()) Text(view.title, style = MaterialTheme.typography.titleLarge)
+                            CallbackMetadata(view, matchedModel)
+                            view.callbackErrorLabel?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                            if (view.waiting.isNotBlank()) Text(L.components.messageBubble.waitingOn(view.waiting))
+                            if (loading) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                            } else {
+                                if (view.replyTruncated && original == null) {
+                                    Text(L.nativefeed.truncated, color = MaterialTheme.colorScheme.error)
+                                }
+                                val reply = original ?: view.latestReply
+                                if (reply.isNotBlank()) CallbackMarkdown(reply)
                             }
-                            val reply = original ?: view.latestReply
-                            if (reply.isNotBlank()) CallbackMarkdown(reply)
                         }
+                    }
+                    if (scrollState.canScrollForward) {
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(24.dp)
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, dialogSurfaceColor)))
+                        )
                     }
                 }
                 Spacer(Modifier.height(12.dp))

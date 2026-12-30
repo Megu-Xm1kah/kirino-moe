@@ -7,7 +7,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -19,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -29,8 +29,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.LocalWindowTheme
+import ai.antigem.theme.LocalWorkspacePaused
 import ai.antigem.theme.componentMaterial
 import ai.antigem.theme.componentOverride
+import ai.antigem.ui.chat.LocalStudioReadOnly
+import ai.antigem.ui.drawer.panelOptions
 import ai.antigem.i18n.L
 
 @Composable
@@ -52,11 +55,42 @@ fun ThinkingAccordion(
         }
     }
 
+    val motionAllowed = !panelOptions().eco && !rememberReducedMotion() && !LocalWorkspacePaused.current && !LocalStudioReadOnly.current
     val rotation by animateFloatAsState(
         targetValue = if (isExpanded) 90f else 0f,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = if (motionAllowed) 180 else 0),
         label = "thought_chevron_rotation"
     )
+    val pulseTransition = if (isStreaming && motionAllowed) {
+        rememberInfiniteTransition(label = "thinking_badge_pulse")
+    } else null
+    val badgeScale = pulseTransition?.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "thinking_badge_scale"
+    )?.value ?: 1f
+    val badgeBgAlpha = pulseTransition?.animateFloat(
+        initialValue = 0.11f,
+        targetValue = 0.24f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "thinking_badge_bg_alpha"
+    )?.value ?: if (isStreaming) 0.18f else 0.13f
+    val badgeIconAlpha = pulseTransition?.animateFloat(
+        initialValue = 0.78f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "thinking_badge_icon_alpha"
+    )?.value ?: if (isStreaming) 0.95f else 0.85f
 
     val previewText = if (isExpanded || isStreaming) "" else remember(thoughtText) {
         val first = thoughtText.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
@@ -98,24 +132,29 @@ fun ThinkingAccordion(
 
             Spacer(modifier = Modifier.width(4.dp))
 
-            Icon(
-                imageVector = Icons.Outlined.Psychology,
-                // the title next to it says it
-                contentDescription = null,
-                tint = windowColors.primary.copy(alpha = 0.85f),
-                modifier = Modifier.size(15.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer {
+                        scaleX = badgeScale
+                        scaleY = badgeScale
+                    }
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(windowColors.primary.copy(alpha = badgeBgAlpha)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Psychology,
+                    // the title next to it says it
+                    contentDescription = null,
+                    tint = windowColors.primary.copy(alpha = badgeIconAlpha),
+                    modifier = Modifier.size(13.5.dp)
+                )
+            }
 
             Spacer(modifier = Modifier.width(6.dp))
 
             if (isStreaming) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(windowColors.primary)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = L.components.thinkingAccordion.thinking,
                     fontSize = 12.5.sp,

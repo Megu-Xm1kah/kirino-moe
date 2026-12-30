@@ -17,9 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.runtime.CompositionLocalProvider
-import ai.antigem.ui.models.agyBlue
-import ai.antigem.ui.models.agyViolet
+import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -60,7 +58,8 @@ import ai.antigem.ui.claude.ClaudePickerSheet
 import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.PickerOption
 import ai.antigem.ui.claude.UsageBar
-import ai.antigem.ui.components.CompactContextMeter
+import ai.antigem.ui.claude.usageColor
+import ai.antigem.ui.components.AgyAccent
 import ai.antigem.ui.components.RestoredContextText
 import ai.antigem.ui.components.rememberHarnessContext
 import ai.antigem.ui.components.ContextDisplay
@@ -102,11 +101,11 @@ private fun presetIcon(p: AgyPreset): ImageVector = when (p) {
     AgyPreset.CUSTOM -> Icons.Outlined.Tune
 }
 
-@Composable
+// the colours of the presets' badges in Settings
 private fun presetColor(p: AgyPreset, colors: ThemeColors): Color = when (p) {
-    AgyPreset.DEFAULT -> agyBlue()
+    AgyPreset.DEFAULT -> colors.accentTeal
     AgyPreset.FULL_MACHINE -> colors.warning
-    AgyPreset.TURBO -> colors.warning
+    AgyPreset.TURBO -> colors.success
     AgyPreset.CUSTOM -> colors.accentAlt
 }
 
@@ -159,10 +158,6 @@ fun AgyControlsStrip(
     val projects by viewModel.projectsList.collectAsState()
     val models by viewModel.enabledModels.collectAsState()
     val selectedId by viewModel.selectedModelId.collectAsState()
-    val chat by viewModel.currentConversation.collectAsState()
-    val messages by viewModel.messages.collectAsState()
-    val loading by viewModel.isLoadingConversation.collectAsState()
-    val running by viewModel.isStreaming.collectAsState()
     val remote by viewModel.activeRemoteTarget.collectAsState()
     val window = rememberAgyContext(viewModel)
     // the presets are the hub's settings: read here once the hub answers (the Settings page reads them again when it
@@ -195,51 +190,52 @@ fun AgyControlsStrip(
     // Browser chip: agy's own web page for local chats (a cloud chat runs in Google's cloud)
     val browserChip = !isCloud
 
-    CompositionLocalProvider(ai.antigem.ui.components.LocalCompactHarness provides true) {
-        Row(
-            modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 0.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val contextFirst = ai.antigem.ui.drawer.panelOptions().contextFirst
-            val usageChip: @Composable () -> Unit = {
-                CompactContextMeter(
-                    fraction = usage?.takeIf { it.estimated_tokens_used >= 0 && maxTokens > 0 }
-                        ?.let { it.estimated_tokens_used.toDouble() / maxTokens } ?: window.restored?.fraction,
-                    restored = window.restored != null,
-                    fresh = usage == null && !running && !loading && messages.isEmpty() && (chat?.stepCount ?: 0) == 0,
+    Row(
+        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val contextFirst = ai.antigem.ui.drawer.panelOptions().contextFirst
+        val fraction = usage?.takeIf { it.estimated_tokens_used > 0 && maxTokens > 0 }
+            ?.let { it.estimated_tokens_used.toDouble() / maxTokens } ?: window.restored?.fraction
+        val usageChip: @Composable () -> Unit = {
+            if (fraction != null) {
+                ControlChip(
+                    text = (if (window.restored != null) "~" else "") + L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
+                    icon = Icons.Outlined.DataUsage,
+                    color = usageColor(fraction, windowColors),
                     onClick = { contextDialog = true }
                 )
             }
-            if (contextFirst) usageChip()
-            preset?.let { p ->
-                ControlChip(
-                    text = presetLabel(p),
-                    icon = Icons.Outlined.Shield,
-                    color = ai.antigem.ui.components.HarnessPermission,
-                    highlighted = p != AgyPreset.DEFAULT,
-                    onClick = { presetSheet = true }
+        }
+        if (contextFirst) usageChip()
+        preset?.let { p ->
+            ControlChip(
+                text = presetLabel(p),
+                icon = presetIcon(p),
+                color = presetColor(p, windowColors),
+                highlighted = p != AgyPreset.DEFAULT,
+                onClick = { presetSheet = true }
+            )
+        }
+        if (model != null && levels.size > 1) {
+            ControlChip(
+                text = L.chat.agyChatControls.thinkingLevel(model.tier?.ifBlank { null } ?: model.levelKey),
+                icon = Icons.Outlined.Psychology,
+                color = AgyAccent,
+                highlighted = true,
+                onClick = { levelSheet = true }
+            )
+        }
+        if (!contextFirst) usageChip()
+        PromptsChip()
+        if (browserChip) Box {
+            ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
+            DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                DropdownMenuItem(
+                    text = { Text(L.chat.agyChatControls.browser) },
+                    onClick = { showMore = false; browserDialog = true }
                 )
-            }
-            if (model != null && levels.size > 1) {
-                ControlChip(
-                    text = model.tier?.ifBlank { null } ?: model.levelKey,
-                    icon = Icons.Outlined.Psychology,
-                    color = ai.antigem.ui.components.HarnessEffort,
-                    highlighted = true,
-                    onClick = { levelSheet = true }
-                )
-            }
-            if (!contextFirst) usageChip()
-            PromptsChip()
-            if (browserChip) Box {
-                ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
-                DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                    DropdownMenuItem(
-                        text = { Text(L.chat.agyChatControls.browser) },
-                        onClick = { showMore = false; browserDialog = true }
-                    )
-                }
             }
         }
     }
@@ -277,9 +273,9 @@ fun AgyControlsStrip(
                 PickerOption(
                     title = m.tier?.ifBlank { null } ?: m.levelKey,
                     description = m.description.ifBlank { m.displayName },
-                    color = agyViolet(),
+                    color = AgyAccent,
                     selected = m.id == selectedId,
-                    leading = { LevelBars(index + 1, levels.size, agyViolet()) },
+                    leading = { LevelBars(index + 1, levels.size, AgyAccent) },
                     onClick = {
                         levelSheet = false
                         viewModel.selectModel(m.id)

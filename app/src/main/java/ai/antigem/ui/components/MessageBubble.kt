@@ -79,6 +79,7 @@ import ai.antigem.data.remote.HubMediaResolver
 import kotlinx.coroutines.launch
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
+import ai.antigem.domain.model.ToolType
 import ai.antigem.theme.BubbleStyle
 import ai.antigem.theme.ChatBubbleMaterial
 import ai.antigem.theme.LocalChatFontFamily
@@ -386,74 +387,81 @@ fun MessageBubble(
 
                 // Token Telemetry and Action Icons (Copy, Retry, Raw Payload, Artifacts)
                 if (!message.isStreaming && message.content.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                    ) {
-                        // Token & Cache Telemetry Badge (Displayed just above action icons)
-                        if (showStats && message.tokenUsage != null) {
-                            val payloadToShow = message.rawContent ?: message.rawPayload
-                            TokenUsageTelemetryPill(
-                                usage = message.tokenUsage,
-                                onViewPayload = if (!payloadToShow.isNullOrBlank()) {
-                                    { onViewRawPayload?.invoke(payloadToShow) }
-                                } else null
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                        }
-
-                        // copy and regenerate: not every surface can act on them
-                        if (showActions) Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Start,
-                            verticalAlignment = Alignment.CenterVertically
+                    val hasCopyableText = remember(message.content) { hasCopyableAssistantText(message.content) }
+                    val isSystemOnlyNotice = remember(message.role, message.content, message.toolCalls) {
+                        isSystemOnlyNoticeMessage(message)
+                    }
+                    val payloadToShow = message.rawContent ?: message.rawPayload
+                    val showTelemetry = showStats && message.tokenUsage != null
+                    val showCopy = showActions && hasCopyableText
+                    val showRetry = showActions && !isSystemOnlyNotice
+                    val showPayload = showActions && !payloadToShow.isNullOrBlank()
+                    val showActionRow = showCopy || showRetry || showPayload
+                    if (showTelemetry || showActionRow) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
                         ) {
-                            IconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))) Toast.makeText(context, L.components.messageBubble.copiedResponse, Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ContentCopy,
-                                    contentDescription = L.components.messageBubble.copyMessage,
-                                    tint = messageActionTint(0.4f),
-                                    modifier = Modifier.size(15.dp)
+                            // Token & Cache Telemetry Badge (Displayed just above action icons)
+                            if (showTelemetry) {
+                                TokenUsageTelemetryPill(
+                                    usage = message.tokenUsage!!,
+                                    onViewPayload = if (!payloadToShow.isNullOrBlank()) {
+                                        { onViewRawPayload?.invoke(payloadToShow) }
+                                    } else null
                                 )
+                                if (showActionRow) Spacer(modifier = Modifier.height(2.dp))
                             }
 
-                            Spacer(modifier = Modifier.width(4.dp))
-
-                            IconButton(
-                                onClick = { onRetry(message) },
-                                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
+                            // copy and regenerate: not every surface can act on them
+                            if (showActionRow) Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = L.components.messageBubble.regenerateResponse,
-                                    tint = messageActionTint(0.4f),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-
-                            val payloadToShow = message.rawContent ?: message.rawPayload
-                            if (!payloadToShow.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.width(4.dp))
-                                IconButton(
-                                    onClick = { onViewRawPayload?.invoke(payloadToShow) },
+                                if (showCopy) IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))) Toast.makeText(context, L.components.messageBubble.copiedResponse, Toast.LENGTH_SHORT).show()
+                                    },
                                     modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.DataObject,
-                                        contentDescription = L.components.messageBubble.viewRawRequestPayload,
-                                        tint = windowColors.accentTeal,
+                                        imageVector = Icons.Outlined.ContentCopy,
+                                        contentDescription = L.components.messageBubble.copyMessage,
+                                        tint = messageActionTint(0.55f),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+
+                                if (showRetry) IconButton(
+                                    onClick = { onRetry(message) },
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = L.components.messageBubble.regenerateResponse,
+                                        tint = messageActionTint(0.55f),
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
-                            }
 
+                                if (showPayload) {
+                                    IconButton(
+                                        onClick = { onViewRawPayload?.invoke(payloadToShow!!) },
+                                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DataObject,
+                                            contentDescription = L.components.messageBubble.viewRawRequestPayload,
+                                            tint = windowColors.accentTeal,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                            }
                         }
                     }
                 }
@@ -942,6 +950,28 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
     }
 }
 
+private val INTERNAL_TOOL_MARKER_REGEX = Regex("<!--\\s*tool_call:[^>]*-->")
+private val INTERNAL_THOUGHT_BLOCK_REGEX = Regex("<!--\\s*thought(?::[^>]*)?\\s*-->[\\s\\S]*?<!--\\s*/thought\\s*-->")
+private val INTERNAL_ERROR_BLOCK_REGEX = Regex("<!--\\s*error\\s*-->[\\s\\S]*?<!--\\s*/error\\s*-->")
+
+private fun hasCopyableAssistantText(content: String): Boolean {
+    if (content.isBlank()) return false
+    val stripped = MemoryBlocks.strip(content)
+        .replace(INTERNAL_THOUGHT_BLOCK_REGEX, "")
+        .replace(INTERNAL_ERROR_BLOCK_REGEX, "")
+        .replace(INTERNAL_TOOL_MARKER_REGEX, "")
+        .trim()
+    return stripped.isNotEmpty()
+}
+
+private fun isSystemOnlyNoticeMessage(message: ChatMessage): Boolean {
+    if (message.role == MessageRole.SYSTEM) return true
+    if (hasCopyableAssistantText(message.content)) return false
+    return message.toolCalls.isNotEmpty() && message.toolCalls.all {
+        it.toolType == ToolType.SYSTEM_NOTIFICATION || it.name == "system_notice"
+    }
+}
+
 @Composable
 fun AssistantMessageFooter(
     message: ChatMessage,
@@ -956,6 +986,18 @@ fun AssistantMessageFooter(
     showStats: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val hasCopyableText = remember(message.content) { hasCopyableAssistantText(message.content) }
+    val isSystemOnlyNotice = remember(message.role, message.content, message.toolCalls) {
+        isSystemOnlyNoticeMessage(message)
+    }
+    val payloadToShow = message.rawContent ?: message.rawPayload
+    val showTelemetry = showStats && message.tokenUsage != null
+    val showCopySelect = hasCopyableText
+    val showRetry = canRetry && !isSystemOnlyNotice
+    val showPayload = !payloadToShow.isNullOrBlank()
+    val showActionRow = showCopySelect || showRetry || showPayload
+    if (!showTelemetry && !showActionRow) return
+
     val context = LocalContext.current
     val windowColors = LocalWindowColors.current
     Column(
@@ -964,67 +1006,64 @@ fun AssistantMessageFooter(
             .padding(horizontal = 16.dp, vertical = 2.dp)
     ) {
         // Token & Cache Telemetry Badge (Displayed just above action icons)
-        if (showStats && message.tokenUsage != null) {
-            val payloadToShow = message.rawContent ?: message.rawPayload
+        if (showTelemetry) {
             TokenUsageTelemetryPill(
-                usage = message.tokenUsage,
-                onViewPayload = if (!payloadToShow.isNullOrBlank()) {
-                    { onViewRawPayload?.invoke(payloadToShow) }
+                usage = message.tokenUsage!!,
+                onViewPayload = if (showPayload) {
+                    { onViewRawPayload?.invoke(payloadToShow!!) }
                 } else null
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            if (showActionRow) Spacer(modifier = Modifier.height(2.dp))
         }
 
-        Row(
+        if (showActionRow) Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Start,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
-                onClick = {
-                    if (SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))) Toast.makeText(context, L.components.messageBubble.copiedResponse, Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.ContentCopy,
-                    contentDescription = L.components.messageBubble.copyMessage,
-                    tint = messageActionTint(0.4f),
-                    modifier = Modifier.size(15.dp)
-                )
-            }
+            if (showCopySelect) {
+                IconButton(
+                    onClick = {
+                        if (SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))) Toast.makeText(context, L.components.messageBubble.copiedResponse, Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = L.components.messageBubble.copyMessage,
+                        tint = messageActionTint(0.55f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
 
-            Spacer(modifier = Modifier.width(4.dp))
-
-            // the whole reply in one selection area (the feed selects one block at a time)
-            var showSelectText by remember { mutableStateOf(false) }
-            IconButton(
-                onClick = { showSelectText = true },
-                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.SelectAll,
-                    contentDescription = L.components.messageBubble.selectText,
-                    tint = messageActionTint(0.4f),
-                    modifier = Modifier.size(16.dp)
-                )
+                // the whole reply in one selection area (the feed selects one block at a time)
+                var showSelectText by remember { mutableStateOf(false) }
+                IconButton(
+                    onClick = { showSelectText = true },
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SelectAll,
+                        contentDescription = L.components.messageBubble.selectText,
+                        tint = messageActionTint(0.55f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                if (showSelectText) {
+                    SelectTextSheet(content = message.content) { showSelectText = false }
+                }
             }
-            if (showSelectText) {
-                SelectTextSheet(content = message.content) { showSelectText = false }
-            }
-
-            if (canRetry) Spacer(modifier = Modifier.width(4.dp))
 
             // a mistaken tap must not replace the reply: ask first
             var confirmRetry by remember { mutableStateOf(false) }
-            if (canRetry) IconButton(
+            if (showRetry) IconButton(
                 onClick = { confirmRetry = true },
                 modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Refresh,
                     contentDescription = L.components.messageBubble.regenerateResponse,
-                    tint = messageActionTint(0.4f),
+                    tint = messageActionTint(0.55f),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -1048,11 +1087,9 @@ fun AssistantMessageFooter(
                 )
             }
 
-            val payloadToShow = message.rawContent ?: message.rawPayload
-            if (!payloadToShow.isNullOrBlank()) {
-                Spacer(modifier = Modifier.width(4.dp))
+            if (showPayload) {
                 IconButton(
-                    onClick = { onViewRawPayload?.invoke(payloadToShow) },
+                    onClick = { onViewRawPayload?.invoke(payloadToShow!!) },
                     modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                 ) {
                     Icon(
@@ -1223,7 +1260,7 @@ fun TokenUsageTelemetryPill(
             TelemetryMetric(Icons.Outlined.ArrowDownward, formatCompactTokens(usage.promptTokens), inputOnSurface)
             TelemetryMetric(Icons.Outlined.ArrowUpward, formatCompactTokens(usage.outputTokens), outputOnSurface)
             if (usage.cachedTokens > 0) {
-                TelemetryMetric(Icons.Outlined.Bolt, "${L.components.tokenUsageDetails.cacheRead} ${formatCompactTokens(usage.cachedTokens)} ($cachePct%)", cacheOnSurface)
+                TelemetryMetric(Icons.Outlined.Bolt, "${formatCompactTokens(usage.cachedTokens)} ($cachePct%)", cacheOnSurface)
             }
             if (usage.durationMs > 0) {
                 TelemetryMetric(Icons.Outlined.Schedule, formatDuration(usage.durationMs), durationColor)

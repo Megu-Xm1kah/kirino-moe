@@ -1,7 +1,11 @@
 package ai.antigem.ui.components
 
+import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.AiModel
 import ai.antigem.i18n.L
 import ai.antigem.theme.LocalWindowColors
+import ai.antigem.ui.agents.AgentMark
+import ai.antigem.ui.chat.ChatViewModelHolder
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -9,6 +13,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,6 +29,27 @@ internal data class CallbackModel(val model: String, val effort: String?)
 private const val LEVEL = "none|minimal|low|medium|high|xhigh|max|ultra"
 private val effortSuffix = Regex("(?::($LEVEL)|\\s*\\(($LEVEL)\\))$", RegexOption.IGNORE_CASE)
 
+internal fun resolveCallbackModelName(raw: String?, models: List<AiModel>): String? {
+    val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return raw
+    if (!trimmed.startsWith("MODEL_", ignoreCase = true)) return trimmed
+    val match = models.firstOrNull {
+        it.id.equals(trimmed, ignoreCase = true) ||
+            (it.key.isNotBlank() && it.key.equals(trimmed, ignoreCase = true))
+    }
+    return match?.displayName?.takeIf { it.isNotBlank() } ?: trimmed
+}
+
+@Composable
+private fun rememberResolvedCallbackModel(raw: String?): String? {
+    val trimmed = raw?.trim()
+    if (trimmed.isNullOrEmpty() || !trimmed.startsWith("MODEL_", ignoreCase = true)) return raw
+    val vm = ChatViewModelHolder.peek() ?: ChatViewModelHolder.peekFloating() ?: return raw
+    val local by vm.agyBackend.availableModels.collectAsState()
+    val enabled by vm.agyBackend.enabledModels.collectAsState()
+    val remote by vm.remoteAgyBackend.availableModels.collectAsState()
+    return resolveCallbackModelName(trimmed, local + enabled + remote)
+}
+
 internal fun formatCallbackModel(model: String?, effort: String? = null): CallbackModel {
     val raw = model.orEmpty().trim()
     val match = effortSuffix.find(raw)?.takeIf { it.range.first > 0 }
@@ -35,11 +62,25 @@ internal fun formatCallbackModel(model: String?, effort: String? = null): Callba
 
 internal enum class CallbackOutcome { FINISHED, WAITING, ERROR, BUSY, UNKNOWN }
 
+internal fun resolveCallbackAgent(agent: AgentKind?, harness: String): AgentKind? {
+    if (agent != null) return agent
+    return when (harness.trim().lowercase()) {
+        "antigravity", "agy" -> AgentKind.AGY
+        "opencode" -> AgentKind.OPENCODE
+        "codex" -> AgentKind.CODEX
+        "claude", "claude code" -> AgentKind.CLAUDE
+        "deepseek harness", "deepseek", "dsh" -> AgentKind.DSH
+        "local", "local model" -> AgentKind.LOCAL
+        else -> null
+    }
+}
+
 @Composable
 internal fun CallbackMetadata(view: AgentPromptView, matchedModel: String?) {
     CallbackMetadata(
         harness = view.agentName,
         status = view.status,
+        agent = view.agent,
         model = matchedModel ?: view.workerModel,
         configuredEffort = view.configuredEffort,
         waiting = view.waiting.isNotBlank(),
@@ -76,11 +117,19 @@ private fun outcomeLabel(outcome: CallbackOutcome): OutcomeLabel {
 
 @Composable
 internal fun CompactCallbackMetadata(view: AgentPromptView, matchedModel: String?, modifier: Modifier) {
-    val outcome = outcomeLabel(callbackOutcome(view.status, view.waiting.isNotBlank(), view.errorKind != null, view.timedOut))
-    val info = formatCallbackModel(matchedModel ?: view.workerModel)
+    val outcomeKind = callbackOutcome(view.status, view.waiting.isNotBlank(), view.errorKind != null, view.timedOut)
+    val outcome = outcomeLabel(outcomeKind)
+    val resolvedModel = rememberResolvedCallbackModel(matchedModel ?: view.workerModel)
+    val info = formatCallbackModel(resolvedModel)
     val level = info.effort ?: view.configuredEffort
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(
+        modifier = modifier
+            .callbackRowSurface(resolveCallbackAgent(view.agent, view.agentName), outcomeKind)
+            .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         Icon(outcome.icon, if (view.title.isBlank()) null else outcome.text, Modifier.size(14.dp), tint = outcome.color)
         Text(
             view.title.ifBlank { outcome.text }, modifier = Modifier.weight(1.3f),
@@ -107,6 +156,7 @@ internal fun CallbackMetadata(
     harness: String,
     status: String,
     modifier: Modifier = Modifier,
+    agent: AgentKind? = null,
     model: String? = null,
     effort: String? = null,
     configuredEffort: String? = null,
@@ -114,15 +164,36 @@ internal fun CallbackMetadata(
     error: Boolean = false,
     timedOut: Boolean = false
 ) {
-    val info = formatCallbackModel(model, effort)
+    val resolvedModel = rememberResolvedCallbackModel(model)
+    val info = formatCallbackModel(resolvedModel, effort)
     val outcome = outcomeLabel(callbackOutcome(status, waiting, error, timedOut))
+    val agentKind = resolveCallbackAgent(agent, harness)
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         MetadataItem(outcome.icon, outcome.text, outcome.color)
-        if (harness.isNotBlank()) MetadataItem(Icons.Outlined.SmartToy, harness, description = L.settings.companionSheet.infoHarness)
+        if (harness.isNotBlank()) {
+            if (agentKind != null) {
+                Row(
+                    modifier = Modifier.semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    AgentMark(agentKind, size = 15.dp)
+                    Text(
+                        harness,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else {
+                MetadataItem(Icons.Outlined.SmartToy, harness, description = L.settings.companionSheet.infoHarness)
+            }
+        }
         if (info.model.isNotEmpty()) MetadataItem(Icons.Outlined.Memory, info.model, description = L.components.tokenUsageDetails.model)
         if (info.effort != null) {
             MetadataItem(Icons.Outlined.Psychology, info.effort, description = L.common.reasoning)

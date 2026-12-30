@@ -6,7 +6,6 @@ import androidx.compose.material.icons.outlined.Schedule
 import ai.antigem.data.agent.codex.CodexRateLimits
 import ai.antigem.ui.models.quotaLeftColor
 import kotlin.math.roundToInt
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
@@ -29,8 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.Compress
+import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -63,7 +61,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -97,7 +94,7 @@ import ai.antigem.ui.agents.ApprovalChoice
 import ai.antigem.ui.agents.ApprovalItem
 import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.UsageBar
-import ai.antigem.ui.components.CompactContextMeter
+import ai.antigem.ui.claude.usageColor
 import ai.antigem.ui.components.RestoredContextText
 import ai.antigem.ui.components.rememberHarnessContext
 import ai.antigem.ui.components.ContextDisplay
@@ -240,13 +237,6 @@ fun codexEffortLabel(effort: String): String = when (effort) {
 /** Codex chat controls above the input: reasoning effort, approval mode, and the retry notice. */
 @Composable
 fun CodexControlsStrip(backend: CodexChatBackend) {
-    CompositionLocalProvider(ai.antigem.ui.components.LocalCompactHarness provides true) {
-        CodexControlsContent(backend)
-    }
-}
-
-@Composable
-private fun CodexControlsContent(backend: CodexChatBackend) {
     val windowColors = LocalWindowColors.current
     val efforts by backend.efforts.collectAsState()
     val effort by backend.effort.collectAsState()
@@ -271,8 +261,10 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
     var reviewSheet by remember { mutableStateOf(false) }
     var contextDialog by remember(currentChat?.id) { mutableStateOf(false) }
     var confirmCompact by remember(currentChat?.id) { mutableStateOf(false) }
+    var limitsDialog by remember { mutableStateOf(false) }
     var showMore by remember(currentChat?.id) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+    // 4dp like the Claude and Antigravity rows: the input area keeps its height when switching agents
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
         notice?.let {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.5.dp, color = CodexAccent)
@@ -281,13 +273,14 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
             }
         }
         val contextFirst = ai.antigem.ui.drawer.panelOptions().contextFirst
-        val fraction = context?.fraction
-        val showContext = context != null && context.used > 0L && fraction != null
+        val fraction = context?.fraction ?: window.restored?.fraction
+        val restored = window.restored != null
+        val showContext = fraction != null && (restored || (context != null && context.used > 0L))
         val usageChip: @Composable () -> Unit = {
-            CompactContextMeter(
-                fraction = fraction ?: window.restored?.fraction,
-                restored = window.restored != null,
-                fresh = context == null && !running && !loading && messages.isEmpty() && (currentChat?.stepCount ?: 0) == 0,
+            if (showContext && fraction != null) ControlChip(
+                text = (if (restored) "~" else "") + L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
+                icon = Icons.Outlined.DataUsage,
+                color = usageColor(fraction, windowColors),
                 onClick = { contextDialog = true }
             )
         }
@@ -303,39 +296,44 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
             ControlChip(
                 text = if (plan) L.codex.chatUi.planMode else L.codex.chatUi.plan,
                 icon = Icons.Outlined.Lightbulb,
-                color = ai.antigem.ui.components.HarnessMode,
+                color = windowColors.accentTeal,
                 highlighted = plan,
                 onClick = { backend.setPlanMode(!plan) }
             )
             ControlChip(
                 text = codexModeLabel(mode),
-                icon = Icons.Outlined.Shield,
+                icon = codexModeIcon(mode),
                 highlighted = mode == CodexPreferences.MODE_FULL,
-                color = ai.antigem.ui.components.HarnessPermission,
+                color = if (mode == CodexPreferences.MODE_FULL) codexModeColor(mode) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                 onClick = { modeSheet = true }
             )
-            val reasoningLabel = L.codex.chatUi.reasoningCodexeffortlabel(codexEffortLabel(effort))
             if (efforts.isNotEmpty()) ControlChip(
-                text = codexEffortLabel(effort),
-                modifier = Modifier.semantics { contentDescription = reasoningLabel },
+                text = L.codex.chatUi.reasoningCodexeffortlabel(codexEffortLabel(effort)),
                 icon = Icons.Outlined.Psychology,
-                color = ai.antigem.ui.components.HarnessEffort,
+                color = CodexAccent,
                 highlighted = effort == "high" || effort == "xhigh" || effort == "max" || effort == "ultra",
                 onClick = { effortSheet = true }
             )
             if (!contextFirst) usageChip()
+            ControlChip(
+                text = L.codex.chatUi.limits,
+                icon = Icons.Outlined.Info,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = { limitsDialog = true }
+            )
+            if (!running) ControlChip(
+                text = L.codex.chatUi.review,
+                icon = Icons.Outlined.Search,
+                color = CodexAccent,
+                highlighted = false,
+                onClick = { reviewSheet = true }
+            )
             ai.antigem.ui.chat.PromptsChip()
             Box {
                 ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
                 DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                    if (!running) DropdownMenuItem(
-                        text = { Text(L.codex.chatUi.review) },
-                        leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(16.dp)) },
-                        onClick = { showMore = false; reviewSheet = true }
-                    )
                     DropdownMenuItem(
-                        text = { Text(L.drawer.chatHistoryDrawer.forkConversation, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
-                        leadingIcon = { Icon(Icons.Outlined.AccountTree, null, Modifier.size(16.dp)) },
+                        text = { Text(L.drawer.chatHistoryDrawer.forkConversation) },
                         enabled = canChangeHistory,
                         onClick = {
                             showMore = false
@@ -343,8 +341,7 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
                         }
                     )
                     if (!showContext) DropdownMenuItem(
-                        text = { Text(L.chat.agyChatControls.compactNow, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
-                        leadingIcon = { Icon(Icons.Outlined.Compress, null, Modifier.size(16.dp)) },
+                        text = { Text(L.chat.agyChatControls.compactNow) },
                         enabled = canChangeHistory,
                         onClick = { showMore = false; confirmCompact = true }
                     )
@@ -372,6 +369,7 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
         },
         dismissButton = { TextButton(onClick = { confirmCompact = false }) { Text(L.common.cancel) } }
     )
+    if (limitsDialog) CodexChatLimitsDialog(backend) { limitsDialog = false }
     if (reviewSheet) CodexReviewDialog(backend, onClose = { reviewSheet = false })
     if (effortSheet) {
         ai.antigem.ui.claude.ClaudePickerSheet(L.common.reasoning, L.codex.chatUi.howLongCodexThinksBeforeAnswering, { effortSheet = false }, agent = AgentKind.CODEX) {
@@ -581,6 +579,31 @@ private fun CodexContextDialog(
         dismissButton = {
             if (canCompact && reading != null && restored == null) TextButton(onClick = onCompact) { Text(L.chat.agyChatControls.compactNow) }
         }
+    )
+}
+
+@Composable
+private fun CodexChatLimitsDialog(backend: CodexChatBackend, onDismiss: () -> Unit) {
+    val limits by backend.rateLimits.collectAsState()
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(backend) {
+        backend.refreshRateLimits()
+        loading = false
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(L.codex.settings.usageLimits) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val windows = listOfNotNull(limits?.primary, limits?.secondary)
+                when {
+                    windows.isNotEmpty() -> windows.forEach { LimitRow(it, showRemaining = true) }
+                    loading -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = CodexAccent)
+                    else -> Text(L.codex.settings.noLimitsReportedForThisAccount)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(L.common.close) } }
     )
 }
 

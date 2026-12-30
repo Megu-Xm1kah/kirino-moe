@@ -5473,7 +5473,7 @@ private fun ChatTopBar(
                 onStatusMenuOpenChange(true)
             }
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(end = 4.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // long-press the title: this chat on the home screen (an icon, or a widget)
@@ -5499,7 +5499,7 @@ private fun ChatTopBar(
                         if (canPinTitle) onLongClick(label = L.common.addToHomeScreen) { titleMenuOpen = true; true }
                     }
                 ) { chatTitle ->
-                    Box(Modifier.fillMaxWidth().heightIn(min = if (nativeHeader) 24.dp else 48.dp), contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = if (nativeHeader) 20.dp else 48.dp), contentAlignment = Alignment.CenterStart) {
                         ChatTitleLabel(titleAgent, isCloudChat, chatTitle, nativeHeader)
                     }
                 }
@@ -5522,13 +5522,19 @@ private fun ChatTopBar(
                     focusAgent = if (showAgentStatus) ({ onFocusedStatusAgentChange(titleAgent) }) else null
                 )
                 }
-                Spacer(modifier = Modifier.width(6.dp))
+                val talkBackOn = LocalTalkBackOn.current
+                val actionSize = if (nativeHeader) 36.dp else 34.dp
+                Spacer(modifier = Modifier.width(4.dp))
                 Row(
                     modifier = Modifier.chatHeaderControls(nativeHeader),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                 Box {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         if (!nativeHeader && !isChatStarted && showAgentStatus) {
                             HeaderButton(
                                 onClick = openStatus,
@@ -5540,7 +5546,8 @@ private fun ChatTopBar(
                         if (isAnyGenerationOrTaskActive) {
                             Box(
                                 modifier = Modifier
-                                    .size(48.dp)
+                                    .a11yMinTouchTarget(talkBackOn)
+                                    .size(actionSize)
                                     .clip(CircleShape)
                                     .headerPress { onScreenAwakeInfoOpenChange(true) },
                                 contentAlignment = Alignment.Center
@@ -5668,10 +5675,10 @@ private fun ChatTopBar(
                     }
                 }
                 if (headerCoreVisible(chatHeaderItems, nativeHeader)) {
-                    Spacer(modifier = Modifier.width(4.dp))
                     Box(
                         modifier = Modifier
-                            .size(if (nativeHeader || LocalTalkBackOn.current) 48.dp else 34.dp)
+                            .a11yMinTouchTarget(talkBackOn)
+                            .size(actionSize)
                             .clip(CircleShape)
                             .headerPress {
                                 onStatusMenuOpenChange(false)
@@ -5694,10 +5701,10 @@ private fun ChatTopBar(
                 val floatingChatId = currentConv?.id
                 val openGemini = headerCompanion()
                 if (!isInFloatingWindow && !floatingChatId.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.width(4.dp))
                     Box(
                         modifier = Modifier
-                            .size(if (nativeHeader || LocalTalkBackOn.current) 48.dp else 34.dp)
+                            .a11yMinTouchTarget(talkBackOn)
+                            .size(actionSize)
                             .clip(CircleShape)
                             .headerPress {
                                 if (openGemini != null) openGemini()
@@ -5728,11 +5735,11 @@ private fun ChatTopBar(
                 var chatMenuOpen by remember(headerMenuConv?.id) { mutableStateOf(false) }
                 // opening Core closes the ⋮ menu too (the drawer and Core exclude each other as well)
                 LaunchedEffect(coreOpen) { if (coreOpen) chatMenuOpen = false }
-                if (headerShortcuts.isNotEmpty()) Spacer(modifier = Modifier.width(4.dp))
                 headerShortcuts.forEach { id ->
                     Box(
                         modifier = Modifier
-                            .size(if (nativeHeader || LocalTalkBackOn.current) 48.dp else 34.dp)
+                            .a11yMinTouchTarget(talkBackOn)
+                            .size(actionSize)
                             .clip(CircleShape)
                             .headerPress(enabled = id != "more" || headerMenuConv != null) {
                                 when (id) {
@@ -5810,11 +5817,19 @@ private fun ChatTopBar(
         },
         navigationIcon = {
             if (conversationBackStack.isNotEmpty()) {
-                HeaderButton(onClick = navigateBackConversation) {
+                Box(
+                    modifier = Modifier
+                        .a11yMinTouchTarget(LocalTalkBackOn.current)
+                        .size(width = 36.dp, height = 44.dp)
+                        .clip(CircleShape)
+                        .headerPress(onClick = navigateBackConversation),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = L.common.back,
-                        tint = MaterialTheme.colorScheme.onSurface
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             } else {
@@ -6010,7 +6025,7 @@ private fun ChatTitleLabel(
 ) {
     if (nativeHeader) {
         Text(
-            chatTitle, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
+            chatTitle, fontSize = 15.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         return
@@ -6072,13 +6087,13 @@ private fun WorkspaceLine(
     val switchable = !started && agents.size > 1 && pick != null
     val action = if (switchable) ({ picking = true }) else focusAgent
     // clickable expands touch bounds to the platform minimum without increasing line height.
-    val segment = Modifier.heightIn(min = if (LocalTalkBackOn.current) 48.dp else 28.dp)
+    val segment = Modifier.heightIn(min = if (LocalTalkBackOn.current) 48.dp else 20.dp)
     val projectCap = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380) 84.dp else 112.dp
     val canChoose = !started && choose != null
     val agentName = agent.label()
     val center = Alignment.CenterVertically
     val gap = Arrangement.spacedBy(4.dp)
-    val style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
+    val style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp, lineHeight = 15.sp)
     WorkspaceRow { compact ->
         val identity = if (compact) segment.widthIn(min = 36.dp) else segment
         Row(
@@ -6089,8 +6104,10 @@ private fun WorkspaceLine(
             },
             verticalAlignment = center, horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
         ) {
-            Icon(if (remote) Icons.Filled.Cloud else Icons.Outlined.Smartphone,
-                null, Modifier.size(14.dp), tint = tint)
+            if (remote || compact) {
+                Icon(if (remote) Icons.Filled.Cloud else Icons.Outlined.Smartphone,
+                    null, Modifier.size(14.dp), tint = tint)
+            }
             if (!compact) Text(target, color = tint, style = style, maxLines = 1)
         }
         Text("·", Modifier.clearAndSetSemantics {}, color = tint, style = style)
@@ -6335,8 +6352,8 @@ private fun StudioHeader(vm: ChatViewModel, list: LazyListState, messages: List<
 
 @Composable
 private fun StudioHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    Spacer(Modifier.width(4.dp))
-    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+    Spacer(Modifier.width(2.dp))
+    Box(Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(36.dp), contentAlignment = Alignment.Center) {
         Icon(icon, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f))
     }
 }

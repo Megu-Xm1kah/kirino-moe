@@ -612,14 +612,21 @@ class TrajectoryEngine(
      * Directly parses an array of Steps (e.g. for offline export or trajectory inspections)
      * and returns the resulting list of ChatMessages.
      */
-    fun ingestStepsDirect(steps: List<Step>, convId: String = ""): List<ChatMessage> {
+    fun ingestStepsDirect(
+        steps: List<Step>,
+        convId: String = "",
+        cascadeRunning: Boolean = false
+    ): List<ChatMessage> {
         reset(convId, force = true)
+        isRunning = cascadeRunning
         ingestInitialFullSync(
             pageIndices = steps.indices.toList(),
             pageSteps = steps,
-            cascadeRunning = false
+            cascadeRunning = cascadeRunning
         )
-        finalizeActiveTurn()
+        if (!cascadeRunning) {
+            finalizeActiveTurn()
+        }
         return toChatMessages(convId)
     }
 

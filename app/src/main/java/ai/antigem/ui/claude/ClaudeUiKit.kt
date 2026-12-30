@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -151,23 +150,19 @@ fun ControlChip(
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null
 ) {
-    // Compact controls share an outline, tinted for active modes.
+    // passive chips are borderless ghosts; an active mode keeps its accent fill and a crisp edge
     val active = highlighted
-    val compactHarness = ai.antigem.ui.components.LocalCompactHarness.current
-    val shape = if (compactHarness) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
     // opaque, theme-derived pill: a see-through tint let a wallpaper show through and washed the text out
-    val chipBackground = if (compactHarness) {
-        ai.antigem.ui.components.harnessSurface(active)
-    } else if (active) {
-        color.copy(alpha = 0.09f).compositeOver(MaterialTheme.colorScheme.background)
+    val chipBackground = if (active) {
+        color.copy(alpha = 0.14f).compositeOver(MaterialTheme.colorScheme.background)
     } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.035f).compositeOver(MaterialTheme.colorScheme.background)
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f).compositeOver(MaterialTheme.colorScheme.background)
     }
     // the accent keeps its hue but is blended only as far as 4.5:1 against the pill needs (never dimmed by opacity)
     val contentColor = color.copy(alpha = 1f).readableAccentOn(chipBackground)
     Surface(
         // TalkBack on: a tappable chip is at least 48dp (nothing changes otherwise)
-        modifier = modifier.a11yMinTouchTarget(LocalTalkBackOn.current && (onClick != null || onLongClick != null)).clip(shape).then(
+        modifier = modifier.a11yMinTouchTarget(LocalTalkBackOn.current && (onClick != null || onLongClick != null)).clip(RoundedCornerShape(14.dp)).then(
             when {
                 ai.antigem.ui.chat.LocalStudioReadOnly.current -> Modifier
                 onLongClick != null -> Modifier.combinedClickable(
@@ -179,31 +174,22 @@ fun ControlChip(
                 else -> Modifier
             }
         ),
-        shape = shape,
+        shape = RoundedCornerShape(14.dp),
         // the tint mixed onto the background, solid: over a theme's wallpaper a see-through tint let the picture
         // show through and the chip's text got hard to read (OpenCode's green Thinking chip on Mountain Mist)
         color = chipBackground,
-        border = when {
-            compactHarness -> ai.antigem.ui.components.harnessBorder(if (active) contentColor else null)
-            active -> BorderStroke(1.dp, contentColor.copy(alpha = 0.26f))
-            else -> null
-        }
+        border = if (active) BorderStroke(1.dp, contentColor.copy(alpha = 0.45f)) else null
     ) {
         val compact = ai.antigem.ui.drawer.panelOptions().dense && !LocalTalkBackOn.current
-        val row = if (compactHarness) Modifier.heightIn(min = 32.dp) else Modifier
-        Row(
-            row.padding(horizontal = if (compact) 5.dp else if (compactHarness) 8.dp else 9.dp,
-                vertical = if (compactHarness) 2.dp else 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(Modifier.padding(horizontal = if (compact) 5.dp else 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
-                Icon(icon, null, tint = contentColor, modifier = Modifier.size(if (compactHarness) 17.dp else 13.dp))
+                Icon(icon, null, tint = contentColor, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(4.dp))
             }
             Text(
                 text,
-                fontSize = if (compactHarness) 12.sp else 11.5.sp,
-                fontWeight = if (compactHarness) FontWeight.Medium else FontWeight.SemiBold,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = contentColor,
                 maxLines = 1,
                 // tabular figures: live values ("Context 25%") never jitter sideways

@@ -5,6 +5,10 @@ import ai.antigem.data.preferences.TrashedChats
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
 import ai.antigem.i18n.L
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.LocalWorkspacePaused
+import ai.antigem.ui.components.LocalTalkBackOn
+import ai.antigem.ui.components.a11yMinTouchTarget
 import ai.antigem.ui.teams.readableAccentOn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -13,13 +17,23 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Groups
@@ -29,8 +43,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -38,6 +55,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 internal fun showCoreButton(items: List<String>, native: Boolean, gestureDisabled: Boolean, talkBack: Boolean) =
@@ -116,7 +135,7 @@ internal fun workerSession(vm: ChatViewModel, chat: Conversation, open: ((String
     val activity = remember(workers, attention) {
         workers.mapNotNull { worker ->
             attention[worker.id]?.takeIf {
-                it.agent == worker.agent && (it.state == AttentionHub.WORKING || it.isWaiting)
+                it.agent == worker.agent
             }?.let { worker.id to it }
         }.toMap()
     }
@@ -125,6 +144,7 @@ internal fun workerSession(vm: ChatViewModel, chat: Conversation, open: ((String
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession? = null) {
     val chat = vm.currentConversation.collectAsStateWithLifecycle().value ?: return
@@ -145,38 +165,264 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
     val waiting = workers.count { it.id in session.waiting }
     val running = workers.size - waiting
     val colors = MaterialTheme.colorScheme
+    val stripSurface = colors.onSurface.copy(alpha = 0.04f).compositeOver(colors.background)
+    val mutedStyle = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant.readableAccentOn(stripSurface))
+    val warningTint = LocalWindowColors.current.warning.readableAccentOn(stripSurface)
+    val greenTint = Color(0xFF16A34A).readableAccentOn(stripSurface)
+    val paused = LocalWorkspacePaused.current || studio
     val reduced = reduceWorkerMotion()
+    val talkBack = LocalTalkBackOn.current
     val target = if (expanded) 180f else 0f
     val angle = if (reduced) target else animateFloatAsState(target, label = "Workers").value
+
+    // Keep live worker turns fresh when collapsed even if inline timeline rows are scrolled offscreen.
+    if (!expanded) {
+        workers.forEach { worker ->
+            key(worker.id) { observeWorkerTurn(session, worker, paused) }
+        }
+    }
+
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = colors.surfaceContainerHigh,
-        shadowElevation = 4.dp,
-        border = BorderStroke(1.dp, colors.outlineVariant)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = stripSurface,
+        shadowElevation = 0.dp,
+        border = BorderStroke(0.75.dp, colors.outlineVariant.copy(alpha = 0.55f))
     ) {
         Column {
-            Row(
-                Modifier.fillMaxWidth().then(
-                    if (expandable) Modifier.heightIn(min = 52.dp).clickable(
-                        role = Role.Button,
-                        onClickLabel = if (expanded) L.common.collapse else L.common.expand
-                    ) { expanded = !expanded } else Modifier
-                ).padding(horizontal = 14.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.Groups, null, Modifier.size(22.dp), tint = colors.primary)
-                Text(
-                    L.chat.experimentalWorkers, Modifier.weight(1f),
-                    style = if (keyboard) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+            val headerModifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (expandable) Modifier
+                        .a11yMinTouchTarget(talkBack)
+                        .heightIn(min = 38.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (expanded) L.common.collapse else L.common.expand
+                        ) { expanded = !expanded }
+                    else Modifier.heightIn(min = 36.dp)
                 )
-                if (running > 0) WorkerStatus(false, running)
-                if (waiting > 0) WorkerStatus(true, waiting)
-                if (expandable) Icon(
-                    Icons.Default.KeyboardArrowDown, null, Modifier.size(24.dp).rotate(angle)
-                )
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+
+            if (expanded) {
+                // Zero-redundancy expanded header: full worker details are directly below.
+                Row(
+                    headerModifier,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Groups,
+                        null,
+                        Modifier.size(16.dp),
+                        tint = colors.primary.readableAccentOn(stripSurface)
+                    )
+                    Text(
+                        L.chat.experimentalWorkers,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        workers.size.toString(),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.onSurface.copy(alpha = 0.08f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (expandable) {
+                        Icon(
+                            Icons.Default.KeyboardArrowDown,
+                            null,
+                            Modifier.size(18.dp).rotate(angle),
+                            tint = colors.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                val snapshots by workerTurnSnapshots.collectAsStateWithLifecycle()
+                if (workers.size == 1) {
+                val single = workers.first()
+                val singleTurn = snapshots[single.id]
+                val (actionText, isWaiting) = workerStatusLabel(session, single, singleTurn)
+                val singleStarted = singleTurn?.started?.takeIf { it > 0L }
+                    ?: session.activity[single.id]?.started ?: 0L
+                val liveMotion = !paused && !reduced &&
+                    LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value == Lifecycle.State.RESUMED
+                Row(
+                    headerModifier,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = if (keyboard) Alignment.CenterVertically else Alignment.Top
+                ) {
+                    WorkerMark(session, single, 18.dp)
+                    if (keyboard) {
+                        Text(
+                            single.title.ifBlank { single.id },
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            actionText,
+                            Modifier.widthIn(max = 110.dp),
+                            style = mutedStyle,
+                            color = if (isWaiting) warningTint else mutedStyle.color,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (singleStarted > 0L && singleStarted <= System.currentTimeMillis()) {
+                            WorkingClock(singleStarted, mutedStyle, paused)
+                        }
+                    } else {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    single.title.ifBlank { single.id },
+                                    Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (singleStarted > 0L && singleStarted <= System.currentTimeMillis()) {
+                                    WorkingClock(singleStarted, mutedStyle, paused)
+                                }
+                                if (expandable) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowDown,
+                                        null,
+                                        Modifier.size(18.dp).rotate(angle),
+                                        tint = colors.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                if (singleTurn != null && (singleTurn.tools > 0 || singleTurn.thoughts > 0)) {
+                                    val run = "${single.id}:${singleTurn.id}"
+                                    LiveCount(run, singleTurn.tools, true, liveMotion, mutedStyle, greenTint, stripSurface)
+                                    LiveCount(run, singleTurn.thoughts, false, liveMotion, mutedStyle, greenTint, stripSurface)
+                                }
+                                Text(
+                                    actionText,
+                                    Modifier.align(Alignment.CenterVertically),
+                                    style = mutedStyle,
+                                    color = if (isWaiting) warningTint else mutedStyle.color,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Multi-worker collapsed dock: faithful spinning marks + aggregate counts + lead action + clock.
+                val totalTools = workers.sumOf { snapshots[it.id]?.tools ?: 0 }
+                val totalThoughts = workers.sumOf { snapshots[it.id]?.thoughts ?: 0 }
+                val longestStarted = workers.mapNotNull { w ->
+                    snapshots[w.id]?.started?.takeIf { it > 0L }
+                        ?: session.activity[w.id]?.started?.takeIf { it > 0L }
+                }.minOrNull() ?: 0L
+                val lead = workers.firstOrNull { it.id in session.waiting }
+                    ?: workers.firstOrNull { snapshots[it.id]?.running != null || snapshots[it.id]?.thinking == true }
+                    ?: workers.first()
+                val leadTurn = snapshots[lead.id]
+                val (leadAction, leadWaiting) = workerStatusLabel(session, lead, leadTurn)
+
+                if (keyboard) {
+                    Row(
+                        headerModifier,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            Modifier
+                                .widthIn(max = 136.dp)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            workers.forEach { WorkerMark(session, it, 15.dp) }
+                        }
+                        if (running > 0) WorkerStatus(false, running, stripSurface)
+                        if (waiting > 0) WorkerStatus(true, waiting, stripSurface)
+                        if (totalTools > 0 || totalThoughts > 0) {
+                            LiveCount("dock_tools_${chat.id}", totalTools, true, false, mutedStyle, greenTint, stripSurface)
+                            LiveCount("dock_thoughts_${chat.id}", totalThoughts, false, false, mutedStyle, greenTint, stripSurface)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (longestStarted > 0L && longestStarted <= System.currentTimeMillis()) {
+                            WorkingClock(longestStarted, mutedStyle, paused)
+                        }
+                    }
+                } else {
+                    Column(headerModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                Modifier
+                                    .widthIn(max = 152.dp)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                workers.forEach { WorkerMark(session, it, 16.dp) }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            if (running > 0) WorkerStatus(false, running, stripSurface)
+                            if (waiting > 0) WorkerStatus(true, waiting, stripSurface)
+                            if (longestStarted > 0L && longestStarted <= System.currentTimeMillis()) {
+                                WorkingClock(longestStarted, mutedStyle, paused)
+                            }
+                            if (expandable) {
+                                Icon(
+                                    Icons.Default.KeyboardArrowDown,
+                                    null,
+                                    Modifier.size(18.dp).rotate(angle),
+                                    tint = colors.onSurfaceVariant
+                                )
+                            }
+                        }
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (totalTools > 0 || totalThoughts > 0) {
+                                LiveCount("dock_tools_${chat.id}", totalTools, true, false, mutedStyle, greenTint, stripSurface)
+                                LiveCount("dock_thoughts_${chat.id}", totalThoughts, false, false, mutedStyle, greenTint, stripSurface)
+                            }
+                            val leadTitle = lead.title.takeIf { it.isNotBlank() }
+                            val snippet = if (leadTitle != null) "$leadTitle · $leadAction" else leadAction
+                            Text(
+                                snippet,
+                                Modifier.align(Alignment.CenterVertically),
+                                style = mutedStyle,
+                                color = if (leadWaiting) warningTint else mutedStyle.color,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                }
             }
             if (expandable) {
                 AnimatedVisibility(
@@ -185,19 +431,26 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                     exit = if (reduced) ExitTransition.None else fadeOut() + shrinkVertically()
                 ) {
                     Column {
-                        HorizontalDivider(color = colors.outlineVariant)
+                        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.45f))
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 192.dp)) {
-                            items(workers, key = { it.id }) { worker ->
+                            itemsIndexed(workers, key = { _, worker -> worker.id }) { index, worker ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = colors.outlineVariant.copy(alpha = 0.28f),
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    )
+                                }
                                 Row(
-                                    Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                    Modifier.fillMaxWidth().heightIn(min = 44.dp)
                                         .clickable(enabled = expanded, role = Role.Button) {
                                             if (vm.currentConversation.value?.id == chat.id) {
                                                 expanded = false
                                                 onOpenWorker?.invoke(chat.id, worker)
                                             }
-                                        }.padding(horizontal = 14.dp, vertical = 6.dp),
+                                        }.padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     WorkerActivityRow(session, worker, inline = false)
                                 }
@@ -211,32 +464,69 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
 }
 
 @Composable
-private fun WorkerStatus(waiting: Boolean, count: Int? = null) {
+private fun WorkerStatus(waiting: Boolean, count: Int? = null, surface: Color = MaterialTheme.colorScheme.background) {
     val label = if (waiting) L.jarvis.commandCenter.waitingForYou else L.drawer.chatHistoryDrawer.running
     val colors = MaterialTheme.colorScheme
-    val tint = (if (waiting) Color(0xFFFFC857) else colors.primary)
-        .readableAccentOn(colors.surfaceContainerHigh)
+    val tint = (if (waiting) Color(0xFFFFC857) else colors.primary).readableAccentOn(surface)
+    val animateDot = !waiting && count != null && !reduceWorkerMotion()
+    val pulse = if (animateDot) {
+        rememberInfiniteTransition(label = "worker_status_dot").animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "worker_status_pulse"
+        ).value
+    } else 1f
+    val badgeText = when {
+        count == null -> label
+        waiting -> "$count ${L.drawer.chatHistoryDrawer.needsYou.lowercase()}"
+        else -> "$count ${L.drawer.chatHistoryDrawer.running.lowercase()}"
+    }
     Row(
-        Modifier.clearAndSetSemantics {
-            contentDescription = if (count == null) label else "$label $count"
-        },
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(tint.copy(alpha = 0.12f))
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+            .clearAndSetSemantics {
+                contentDescription = if (count == null) label else "$label $count"
+            },
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (waiting) {
-            Icon(Icons.Default.HourglassEmpty, null, Modifier.size(18.dp), tint = tint)
+            Icon(Icons.Default.HourglassEmpty, null, Modifier.size(12.dp), tint = tint)
         } else if (count != null) {
-            if (reduceWorkerMotion()) {
-                CircularProgressIndicator(progress = { 0.75f }, modifier = Modifier.size(16.dp),
-                    color = tint, strokeWidth = 2.dp, trackColor = Color.Transparent)
-            } else {
-                CircularProgressIndicator(Modifier.size(16.dp), color = tint, strokeWidth = 2.dp)
+            Box(Modifier.size(10.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(10.dp)
+                        .graphicsLayer {
+                            val s = if (animateDot) 0.75f + 0.35f * pulse else 1f
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .clip(CircleShape)
+                        .background(tint.copy(alpha = if (animateDot) 0.28f * pulse else 0.22f))
+                )
+                Box(
+                    Modifier
+                        .size(5.5.dp)
+                        .clip(CircleShape)
+                        .background(tint)
+                )
             }
         }
         Text(
-            count?.toString() ?: label, Modifier.widthIn(max = 100.dp),
-            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-            color = tint, maxLines = 2, overflow = TextOverflow.Ellipsis
+            badgeText,
+            Modifier.widthIn(max = 110.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

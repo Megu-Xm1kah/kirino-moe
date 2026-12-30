@@ -39,11 +39,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -59,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +74,7 @@ import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.formatSelectionsSummary
 import ai.antigem.ui.components.label
 import ai.antigem.ui.components.rememberTalkBackOn
+import ai.antigem.ui.teams.readableAccentOn
 import ai.antigem.i18n.L
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -157,71 +158,101 @@ private fun QuestionBody(
         }
     }
 
+    val colors = MaterialTheme.colorScheme
+    val panelBg = colors.onSurface.copy(alpha = 0.045f).compositeOver(colors.background)
+    val readableAccent = accent.readableAccentOn(panelBg)
+
     Surface(
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.24f))
+        shape = RoundedCornerShape(16.dp),
+        color = panelBg,
+        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.24f))
     ) {
-        Column(Modifier.animateContentSize().padding(horizontal = 12.dp)) {
+        Column(Modifier.animateContentSize().padding(12.dp)) {
             // header
             Row(
-                Modifier.fillMaxWidth().clickable(
-                    role = Role.Button,
-                    onClickLabel = if (minimized) L.common.expand else L.common.collapse
-                ) { minimized = !minimized }.heightIn(min = 48.dp),
+                Modifier.fillMaxWidth().heightIn(min = 34.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) { Icon(Icons.AutoMirrored.Outlined.HelpOutline, null, tint = accent, modifier = Modifier.size(19.dp)) }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (minimized) current.prompt else L.agents.agentQuestion.labelHasValue(
-                            question.agent.label(),
-                            if (questions.size > 1) L.agents.agentQuestion.questionsCount(questions.size) else L.agents.agentQuestion.aQuestion
-                        ),
-                        maxLines = if (minimized) 1 else Int.MAX_VALUE,
-                        overflow = TextOverflow.Ellipsis,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    if (!minimized && questions.size > 1) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
-                            questions.forEachIndexed { i, q ->
-                                Box(
-                                    Modifier
-                                        .padding(end = 4.dp)
-                                        .size(width = if (i == page) 16.dp else 6.dp, height = 6.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                i == page -> accent
-                                                answered(q) -> accent.copy(alpha = 0.45f)
-                                                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)
-                                            }
-                                        )
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (minimized) L.common.expand else L.common.collapse
+                        ) { minimized = !minimized }
+                        .a11yMinTouchTarget(talkBackOn)
+                        .heightIn(min = 34.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(accent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.AutoMirrored.Outlined.HelpOutline, null, tint = readableAccent, modifier = Modifier.size(16.dp)) }
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (minimized) current.prompt else L.agents.agentQuestion.labelHasValue(
+                                question.agent.label(),
+                                if (questions.size > 1) L.agents.agentQuestion.questionsCount(questions.size) else L.agents.agentQuestion.aQuestion
+                            ),
+                            maxLines = if (minimized) 1 else Int.MAX_VALUE,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        if (!minimized && questions.size > 1) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
+                                questions.forEachIndexed { i, q ->
+                                    Box(
+                                        Modifier
+                                            .padding(end = 4.dp)
+                                            .size(width = if (i == page) 16.dp else 6.dp, height = 6.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    i == page -> readableAccent
+                                                    answered(q) -> readableAccent.copy(alpha = 0.45f)
+                                                    else -> colors.onSurface.copy(alpha = 0.15f)
+                                                }
+                                            )
+                                    )
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    L.agents.agentQuestion.pageProgress(page + 1, questions.size),
+                                    fontSize = 11.sp,
+                                    color = colors.onSurface.copy(alpha = 0.55f),
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                                 )
                             }
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                L.agents.agentQuestion.pageProgress(page + 1, questions.size),
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                            )
                         }
                     }
+                    Icon(if (minimized) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        null, tint = readableAccent, modifier = Modifier.size(20.dp))
                 }
-                Icon(if (minimized) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                    null, tint = accent)
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .a11yMinTouchTarget(talkBackOn)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClick = onCancel)
+                ) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = L.agents.agentQuestion.dismissQuestion,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
             if (minimized) return@Column
+            Spacer(Modifier.height(6.dp))
             if (asyncReply) Text(L.agents.agentQuestion.asyncReply, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+                color = colors.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
             AnimatedContent(
                 targetState = page,
                 transitionSpec = {
@@ -300,19 +331,29 @@ private fun QuestionBody(
             // footer
             Spacer(Modifier.height(8.dp))
             val isLast = page >= questions.lastIndex
+            val canSubmit = questions.any { answered(it) }
+            val submitEnabled = !isLast || canSubmit
+            val submitBg = accent.copy(alpha = 0.2f).compositeOver(panelBg)
+            val submitContent = accent.readableAccentOn(submitBg)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onCancel, modifier = Modifier.a11yMinTouchTarget(talkBackOn)) {
-                    Icon(Icons.Outlined.Close, L.agents.agentQuestion.dismissQuestion, modifier = Modifier.size(18.dp))
-                }
-                TextButton(onClick = { onSkip(responses(skipAll = true)) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Text(if (questions.size > 1) L.agents.agentQuestion.skipAll else L.common.skip, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                TextButton(
+                    onClick = { onSkip(responses(skipAll = true)) },
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.a11yMinTouchTarget(talkBackOn)
+                ) {
+                    Text(
+                        if (questions.size > 1) L.agents.agentQuestion.skipAll else L.common.skip,
+                        fontSize = 13.sp,
+                        color = colors.onSurface.copy(alpha = 0.6f)
+                    )
                 }
                 Spacer(Modifier.weight(1f))
                 if (page > 0) {
-                    TextButton(onClick = { page-- }) { Text(L.common.back, fontSize = 13.sp) }
+                    TextButton(onClick = { page-- }, modifier = Modifier.a11yMinTouchTarget(talkBackOn)) {
+                        Text(L.common.back, fontSize = 13.sp)
+                    }
                     Spacer(Modifier.width(4.dp))
                 }
-                val canSubmit = questions.any { answered(it) }
                 Button(
                     onClick = {
                         if (!isLast) {
@@ -321,10 +362,20 @@ private fun QuestionBody(
                             onSubmit(responses(skipAll = false), formatSelectionsSummary(questionnaire, selected, otherOn, otherText))
                         }
                     },
-                    enabled = !isLast || canSubmit,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 18.dp)
+                    enabled = submitEnabled,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        0.75.dp,
+                        if (submitEnabled) submitContent.copy(alpha = 0.45f) else colors.outlineVariant.copy(alpha = 0.35f)
+                    ),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = submitBg,
+                        contentColor = submitContent,
+                        disabledContainerColor = colors.onSurface.copy(alpha = 0.08f),
+                        disabledContentColor = colors.onSurface.copy(alpha = 0.42f)
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    modifier = Modifier.a11yMinTouchTarget(talkBackOn).heightIn(min = 36.dp)
                 ) {
                     Text(
                         when {
@@ -343,12 +394,12 @@ private fun QuestionBody(
 
 @Composable
 private fun OptionCard(label: String, description: String?, selected: Boolean, multi: Boolean, accent: Color, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(10.dp)
     Surface(
         onClick = onClick,
         shape = shape,
-        color = if (selected) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f),
-        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.55f)) else null,
+        color = if (selected) accent.copy(alpha = 0.13f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
+        border = if (selected) BorderStroke(0.9.dp, accent.copy(alpha = 0.6f)) else null,
         modifier = Modifier
             .fillMaxWidth()
             .semantics {
@@ -357,27 +408,27 @@ private fun OptionCard(label: String, description: String?, selected: Boolean, m
                 else semanticSelected = selected
             }
     ) {
-        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 42.dp).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             // radio / checkbox
             val indicatorShape = if (multi) RoundedCornerShape(5.dp) else CircleShape
             Box(
                 Modifier
-                    .size(18.dp)
+                    .size(17.dp)
                     .clip(indicatorShape)
                     .background(if (selected) accent else Color.Transparent)
-                    .border(1.5.dp, if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f), indicatorShape),
+                    .border(1.4.dp, if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f), indicatorShape),
                 contentAlignment = Alignment.Center
             ) {
                 if (selected) {
-                    if (multi) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
-                    else Box(Modifier.size(7.dp).clip(CircleShape).background(Color.White))
+                    if (multi) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                    else Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White))
                 }
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(label, fontSize = 13.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                Text(label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
                 description?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    Text(it, fontSize = 11.5.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                 }
             }
         }

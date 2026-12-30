@@ -14,11 +14,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.i18n.L
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -246,6 +253,60 @@ internal fun agentPromptPreview(content: String): String {
     } else {
         listOf(view.agentName, view.body).filter { it.isNotBlank() }.joinToString(": ")
     }
+}
+
+/**
+ * Subtle left-to-right harness-state gradient + thin vertical left accent bar for inline callback rows,
+ * keyed by harness × callback outcome (matching ChatMcpWorkers).
+ */
+@Composable
+internal fun Modifier.callbackRowSurface(agent: AgentKind?, outcome: CallbackOutcome): Modifier {
+    val windowColors = LocalWindowColors.current
+    val accent = agent?.accent() ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val (gradientColors, barColor, barWidth) = when (outcome) {
+        CallbackOutcome.ERROR -> Triple(
+            listOf(windowColors.danger.copy(alpha = 0.12f), windowColors.danger.copy(alpha = 0.02f), Color.Transparent),
+            windowColors.danger.copy(alpha = 0.8f),
+            2.dp
+        )
+        CallbackOutcome.WAITING -> Triple(
+            listOf(windowColors.warning.copy(alpha = 0.13f), windowColors.warning.copy(alpha = 0.03f), Color.Transparent),
+            windowColors.warning.copy(alpha = 0.85f),
+            2.dp
+        )
+        CallbackOutcome.BUSY -> Triple(
+            listOf(accent.copy(alpha = 0.12f), accent.copy(alpha = 0.03f), Color.Transparent),
+            accent.copy(alpha = 0.8f),
+            2.dp
+        )
+        CallbackOutcome.FINISHED, CallbackOutcome.UNKNOWN -> Triple(
+            listOf(accent.copy(alpha = 0.055f), accent.copy(alpha = 0.01f), Color.Transparent),
+            accent.copy(alpha = 0.38f),
+            1.5.dp
+        )
+    }
+    return this
+        .clip(RoundedCornerShape(10.dp))
+        .drawBehind {
+            val isLtr = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = gradientColors,
+                    startX = if (isLtr) 0f else size.width,
+                    endX = if (isLtr) size.width else 0f
+                )
+            )
+            val stroke = barWidth.toPx()
+            val inset = 4.dp.toPx().coerceAtMost(size.height / 4f)
+            val x = if (isLtr) stroke / 2f else size.width - stroke / 2f
+            drawLine(
+                color = barColor,
+                start = Offset(x, inset),
+                end = Offset(x, (size.height - inset).coerceAtLeast(inset)),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+        }
 }
 
 /** The harness-colored header of an agent prompt: "From Codex" or "Callback · OpenCode". */

@@ -2,6 +2,7 @@ package ai.antigem.ui.components
 
 import ai.antigem.data.preferences.CONTEXT_TTL_MS
 import ai.antigem.data.preferences.ContextFeed
+import ai.antigem.data.preferences.ContextObservation
 import ai.antigem.data.preferences.ContextRecord
 import ai.antigem.i18n.L
 import ai.antigem.ui.chat.LocalStudioReadOnly
@@ -10,9 +11,11 @@ import ai.antigem.data.preferences.ContextScope
 import ai.antigem.data.preferences.RecordedContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,6 +47,7 @@ internal fun <T : Any> rememberHarnessContext(
 ): HarnessContext<T> = key(feed) {
     val observation by feed.observation.collectAsState()
     val reset by feed.reset.collectAsState()
+    val detachGen by feed.detachGen.collectAsState()
     val studio = LocalStudioReadOnly.current
     val app = LocalContext.current.applicationContext
     val barrier = reset
@@ -55,15 +59,43 @@ internal fun <T : Any> rememberHarnessContext(
         it.first.conversation == scope?.conversation && it.first.account == scope?.account &&
             it.first.target == scope?.target
     }?.second ?: 0L
-    val source = observation?.takeIf { it.at > clearedAt && it.current(scope, now) }
-    var expired by remember(source) { mutableStateOf(false) }
-    LaunchedEffect(source) {
-        if (source != null) {
-            delay(CONTEXT_TTL_MS - (System.currentTimeMillis() - source.at))
+    val currentRev = scope?.revision
+    var held by remember(
+        scope?.harness, scope?.account, scope?.target, scope?.conversation, scope?.model, detachGen
+    ) { mutableStateOf<ContextObservation<T>?>(null) }
+    var compactionBarrierAt by remember(
+        scope?.harness, scope?.account, scope?.target, scope?.conversation, scope?.model
+    ) { mutableLongStateOf(0L) }
+    var prevRev by remember(
+        scope?.harness, scope?.account, scope?.target, scope?.conversation, scope?.model
+    ) { mutableStateOf(currentRev) }
+    val sawLiveCompaction = currentRev != null &&
+        currentRev.startsWith("SUMMARY:") &&
+        currentRev != prevRev
+    val preCompactAt = if (sawLiveCompaction) {
+        maxOf(
+            observation?.takeIf { it.scope.revision != currentRev }?.at ?: 0L,
+            held?.takeIf { it.scope.revision != currentRev }?.at ?: 0L
+        )
+    } else 0L
+    val effectiveBarrier = maxOf(clearedAt, compactionBarrierAt, preCompactAt)
+    val source = observation?.takeIf { it.at > effectiveBarrier && it.validForDisplay(scope, now) }
+    val active = source ?: held?.takeIf { it.at > effectiveBarrier && it.validForDisplay(scope, now) }
+    SideEffect {
+        if (sawLiveCompaction && preCompactAt > compactionBarrierAt) {
+            compactionBarrierAt = preCompactAt
+        }
+        prevRev = currentRev
+        held = active
+    }
+    var expired by remember(active) { mutableStateOf(false) }
+    LaunchedEffect(active) {
+        if (active != null) {
+            delay(CONTEXT_TTL_MS - (System.currentTimeMillis() - active.at))
             expired = true
         }
     }
-    val current = source?.takeUnless { expired }
+    val current = active?.takeUnless { expired }
     val sample = current?.let {
         val (used, limit) = tokens(it.value)
         LiveContextSample(it.scope, used, limit, it.at)

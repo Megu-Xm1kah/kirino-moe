@@ -23,8 +23,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.remote.dto.AskQuestionOptionDto
@@ -91,6 +95,78 @@ fun ChoiceQuestionnaireCard(
         return
     }
 
+    if (isCompleted) {
+        val pairs = remember(toolCall.output, questionnaire) {
+            parseAnswerSummary(toolCall.output, questionnaire)
+        }
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = windowColors.card,
+            border = BorderStroke(0.75.dp, windowColors.success.copy(alpha = 0.28f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(2.5.dp)
+                        .fillMaxHeight()
+                        .background(windowColors.success.copy(alpha = 0.7f))
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = windowColors.success,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = L.components.choiceQuestionnaireCard.preferencesSubmitted,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = windowColors.onBackground
+                        )
+                    }
+
+                    pairs.forEach { item ->
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = windowColors.textSecondary, fontWeight = FontWeight.Medium)) {
+                                    append(item.question)
+                                    append("  ")
+                                }
+                                withStyle(SpanStyle(color = windowColors.success, fontWeight = FontWeight.Bold)) {
+                                    append("→ ")
+                                }
+                                withStyle(SpanStyle(color = windowColors.onBackground, fontWeight = FontWeight.Medium)) {
+                                    append(item.answer)
+                                }
+                            },
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     // State for user selections: Map of QuestionId -> Set of selected OptionIds/Labels
     val selectedOptions = remember { mutableStateMapOf<String, Set<String>>() }
     // State for custom write-in answers: Map of QuestionId -> Custom text
@@ -107,113 +183,15 @@ fun ChoiceQuestionnaireCard(
             .padding(vertical = 6.dp),
         shape = RoundedCornerShape(14.dp),
         color = windowColors.card,
-        border = BorderStroke(
-            1.2.dp,
-            if (isCompleted) windowColors.success.copy(alpha = 0.5f) else windowColors.border
-        )
+        border = BorderStroke(1.2.dp, windowColors.border)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp)
         ) {
-            if (isCompleted) {
-                // Completed Summary State
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = windowColors.success,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = L.components.choiceQuestionnaireCard.preferencesSubmitted,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = windowColors.onBackground
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                val pairs = remember(toolCall.output, questionnaire) {
-                    parseAnswerSummary(toolCall.output, questionnaire)
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(windowColors.fill)
-                        .border(BorderStroke(1.dp, windowColors.border), RoundedCornerShape(8.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    pairs.forEachIndexed { index, item ->
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            // Question row with Q prefix
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Text(
-                                    text = L.components.choiceQuestionnaireCard.q,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = windowColors.info,
-                                    modifier = Modifier.padding(end = 6.dp)
-                                )
-                                Text(
-                                    text = item.question,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = windowColors.onBackground,
-                                    lineHeight = 17.sp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            // Answer row with A / arrow prefix
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Text(
-                                    text = "↳ A:",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = windowColors.success,
-                                    modifier = Modifier.padding(start = 6.dp, end = 6.dp)
-                                )
-                                Text(
-                                    text = item.answer,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = windowColors.onBackground,
-                                    lineHeight = 17.sp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-
-                        if (index < pairs.lastIndex) {
-                            HorizontalDivider(
-                                color = windowColors.card,
-                                thickness = 1.dp,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
-                    }
-                }
-            } else {
-                // Interactive Questionnaire matching IMG20260923211226.jpg design
-                questionnaire.questions.forEachIndexed { qIndex, question ->
+            // Interactive Questionnaire matching IMG20260923211226.jpg design
+            questionnaire.questions.forEachIndexed { qIndex, question ->
                     val isOtherChecked = otherSelected[question.id] == true
                     val currentCustomText = customAnswers[question.id] ?: ""
 
@@ -362,7 +340,6 @@ fun ChoiceQuestionnaireCard(
                         }
                     }
                 }
-            }
         }
     }
 }
@@ -743,38 +720,50 @@ private fun QuestionPanelStatusRow(toolCall: ToolCall, questionnaire: ChoiceQues
         toolCall.status == "RUNNING" -> L.components.choiceQuestionnaireCard.answerSent to windowColors.success
         else -> L.components.choiceQuestionnaireCard.questionDismissed to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
     }
+    val firstPrompt = questionnaire.questions.firstOrNull()?.prompt?.trim().orEmpty()
+    val extraCount = (questionnaire.questions.size - 1).coerceAtLeast(0)
+    val summary = when {
+        firstPrompt.isEmpty() -> ""
+        extraCount > 0 -> "$firstPrompt (+$extraCount)"
+        else -> firstPrompt
+    }
     Surface(
-        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = tint.copy(alpha = 0.06f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.3f))
+        modifier = modifier.fillMaxWidth().padding(vertical = 3.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = tint.copy(alpha = 0.05f),
+        border = BorderStroke(0.75.dp, tint.copy(alpha = 0.26f))
     ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Icon(
                 if (waiting) Icons.AutoMirrored.Outlined.HelpOutline else Icons.Default.CheckCircle,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(15.dp)
             )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                questionnaire.questions.take(3).forEach { q ->
-                    Text(
-                        "• ${q.prompt}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                        maxLines = 2,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
-                }
-                if (questionnaire.questions.size > 3) {
-                    Text("+${questionnaire.questions.size - 3} more", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                }
-                if (waiting) {
-                    Text(L.components.choiceQuestionnaireCard.answerInThePanelAboveThe, fontSize = 11.5.sp, color = tint, modifier = Modifier.padding(top = 4.dp))
-                }
-            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)) {
+                        append(title)
+                    }
+                    if (summary.isNotEmpty()) {
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f))) {
+                            append(" · ")
+                        }
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f))) {
+                            append(summary)
+                        }
+                    }
+                },
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }

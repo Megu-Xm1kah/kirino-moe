@@ -938,12 +938,19 @@ class RemoteAgyBackend(
     /** Shows [list] for [id] while [scope] is still live, and keeps it for the next open (stale-while-revalidate). */
     private fun publishMessages(id: String, scope: CloudBoxScope, list: List<ChatMessage>) {
         if (attachedId != id || !boxScope.isCurrent(scope)) return
+        val prev = _messages.value
+        val prevSummaryId = prev.lastOrNull { it.conversationId == id && it.role == MessageRole.SUMMARY }?.id
+        val nextSummaryId = list.lastOrNull { it.conversationId == id && it.role == MessageRole.SUMMARY }?.id
+        if (prev.isNotEmpty() && nextSummaryId != null && nextSummaryId != prevSummaryId) {
+            _contextUsage.value = null
+            contextFeed.invalidate(contextScope(id))
+        }
         _messages.value = list
         CloudSnapshotCache.putAuthoritative(snapshotKey(scope.boxKey, id), list)
     }
 
     override fun selectConversation(id: String) {
-        contextFeed.detach()
+        if (attachedId != id) contextFeed.detach()
         syncHostUsage()
         if (attachedId != id) {
             pollJob?.cancel(); pollJob = null
@@ -1124,18 +1131,20 @@ class RemoteAgyBackend(
 
     private fun applyStatus(id: String, st: AgyRemoteSessionStatus?, perms: List<AgyRemotePermission>) {
         if (st != null) {
-            _contextUsage.value = if (st.context_limit in 1..Int.MAX_VALUE.toLong() &&
+            val validReading = if (st.context_limit in 1..Int.MAX_VALUE.toLong() &&
                 st.context_used in 0..Int.MAX_VALUE.toLong() && (st.id.isBlank() || st.id == id)
             ) AgyChatBackend.ContextUsage(id, exa.language_server_pb.ContextWindowUsage(
                 estimated_tokens_used = st.context_used.toInt(),
                 max_context_tokens = st.context_limit.toInt()
             )) else null
-            val live = _contextUsage.value
-            if (live == null) contextFeed.detach()
-            else {
+            if (validReading != null) {
+                _contextUsage.value = validReading
                 val scope = contextScope(id, st.model.ifBlank { selectedModelId.value })
                 // A status without the session's model cannot establish a reusable reading.
-                contextFeed.publish(scope, live.usage, persistable = st.model.isNotBlank() && st.id == id)
+                contextFeed.publish(scope, validReading.usage, persistable = st.model.isNotBlank() && st.id == id)
+            } else if (_contextUsage.value?.conversationId != id) {
+                _contextUsage.value = null
+                contextFeed.detach()
             }
             val running = st.state == "running" || st.state == "waiting"
             _isStreaming.value = running
