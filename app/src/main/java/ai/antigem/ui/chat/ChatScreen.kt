@@ -6779,7 +6779,7 @@ private fun ChatFeedSection(
                         CompositionLocalProvider(LocalFeedItem provides feedItem.key) {
                             UserMessageBubble(
                                 message = feedItem.message,
-                                modifier = Modifier.stepTimeline(feedItem, MaterialTheme.colorScheme.primary),
+                                modifier = feedItem.callbackAgent?.let { Modifier.workerTimelineNode(it, feedItem) } ?: Modifier,
                                 isLastUserMessage = true,
                                 isDevModeEnabled = isDevModeEnabled,
                                 // (dsh can't take a sent message back)
@@ -6870,11 +6870,13 @@ private fun ChatFeedSection(
                     // with the working animation on, the working row below replaces these dots
                     // progress shows in the working row under the reply (the working animation is always on)
                     is ChatFeedItem.AssistantTyping -> Unit
-                    is ChatFeedItem.StepGroup -> StepGroupPill(
-                        group = feedItem,
-                        onToggle = { if (openStepGroups.remove(feedItem.key) == null) openStepGroups[feedItem.key] = true },
-                        modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null).padding(horizontal = 16.dp)
-                    )
+                    is ChatFeedItem.StepGroup -> DispatchTimeline(feedItem) {
+                        StepGroupPill(
+                            group = feedItem,
+                            onToggle = { if (openStepGroups.remove(feedItem.key) == null) openStepGroups[feedItem.key] = true },
+                            modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null).padding(horizontal = 16.dp)
+                        )
+                    }
                     is ChatFeedItem.AssistantFooter -> {
                         val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                         AssistantMessageFooter(

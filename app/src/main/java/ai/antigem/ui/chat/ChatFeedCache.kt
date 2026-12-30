@@ -24,8 +24,11 @@ sealed class ChatFeedItem(val key: String, val contentType: String) {
         val connectedBelow: Boolean = false
     ) : ChatFeedItem("user_${message.id}", "USER") {
         // Computed once per cached message, outside the streaming grouping loop.
-        val callback = message.content.trimStart().startsWith("[from") &&
-            ai.antigem.ui.components.parseAgentPrompt(message.content, strictCallback = true)?.callbackChatId != null
+        val callbackAgent = if (message.content.trimStart().startsWith("[from")) {
+            ai.antigem.ui.components.parseAgentPrompt(message.content, strictCallback = true)
+                ?.takeIf { it.callbackChatId != null }?.agent
+        } else null
+        val callback = callbackAgent != null
     }
     /** News Jarvis' teams sent to a Jarvis chat (shown as a card, not as the user's words). */
     @Immutable

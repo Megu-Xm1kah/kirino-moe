@@ -1,6 +1,17 @@
 package ai.antigem.ui.chat
 
 import ai.antigem.domain.model.Conversation
+import ai.antigem.domain.model.AgentKind
+import ai.antigem.ui.components.label
+import androidx.compose.material.icons.automirrored.filled.CallSplit
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import ai.antigem.i18n.L
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.agents.AgentMark
@@ -76,6 +87,72 @@ internal fun WorkerMark(session: WorkerSession, worker: Conversation, diameter: 
     })
 }
 
+private val LocalDispatchTargets = compositionLocalOf<Set<String>> { emptySet() }
+
+internal fun dispatchTargets(steps: List<ChatFeedItem.AssistantBlock>): Set<String> =
+    steps.mapNotNullTo(mutableSetOf()) { step ->
+        val call = (step.block as? MarkdownBlock.AgentTool)?.toolCall ?: return@mapNotNullTo null
+        when (chatMcpOperation(call)) {
+            "chat_new", "chat_prompt" -> chatMcpTargetId(call)
+            else -> null
+        }
+    }
+
+@Composable
+internal fun DispatchTimeline(group: ChatFeedItem.StepGroup, content: @Composable () -> Unit) {
+    val targets = remember(group.steps) { dispatchTargets(group.steps) }
+    CompositionLocalProvider(LocalDispatchTargets provides targets, content = content)
+}
+
+// Local CallMerge equivalent. Both lower branches point into the same upward arrow.
+private val callMerge by lazy {
+    ImageVector.Builder("CallMerge", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(7f, 8f)
+            lineTo(12f, 3f)
+            lineTo(17f, 8f)
+            lineTo(13f, 8f)
+            lineTo(13f, 11.6f)
+            lineTo(20.4f, 19f)
+            lineTo(19f, 20.4f)
+            lineTo(12f, 13.4f)
+            lineTo(5f, 20.4f)
+            lineTo(3.6f, 19f)
+            lineTo(11f, 11.6f)
+            lineTo(11f, 8f)
+            close()
+        }
+    }.build()
+}
+
+@Composable
+internal fun Modifier.workerTimelineNode(agent: AgentKind, callback: ChatFeedItem.User? = null): Modifier {
+    val incoming = callback != null
+    val icon = rememberVectorPainter(if (incoming) callMerge else Icons.AutoMirrored.Filled.CallSplit)
+    val surface = MaterialTheme.colorScheme.background
+    val tint = agent.accent().readableAccentOn(surface)
+    val description = if (incoming) L.components.messageBubble.callbackAgent(agent.label())
+        else "${L.components.chatMcp.chatPrompt} · ${agent.label()}"
+    val node = semantics { contentDescription = description }.drawBehind {
+        val direction = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) 1f else -1f
+        // Dispatch content is already inset by the group's 30 dp branch.
+        val x = if (incoming) stepRailX(16.dp) else stepRailX() - direction * 30.dp.toPx()
+        val y = minOf(center.y, (if (incoming) 32.dp else 24.dp).toPx())
+        val centerPoint = Offset(x, y)
+        val rail = tint.copy(alpha = 0.25f)
+        val stroke = 1.5.dp.toPx()
+        if (callback?.connectedAbove == true) drawLine(rail, Offset(x, 0f), centerPoint, stroke)
+        if (callback?.connectedBelow == true) drawLine(rail, centerPoint, Offset(x, size.height), stroke)
+        drawLine(rail, centerPoint, Offset(x + direction * 18.dp.toPx(), y), stroke)
+        drawCircle(surface, 10.dp.toPx(), centerPoint)
+        val side = 17.dp.toPx()
+        translate(x - side / 2, y - side / 2) {
+            with(icon) { draw(Size(side, side), colorFilter = ColorFilter.tint(tint)) }
+        }
+    }
+    return if (incoming) node.padding(start = 30.dp) else node
+}
+
 internal fun distinctWorkerIds(targets: Sequence<String?>): List<String> =
     targets.filterNotNull().filter { it.isNotBlank() }.distinct().toList()
 
@@ -123,7 +200,9 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
     val guideRail = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
     val pillSurface = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     val pillText = MaterialTheme.colorScheme.onSurfaceVariant
-    Column {
+    val targets = LocalDispatchTargets.current
+    val dispatch = workers.firstOrNull { it.id in targets }
+    Column(if (dispatch != null) Modifier.workerTimelineNode(dispatch.agent) else Modifier) {
         if (workers.size > 1) {
             val paused = LocalWorkspacePaused.current || LocalStudioReadOnly.current
             var totalTools = 0
