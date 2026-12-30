@@ -2134,7 +2134,7 @@ object ChatMcp {
         // A live setting at delivery, never evidence of the effort used by an older reply.
         val configuredEffort = when (agent) {
             AgentKind.CLAUDE -> claudeOf(vm, target)?.effort?.value
-            AgentKind.CODEX -> codexOf(vm, target)?.effort?.value
+            AgentKind.CODEX -> vm.codexPrefs.effortOf(target)?.takeIf { it.isNotBlank() }
             AgentKind.DSH -> dshOf(vm, target)?.effort?.value
             AgentKind.OPENCODE -> openCodeOf(vm, target)?.variant?.value
             else -> null
@@ -2202,7 +2202,8 @@ object ChatMcp {
         val vm = ChatViewModelHolder.peek() ?: return emptyList()
         val source = resolveId(sender)
         val destination = resolveId(receiver)
-        if (vm.currentConversation.value?.id != destination || source == destination) return emptyList()
+        val open = vm.currentConversation.value?.id ?: return emptyList()
+        if (resolveId(open) != destination || source == destination) return emptyList()
         val conversation = vm.allConversations.value.firstOrNull { it.id == source }
             ?: vm.jarvisConversations.value.firstOrNull { it.id == source }
             ?: created[source]

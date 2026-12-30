@@ -22,7 +22,13 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -49,6 +55,22 @@ private fun contextLabel(used: Long?, limit: Long?, restored: Double?): String? 
 }
 
 @Composable
+private fun threadEffort(vm: ChatViewModel, id: String): String? {
+    val context = LocalContext.current.applicationContext
+    fun read() = vm.codexPrefs.effortOf(id)?.takeIf { it.isNotBlank() }
+    val effort = remember(vm, id) { mutableStateOf(read()) }
+    DisposableEffect(context, vm, id) {
+        // CodexPreferences can update a thread independently of the shared backend flow.
+        val prefs = context.getSharedPreferences("codex_prefs", Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> effort.value = read() }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        effort.value = read()
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return effort.value
+}
+
+@Composable
 private fun workerInfo(vm: ChatViewModel, chat: Conversation): WorkerInfo {
     val id = chat.id
     val rows = vm.messages.collectAsState().value
@@ -63,7 +85,9 @@ private fun workerInfo(vm: ChatViewModel, chat: Conversation): WorkerInfo {
     val catalog = vm.enabledModels.collectAsState().value
     val entry = catalog.firstOrNull { model.isNotBlank() && (it.id == model || it.key == model) }
     val ready = !loading && model.isNotBlank()
-    var effort = draft?.effort?.takeIf { draft.model == model }
+    fun matchesModel(candidate: String) = candidate.isNotBlank() &&
+        (candidate == model || candidate == entry?.id || candidate == entry?.key)
+    var effort = draft?.effort?.takeIf { it.isNotBlank() && (draft.model.isBlank() || matchesModel(draft.model)) }
     val context = when (chat.agent) {
         AgentKind.CODEX -> {
             val backend = vm.codexBackendFor(id)
@@ -71,7 +95,7 @@ private fun workerInfo(vm: ChatViewModel, chat: Conversation): WorkerInfo {
             val scope = if (ready) backend.contextScope(id, model, owner, rows) else null
             val window = rememberHarnessContext(scope, backend.contextFeed) { it.used to (it.limit ?: 0L) }
             // The shared effort flow isn't cleared when a thread has no saved effort.
-            effort = vm.codexPrefs.effortOf(id) ?: effort
+            effort = threadEffort(vm, id) ?: effort
             contextLabel(window.live?.used, window.live?.limit, window.restored?.fraction)
         }
         AgentKind.OPENCODE -> {
@@ -81,13 +105,13 @@ private fun workerInfo(vm: ChatViewModel, chat: Conversation): WorkerInfo {
             val window = rememberHarnessContext(scope, backend.contextFeed) { it.used to it.limit }
             if (ready && backend.currentConversation.collectAsState().value?.id == id &&
                 !backend.isLoadingConversation.collectAsState().value &&
-                backend.selectedModelId.collectAsState().value == model
-            ) effort = backend.variant.collectAsState().value ?: effort
+                matchesModel(backend.selectedModelId.collectAsState().value)
+            ) effort = backend.variant.collectAsState().value?.takeIf { it.isNotBlank() } ?: effort
             contextLabel(window.live?.used, window.live?.limit, window.restored?.fraction)
         }
         else -> {
             effort = entry?.levelKey?.takeIf { it.isNotBlank() } ?: effort
-            if (ready && vm.selectedModelId.collectAsState().value == model) {
+            if (ready && matchesModel(vm.selectedModelId.collectAsState().value)) {
                 val window = rememberAgyContext(vm)
                 val limit = entry?.contextLimit?.takeIf { it > 0 && !vm.remoteAgyBackend.isBoxChat(id) }
                 contextLabel(window.live?.estimated_tokens_used?.toLong(),
