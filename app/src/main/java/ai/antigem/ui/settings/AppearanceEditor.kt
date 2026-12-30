@@ -88,7 +88,6 @@ import ai.antigem.theme.SurfaceWallpaper
 import ai.antigem.theme.ThemeAppearance
 import ai.antigem.theme.ThemeDraftPreview
 import ai.antigem.theme.PreviewScene
-import ai.antigem.theme.ChatPreviewScenario
 import ai.antigem.theme.toPreviewScene
 import ai.antigem.theme.ThemeTypography
 import ai.antigem.theme.ThemeManager
@@ -102,8 +101,6 @@ import ai.antigem.theme.wallpaperCropGestures
 import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.settings.search.searchableSetting
 import ai.antigem.ui.studio.DualSidebarContainer
-import ai.antigem.ui.studio.StudioDataSource
-import androidx.compose.foundation.selection.selectable
 import ai.antigem.ui.studio.StudioDrawerSide
 import ai.antigem.ui.studio.StudioLivePreview
 import kotlin.math.roundToInt
@@ -168,8 +165,8 @@ private fun scopeLabel(surface: AppearanceSurface): String = when (surface) {
 }
 
 /**
- * Full-screen Theme & Appearance Studio. Renders real Kirino UI composables full-screen (backed by either
- * the rich Showcase fixture or a read-only snapshot of the user's live chat) with two detached sidebars
+ * Full-screen Theme & Appearance Studio. Renders production UI with a read-only
+ * view of the user's live chat and two detached sidebars
  * accessible by swiping from anywhere on screen: Left for scenes/themes/scopes, Right for unified inspector controls.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -199,7 +196,6 @@ internal fun AppearanceEditorDialog(
     var activeSide by remember { mutableStateOf(StudioDrawerSide.NONE) }
     var chromeHidden by remember { mutableStateOf(false) }
     var cropMode by remember { mutableStateOf(false) }
-    var dataSource by remember { mutableStateOf(StudioDataSource.LIVE_CHAT) }
     var themeQuery by remember { mutableStateOf("") }
     var pendingThemeSwitch by remember { mutableStateOf<AppTheme?>(null) }
     val sectionScroll = androidx.compose.runtime.key(surface, category) { rememberScrollState() }
@@ -207,7 +203,6 @@ internal fun AppearanceEditorDialog(
     var selectedComponent by remember(surface) { mutableStateOf<String?>(null) }
     var compareOriginal by remember { mutableStateOf(false) }
     var previewScene by remember { mutableStateOf(PreviewScene.CHAT) }
-    var chatScenario by remember { mutableStateOf(ChatPreviewScenario.RICH) }
     var editingFonts by remember { mutableStateOf(false) }
     var workingColors by remember(theme.id, initial, theme.colors) { mutableStateOf(theme.colors) }
     val hasColorChanges = workingColors != theme.colors
@@ -375,48 +370,6 @@ internal fun AppearanceEditorDialog(
                                     .verticalScroll(leftScroll),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                // Preview data source: Showcase all-elements fixture vs Live Chat read-only snapshot.
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        L.nativestudio.source,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.7.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                                    )
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-                                            .padding(3.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        listOf(
-                                            StudioDataSource.LIVE_CHAT to L.nativestudio.live,
-                                            StudioDataSource.SHOWCASE to L.nativestudio.demo
-                                        ).forEach { (src, label) ->
-                                            val active = dataSource == src
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(9.dp))
-                                                    .background(if (active) windowColors.primary.copy(alpha = 0.18f) else Color.Transparent)
-                                                    .selectable(active, role = androidx.compose.ui.semantics.Role.RadioButton) { dataSource = src }
-                                                    .padding(vertical = 10.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    label,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                                    color = if (active) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
                                 // Scenes (real production composables).
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
@@ -482,26 +435,6 @@ internal fun AppearanceEditorDialog(
                                                 }
                                             }
                                             if (pair.size == 1) Spacer(Modifier.weight(1f))
-                                        }
-                                    }
-
-                                    if (previewScene == PreviewScene.CHAT && dataSource == StudioDataSource.SHOWCASE) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            ChatPreviewScenario.entries.forEach { sc ->
-                                                val label = when (sc) {
-                                                    ChatPreviewScenario.RICH -> L.settings.studio.scenarioRich
-                                                    ChatPreviewScenario.THINKING -> L.settings.studio.scenarioThinking
-                                                    ChatPreviewScenario.TOOLS -> L.settings.studio.scenarioTools
-                                                    ChatPreviewScenario.CODE -> L.settings.studio.scenarioCode
-                                                    ChatPreviewScenario.CONVERSATION -> L.settings.studio.scenarioConversation
-                                                }
-                                                AppearanceChoice(label, chatScenario == sc) {
-                                                    chatScenario = sc
-                                                }
-                                            }
                                         }
                                     }
                                 }
@@ -1339,8 +1272,6 @@ internal fun AppearanceEditorDialog(
                             theme = previewTheme,
                             appearance = previewAppearance,
                             scene = previewScene,
-                            scenario = chatScenario,
-                            dataSource = dataSource,
                             interactive = !compareOriginal && !canCrop,
                             modifier = Modifier.fillMaxSize().then(gestureModifier)
                         )
@@ -1461,7 +1392,7 @@ internal fun AppearanceEditorDialog(
                                         Icon(sceneIcon(previewScene), null, tint = windowColors.primary, modifier = Modifier.size(14.dp))
                                         Text(
                                             if (compareOriginal) L.settings.themeAppearance.showingOriginal
-                                            else "${sceneLabel(previewScene)} · ${if (dataSource == StudioDataSource.LIVE_CHAT) L.nativestudio.live else L.nativestudio.demo}",
+                                            else "${sceneLabel(previewScene)} · ${L.nativestudio.live}",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,

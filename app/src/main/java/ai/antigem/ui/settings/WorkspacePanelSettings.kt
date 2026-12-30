@@ -58,9 +58,7 @@ internal fun WorkspaceOverlaysSection(cardBg: Color, cardBorder: BorderStroke) {
     AppearanceCard(cardBg, cardBorder) {
         Text(L.settings.studio.overlaysPreviewTitle, style = MaterialTheme.typography.titleMedium)
         val theme = ThemeManager.current
-        var source by remember { mutableStateOf(ai.antigem.ui.studio.StudioDataSource.LIVE_CHAT) }
-        AppearancePreview(theme, theme.appearance ?: ThemeAppearance(), scene,
-            ChatPreviewScenario.RICH, source, { source = it })
+        AppearancePreview(theme, theme.appearance ?: ThemeAppearance(), scene)
         PreviewChoices(scene, listOf(
             PreviewScene.SIDEBAR to L.settings.studio.sceneHistory,
             PreviewScene.CORE to L.settings.studio.sceneCore,

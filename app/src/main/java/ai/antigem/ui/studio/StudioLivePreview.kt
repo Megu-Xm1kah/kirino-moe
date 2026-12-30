@@ -2,14 +2,11 @@ package ai.antigem.ui.studio
 
 import ai.antigem.data.agent.ModelProfile
 import ai.antigem.domain.model.AgentKind
-import ai.antigem.domain.model.ThinkingPreference
 import ai.antigem.i18n.L
 import androidx.compose.ui.draw.clipToBounds
 import ai.antigem.theme.AppTheme
 import ai.antigem.theme.CHAT_FONT_TUNING_KEY
 import ai.antigem.theme.CODE_FONT_TUNING_KEY
-import ai.antigem.theme.ChatPreviewScenario
-import ai.antigem.theme.ComponentStyles
 import ai.antigem.theme.DrawerBackdrop
 import ai.antigem.theme.drawerContentBackdrop
 import ai.antigem.theme.hasSurfaceWallpaper
@@ -27,38 +24,18 @@ import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.LocalWindowTheme
 import ai.antigem.theme.PreviewScene
 import ai.antigem.theme.SurfaceKind
-import ai.antigem.theme.SurfaceMaterial
-import ai.antigem.theme.SurfaceWallpaper
 import ai.antigem.theme.ThemeAppearance
 import ai.antigem.theme.ThemeDraftPreview
 import ai.antigem.theme.ThemeExtras
 import ai.antigem.theme.ThemeFonts
 import ai.antigem.theme.ThemeManager
 import ai.antigem.theme.UI_FONT_TUNING_KEY
-import ai.antigem.theme.chatPartBackground
-import ai.antigem.theme.componentMaterial
 import ai.antigem.theme.pageWallpaper
 import ai.antigem.theme.rememberMaterialBlurDisabled
-import ai.antigem.theme.sidebarWallpaper
-import ai.antigem.theme.surfaceAmbient
 import ai.antigem.theme.withFontTuning
 import ai.antigem.ui.agents.AgentMark
-import ai.antigem.ui.chat.ChatFeedCache
-import ai.antigem.ui.chat.ChatFeedItem
 import ai.antigem.ui.chat.ChatViewModelHolder
-import ai.antigem.ui.chat.StepGroupPill
-import ai.antigem.ui.chat.stepTimeline
-import ai.antigem.ui.chat.StepGroups
-import ai.antigem.ui.claude.ControlChip
-import ai.antigem.ui.components.AssistantMessageFooter
-import ai.antigem.ui.components.ChatInputBar
-import ai.antigem.ui.components.MarkdownBlockView
-import ai.antigem.ui.components.ThinkingAccordion
-import ai.antigem.ui.components.UserMessageBubble
-import ai.antigem.ui.components.WaveDivider
-import ai.antigem.ui.drawer.DETACHED_DRAWER_CORNER_DP
 import ai.antigem.ui.drawer.FocusTarget
-import ai.antigem.ui.drawer.PanelMode
 import ai.antigem.ui.drawer.panelOptions
 import ai.antigem.ui.drawer.scrim
 import ai.antigem.ui.models.ActiveModelBadge
@@ -68,50 +45,30 @@ import ai.antigem.ui.settings.SettingsRowGroup
 import ai.antigem.ui.settings.SettingsRowItem
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -120,18 +77,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -190,8 +142,8 @@ internal fun DraftThemeScope(
     }
 }
 
-internal fun StudioDataSource.liveDrawer(scene: PreviewScene): FocusTarget? =
-    if (this != StudioDataSource.LIVE_CHAT) null else when (scene) {
+internal fun liveDrawer(scene: PreviewScene): FocusTarget? =
+    when (scene) {
         PreviewScene.SIDEBAR -> FocusTarget.History
         PreviewScene.CORE -> FocusTarget.Core
         else -> null
@@ -202,20 +154,17 @@ internal fun StudioLivePreview(
     theme: AppTheme,
     appearance: ThemeAppearance,
     scene: PreviewScene,
-    scenario: ChatPreviewScenario,
-    dataSource: StudioDataSource,
     interactive: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val drawer = dataSource.liveDrawer(scene)
-    if ((scene == PreviewScene.CORE && drawer == null) || scene == PreviewScene.TERMINAL) {
+    val drawer = liveDrawer(scene)
+    if (scene == PreviewScene.TERMINAL) {
         ThemeDraftPreview(
             theme = theme,
             appearance = appearance,
             scene = scene,
             modifier = modifier,
             fullScreen = true,
-            scenario = scenario,
             interactive = interactive
         )
         return
@@ -232,22 +181,11 @@ internal fun StudioLivePreview(
             if (drawer != null) {
                 LiveChatCanvas(interactive = false, drawer = drawer)
             } else when (scene) {
-                PreviewScene.CHAT -> RealChatPreviewCanvas(
-                    scenario = scenario,
-                    dataSource = dataSource,
-                    interactive = interactive
-                )
-                PreviewScene.SIDEBAR -> ShowcaseHistoryPreview(scenario)
+                PreviewScene.CHAT -> LiveChatCanvas(interactive)
                 PreviewScene.SETTINGS -> RealSettingsPreviewCanvas()
-                PreviewScene.SHEET -> RealSheetOverlayPreview(
-                    scenario = scenario,
-                    dataSource = dataSource
-                )
-                PreviewScene.DIALOG -> RealDialogOverlayPreview(
-                    scenario = scenario,
-                    dataSource = dataSource
-                )
-                PreviewScene.CORE, PreviewScene.TERMINAL -> Unit
+                PreviewScene.SHEET -> RealSheetOverlayPreview()
+                PreviewScene.DIALOG -> RealDialogOverlayPreview()
+                PreviewScene.SIDEBAR, PreviewScene.CORE, PreviewScene.TERMINAL -> Unit
             }
         }
     }
@@ -278,359 +216,6 @@ private fun LiveChatCanvas(interactive: Boolean, drawer: FocusTarget? = null) {
             FocusTarget.History -> StudioHistoryDrawer(vm)
             FocusTarget.Core -> StudioCoreDrawer(vm)
             else -> Unit
-        }
-    }
-}
-
-@Composable
-private fun RealChatPreviewCanvas(
-    scenario: ChatPreviewScenario,
-    dataSource: StudioDataSource,
-    interactive: Boolean
-) {
-    if (dataSource == StudioDataSource.LIVE_CHAT) {
-        LiveChatCanvas(interactive)
-        return
-    }
-    val windowColors = LocalWindowColors.current
-    val scheme = MaterialTheme.colorScheme
-    val messages = remember(scenario) { StudioShowcaseData.showcaseMessages(scenario) }
-    val title = "Kirino theme studio"
-    val agent = AgentKind.AGY
-    val openStepGroups = remember(dataSource, scenario) {
-        mutableStateMapOf<String, Boolean>().apply {
-            // Start expanded in Tools scenario so tool cards + timeline rail are immediately visible.
-            if (scenario == ChatPreviewScenario.TOOLS) put("steps_block_studio_a_tools_0", true)
-        }
-    }
-    val rawFeed = remember(messages) {
-        ChatFeedCache.buildFeedItems(
-            messages = messages,
-            selectedModelId = StudioShowcaseData.previewModel.id,
-            dividers = true,
-            modelName = { id ->
-                when (id) {
-                    "gemini-neon-high" -> "Gemini Neon (High)"
-                    "claude-opus-5-5" -> "Claude Opus 5.5"
-                    else -> id.substringAfterLast('/')
-                }
-            }
-        )
-    }
-    val feedItems = remember(rawFeed, openStepGroups.toMap(), messages) {
-        StepGroups.apply(
-            items = rawFeed,
-            enabled = true,
-            minSteps = 2,
-            expandedKeys = openStepGroups.keys.toSet(),
-            messages = messages
-        )
-    }
-    val listState = rememberLazyListState()
-    val inputState = rememberTextFieldState()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(scheme.background)
-            .pageWallpaper()
-    ) {
-        // Real top bar chrome matching ChatScreen's ChatTopBar tokens & component material.
-        val topBarColor = chatPartBackground()
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .componentMaterial(ComponentStyles.TOP_BAR, RectangleShape, topBarColor)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(Icons.Outlined.Menu, null, tint = scheme.onSurface, modifier = Modifier.size(20.dp))
-            AgentMark(agent, size = 20.dp)
-            Text(
-                text = title,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = scheme.onSurface.copy(alpha = 0.07f),
-                border = BorderStroke(1.dp, scheme.onSurface.copy(alpha = 0.10f))
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(Icons.Outlined.FolderOpen, null, tint = windowColors.primary, modifier = Modifier.size(13.dp))
-                    Text(
-                        "kirino",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = scheme.onSurface
-                    )
-                }
-            }
-            Icon(Icons.Outlined.GridView, null, tint = scheme.onSurface.copy(alpha = 0.78f), modifier = Modifier.size(18.dp))
-            Icon(Icons.Outlined.AutoAwesome, null, tint = scheme.onSurface.copy(alpha = 0.78f), modifier = Modifier.size(18.dp))
-            Icon(Icons.Outlined.Add, null, tint = scheme.onSurface.copy(alpha = 0.78f), modifier = Modifier.size(19.dp))
-        }
-
-        // Real scrollable chat feed using production ChatFeedItem renderers.
-        LazyColumn(
-            state = listState,
-            userScrollEnabled = interactive,
-            contentPadding = PaddingValues(top = 6.dp, bottom = 10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-        ) {
-            items(feedItems, key = { it.key }, contentType = { it.contentType }) { feedItem ->
-                when (feedItem) {
-                    is ChatFeedItem.Divider -> WaveDivider(label = feedItem.label)
-                    is ChatFeedItem.User -> UserMessageBubble(
-                        message = feedItem.message,
-                        modifier = Modifier.stepTimeline(feedItem, scheme.primary),
-                        isLastUserMessage = false,
-                        canEdit = false
-                    )
-                    is ChatFeedItem.AssistantThinking -> Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 2.dp)
-                    ) {
-                        ThinkingAccordion(
-                            thoughtText = feedItem.thoughtText,
-                            durationMs = feedItem.durationMs,
-                            isStreaming = feedItem.isStreaming
-                        )
-                    }
-                    is ChatFeedItem.StepGroup -> StepGroupPill(
-                        group = feedItem,
-                        onToggle = {
-                            if (interactive) {
-                                if (openStepGroups.remove(feedItem.key) == null) openStepGroups[feedItem.key] = true
-                            }
-                        },
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                    is ChatFeedItem.AssistantBlock -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .stepTimeline(feedItem, scheme.primary)
-                                .padding(vertical = 2.dp)
-                        ) {
-                            MarkdownBlockView(
-                                block = feedItem.block,
-                                isStreaming = false
-                            )
-                        }
-                    }
-                    is ChatFeedItem.AssistantFooter -> AssistantMessageFooter(
-                        message = feedItem.message,
-                        showStats = true,
-                        modifier = Modifier.stepTimeline(feedItem, scheme.primary),
-                        canRetry = false
-                    )
-                    else -> Unit
-                }
-            }
-        }
-
-        // Real control chips strip right above the real ChatInputBar.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ControlChip(
-                text = "Turbo",
-                icon = Icons.Outlined.Bolt,
-                color = windowColors.success,
-                highlighted = true
-            )
-            ControlChip(
-                text = "Thinking · High",
-                icon = Icons.Outlined.Psychology,
-                color = windowColors.primary,
-                highlighted = true
-            )
-            ControlChip(
-                text = "Context 48%",
-                icon = Icons.Outlined.DataUsage,
-                color = windowColors.success
-            )
-            ControlChip(
-                text = "Prompts",
-                icon = Icons.Outlined.Tune,
-                color = scheme.onSurface.copy(alpha = 0.78f)
-            )
-        }
-
-        // Real ChatInputBar (sandboxed: no-op callbacks, and inert when preview is non-interactive).
-        Box(Modifier.fillMaxWidth()) {
-            ChatInputBar(
-                selectedModel = StudioShowcaseData.previewModel,
-                quota = null,
-                thinkingPreference = ThinkingPreference(),
-                textFieldState = inputState,
-                onOpenModelSelector = {},
-                onOpenThinkingSelector = {},
-                isStreaming = false,
-                composerLocked = false,
-                onToggleComposerLock = {},
-                onSendMessage = {},
-                onStopStreaming = {},
-                voiceEnabled = false,
-                voiceNotesEnabled = false
-            )
-            if (!interactive) {
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .pointerInput(Unit) { detectTapGestures { } }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ShowcaseHistoryPreview(scenario: ChatPreviewScenario) {
-    val scheme = MaterialTheme.colorScheme
-    val windowColors = LocalWindowColors.current
-    val draftTheme = LocalWindowTheme.current
-    val panels = panelOptions()
-    val detached = panels.history != PanelMode.Classic
-    val sidebarStyle = SurfaceWallpaper.styleOf(draftTheme, SurfaceKind.SIDEBAR)
-    val sidebarMaterial = SurfaceMaterial.materialOf(draftTheme, SurfaceKind.SIDEBAR)
-    val sidebarShape: Shape = if (detached) {
-        RoundedCornerShape(sidebarStyle?.cornerDp?.coerceIn(0f, 48f)?.dp ?: DETACHED_DRAWER_CORNER_DP.dp)
-    } else {
-        DrawerBackdrop.sheetShape(DrawerBackdrop.cornerRadius(sidebarMaterial))
-    }
-    val focus = panels.resolved(FocusTarget.History)
-    val scrimAllowed = DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco)
-    val conversations = StudioShowcaseData.showcaseConversations
-
-    Box(Modifier.fillMaxSize()) {
-        RealChatPreviewCanvas(scenario, StudioDataSource.SHOWCASE, interactive = false)
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(focus.scrim(scrimAllowed))
-                .pointerInput(Unit) { detectTapGestures { } }
-        )
-        Surface(
-            shape = sidebarShape,
-            color = scheme.surface.copy(alpha = sidebarMaterial.opacity ?: 0.94f),
-            border = BorderStroke(1.dp, scheme.onSurface.copy(alpha = 0.10f)),
-            modifier = Modifier
-                .fillMaxHeight()
-                .widthIn(max = 310.dp)
-                .fillMaxWidth(0.80f)
-                .padding(if (detached) 10.dp else 0.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .sidebarWallpaper()
-                    .surfaceAmbient(SurfaceKind.SIDEBAR)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        L.settings.studio.sceneHistory,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = windowColors.primary.copy(alpha = 0.14f)
-                    ) {
-                        Icon(
-                            Icons.Outlined.Add,
-                            null,
-                            tint = windowColors.primary,
-                            modifier = Modifier.padding(6.dp).size(16.dp)
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = scheme.onSurface.copy(alpha = 0.06f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Outlined.Search, null, tint = scheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.size(16.dp))
-                        Text("Search chats", fontSize = 12.5.sp, color = scheme.onSurface.copy(alpha = 0.5f))
-                    }
-                }
-                HorizontalDivider(color = scheme.onSurface.copy(alpha = 0.08f))
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    conversations.forEachIndexed { idx, conv ->
-                        val active = idx == 0
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (active) windowColors.primary.copy(alpha = 0.14f) else Color.Transparent,
-                            border = if (active) BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.35f)) else null,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(9.dp)
-                            ) {
-                                AgentMark(conv.agent, size = 18.dp)
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        conv.title,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = scheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (conv.modelId.isNotBlank()) {
-                                        Text(
-                                            conv.modelId.substringAfterLast('/'),
-                                            fontSize = 11.sp,
-                                            color = scheme.onSurface.copy(alpha = 0.55f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                if (conv.isRunning) {
-                                    Box(Modifier.size(7.dp).clip(CircleShape).background(windowColors.success))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -712,10 +297,7 @@ private fun RealSettingsPreviewCanvas() {
 }
 
 @Composable
-private fun RealSheetOverlayPreview(
-    scenario: ChatPreviewScenario,
-    dataSource: StudioDataSource
-) {
+private fun RealSheetOverlayPreview() {
     val scheme = MaterialTheme.colorScheme
     val windowColors = LocalWindowColors.current
     val panels = panelOptions()
@@ -739,7 +321,7 @@ private fun RealSheetOverlayPreview(
     }
 
     Box(Modifier.fillMaxSize()) {
-        RealChatPreviewCanvas(scenario = scenario, dataSource = dataSource, interactive = false)
+        LiveChatCanvas(interactive = false)
         Box(
             Modifier
                 .fillMaxSize()
@@ -799,10 +381,7 @@ private fun RealSheetOverlayPreview(
 }
 
 @Composable
-private fun RealDialogOverlayPreview(
-    scenario: ChatPreviewScenario,
-    dataSource: StudioDataSource
-) {
+private fun RealDialogOverlayPreview() {
     val scheme = MaterialTheme.colorScheme
     val windowColors = LocalWindowColors.current
     val panels = panelOptions()
@@ -810,7 +389,7 @@ private fun RealDialogOverlayPreview(
     val scrimAllowed = DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco)
 
     Box(Modifier.fillMaxSize()) {
-        RealChatPreviewCanvas(scenario = scenario, dataSource = dataSource, interactive = false)
+        LiveChatCanvas(interactive = false)
         Box(
             Modifier
                 .fillMaxSize()

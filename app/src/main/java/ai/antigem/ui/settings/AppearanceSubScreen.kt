@@ -860,27 +860,18 @@ internal fun TypographySettings(
     val windowColors = LocalWindowColors.current
     val panels = panelOptions()
     val showReplyCost by ai.antigem.data.preferences.ReplyCostSetting.show.collectAsState()
-    var scenario by rememberSaveable { mutableStateOf(ChatPreviewScenario.RICH) }
     val appFontScale = ai.antigem.theme.LocalAppFontScale.current
     var pendingAppFontScale by remember(appFontScale) { mutableFloatStateOf(appFontScale) }
     AppearanceCard(cardBg, cardBorder) {
         val theme = ThemeManager.current
-        var source by remember { mutableStateOf(ai.antigem.ui.studio.StudioDataSource.LIVE_CHAT) }
         AppearancePreview(theme, theme.appearance ?: ThemeAppearance(), PreviewScene.CHAT,
-            scenario, source, { source = it }, chatDisplay = ChatPreviewDisplay(
+            chatDisplay = ChatPreviewDisplay(
                 fontScale = chatFontScale, appFontScale = pendingAppFontScale,
                 appliedAppFontScale = appFontScale,
                 // The preview conversation contains three agent steps.
                 groupAgentSteps = groupAgentSteps && groupStepsMin <= 3,
                 showMessageStats = showMessageStats, showReplyCost = showReplyCost,
                 densePills = panels.dense, contextFirst = panels.contextFirst))
-        if (source == ai.antigem.ui.studio.StudioDataSource.SHOWCASE) PreviewChoices(scenario, listOf(
-            ChatPreviewScenario.RICH to L.settings.studio.scenarioRich,
-            ChatPreviewScenario.THINKING to L.settings.studio.scenarioThinking,
-            ChatPreviewScenario.TOOLS to L.settings.studio.scenarioTools,
-            ChatPreviewScenario.CODE to L.settings.studio.scenarioCode,
-            ChatPreviewScenario.CONVERSATION to L.settings.studio.scenarioConversation
-        )) { scenario = it }
     }
     AppearanceCard(cardBg, cardBorder) {
         Text(L.settings.studio.textScalingTitle, style = MaterialTheme.typography.titleMedium)

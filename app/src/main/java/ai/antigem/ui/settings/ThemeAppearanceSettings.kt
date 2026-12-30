@@ -1,13 +1,9 @@
 package ai.antigem.ui.settings
 
 import ai.antigem.theme.PreviewScene
-import ai.antigem.theme.ChatPreviewScenario
-import ai.antigem.theme.ThemeDraftPreview
 import ai.antigem.theme.ChatPreviewDisplay
 import ai.antigem.theme.previewUiFontMultiplier
-import ai.antigem.ui.studio.StudioDataSource
 import ai.antigem.ui.studio.StudioLivePreview
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
@@ -115,7 +111,6 @@ fun ThemeAppearanceSettings(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 var scene by remember { mutableStateOf(PreviewScene.CHAT) }
-                var scenario by remember { mutableStateOf(ChatPreviewScenario.RICH) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(L.settings.studio.activeTheme(theme.name), Modifier.weight(1f), fontWeight = FontWeight.Bold)
                     Text(
@@ -125,10 +120,8 @@ fun ThemeAppearanceSettings(
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
-                var source by remember { mutableStateOf(StudioDataSource.LIVE_CHAT) }
-                AppearancePreview(theme, appearance, scene, scenario, source, { source = it })
-                PreviewChoices(scene, scenario, { scene = it }, { scenario = it },
-                    includeDialog = true, showScenarios = source == StudioDataSource.SHOWCASE)
+                AppearancePreview(theme, appearance, scene)
+                PreviewChoices(scene, { scene = it }, includeDialog = true)
                 Column {
                     if (dirty) {
                         Text(
@@ -191,34 +184,20 @@ internal fun AppearancePreview(
     theme: AppTheme,
     appearance: ThemeAppearance,
     scene: PreviewScene,
-    scenario: ChatPreviewScenario,
-    source: StudioDataSource,
-    onSource: (StudioDataSource) -> Unit,
     chatDisplay: ChatPreviewDisplay? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val live = source == StudioDataSource.LIVE_CHAT
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AppearanceChoice(L.nativestudio.live, live) { onSource(StudioDataSource.LIVE_CHAT) }
-            AppearanceChoice(L.nativestudio.demo, !live) { onSource(StudioDataSource.SHOWCASE) }
-        }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         IconButton(onClick = { expanded = true }) {
             Icon(Icons.Outlined.OpenInFull, L.components.codeBlock.fullscreen)
         }
     }
     val canvas: @Composable () -> Unit = {
-        if (!live && chatDisplay != null) {
-            ThemeDraftPreview(theme, appearance, scene, Modifier.fillMaxSize(), fullScreen = true,
-                scenario = scenario, interactive = expanded, chatDisplay = chatDisplay, showDockedBar = false)
-        } else {
-            val density = LocalDensity.current
-            val ratio = chatDisplay?.let { previewUiFontMultiplier(it) } ?: 1f
-            CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale * ratio)) {
-                StudioLivePreview(theme, appearance, scene, scenario, source, interactive = expanded,
-                    modifier = Modifier.fillMaxSize())
-            }
+        val density = LocalDensity.current
+        val ratio = chatDisplay?.let { previewUiFontMultiplier(it) } ?: 1f
+        CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale * ratio)) {
+            StudioLivePreview(theme, appearance, scene, interactive = expanded,
+                modifier = Modifier.fillMaxSize())
         }
     }
     val height = (LocalConfiguration.current.screenHeightDp * .46f).coerceIn(300f, 460f).dp
@@ -248,11 +227,8 @@ internal fun AppearancePreview(
 @Composable
 internal fun PreviewChoices(
     scene: PreviewScene,
-    scenario: ChatPreviewScenario,
     onScene: (PreviewScene) -> Unit,
-    onScenario: (ChatPreviewScenario) -> Unit,
-    includeDialog: Boolean = false,
-    showScenarios: Boolean = true
+    includeDialog: Boolean = false
 ) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         listOf(
@@ -265,17 +241,6 @@ internal fun PreviewChoices(
             PreviewScene.DIALOG to L.settings.studio.sceneDialog
         ).forEach { (item, label) ->
             if (includeDialog || item != PreviewScene.DIALOG) AppearanceChoice(label, scene == item) { onScene(item) }
-        }
-    }
-    if (showScenarios && scene in listOf(PreviewScene.CHAT, PreviewScene.SIDEBAR, PreviewScene.CORE, PreviewScene.SHEET, PreviewScene.DIALOG)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            listOf(
-                ChatPreviewScenario.RICH to L.settings.studio.scenarioRich,
-                ChatPreviewScenario.THINKING to L.settings.studio.scenarioThinking,
-                ChatPreviewScenario.TOOLS to L.settings.studio.scenarioTools,
-                ChatPreviewScenario.CODE to L.settings.studio.scenarioCode,
-                ChatPreviewScenario.CONVERSATION to L.settings.studio.scenarioConversation
-            ).forEach { (item, label) -> AppearanceChoice(label, scenario == item) { onScenario(item) } }
         }
     }
 }
