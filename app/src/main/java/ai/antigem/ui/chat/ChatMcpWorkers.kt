@@ -148,7 +148,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
             val aggregateCounts = if (!expanded) {
                 remember(workerIds) {
                     workerTurnSnapshots.map { snap -> sumCounts(snap, workerIds) }.distinctUntilChanged()
-                }.collectAsStateWithLifecycle(initialValue = sumCounts(workerTurnSnapshots.value, workerIds)).value
+                }.collectAsStateWithLifecycle(initialValue = sumCounts(workerTurnSnapshots.replayCache.firstOrNull().orEmpty(), workerIds)).value
             } else 0 to 0
             val countStyle = MaterialTheme.typography.labelSmall.copy(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.readableAccentOn(background)
