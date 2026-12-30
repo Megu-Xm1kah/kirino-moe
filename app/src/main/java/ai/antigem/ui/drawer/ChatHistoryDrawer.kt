@@ -286,10 +286,11 @@ fun ChatHistoryDrawer(
         isInitialGracePeriod = false
     }
     val context = LocalContext.current
-    if (!preview) {
-        LaunchedEffect(context) { ai.antigem.data.preferences.TrashedChats.init(context) }
-        LaunchedEffect(context) { ai.antigem.data.preferences.DrawerSwipePrefs.init(context) }
-        LaunchedEffect(context) { ai.antigem.data.preferences.DrawerTabPrefs.init(context) }
+    // Studio also needs the saved drawer state. Keep cleanup in the live-only effects below.
+    LaunchedEffect(context) {
+        ai.antigem.data.preferences.TrashedChats.init(context)
+        ai.antigem.data.preferences.DrawerSwipePrefs.init(context)
+        ai.antigem.data.preferences.DrawerTabPrefs.init(context)
     }
     val trashedEntries by ai.antigem.data.preferences.TrashedChats.entries.collectAsState()
     val swipeConfig by ai.antigem.data.preferences.DrawerSwipePrefs.config.collectAsState()
@@ -302,13 +303,13 @@ fun ChatHistoryDrawer(
             ai.antigem.data.local.chroot.ChrootManager.exitBehavior(context) != ai.antigem.data.local.chroot.ChrootExitBehavior.KEEP_RUNNING)
     }
     // pinned chats (app level, by conversation id) sit at the top of the list
-    if (!preview) remember { ai.antigem.data.preferences.PinnedChats.init(context) }
+    remember(context) { ai.antigem.data.preferences.PinnedChats.init(context) }
     val pinnedIds by ai.antigem.data.preferences.PinnedChats.ids.collectAsState()
     // Box (remote host) OpenCode/Codex chats: ids of the chats that live on the cloud box
     val boxOpenCodeIds by ai.antigem.data.agent.dsh.DshPreferences.boxOpenCodeIdsSnapshot.collectAsState()
     val boxCodexIds by ai.antigem.data.agent.dsh.DshPreferences.boxCodexIdsSnapshot.collectAsState()
     // cross-harness summons (display only): a chat started by another chat nests under it
-    if (!preview) remember { ai.antigem.data.preferences.SummonedChatLinks.init(context) }
+    remember(context) { ai.antigem.data.preferences.SummonedChatLinks.init(context) }
     val summonedLinks by ai.antigem.data.preferences.SummonedChatLinks.links.collectAsState()
     // chats waiting on the user (a question or an approval). The attention feed already tracks every
     // chat's waiting items across harnesses - question forms included - so no polling is needed.
