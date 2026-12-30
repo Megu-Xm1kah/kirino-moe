@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +20,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -45,6 +49,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -55,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.domain.model.ToolType
 import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.LocalWorkspacePaused
 import ai.antigem.ui.components.MarkdownBlock
 import ai.antigem.ui.components.formatDuration
 import ai.antigem.ui.components.isGrepNoMatch
@@ -152,10 +159,9 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
     }
 
 
-    // Compose duration scaling handles finite transitions. Only a live arc needs
-    // to observe the system setting explicitly to cancel its frame requests.
+    // Pause live effects along with the workspace.
     val motion = !panelOptions().eco && !LocalStudioReadOnly.current
-    val spin = motion && group.live && !rememberReducedMotion()
+    val spin = motion && group.live && !rememberReducedMotion() && !LocalWorkspacePaused.current
     val phase = remember(group.key) { mutableFloatStateOf(0f) }
     if (spin) {
         val owner = LocalLifecycleOwner.current
@@ -229,18 +235,46 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+                if (group.live) {
+                    val highlight = Color(0xFF16A34A).readableAccentOn(background)
+                    val enabled = spin && LocalLifecycleOwner.current.lifecycle.currentStateFlow
+                        .collectAsState().value == Lifecycle.State.RESUMED
+                    LiveCount(group.key, summary.tools, true, enabled, mutedStyle, highlight)
+                    LiveCount(group.key, summary.thoughts, false, enabled, mutedStyle, highlight)
+                }
             }
         ) { children, constraints ->
             // Reserve the chevron outside this layout. Give short clocks only their natural width.
             val width = constraints.maxWidth
             val loose = constraints.copy(minWidth = 0, minHeight = 0)
-            val time = children.getOrNull(1)?.measure(loose.copy(maxWidth = width / 2))
+            val clockIndex = if (group.live && group.startedAt <= 0) null else 1
+            val time = clockIndex?.let { children.getOrNull(it)?.measure(loose.copy(maxWidth = width / 2)) }
             val gap = if (time == null) 0 else time.width + 8.dp.roundToPx()
-            val action = children.first().measure(loose.copy(maxWidth = (width - gap).coerceAtLeast(0)))
-            val height = maxOf(action.height, time?.height ?: 0, constraints.minHeight)
+            val available = (width - gap).coerceAtLeast(0)
+            val spacing = 6.dp.roundToPx()
+            val counts = if (group.live) children.takeLast(2).map { it.measure(loose) } else emptyList()
+            val pairWidth = counts.sumOf { it.width } + spacing
+            val stack = pairWidth > width
+            val wrap = group.live && available < pairWidth + spacing + 64.sp.roundToPx()
+            val inline = if (group.live && !wrap) pairWidth + spacing else 0
+            val action = children.first().measure(loose.copy(maxWidth = available - inline))
+            val top = maxOf(action.height, time?.height ?: 0, constraints.minHeight,
+                if (wrap) 0 else counts.maxOfOrNull { it.height } ?: 0)
+            val extra = when {
+                !wrap -> 0
+                stack -> counts.sumOf { it.height }
+                else -> counts.maxOf { it.height }
+            }
+            val height = top + extra
             layout(width, height) {
-                action.placeRelative(0, (height - action.height) / 2)
-                time?.placeRelative(width - time.width, (height - time.height) / 2)
+                action.placeRelative(0, (top - action.height) / 2)
+                time?.placeRelative(width - time.width, (top - time.height) / 2)
+                var x = if (wrap) 0 else available - pairWidth
+                var y = if (wrap) top else 0
+                for (count in counts) {
+                    count.placeRelative(x, if (wrap) y else (top - count.height) / 2)
+                    if (stack) y += count.height else x += count.width + spacing
+                }
             }
         }
         Spacer(Modifier.width(4.dp))
@@ -252,6 +286,35 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
                 rotationZ = rotation?.value ?: if (group.expanded) 180f else 0f
             }
         )
+    }
+}
+
+@Composable
+private fun LiveCount(
+    groupKey: String, count: Int, tools: Boolean, enabled: Boolean, style: TextStyle, highlight: Color
+) {
+    // Leaving the live row or pausing discards the baseline and cancels the timeout.
+    var burst by remember(groupKey, enabled) { mutableStateOf(CountBurst(count)) }
+    if (enabled) {
+        LaunchedEffect(groupKey, count) {
+            burst = burst.observe(count, android.os.SystemClock.elapsedRealtime())
+            if (burst.delta > 0) {
+                delay(CountBurst.WINDOW_MS)
+                burst = CountBurst(count)
+            }
+        }
+    }
+    val delta = if (burst.count == count) burst.delta else 0
+    val label = if (tools) plural(count, L.chat.stepGroupPill.toolCall, L.chat.stepGroupPill.toolCalls)
+        else "${L.chat.stepGroupPill.thinking} $count"
+    Row(Modifier.clearAndSetSemantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (tools) Icons.Default.Build else Icons.Outlined.Psychology, null,
+            modifier = Modifier.size(15.dp), tint = style.color)
+        Spacer(Modifier.width(2.dp))
+        Text(count.toString(), style = style, color = if (delta > 0) highlight else style.color, maxLines = 1)
+        // Reserve a single-digit increment so the adjacent counter stays still.
+        Text(if (delta > 0) "+$delta" else "+0", style = style, fontSize = 10.sp,
+            color = if (delta > 0) highlight else Color.Transparent, maxLines = 1)
     }
 }
 
