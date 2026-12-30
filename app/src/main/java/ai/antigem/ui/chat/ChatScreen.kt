@@ -32,6 +32,7 @@ import ai.antigem.ui.drawer.inlineFocus
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.ui.focus.focusProperties
 import ai.antigem.domain.model.AgentKind
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -1804,21 +1805,7 @@ fun ChatScreen(
     LaunchedEffect(currentConv?.id, isAgyChat) {
         if (isAgyChat) currentConv?.id?.let { ai.antigem.data.voice.AgyVoiceChats.refresh(it) }
     }
-    val voiceCallItems = remember(agyVoiceChats, currentConv?.id, isAgyChat, voiceCall.active, voiceCall.conversationId, voiceCall.startedAtWall) {
-        val id = currentConv?.id
-        if (!isAgyChat || id == null) emptyList() else {
-            val live = voiceCall.active && voiceCall.conversationId == id && voiceCall.startedAtWall > 0
-            buildList {
-                agyVoiceChats[id].orEmpty().forEach { r ->
-                    val start = r.startedAtMs ?: return@forEach
-                    // the call going on now is shown live, not from an unfinished saved copy
-                    if (live && r.stoppedAtMs == null) return@forEach
-                    add(ChatFeedItem.VoiceCall("${id}_$start", start, r.durationMs, live = false, record = r))
-                }
-                if (live) add(ChatFeedItem.VoiceCall("${id}_live", voiceCall.startedAtWall, null, live = true, record = null))
-            }.sortedBy { it.startedAt }
-        }
-    }
+    val voiceCallItems = chatVoiceItems(agyVoiceChats, currentConv?.id, isAgyChat, voiceCall)
     var openVoiceTranscript by remember { mutableStateOf<ai.antigem.data.voice.VoiceChatRecord?>(null) }
     openVoiceTranscript?.let { rec ->
         ai.antigem.ui.voice.AgyVoiceTranscriptSheet(rec) { openVoiceTranscript = null }
@@ -5450,36 +5437,13 @@ private fun ChatTopBar(
         listState = listState,
         messages = messages,
         title = {
-            val displayedChatTitle = remember(currentConv?.title, conversations, currentConv?.id) {
-                val fromList = conversations.firstOrNull { it.id == currentConv?.id }
-                val listTitle = fromList?.title?.takeIf {
-                    it.isNotBlank() && it != "New Chat" && it != "Conversation"
-                }
-                val activeTitle = currentConv?.title?.takeIf {
-                    it.isNotBlank() && it != "New Chat" && it != "Conversation"
-                }
-                listTitle ?: activeTitle ?: currentConv?.title?.takeIf { it.isNotBlank() } ?: L.chat.screen.antigravityChat
-            }
+            val displayedChatTitle = chatHeaderTitle(currentConv, conversations)
 
             val isChatStarted = messages.isNotEmpty()
             val isCloudChat = ai.antigem.ui.dsh.isDshChatOnScreen() || activeRemoteTarget
             val titleAgent = currentConv?.agent ?: newChatAgent
-            val displayedProjectName = remember(currentConv?.workspaceUri, isChatStarted, currentConv?.cloudProjectId, cloudProjects, isCloudChat, isCloudWorkspaceMode, selectedCloudWorkspace) {
-                val convUri = currentConv?.workspaceUri
-                if (currentConv?.isCloud == true) {
-                    // an Antigravity cloud chat: its cloud project
-                    "☁ " + (ai.antigem.data.agent.agy.AgyCloud.projectName(currentConv?.cloudProjectId) ?: L.chat.screen.cloud)
-                } else if (!convUri.isNullOrBlank()) {
-                    val workspaceName = ai.antigem.data.remote.HostFileUri.name(convUri).ifBlank { L.common.workspace }
-                    // on a cloud chat the root projects folder is the remote workspace folder, not "projects"
-                    if (isCloudChat && ai.antigem.data.remote.HostFileUri.toPath(convUri).trimEnd('/').endsWith("/home/projects")) "workspace" else workspaceName
-                } else if (isCloudWorkspaceMode && !selectedCloudWorkspace.isNullOrBlank()) {
-                    // fresh cloud chat with no folder of its own yet: the picked remote folder names the pill
-                    ai.antigem.data.remote.HostFileUri.name(selectedCloudWorkspace!!).ifBlank { L.common.workspace }
-                } else {
-                    if (isChatStarted) L.chat.screen.outside else L.chat.screen.selectProject
-                }
-            }
+            val displayedProjectName = chatProjectName(currentConv, isChatStarted, isCloudChat,
+                isCloudWorkspaceMode, selectedCloudWorkspace, cloudProjects)
             val showAgentStatus = isLocalToolsInstalled || AuthPreferences.currentRemoteMode ||
                 ai.antigem.data.local.LocalEnvironmentManager.isInstalled(context) ||
                 systemConnectionState.status != ai.antigem.data.remote.SystemStatus.OFFLINE
@@ -5519,28 +5483,7 @@ private fun ChatTopBar(
                         if (canPinTitle) onLongClick(label = L.common.addToHomeScreen) { titleMenuOpen = true; true }
                     }
                 ) { chatTitle ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        AgentMark(titleAgent, size = 18.dp)
-                        if (isCloudChat) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                Icons.Filled.Cloud,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.5.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = chatTitle,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                    }
+                    ChatTitleLabel(titleAgent, isCloudChat, chatTitle)
                 }
                 DropdownMenu(expanded = titleMenuOpen, onDismissRequest = { titleMenuOpen = false }) {
                     DropdownMenuItem(
@@ -5654,34 +5597,7 @@ private fun ChatTopBar(
                                 }),
                             contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                    .heightIn(min = 30.dp)
-                                    .padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (hasStatus) {
-                                    Box(Modifier.semantics { contentDescription = statusDescription }) {
-                                        HeaderAgentHealth(agentEntries)
-                                    }
-                                    Spacer(Modifier.width(4.dp))
-                                }
-                                Text(
-                                    text = displayedProjectName,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isChatStarted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (!isChatStarted) {
-                                    Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
+                            ChatProjectLabel(displayedProjectName, isChatStarted, hasStatus, statusDescription, agentEntries)
                         }
                     }
                     ai.antigem.ui.agents.AgentStatusMenu(
@@ -5849,16 +5765,7 @@ private fun ChatTopBar(
                             )
                         }
                         Icon(
-                            imageVector = when (id) {
-                                "more" -> Icons.Default.MoreVert
-                                "run" -> Icons.Outlined.PlayCircle
-                                "ide" -> Icons.Outlined.Code
-                                "terminal" -> Icons.Outlined.Terminal
-                                "browser" -> Icons.Outlined.Language
-                                "notes" -> Icons.Outlined.EditNote
-                                "files" -> Icons.Outlined.FolderOpen
-                                else -> Icons.Outlined.AddComment
-                            },
+                            imageVector = chatShortcutIcon(id),
                             contentDescription = chatHeaderLabels[id] ?: when (id) {
                                 "ide" -> L.chat.screen.openIde
                                 "terminal" -> L.chat.screen.openTerminal
@@ -6019,38 +5926,249 @@ private fun ChatHeaderSurface(
     )
 }
 
+internal val LocalStudioReadOnly = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+@Composable
+private fun chatVoiceItems(
+    agyVoiceChats: Map<String, List<ai.antigem.data.voice.VoiceChatRecord>>,
+    id: String?,
+    isAgyChat: Boolean,
+    voiceCall: ai.antigem.data.voice.AgyVoiceCall.State
+): List<ChatFeedItem.VoiceCall> = remember(agyVoiceChats, id, isAgyChat, voiceCall.active, voiceCall.conversationId, voiceCall.startedAtWall) {
+    if (!isAgyChat || id == null) emptyList() else {
+        val live = voiceCall.active && voiceCall.conversationId == id && voiceCall.startedAtWall > 0
+        buildList {
+            agyVoiceChats[id].orEmpty().forEach { r ->
+                val start = r.startedAtMs ?: return@forEach
+                // the call going on now is shown live, not from an unfinished saved copy
+                if (live && r.stoppedAtMs == null) return@forEach
+                add(ChatFeedItem.VoiceCall("${id}_$start", start, r.durationMs, live = false, record = r))
+            }
+            if (live) add(ChatFeedItem.VoiceCall("${id}_live", voiceCall.startedAtWall, null, live = true, record = null))
+        }.sortedBy { it.startedAt }
+    }
+}
+
+@Composable
+private fun chatHeaderTitle(
+    currentConv: ai.antigem.domain.model.Conversation?,
+    conversations: List<ai.antigem.domain.model.Conversation>
+): String = remember(currentConv?.title, conversations, currentConv?.id) {
+    val fromList = conversations.firstOrNull { it.id == currentConv?.id }
+    val listTitle = fromList?.title?.takeIf {
+        it.isNotBlank() && it != "New Chat" && it != "Conversation"
+    }
+    val activeTitle = currentConv?.title?.takeIf {
+        it.isNotBlank() && it != "New Chat" && it != "Conversation"
+    }
+    listTitle ?: activeTitle ?: currentConv?.title?.takeIf { it.isNotBlank() } ?: L.chat.screen.antigravityChat
+}
+
+@Composable
+private fun chatProjectName(
+    currentConv: ai.antigem.domain.model.Conversation?,
+    isChatStarted: Boolean,
+    isCloudChat: Boolean,
+    isCloudWorkspaceMode: Boolean,
+    selectedCloudWorkspace: String?,
+    cloudProjects: List<ai.antigem.data.agent.agy.AgyCloud.CloudProject>
+): String = remember(currentConv?.workspaceUri, isChatStarted, currentConv?.isCloud, currentConv?.cloudProjectId, cloudProjects, isCloudChat, isCloudWorkspaceMode, selectedCloudWorkspace) {
+    val convUri = currentConv?.workspaceUri
+    if (currentConv?.isCloud == true) {
+        // an Antigravity cloud chat: its cloud project
+        "☁ " + (ai.antigem.data.agent.agy.AgyCloud.projectName(currentConv?.cloudProjectId) ?: L.chat.screen.cloud)
+    } else if (!convUri.isNullOrBlank()) {
+        val workspaceName = ai.antigem.data.remote.HostFileUri.name(convUri).ifBlank { L.common.workspace }
+        // on a cloud chat the root projects folder is the remote workspace folder, not "projects"
+        if (isCloudChat && ai.antigem.data.remote.HostFileUri.toPath(convUri).trimEnd('/').endsWith("/home/projects")) "workspace" else workspaceName
+    } else if (isCloudWorkspaceMode && !selectedCloudWorkspace.isNullOrBlank()) {
+        // fresh cloud chat with no folder of its own yet: the picked remote folder names the pill
+        ai.antigem.data.remote.HostFileUri.name(selectedCloudWorkspace!!).ifBlank { L.common.workspace }
+    } else {
+        if (isChatStarted) L.chat.screen.outside else L.chat.screen.selectProject
+    }
+}
+
+@Composable
+private fun ChatTitleLabel(titleAgent: AgentKind, isCloudChat: Boolean, chatTitle: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        AgentMark(titleAgent, size = 18.dp)
+        if (isCloudChat) {
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                Icons.Filled.Cloud,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(14.5.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = chatTitle,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+    }
+}
+
+@Composable
+private fun ChatProjectLabel(
+    displayedProjectName: String,
+    isChatStarted: Boolean,
+    hasStatus: Boolean = false,
+    statusDescription: String = "",
+    agentEntries: List<ai.antigem.ui.agents.AgentStatusEntry> = emptyList()
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .heightIn(min = 30.dp)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (hasStatus) {
+            Box(Modifier.semantics { contentDescription = statusDescription }) {
+                HeaderAgentHealth(agentEntries)
+            }
+            Spacer(Modifier.width(4.dp))
+        }
+        Text(
+            text = displayedProjectName,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (isChatStarted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (!isChatStarted) {
+            Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private fun chatShortcutIcon(id: String) = when (id) {
+    "more" -> Icons.Default.MoreVert
+    "run" -> Icons.Outlined.PlayCircle
+    "ide" -> Icons.Outlined.Code
+    "terminal" -> Icons.Outlined.Terminal
+    "browser" -> Icons.Outlined.Language
+    "notes" -> Icons.Outlined.EditNote
+    "files" -> Icons.Outlined.FolderOpen
+    else -> Icons.Outlined.AddComment
+}
+
+@Composable
+private fun StudioHeader(vm: ChatViewModel, list: LazyListState, messages: List<ChatMessage>,
+                         conversation: ai.antigem.domain.model.Conversation?, agent: AgentKind, remote: Boolean) {
+    val conversations by vm.conversations.collectAsStateWithLifecycle()
+    val items by vm.chatHeaderItems.collectAsStateWithLifecycle()
+    val workspace by vm.selectedCloudWorkspace.collectAsStateWithLifecycle()
+    val projects by ai.antigem.data.agent.agy.AgyCloud.projects.collectAsStateWithLifecycle()
+    val cloud = agent == AgentKind.DSH || remote
+    val title = chatHeaderTitle(conversation, conversations)
+    val project = chatProjectName(conversation, messages.isNotEmpty(), cloud, cloud, workspace, projects)
+    val maxWidth = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380) 84.dp else 112.dp
+    ChatHeaderSurface(
+        listState = list, messages = messages,
+        navigationIcon = {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Menu, null, tint = MaterialTheme.colorScheme.onSurface)
+            }
+        },
+        title = {
+            Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { ChatTitleLabel(agent, cloud, title) }
+                Box(Modifier.sizeIn(minWidth = 48.dp, maxWidth = maxWidth, minHeight = 48.dp),
+                    contentAlignment = Alignment.Center) {
+                    ChatProjectLabel(project, messages.isNotEmpty())
+                }
+                if ("core" in items) StudioHeaderIcon(Icons.Outlined.Dashboard)
+                if (!conversation?.id.isNullOrBlank()) StudioHeaderIcon(Icons.Outlined.PictureInPictureAlt)
+                items.forEach { id ->
+                    if (id in listOf("newchat", "ide", "terminal", "browser", "more", "notes", "files", "run")) {
+                        StudioHeaderIcon(chatShortcutIcon(id))
+                    }
+                }
+            }
+        },
+        actions = {}
+    )
+}
+
+@Composable
+private fun StudioHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Spacer(Modifier.width(4.dp))
+    Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f))
+    }
+}
+
+// Raw pointer deltas are negative on swipe up. A non-reversed LazyColumn advances on positive deltas.
+internal fun Modifier.studioFeedScroll(list: LazyListState, interactive: Boolean) =
+    scrollable(list, Orientation.Vertical, enabled = interactive, reverseDirection = true)
+        .pointerInput(Unit) { detectTapGestures {} }
+
 /** The visible chat without ChatScreen's lifecycle, navigation, history loads or send bindings.
  * Only the transparent scroll surface receives gestures. The feed has no mutation target. */
 @Composable
 internal fun StudioChatContent(vm: ChatViewModel, interactive: Boolean) {
-    val conversation by vm.currentConversation.collectAsState()
-    val messages by vm.messages.collectAsState()
-    val modelId by vm.selectedModelId.collectAsState()
-    val models by vm.availableModels.collectAsState()
-    val quotas by vm.quotas.collectAsState()
-    val thinking by vm.thinkingPreference.collectAsState()
-    val streaming by vm.isStreaming.collectAsState()
-    val agent by vm.activeAgent.collectAsState()
-    val hideHeader by vm.chatHeaderHidden.collectAsState()
-    val grouped by vm.groupAgentSteps.collectAsState()
-    val minimum by vm.groupStepsMin.collectAsState()
-    val stats by vm.showMessageStats.collectAsState()
-    val fontScale by vm.chatFontScale.collectAsState(initial = 1f)
+    val conversation by vm.currentConversation.collectAsStateWithLifecycle()
+    val messages by vm.messages.collectAsStateWithLifecycle()
+    val modelId by vm.selectedModelId.collectAsStateWithLifecycle()
+    val models by vm.availableModels.collectAsStateWithLifecycle()
+    val quotas by vm.quotas.collectAsStateWithLifecycle()
+    val thinking by vm.thinkingPreference.collectAsStateWithLifecycle()
+    val running by vm.isCurrentChatActivelyRunning.collectAsStateWithLifecycle()
+    val agent by vm.activeAgent.collectAsStateWithLifecycle()
+    val hideHeader by vm.chatHeaderHidden.collectAsStateWithLifecycle()
+    val grouped by vm.groupAgentSteps.collectAsStateWithLifecycle()
+    val minimum by vm.groupStepsMin.collectAsStateWithLifecycle()
+    val stats by vm.showMessageStats.collectAsStateWithLifecycle()
+    val fontScale by vm.chatFontScale.collectAsStateWithLifecycle(initialValue = 1f)
+    val remote by vm.activeRemoteTarget.collectAsStateWithLifecycle()
+    val checkpoints by vm.messageCheckpoints.collectAsStateWithLifecycle()
+    val artifacts by vm.artifacts.collectAsStateWithLifecycle()
+    val pending by vm.pendingQueuedUserMessage.collectAsStateWithLifecycle()
+    val agy = agent == AgentKind.AGY
+    val voice = if (agy) ai.antigem.data.voice.AgyVoiceCall.state.collectAsStateWithLifecycle().value else null
+    val calls = if (voice != null) {
+        val history by ai.antigem.data.voice.AgyVoiceChats.chats.collectAsStateWithLifecycle()
+        chatVoiceItems(history, conversation?.id, true, voice)
+    } else emptyList()
+    val codex = if (remote) vm.remoteCodexBackend else vm.codexBackend
+    val openCode = if (remote) vm.remoteOpenCodeBackend else vm.openCodeBackend
+    val waiting = when (agent) {
+        AgentKind.CLAUDE -> vm.claudeBackend.pendingPermissions.collectAsStateWithLifecycle().value.isNotEmpty()
+        AgentKind.CODEX -> codex.pendingApprovals.collectAsStateWithLifecycle().value.isNotEmpty()
+        AgentKind.OPENCODE -> openCode.pendingPermissions.collectAsStateWithLifecycle().value.isNotEmpty()
+        AgentKind.DSH -> vm.dshBackend.pendingApprovals.collectAsStateWithLifecycle().value.isNotEmpty()
+        else -> false
+    } || messages.lastOrNull()?.toolCalls.orEmpty().any {
+        it.status == "PENDING_APPROVAL" || it.status == "AWAITING_CHOICE"
+    }
     val model = models.firstOrNull { it.id == modelId || it.key == modelId }
         ?: AiModel(modelId, modelId.ifBlank { L.chat.screen.chooseModel })
     val id = conversation?.id.orEmpty()
     key(id, agent) {
         val input = remember { TextFieldState() }
         val groups = remember { mutableStateMapOf<String, Boolean>() }
-        val feedInput = remember(messages, modelId, models) {
+        val feedInput = remember(messages, modelId, models, calls) {
             FeedInput(id, messages, modelId, { name ->
                 models.firstOrNull { it.id == name || it.key == name }?.displayName ?: name
-            }, emptyList())
+            }, calls)
         }
         val latest by rememberUpdatedState(feedInput)
-        var snapshot by remember(messages.isEmpty()) { mutableStateOf<FeedSnapshot?>(null) }
-        LaunchedEffect(messages.isEmpty()) {
-            if (messages.isEmpty()) return@LaunchedEffect
+        val empty = messages.isEmpty() && calls.isEmpty()
+        var snapshot by remember(empty) { mutableStateOf<FeedSnapshot?>(null) }
+        LaunchedEffect(empty) {
+            if (empty) return@LaunchedEffect
             snapshotFlow { latest }.conflate().collect { request ->
                 snapshot = withContext(Dispatchers.Default) { FeedSnapshot.build(request) }
             }
@@ -6062,49 +6180,64 @@ internal fun StudioChatContent(vm: ChatViewModel, interactive: Boolean) {
         val latch = remember { object : NestedScrollConnection {} }
         Column(Modifier.fillMaxSize().clearAndSetSemantics {}) {
             if (hideHeader) Spacer(Modifier.statusBarsPadding())
-            else ChatHeaderSurface(
-                listState = list,
-                messages = messages,
-                navigationIcon = { Icon(Icons.Filled.Menu, null, Modifier.padding(horizontal = 12.dp)) },
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        AgentMark(agent, size = 18.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            conversation?.title?.takeIf { it.isNotBlank() } ?: L.chat.screen.antigravityChat,
-                            fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                actions = {}
-            )
+            else StudioHeader(vm, list, messages, conversation, agent, remote)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 ChatFeedSection(
                     viewModel = null, context = LocalContext.current, listState = list,
                     feedItems = rows, feedWindow = null, latestRowMessages = snapshot?.messages.orEmpty(),
                     chatFontScale = fontScale, inputState = input, scrollAwayLatch = latch,
                     currentConv = conversation, selectedModelId = modelId, summarizingModelName = model.displayName,
-                    pendingQueuedUserMessage = null, messageCheckpoints = emptyMap(), artifacts = emptyList(),
+                    pendingQueuedUserMessage = pending, messageCheckpoints = checkpoints, artifacts = artifacts,
                     showMessageStats = stats, isDevModeEnabled = false, isReadOnlyChat = true,
                     isAgyChat = agent == AgentKind.AGY, isClaudeChat = agent == AgentKind.CLAUDE,
                     isOpenCodeChat = agent == AgentKind.OPENCODE, isCodexChat = agent == AgentKind.CODEX,
-                    claudeCompacting = false, agyCompacting = false, showWorkingRow = streaming && rows.lastOrNull() !is ChatFeedItem.AssistantFooter,
+                    claudeCompacting = agent == AgentKind.CLAUDE && vm.claudeBackend.isCompacting.collectAsStateWithLifecycle().value,
+                    agyCompacting = agy && vm.agyBackend.isCompacting.collectAsStateWithLifecycle().value,
+                    showWorkingRow = (running || messages.lastOrNull()?.isStreaming == true) &&
+                        !waiting && rows.lastOrNull() !is ChatFeedItem.AssistantFooter,
                     openStepGroups = groups, onShowArtifactsDrawerChange = {}, onOpenVoiceTranscriptChange = {},
                     onPendingMessageActionChange = {}, onRestoreSheetForChange = {}, onShowRawPayloadDialogChange = {},
                     onCarryingFloatingDraftChange = {}, onUserSentMessage = {}
                 )
-                Box(Modifier.matchParentSize()
-                    .scrollable(list, Orientation.Vertical, enabled = interactive, reverseDirection = true)
-                    .pointerInput(Unit) { detectTapGestures {} })
+                Box(Modifier.matchParentSize().studioFeedScroll(list, interactive))
             }
-            Box(Modifier.fillMaxWidth()) {
-                ChatInputBar(
-                    selectedModel = model, quota = quotas.firstOrNull { it.modelId == modelId },
-                    thinkingPreference = thinking, textFieldState = input, isStreaming = streaming,
-                    onOpenModelSelector = {}, onOpenThinkingSelector = {}, onSendMessage = {},
-                    onStopStreaming = {}, voiceEnabled = false, voiceNotesEnabled = false
-                )
+            val managed by ai.antigem.data.chat.ChatReadOnly.readOnlyIds.collectAsStateWithLifecycle()
+            if (conversation?.readOnly != true) Box(Modifier.fillMaxWidth().focusProperties { canFocus = false }) {
+                CompositionLocalProvider(LocalStudioReadOnly provides true) {
+                    if (id in managed) {
+                        ReadOnlyViewerBar(null, running, onStop = {}, onTakeOver = {})
+                    } else Column {
+                        when (agent) {
+                            AgentKind.AGY -> AgyControlsStrip(vm, conversation?.isCloud == true,
+                                hubOnline = false, onOpenPermissionSettings = {}, onCompact = null)
+                            AgentKind.CLAUDE -> ai.antigem.ui.claude.ClaudeControlsStrip(vm.claudeBackend, vm.claudePrefs)
+                            AgentKind.CODEX -> ai.antigem.ui.codex.CodexControlsStrip(codex)
+                            AgentKind.OPENCODE -> ai.antigem.ui.opencode.OpenCodeControlsStrip(openCode)
+                            AgentKind.LOCAL -> ai.antigem.ui.local.LocalControlsStrip(vm.localBackend)
+                            AgentKind.DSH -> ai.antigem.ui.dsh.DshControlsStrip(vm.dshBackend)
+                        }
+                        val connection by vm.systemConnectionState.collectAsStateWithLifecycle()
+                        val locked by vm.composerLocked.collectAsStateWithLifecycle()
+                        val queued by vm.queuedMessages.collectAsStateWithLifecycle()
+                        val background by vm.isCurrentChatBackgroundActive.collectAsStateWithLifecycle()
+                        val enabled by vm.enabledModels.collectAsStateWithLifecycle()
+                        val groupedModel = agy && model.groupKey.isNotBlank() && model.baseName.isNotBlank() &&
+                            enabled.count { it.groupKey == model.groupKey } > 1
+                        ChatInputBar(
+                            selectedModel = if (groupedModel) model.copy(displayName = model.baseName) else model,
+                            quota = quotas.firstOrNull { it.modelId == modelId },
+                            thinkingPreference = thinking, textFieldState = input, isStreaming = running,
+                            isBackgroundActive = background, queuedMessages = queued,
+                            isOnline = !agy || connection.canSend, isAuth = !agy || connection.isAuth,
+                            composerLocked = locked, onToggleComposerLock = {},
+                            onToggleSlashCommands = if (agent == AgentKind.CLAUDE || agent == AgentKind.LOCAL) null else ({}),
+                            onOpenModelSelector = {}, onOpenThinkingSelector = {}, onSendMessage = {},
+                            onStopStreaming = {}, voiceEnabled = true, voiceNotesEnabled = agy,
+                            onStartVoiceCall = if (agy) ({}) else null, voiceCallActive = voice?.active == true,
+                            artifactsCount = artifacts.size, onShowArtifacts = {}
+                        )
+                    }
+                }
                 Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures {} })
             }
         }
@@ -6250,7 +6383,7 @@ private fun ChatFeedSection(
                     is ChatFeedItem.Divider -> ai.antigem.ui.components.WaveDivider(label = feedItem.label)
                     is ChatFeedItem.OlderLoader -> FeedOlderLoaderRow(stopped = feedWindow?.olderStopped == true)
                     is ChatFeedItem.VoiceCall -> ai.antigem.ui.voice.VoiceCallMarker(feedItem) {
-                        if (feedItem.live) ai.antigem.data.voice.AgyVoiceCall.setMinimized(false)
+                        if (feedItem.live && viewModel != null) ai.antigem.data.voice.AgyVoiceCall.setMinimized(false)
                         else onOpenVoiceTranscriptChange(feedItem.record)
                     }
                     is ChatFeedItem.JarvisEvent -> Unit

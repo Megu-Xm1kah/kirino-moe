@@ -169,6 +169,7 @@ fun ControlChip(
         // TalkBack on: a tappable chip is at least 48dp (nothing changes otherwise)
         modifier = modifier.a11yMinTouchTarget(LocalTalkBackOn.current && (onClick != null || onLongClick != null)).clip(shape).then(
             when {
+                ai.antigem.ui.chat.LocalStudioReadOnly.current -> Modifier
                 onLongClick != null -> Modifier.combinedClickable(
                     onLongClickLabel = onLongClickLabel,
                     onLongClick = onLongClick,

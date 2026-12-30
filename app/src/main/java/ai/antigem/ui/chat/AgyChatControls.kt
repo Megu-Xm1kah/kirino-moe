@@ -161,7 +161,8 @@ fun AgyControlsStrip(
         else viewModel.agyBackend.contextUsage.collectAsState().value
     // the presets are the hub's settings: read here once the hub answers (the Settings page reads them again when it
     // opens). A hub that just started can miss the first read, so it is tried a few times.
-    LaunchedEffect(hubOnline) {
+    val studio = LocalStudioReadOnly.current
+    if (!studio) LaunchedEffect(hubOnline) {
         if (!hubOnline) return@LaunchedEffect
         repeat(3) {
             if (viewModel.globalSecuritySettings.value != null) return@LaunchedEffect
@@ -184,7 +185,7 @@ fun AgyControlsStrip(
     // the chosen model's own limit: switching models changes it at once (the hub's reading follows with the next reply)
     val maxTokens = model?.contextLimit?.takeIf { !remote && it > 0 } ?: usage?.max_context_tokens ?: 0
     // an agy older than AntiGem needs: asks to update it (Settings → Account & CLI), before the strip may leave early
-    ai.antigem.ui.agents.AgyUpdateDialog(hubOnline) { viewModel.requestSettingsSection("AGY_CLI") }
+    if (!studio) ai.antigem.ui.agents.AgyUpdateDialog(hubOnline) { viewModel.requestSettingsSection("AGY_CLI") }
     // Browser chip: agy's own web page for local chats (a cloud chat runs in Google's cloud)
     val browserChip = !isCloud
 

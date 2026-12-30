@@ -134,7 +134,8 @@ fun ClaudeControlsStrip(
     val appliedEffort by backend.appliedEffort.collectAsState()
     val androidContext = androidx.compose.ui.platform.LocalContext.current
     // a control the CLI refused is reverted; say why
-    LaunchedEffect(Unit) {
+    val studio = ai.antigem.ui.chat.LocalStudioReadOnly.current
+    if (!studio) LaunchedEffect(Unit) {
         backend.controlMessages.collect { android.widget.Toast.makeText(androidContext, it, android.widget.Toast.LENGTH_LONG).show() }
     }
 
@@ -149,7 +150,7 @@ fun ClaudeControlsStrip(
     // re-evaluate the cache timer every 30 s, only while the strip is on screen
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(lifecycleOwner) {
+    if (!studio) LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 delay(30_000)
