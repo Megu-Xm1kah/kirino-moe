@@ -896,16 +896,9 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
     // Studio renders actual feed items but must never open the sender's chat.
     val interactive = !LocalStudioReadOnly.current && LocalFeedItem.current != null
     val windowColors = LocalWindowColors.current
-    val accent = view.agent?.accent() ?: MaterialTheme.colorScheme.onSurfaceVariant
     val reply = view.latestReply
     var showDetails by remember(view, receiver) { mutableStateOf(false) }
-    val statusText = buildString {
-        append(view.status)
-        if (view.timedOut) {
-            if (isNotEmpty()) append(" · ")
-            append(L.components.messageBubble.agentTimedOut)
-        }
-    }
+    var matchedModel by remember(view, receiver) { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -915,36 +908,15 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (chatId != null) {
-                view.agent?.let { AgentMark(it, size = 22.dp) }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        view.title.ifBlank { L.components.messageBubble.callbackAgent(view.agentName) },
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (view.title.isNotBlank()) {
-                        Text(view.agentName, fontSize = 11.sp, color = accent)
-                    }
-                }
-            } else AgentPromptBadge(view)
-            if (statusText.isNotBlank()) {
-                Text(
-                    text = statusText,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = accent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .widthIn(max = 112.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(accent.copy(alpha = 0.10f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-            }
+            view.agent?.let { AgentMark(it, size = 22.dp) }
+            Text(
+                view.title.ifBlank { L.components.messageBubble.latestReply },
+                modifier = Modifier.weight(1f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             if (chatId != null && interactive) {
                 val links = LocalFileLinkHandler.current
                 IconButton(
@@ -956,6 +928,7 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
             }
         }
 
+        CallbackMetadata(view, matchedModel)
         view.errorKind?.let {
             Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
         }
@@ -996,7 +969,9 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
         }
     }
     if (interactive && showDetails && chatId != null) {
-        CallbackDetails(view, receiver, chatId, statusText) { showDetails = false }
+        CallbackDetails(view, receiver, chatId, matchedModel, onModelMatched = { matchedModel = it }) {
+            showDetails = false
+        }
     }
 }
 

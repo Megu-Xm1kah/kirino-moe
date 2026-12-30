@@ -34,6 +34,19 @@ internal fun formatCallbackModel(model: String?, effort: String? = null): Callba
 
 internal enum class CallbackOutcome { FINISHED, WAITING, ERROR, BUSY, UNKNOWN }
 
+@Composable
+internal fun CallbackMetadata(view: AgentPromptView, matchedModel: String?) {
+    CallbackMetadata(
+        harness = view.agentName,
+        status = view.status,
+        model = matchedModel ?: view.workerModel,
+        configuredEffort = view.configuredEffort,
+        waiting = view.waiting.isNotBlank(),
+        error = view.errorKind != null,
+        timedOut = view.timedOut
+    )
+}
+
 internal fun callbackOutcome(status: String, waiting: Boolean, error: Boolean, timedOut: Boolean): CallbackOutcome {
     val state = status.trim().lowercase().removeSuffix(" (busy)")
     return when {
@@ -78,9 +91,12 @@ internal fun CallbackMetadata(
         if (info.model.isNotEmpty()) MetadataItem(Icons.Outlined.Memory, info.model, description = L.components.tokenUsageDetails.model)
         if (info.effort != null) {
             MetadataItem(Icons.Outlined.Psychology, info.effort, description = L.common.reasoning)
-        } else if (!configuredEffort.isNullOrBlank()) {
-            MetadataItem(Icons.Outlined.Tune, configuredEffort, description = L.common.reasoning)
         }
+        if (!configuredEffort.isNullOrBlank() && !configuredEffort.equals(info.effort, ignoreCase = true)) {
+            MetadataItem(Icons.Outlined.Tune, "${L.components.chatTelemetry.configured} · $configuredEffort",
+                description = L.common.reasoning)
+        }
+        if (timedOut) MetadataItem(Icons.Outlined.Timer, L.components.messageBubble.agentTimedOut)
     }
 }
 

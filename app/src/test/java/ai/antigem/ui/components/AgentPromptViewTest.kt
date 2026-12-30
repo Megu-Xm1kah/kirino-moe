@@ -1,7 +1,10 @@
 package ai.antigem.ui.components
 
 import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.QueuedMessage
+import ai.antigem.domain.model.TokenUsage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -25,30 +28,79 @@ class AgentPromptViewTest {
         strictCallback = true
     )!!
 
+    private fun assistant(text: String, usage: String? = null, model: String? = null) = ChatMessage(
+        conversationId = id, role = MessageRole.ASSISTANT, content = text,
+        tokenUsage = TokenUsage(model = usage), modelId = model
+    )
+
+    private fun withWorker(json: String, reply: String = "ok") =
+        envelope(reply).replaceFirst("status: idle", "status: idle\nworker: $json")
+
+    @Test fun workerHeaderCoexistsWithWaitingTimeoutAndError() {
+        val json = """{"model":"worker-v2","configured_effort":"high"}"""
+        val prompt = withWorker(json, "answer\nerror_kind: auth")
+            .replace("settled:", "still busy after 5m:")
+            .replace("latest reply:", "waiting: approval\nlatest reply:")
+        val view = parseAgentPrompt(prompt, true)!!
+        assertEquals("worker-v2", view.workerModel)
+        assertEquals("high", view.configuredEffort)
+        assertEquals("approval", view.waiting)
+        assertEquals("answer", view.latestReply)
+        assertEquals("auth", view.errorKind)
+        assertTrue(view.timedOut)
+        assertNull(parseAgentPrompt(prompt.replace("chat: $id", "chat: different"), true))
+    }
+
+    @Test fun malformedOptionalWorkerDoesNotHideReply() {
+        for (json in listOf("{broken", "[]", """{"model":false,"configured_effort":3}""")) {
+            val view = parseAgentPrompt(withWorker(json), true)!!
+            assertNull(view.workerModel)
+            assertNull(view.configuredEffort)
+            assertEquals("ok", view.latestReply)
+        }
+    }
+
+    @Test fun legacyAndModernRepliesKeepWorkerMarkersAsText() {
+        val reply = "first\nworker: {\"model\":\"quoted\"}\nwaiting: text\nlast"
+        val legacy = parseAgentPrompt(envelope(reply), true)!!
+        assertNull(legacy.workerModel)
+        assertNull(legacy.configuredEffort)
+        assertEquals(reply, legacy.latestReply)
+        val modern = parseAgentPrompt(withWorker("""{"model":"snapshot"}""", reply), true)!!
+        assertEquals("snapshot", modern.workerModel)
+        assertEquals(reply, modern.latestReply)
+    }
+
     @Test fun olderCallbackFindsItsCleanedReplyAfterANewerTurn() {
         val view = partial()
         assertEquals("quota", view.errorKind)
         assertEquals(preview, view.latestReply)
-        assertEquals(original, originalCallbackReply(view, sequenceOf(
-            "<thinking>private</thinking>$original", "newer reply"
+        assertEquals(CallbackMatch(original, "used"), matchCallback(view, sequenceOf(
+            assistant("<thinking>private</thinking>$original", "used", "other"),
+            assistant("newer reply", "newer")
         )))
     }
 
     @Test fun missingAndMismatchedHistoryStayPartial() {
         val view = partial()
-        assertNull(originalCallbackReply(view, emptySequence()))
-        assertNull(originalCallbackReply(view, sequenceOf(
-            "x" + original.drop(1), original.dropLast(1) + "x", head + "b".repeat(457) + tail
+        assertNull(matchCallback(view, emptySequence()))
+        assertNull(matchCallback(view, sequenceOf(
+            assistant("x" + original.drop(1)), assistant(original.dropLast(1) + "x"),
+            assistant(head + "b".repeat(457) + tail)
         )))
     }
 
     @Test fun ambiguousOmittedMiddleCannotBeRecovered() {
-        assertNull(originalCallbackReply(partial(), sequenceOf(original, head + "c".repeat(456) + tail)))
+        assertNull(matchCallback(partial(), sequenceOf(assistant(original), assistant(head + "c".repeat(456) + tail))))
     }
 
-    @Test fun completeCallbackDoesNotConsultHistory() {
-        val view = parseAgentPrompt(envelope("already complete"), true)!!
-        assertEquals("already complete", originalCallbackReply(view, sequence { error("unexpected read") }))
+    @Test fun completeReplyUsesOnlyExactTurnMetadataAndKeepsSnapshotWithoutHistory() {
+        val view = parseAgentPrompt(withWorker("""{"model":"snapshot"}"""), true)!!
+        val match = matchCallback(view, sequenceOf(assistant("ok", " ", "turn"), assistant("ok!", "wrong")))
+        assertEquals(CallbackMatch("ok", "turn"), match)
+        assertNull(matchCallback(view, emptySequence()))
+        assertEquals("snapshot", view.workerModel)
+        assertEquals("ok", view.latestReply)
     }
 
     @Test fun onlyVerifiedCallbacksWithoutAttachmentsCanCollapse() {

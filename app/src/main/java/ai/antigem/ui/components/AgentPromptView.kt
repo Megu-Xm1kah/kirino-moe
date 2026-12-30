@@ -19,6 +19,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.i18n.L
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * A user-role prompt another agent sent ([ai.antigem.data.chat.ChatMcp]'s chat_prompt) or a reply_to callback,
@@ -38,7 +41,9 @@ internal data class AgentPromptView(
     val body: String = "",
     val callbackChatId: String? = null,
     val replyTruncated: Boolean = false,
-    val errorKind: String? = null
+    val errorKind: String? = null,
+    val workerModel: String? = null,
+    val configuredEffort: String? = null
 )
 
 // "[from codex chat 1234-…]" at the very start; the rest is the prompt. Only a known harness and a
@@ -56,6 +61,11 @@ private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA
 private const val DETAILS_PREFIX = "Details: chat_status with id "
 private const val DETAILS_CONTINUE = "; continue: chat_prompt with id "
 private const val REPLY_PREFIX = "latest reply: "
+private const val WORKER_PREFIX = "worker: "
+
+private fun JsonObject.workerField(key: String): String? =
+    (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+        ?.takeIf { it.isNotEmpty() && it.none(Char::isISOControl) }
 
 /** The prompt another agent sent, or null for a normal user message. */
 internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false): AgentPromptView? {
@@ -82,7 +92,7 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
     val body = if (errorKind == null) fields else fields.substringBeforeLast('\n')
     val lines = body.lines()
 
-    // the header lines in the order they are written: head, chat, status, [waiting], [latest reply + body]
+    // head, chat, status, [worker], [waiting], [latest reply + body]
     var at = 0
     val head = lines.getOrNull(at).orEmpty().trim().also { at++ }
     val timedOut = head.startsWith("still busy after ")
@@ -109,9 +119,17 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
     var status = ""
     var waiting = ""
     var latestReply = ""
+    var worker: JsonObject? = null
     while (at < lines.size) {
         val line = lines[at]
         when {
+            at == 3 && status.isNotBlank() && line.startsWith(WORKER_PREFIX) -> {
+                // Optional metadata can be damaged without invalidating the rest of the envelope.
+                worker = runCatching {
+                    Json.parseToJsonElement(line.removePrefix(WORKER_PREFIX)) as? JsonObject
+                }.getOrNull()
+                at++
+            }
             line.startsWith("chat: ") -> {
                 if (strictCallback && at != 1) return null
                 at++
@@ -150,7 +168,9 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
         waiting = waiting,
         callbackChatId = if (strictCallback) chatId else null,
         replyTruncated = truncated,
-        errorKind = errorKind
+        errorKind = errorKind,
+        workerModel = worker?.workerField("model"),
+        configuredEffort = worker?.workerField("configured_effort")
     )
 }
 

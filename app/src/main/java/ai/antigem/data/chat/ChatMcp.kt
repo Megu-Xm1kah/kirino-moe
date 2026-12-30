@@ -2132,12 +2132,11 @@ object ChatMcp {
         val lastAssistant = messages.lastOrNull { it.role == MessageRole.ASSISTANT }
         val model = replyMessage?.tokenUsage?.model?.takeIf { it.isNotBlank() } ?: replyMessage?.modelId
         // A live setting at delivery, never evidence of the effort used by an older reply.
-        val onScreen = vm.currentConversation.value?.id == target
         val configuredEffort = when (agent) {
-            AgentKind.CLAUDE -> (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(target))?.effort?.value
-            AgentKind.CODEX -> (if (onScreen) vm.codexBackend else JarvisDriver.codexOf(target))?.effort?.value
-            AgentKind.DSH -> (if (onScreen) vm.dshBackend else JarvisDriver.dshOf(target))?.effort?.value
-            AgentKind.OPENCODE -> (if (onScreen) vm.openCodeBackend else JarvisDriver.openCodeOf(target))?.variant?.value
+            AgentKind.CLAUDE -> claudeOf(vm, target)?.effort?.value
+            AgentKind.CODEX -> codexOf(vm, target)?.effort?.value
+            AgentKind.DSH -> dshOf(vm, target)?.effort?.value
+            AgentKind.OPENCODE -> openCodeOf(vm, target)?.variant?.value
             else -> null
         }
         val waiting = waitingJson(vm, target)
