@@ -81,6 +81,16 @@ class WorkerActivityTest {
         assertEquals(summary.tools, turn.tools)
         assertEquals(summary.thoughts, turn.thoughts)
         assertTrue(turn.thinking)
+
+        val view = ai.antigem.ui.components.AgentPromptView(AgentKind.AGY, "AGY", true, latestReply = "finished")
+        val callback = ai.antigem.ui.components.matchCallback(view, sequenceOf(
+            prompt, message.copy(isStreaming = false, content = "$content\n\nfinished"),
+            prompt.copy(id = "later"), reply.copy(content = "another result")
+        ))
+        val matched = requireNotNull(callback?.turn)
+        assertEquals(prompt.id, matched.id)
+        assertEquals(37, matched.tools)
+        assertEquals(10, matched.thoughts)
     }
 
     @Test fun countVisibleReasoningOnlyOnceAndIgnoreLiteralOrEncryptedMarkers() {

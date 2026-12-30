@@ -98,7 +98,8 @@ object ChatMarkup {
 
     /** Consume exactly the same thought block for Markdown and for activity counters. */
     internal fun readThought(
-        lines: List<String>, start: Int, emit: (String, Long?, Boolean) -> Unit
+        lines: List<String>, start: Int, captureText: Boolean = true,
+        emit: (String, Long?, Boolean) -> Unit
     ): Int {
         val line = lines[start].trim()
         if (!line.startsWith('<') || !line.contains("thought", ignoreCase = true)) return start
@@ -130,7 +131,14 @@ object ChatMarkup {
             blocks.forEach { (head, text) -> report(head, text, true) }
             return start + 1
         }
-        val body = StringBuilder()
+        // Counting ordinary blocks needs only the first non-blank line. Encrypted payloads
+        // still use the complete body so visibleReasoning applies its paragraph rules.
+        val body = if (captureText) StringBuilder() else null
+        var firstText = ""
+        fun appendPart(part: String) {
+            if (body != null) body.appendLine(part)
+            else if (firstText.isEmpty() && part.isNotBlank()) firstText = part
+        }
         if (!comment) {
             val rest = line.substring(opener.value.length)
             val end = tagClose.find(rest)
@@ -138,7 +146,7 @@ object ChatMarkup {
                 report(opener, rest.substring(0, end.range.first), true)
                 return start + 1
             }
-            if (rest.isNotBlank()) body.appendLine(rest.trim())
+            if (rest.isNotBlank()) appendPart(rest.trim())
         }
         var fence = 0
         var index = start + 1
@@ -150,14 +158,14 @@ object ChatMarkup {
             } else {
                 fence = openerFence(part) ?: 0
                 if (fence == 0 && (if (comment) thoughtClose.matches(trimmed) else tagClose.containsMatchIn(trimmed))) {
-                    if (!comment) body.append(trimmed.replace(tagClose, "").trim())
-                    report(opener, body.toString(), true)
+                    if (!comment) appendPart(trimmed.replace(tagClose, "").trim())
+                    report(opener, body?.toString() ?: firstText, true)
                     return index
                 }
             }
-            body.appendLine(part)
+            appendPart(part)
         }
-        report(opener, body.toString(), false)
+        report(opener, body?.toString() ?: firstText, false)
         return index
     }
 
@@ -169,6 +177,7 @@ object ChatMarkup {
         var streaming = false
         if (content.contains('<') && content.contains("thought", ignoreCase = true)) {
             val lines = content.lines()
+            val encrypted = content.contains("rt1.")
             var fence = 0
             var hiddenUntil: String? = null
             var i = 0
@@ -182,7 +191,10 @@ object ChatMarkup {
                 } else {
                     fence = openerFence(line) ?: 0
                     if (fence == 0 && line.startsWith('<')) {
-                        val next = readThought(lines, i) { _, _, active -> count++; streaming = active }
+                        val next = readThought(lines, i, captureText = encrypted) { _, _, active ->
+                            count++
+                            streaming = active
+                        }
                         if (next > i) {
                             i = next
                             continue
