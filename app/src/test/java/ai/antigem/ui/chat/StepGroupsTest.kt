@@ -90,7 +90,23 @@ class StepGroupsTest {
     private val named = MarkdownBlock.AgentTool(ToolCall(command = "", name = "system_notice"))
     private val rows = listOf(row(0), row(1, notice), row(2, named), row(3), row(4, notice))
 
-    @Test fun noticesAndFootersPreserveOneRunAndExpandedOrder() {
+    @Test fun promptsAndErrorsRemainAccessibleAcrossAssistantFooters() {
+        val message = ChatMessage(id = "reply", conversationId = "timeline",
+            role = MessageRole.ASSISTANT, content = "", isStreaming = true)
+        val pending = row(1, MarkdownBlock.AgentTool(ToolCall(command = "approve", status = "PENDING_APPROVAL")))
+        val error = row(2, MarkdownBlock.AgentError(title = "Error"))
+        val footer = ChatFeedItem.AssistantFooter(message)
+        val input = listOf(row(0), pending, error, footer, row(3).copy(messageId = "next"))
+        val closed = StepGroups.apply(input, true, 2, emptySet(), listOf(message))
+        val group = closed.filterIsInstance<StepGroup>().single()
+        assertTrue(group.waiting)
+        assertFalse(group.live)
+        assertEquals(listOf(pending, error, footer), closed.drop(1))
+        val open = StepGroups.apply(input, true, 2, setOf(group.key), listOf(message))
+        assertEquals(input.map { it.key }, open.drop(1).map { it.key })
+    }
+
+    @Test fun noticesPreserveOneRunAndExpandedOrder() {
         val first = (0..32).map { row(it, MarkdownBlock.AgentTool(ToolCall(command = "a"))) }
         val last = (35..100).map { row(it, MarkdownBlock.AgentTool(ToolCall(command = "b"))).copy(messageId = "b") }
         val input = first + row(33, notice) + row(34, named) + last

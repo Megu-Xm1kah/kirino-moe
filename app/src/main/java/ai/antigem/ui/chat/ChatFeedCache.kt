@@ -199,6 +199,7 @@ object StepGroups {
                         val status = row.block.toolCall.status
                         if (status == "PENDING_APPROVAL" || status == "AWAITING_CHOICE") waiting = true
                     }
+                    row is ChatFeedItem.AssistantBlock && row.block is MarkdownBlock.AgentError -> Unit
                     row is ChatFeedItem.AssistantFooter || row is ChatFeedItem.Summary ||
                         row is ChatFeedItem.JarvisEvent || row is ChatFeedItem.Divider -> Unit
                     else -> break
@@ -241,8 +242,12 @@ object StepGroups {
                 connectedAbove = connected, waiting = waiting))
             for (index in start until i) {
                 val row = items[index]
-                if (!isStep(row)) out.add(row)
-                else if (open) out.add((row as ChatFeedItem.AssistantBlock).copy(timelineEnd = index == i - 1))
+                when {
+                    row is ChatFeedItem.AssistantFooter -> out.add(if (open) row.copy(onTimeline = true) else row)
+                    row !is ChatFeedItem.AssistantBlock -> out.add(row)
+                    open -> out.add(row.copy(timelineEnd = index == i - 1))
+                    !isStep(row) -> out.add(row)
+                }
             }
         }
         return out
