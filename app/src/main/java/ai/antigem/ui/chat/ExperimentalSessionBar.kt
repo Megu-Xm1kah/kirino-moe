@@ -6,19 +6,29 @@ import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
 import ai.antigem.i18n.L
 import ai.antigem.ui.agents.AgentMark
-import ai.antigem.ui.components.accent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.HourglassEmpty
 import ai.antigem.data.attention.AttentionHub
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,54 +128,97 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
     var expanded by remember(chat.id, expandable) { mutableStateOf(false) }
     val waiting = workers.count { it.id in session.waiting }
     val running = workers.size - waiting
-    val label = MaterialTheme.typography.labelSmall
-    val tint = MaterialTheme.colorScheme.primary
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().then(
-                if (expandable) Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) {
-                    expanded = !expanded
-                } else Modifier
-            ).padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(L.chat.experimentalWorkers, style = label, modifier = Modifier.weight(1f),
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (running > 0) Text("${L.drawer.chatHistoryDrawer.running} $running", style = label, color = tint)
-            if (waiting > 0) Text("${L.jarvis.commandCenter.waitingForYou} $waiting", style = label, color = tint)
-            if (expandable) Icon(
-                if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                null, Modifier.size(16.dp)
-            )
-        }
-        if (expanded && !previewOnly) {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 192.dp)) {
-                items(workers, key = { it.id }) { worker ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
-                            if (vm.currentConversation.value?.id == chat.id) {
-                                expanded = false
-                                onOpenWorker?.invoke(chat.id, worker)
+    val colors = MaterialTheme.colorScheme
+    val angle by animateFloatAsState(if (expanded) 180f else 0f, label = "Workers")
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surfaceContainerHigh,
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, colors.outlineVariant)
+    ) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().then(
+                    if (expandable) Modifier.heightIn(min = 52.dp).clickable(
+                        role = Role.Button,
+                        onClickLabel = if (expanded) L.common.collapse else L.common.expand
+                    ) { expanded = !expanded } else Modifier
+                ).padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Groups, null, Modifier.size(22.dp), tint = colors.primary)
+                Text(
+                    L.chat.experimentalWorkers, Modifier.weight(1f),
+                    style = if (keyboard) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                if (running > 0) WorkerStatus(false, running)
+                if (waiting > 0) WorkerStatus(true, waiting)
+                if (expandable) Icon(
+                    Icons.Default.KeyboardArrowDown, null, Modifier.size(24.dp).rotate(angle)
+                )
+            }
+            if (expandable) {
+                AnimatedVisibility(visible = expanded) {
+                    Column {
+                        HorizontalDivider(color = colors.outlineVariant)
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 192.dp)) {
+                            items(workers, key = { it.id }) { worker ->
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                        .clickable(enabled = expanded, role = Role.Button) {
+                                            if (vm.currentConversation.value?.id == chat.id) {
+                                                expanded = false
+                                                onOpenWorker?.invoke(chat.id, worker)
+                                            }
+                                        }.padding(horizontal = 14.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    AgentMark(worker.agent, size = 32.dp)
+                                    Text(
+                                        worker.title.ifBlank { worker.id }, Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium, maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    WorkerStatus(worker.id in session.waiting)
+                                }
                             }
-                        }.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AgentMark(worker.agent, size = 18.dp)
-                        Text(
-                            worker.title.ifBlank { worker.id }, Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            if (worker.id in session.waiting) L.jarvis.commandCenter.waitingForYou
-                            else L.drawer.chatHistoryDrawer.running,
-                            color = worker.agent.accent(), style = label
-                        )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WorkerStatus(waiting: Boolean, count: Int? = null) {
+    val label = if (waiting) L.jarvis.commandCenter.waitingForYou else L.drawer.chatHistoryDrawer.running
+    val tint = when {
+        !waiting -> MaterialTheme.colorScheme.primary
+        MaterialTheme.colorScheme.surfaceContainerHigh.luminance() < 0.3f -> Color(0xFFFFC857)
+        else -> Color(0xFF855000)
+    }
+    Row(
+        Modifier.clearAndSetSemantics {
+            contentDescription = if (count == null) label else "$label $count"
+        },
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (waiting) {
+            Icon(Icons.Default.HourglassEmpty, null, Modifier.size(18.dp), tint = tint)
+        } else {
+            CircularProgressIndicator(Modifier.size(16.dp), color = tint, strokeWidth = 2.dp)
+        }
+        Text(
+            count?.toString() ?: label, Modifier.widthIn(max = 100.dp),
+            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+            color = tint, maxLines = 2, overflow = TextOverflow.Ellipsis
+        )
     }
 }
