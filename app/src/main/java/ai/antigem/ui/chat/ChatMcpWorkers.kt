@@ -2,6 +2,7 @@ package ai.antigem.ui.chat
 
 import ai.antigem.domain.model.Conversation
 import ai.antigem.i18n.L
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.agents.AgentMark
 import ai.antigem.ui.components.MarkdownBlock
 import ai.antigem.ui.components.accent
@@ -32,12 +33,26 @@ internal fun chatMcpWorkerIds(steps: List<ChatFeedItem.AssistantBlock>): List<St
     })
 
 @Composable
+private fun WorkerStatus(session: WorkerSession, worker: Conversation) {
+    val style = MaterialTheme.typography.labelMedium
+    when {
+        worker.id in session.waiting -> Text(L.drawer.chatHistoryDrawer.needsYou,
+            style = style, color = LocalWindowColors.current.warning)
+        session.busy(worker) -> Text(L.drawer.chatHistoryDrawer.running,
+            style = style, color = worker.agent.accent())
+        else -> Text(L.components.localServerOutput.idle,
+            style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<Conversation>) {
     val open = session.open ?: return
     var expanded by remember(session.parentId, key) { mutableStateOf(false) }
     var peek by remember(session.parentId, key) { mutableStateOf<String?>(null) }
     val label = MaterialTheme.typography.labelMedium
     val running = workers.count(session::busy)
+    val waiting = workers.count { it.id in session.waiting }
     Column {
         if (workers.size > 1) Row(
             Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }
@@ -47,15 +62,19 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
         ) {
             workers.take(3).forEach { AgentMark(it.agent, size = 14.dp) }
             Text(
-                "${L.chat.experimentalWorkers} $running/${workers.size}",
+                if (waiting > 0) "${L.chat.experimentalWorkers} ${workers.size} · ${L.drawer.chatHistoryDrawer.needsYou} $waiting"
+                else "${L.chat.experimentalWorkers} $running/${workers.size}",
                 Modifier.weight(1f), style = label,
-                color = if (running > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                color = when {
+                    waiting > 0 -> LocalWindowColors.current.warning
+                    running > 0 -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
             )
             Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                 contentDescription = null, modifier = Modifier.size(16.dp))
         }
         if (workers.size == 1 || expanded) workers.forEach { worker ->
-            val busy = session.busy(worker)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     Modifier.weight(1f).clickable(role = Role.Button) { open(session.parentId, worker) }
@@ -67,11 +86,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                     Column {
                         Text(worker.title.ifBlank { worker.id }, style = label,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            if (busy) L.drawer.chatHistoryDrawer.running else L.components.localServerOutput.idle,
-                            style = label,
-                            color = if (busy) worker.agent.accent() else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        WorkerStatus(session, worker)
                     }
                 }
                 TextButton(onClick = { peek = worker.id }) { Text(L.common.details, style = label) }
@@ -84,7 +99,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
         title = { Text(child.title.ifBlank { child.id }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (session.busy(child)) L.drawer.chatHistoryDrawer.running else L.components.localServerOutput.idle)
+                WorkerStatus(session, child)
                 Text(child.id)
                 if (child.modelId.isNotBlank()) Text(child.modelId)
                 child.summary?.takeIf { it.isNotBlank() }?.let { Text(it) }

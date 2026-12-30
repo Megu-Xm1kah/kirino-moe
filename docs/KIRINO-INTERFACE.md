@@ -15,6 +15,10 @@ These are cumulative repository milestones. A commit at the end of a range need 
 
 ## Approved rollout
 
+The local implementation promotes native chat and ChatMCP to the default and removes the experimental switch. Appearance is the settings entry point and Studio hosts the full preview. Live chat uses isolated production views. Choose Demo for sample chat content. The earlier CI result for `871242ac` does not cover this rollout.
+
+History keeps settled conversations. The activity strip only shows active workers. A pending request takes precedence over a running or idle indicator in the timeline, worker details and History. A completed tool call describes an event and can coexist with a newer live worker state.
+
 Use the POCO portrait reference at **1220 × 2712 pixels** to assess proportions and curved-edge clearance. Derive spacing from the available window, insets, density and text scale. Keep native theme contrast, accessible names, focus order and touch targets even when the visible controls shrink. Reject raised bevels, decorative glow and a duplicate permanent Session summary.
 
 Promote the native layout across chat, cards and Studio. Remove experimental branches without resetting explicit user choices. The integration owner retires the shared preference and helper after checking all consumers. Preserve floating windows and non-chat callers of shared components. Use existing localized strings. Reuse observed state without adding requests or polling.
