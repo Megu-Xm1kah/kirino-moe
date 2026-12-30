@@ -1,7 +1,5 @@
 package ai.antigem.ui.components
 
-import android.os.Build
-import android.view.WindowManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -9,19 +7,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogWindowProvider
 import ai.antigem.data.chat.ChatMcp
 import ai.antigem.data.jarvis.JarvisText
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.i18n.L
-import ai.antigem.theme.SurfaceKind
-import ai.antigem.theme.rememberMaterialBlurDisabled
-import ai.antigem.theme.rememberSurfaceMaterial
-import ai.antigem.theme.shouldUseMaterialBackdropBlur
+import ai.antigem.ui.drawer.FocusDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,8 +65,7 @@ internal fun CallbackDetails(
         loading = false
     }
 
-    Dialog(onDismissRequest = dismiss) {
-        CallbackBackdrop()
+    FocusDialog(onDismissRequest = dismiss) {
         Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
             Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(20.dp)) {
                 Text(L.common.details, style = MaterialTheme.typography.titleMedium)
@@ -87,7 +77,7 @@ internal fun CallbackDetails(
                     ) {
                         if (view.title.isNotBlank()) Text(view.title, style = MaterialTheme.typography.titleLarge)
                         CallbackMetadata(view, matchedModel)
-                        view.errorKind?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        view.callbackErrorLabel?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         if (view.waiting.isNotBlank()) Text(L.components.messageBubble.waitingOn(view.waiting))
                         if (loading) {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -108,29 +98,6 @@ internal fun CallbackDetails(
                     }) { Text(L.jarvis.panel.openChat) }
                     TextButton(onClick = dismiss) { Text(L.common.close) }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CallbackBackdrop() {
-    val blur = rememberSurfaceMaterial(SurfaceKind.CHAT).blurDp
-    val enabled = shouldUseMaterialBackdropBlur(
-        blur, rememberMaterialBlurDisabled() || ai.antigem.ui.drawer.panelOptions().eco, Build.VERSION.SDK_INT
-    )
-    val radius = with(LocalDensity.current) { if (enabled) (blur ?: 0.dp).roundToPx() else 0 }
-    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
-    LaunchedEffect(window, radius) {
-        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        window.setDimAmount(0.45f)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (radius > 0 && window.windowManager.isCrossWindowBlurEnabled) {
-                window.attributes = window.attributes.apply { blurBehindRadius = radius }
-                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                window.attributes = window.attributes.apply { blurBehindRadius = 0 }
             }
         }
     }

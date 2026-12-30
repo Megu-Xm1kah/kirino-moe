@@ -36,6 +36,14 @@ class AgentPromptViewTest {
     private fun withWorker(json: String, reply: String = "ok") =
         envelope(reply).replaceFirst("status: idle", "status: idle\nworker: $json")
 
+    @Test fun callbackPreviewLocalizesFailureAndPreservesParsedKind() {
+        val view = partial()
+        assertEquals("quota", view.errorKind)
+        assertEquals(ai.antigem.i18n.L.common.failed, view.callbackErrorLabel)
+        assertTrue(view.callbackErrorLabel!! in agentPromptDisplay(view).split("\n\n"))
+        assertNull(view.copy(errorKind = null).callbackErrorLabel)
+    }
+
     @Test fun workerHeaderCoexistsWithWaitingTimeoutAndError() {
         val json = """{"model":"worker-v2","configured_effort":"high"}"""
         val prompt = withWorker(json, "answer\nerror_kind: auth")

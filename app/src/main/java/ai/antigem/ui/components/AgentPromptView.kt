@@ -183,6 +183,9 @@ private fun trailingDetailsAt(payload: String): Int {
     return if (line.startsWith(DETAILS_PREFIX) && line.contains(DETAILS_CONTINUE)) start else -1
 }
 
+internal val AgentPromptView.callbackErrorLabel: String?
+    get() = errorKind?.let { L.common.failed }
+
 /** The clean text of an agent prompt for the bubble: the body, or a callback's title, status, reply and waiting reason. */
 internal fun agentPromptDisplay(view: AgentPromptView): String {
     if (!view.isCallback) return view.body
@@ -196,7 +199,7 @@ internal fun agentPromptDisplay(view: AgentPromptView): String {
     return listOfNotNull(
         view.title.takeIf { it.isNotBlank() },
         status.takeIf { it.isNotBlank() },
-        view.errorKind?.let { "error_kind: $it" },
+        view.callbackErrorLabel,
         view.latestReply.takeIf { it.isNotBlank() }?.let { L.components.messageBubble.latestReply + "\n" + it },
         view.waiting.takeIf { it.isNotBlank() }?.let { L.components.messageBubble.waitingOn(it) }
     ).joinToString("\n\n")
