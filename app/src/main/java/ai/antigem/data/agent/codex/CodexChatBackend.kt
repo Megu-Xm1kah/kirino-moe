@@ -91,6 +91,17 @@ data class CodexContextReading(val input: Long?, val cached: Long, val output: L
     val fraction: Double? get() = limit?.let { (used.toDouble() / it).coerceIn(0.0, 1.0) }
 }
 
+internal fun isCodexTokenUsageVerified(
+    scope: ContextScope,
+    start: ContextScope?,
+    sourceModel: String?,
+): Boolean = if (start != null) {
+    start.copy(revision = scope.revision) == scope &&
+        (sourceModel.isNullOrBlank() || sourceModel == scope.model)
+} else {
+    !sourceModel.isNullOrBlank() && sourceModel == scope.model
+}
+
 /** A sign-in in progress: open [url] (and type [code], for a device code sign-in). */
 data class CodexLogin(val loginId: String, val url: String, val code: String?)
 
@@ -204,7 +215,21 @@ class CodexChatBackend(
     private val verifiedAccount = MutableStateFlow<Pair<String, CodexAccount>?>(null)
     internal val contextAccount = verifiedAccount.asStateFlow()
     private fun contextHost() = contextTarget(if (client.remote) hostKey() else null)
-    private var turnContext: ContextScope? = null
+    @Volatile private var turnContext: ContextScope? = null
+    @Volatile private var lastContextTarget: String = contextHost()
+
+    private fun resetContextState() {
+        contextFeed.detach()
+        turnContext = null
+    }
+
+    private fun syncContextTarget(target: String = contextHost()): Boolean {
+        if (target == lastContextTarget) return false
+        lastContextTarget = target
+        verifiedAccount.value = null
+        resetContextState()
+        return true
+    }
 
     internal fun contextScope(
         id: String, model: String = selectedModelId.value, verified: Pair<String, CodexAccount>? = verifiedAccount.value,
@@ -474,11 +499,16 @@ class CodexChatBackend(
                 var off = false
                 client.events(if (lastSeq >= 0) lastSeq + 1 else -1).collect { ev ->
                     when (ev) {
-                        is CodexSocketEvent.Opened -> backoff = 1_000L
+                        is CodexSocketEvent.Opened -> {
+                            syncContextTarget()
+                            backoff = 1_000L
+                        }
                         is CodexSocketEvent.Frame -> handleFrame(ev.frame)
                         is CodexSocketEvent.Closed -> {
+                            resetContextState()
                             if (ev.disabled) { _state.value = CodexState.DISABLED; off = true }
                             if (ev.outdated) { _state.value = CodexState.OUTDATED; off = true }
+                            if (off) verifiedAccount.value = null else syncContextTarget()
                             if (!off && _state.value == CodexState.READY) {
                                 // the stream dropped (bridge stopped?): READY is never re-checked otherwise, so the dot stayed green
                                 backendScope.launch(worker) { if (_state.value == CodexState.READY) refreshStatus() }
@@ -496,6 +526,8 @@ class CodexChatBackend(
     override fun stop() {
         loopJob?.cancel(); loopJob = null
         eventsJob?.cancel(); eventsJob = null
+        verifiedAccount.value = null
+        resetContextState()
         detach()
         _conversations.value = emptyList()
         backendScope.launch(worker) { localConversations.clear() }
@@ -504,6 +536,7 @@ class CodexChatBackend(
     /** Leaves the chat on screen (another agent's chat opens). */
     override fun detach() {
         wantedId = null
+        resetContextState()
         _isStreaming.value = false
         _isLoadingConversation.value = false
         _pendingApprovals.value = emptyList()
@@ -524,8 +557,13 @@ class CodexChatBackend(
     private fun hostKey(): String = CloudCooldownTracker.canonicalKeyFor(DshPreferences.remoteSnapshot().first)
 
     override fun retryConnections() {
+        syncContextTarget()
+        resetContextState()
         // a redial (or a box switch) opens a new generation: answers of the old requests are dropped
-        backendScope.launch(worker) { if (client.remote) attachedId?.let { attachedScope = boxScope.attach() } }
+        backendScope.launch(worker) {
+            resetContextState()
+            if (client.remote) attachedId?.let { attachedScope = boxScope.attach() }
+        }
         backendScope.launch {
             refreshStatus(showProgress = true)
             refreshProviders()
@@ -547,6 +585,8 @@ class CodexChatBackend(
      * "Checking…" and is asked again every 2 s (the local server is still coming up).
      */
     suspend fun refreshStatus(showProgress: Boolean = false) {
+        val target = contextHost()
+        syncContextTarget(target)
         if (showProgress && _state.value != CodexState.READY) _state.value = CodexState.CHECKING
         var result = client.status()
         while (result.exceptionOrNull()?.isBridgeUnreachable() == true &&
@@ -556,17 +596,25 @@ class CodexChatBackend(
             delay(2_000)
             result = client.status()
         }
+        if (target != contextHost()) {
+            syncContextTarget()
+            return
+        }
         if (result.isSuccess) ai.antigem.data.agent.claude.BridgeStartup.markReached()
         result
             .onSuccess { st ->
                 _status.value = st
                 if (!st.installed) {
+                    verifiedAccount.value = null
+                    resetContextState()
                     _state.value = CodexState.NOT_INSTALLED
                     return
                 }
                 refreshAccount()
             }
             .onFailure { e ->
+                verifiedAccount.value = null
+                resetContextState()
                 _state.value = when {
                     e is CodexUnavailableException && e.disabled -> CodexState.DISABLED
                     e is CodexUnavailableException && e.outdated -> CodexState.OUTDATED
@@ -580,12 +628,22 @@ class CodexChatBackend(
     /** Reads the account (starts Codex on the server if needed); READY or SIGNED_OUT. */
     suspend fun refreshAccount() {
         val target = contextHost()
+        syncContextTarget(target)
+        val previous = verifiedAccount.value
         client.rpc("account/read", buildJsonObject { put("refreshToken", false) })
             .onSuccess { res ->
+                val currentTarget = contextHost()
+                if (target != currentTarget) {
+                    syncContextTarget(currentTarget)
+                    return@onSuccess
+                }
                 val o = res.obj()
                 val acc = o.o("account")
-                _account.value = acc?.let { CodexAccount(it.str("type").orEmpty(), it.str("email"), it.str("planType")) }
-                verifiedAccount.value = _account.value?.takeIf { target == contextHost() }?.let { target to it }
+                val nextAccount = acc?.let { CodexAccount(it.str("type").orEmpty(), it.str("email"), it.str("planType")) }
+                val nextVerified = nextAccount?.let { target to it }
+                _account.value = nextAccount
+                verifiedAccount.value = nextVerified
+                if (nextVerified != previous || nextVerified == null) resetContextState()
                 val needsAuth = o?.get("requiresOpenaiAuth")?.toString() == "true"
                 val wasReady = _state.value == CodexState.READY
                 _state.value = if (acc == null && needsAuth) CodexState.SIGNED_OUT else CodexState.READY
@@ -594,7 +652,13 @@ class CodexChatBackend(
                 if (acc != null) refreshRateLimits()
             }
             .onFailure { e ->
+                val currentTarget = contextHost()
+                if (target != currentTarget) {
+                    syncContextTarget(currentTarget)
+                    return@onFailure
+                }
                 verifiedAccount.value = null
+                resetContextState()
                 // Codex did not start (or answer): the status shows why
                 _state.value = CodexState.ERROR
                 _status.value = (_status.value ?: CodexStatus()).copy(error = e.message)
@@ -676,6 +740,7 @@ class CodexChatBackend(
 
     fun restartServer(onDone: (String?) -> Unit = {}) {
         backendScope.launch {
+            resetContextState()
             val r = client.restart()
             refreshStatus()
             refreshModels()
@@ -686,6 +751,7 @@ class CodexChatBackend(
     /** Stops Codex; it stays stopped (also across restarts) until the user starts it. */
     fun stopServer(onDone: (String?) -> Unit = {}) {
         backendScope.launch {
+            resetContextState()
             val r = client.stop()
             refreshStatus()
             onDone(r.exceptionOrNull()?.message)
@@ -729,7 +795,11 @@ class CodexChatBackend(
     fun logout() {
         backendScope.launch {
             client.rpc("account/logout")
-                .onSuccess { refreshAccount() }
+                .onSuccess {
+                    verifiedAccount.value = null
+                    resetContextState()
+                    refreshAccount()
+                }
                 .onFailure { _toasts.tryEmit("Could not sign out: ${it.message}") }
         }
     }
@@ -1362,10 +1432,7 @@ class CodexChatBackend(
         transcript = id?.let { shadows.remove(it) } ?: CodexTranscript(id.orEmpty())
         transcript.threadId = id.orEmpty()
         if (id != null) questionStates.remove(id)?.let { transcript.restoreQuestionState(it) }
-        if (left != id) {
-            contextFeed.detach()
-            turnContext = null
-        }
+        if (left != id) resetContextState()
         attachedId = id
         // the attachment's box is fixed here: a late answer carrying another scope is dropped
         attachedScope = if (id == null) {
@@ -2298,10 +2365,12 @@ class CodexChatBackend(
                         val since = lastSeq + 1
                         val missed = lastSeq >= 0 && (bufStart > since || next < since)
                         lastSeq = next - 1
+                        if (syncContextTarget() || missed) resetContextState()
                         if (missed) resync()
                         if (_state.value != CodexState.READY) backendScope.launch { refreshStatus() }
                     }
                     "exited" -> {
+                        resetContextState()
                         // every running turn ended with the process
                         running.clear()
                         publishConversations()
@@ -2399,14 +2468,13 @@ class CodexChatBackend(
                         used, usage.long("modelContextWindow")?.takeIf { it > 0 })
                     val turn = p.str("turnId")
                     if (tid == attachedId && (!client.remote || boxScope.isCurrent(attachedScope))) {
+                        syncContextTarget()
                         val latest = transcript.activeTurnId ?: transcript.turnIds().lastOrNull()
                         val sourceModel = latest?.let { transcript.turnOfItem("turn_$it")?.model }
                             ?.takeIf { it.isNotBlank() } ?: transcript.model
                         val scope = contextScope(tid)
-                        val start = turnContext
                         if ((turn == null || turn == latest) &&
-                            (sourceModel.isNullOrBlank() || sourceModel == scope.model) &&
-                            (start == null || start.copy(revision = scope.revision) == scope)
+                            isCodexTokenUsageVerified(scope, turnContext, sourceModel)
                         ) contextFeed.publish(scope, reading)
                     }
                     val readings = contextByThread.value - tid + (tid to reading)
@@ -2449,6 +2517,7 @@ class CodexChatBackend(
         if (tid == null) return
         when (method) {
             "turn/started" -> {
+                syncContextTarget()
                 turnContext = contextScope(tid)
                 turnStartedAt[tid] = System.nanoTime()
                 _notice.value = null

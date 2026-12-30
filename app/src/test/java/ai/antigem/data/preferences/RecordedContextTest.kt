@@ -1,5 +1,6 @@
 package ai.antigem.data.preferences
 
+import ai.antigem.data.agent.codex.isCodexTokenUsageVerified
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
@@ -90,5 +91,23 @@ class RecordedContextTest {
         assertEquals(64, rows.size)
         assertFalse("1" in rows)
         assertTrue("65" in rows)
+    }
+
+    @Test fun codexTokenUsageRequiresPositiveScopeVerification() {
+        assertFalse(isCodexTokenUsageVerified(scope, null, null))
+        assertFalse(isCodexTokenUsageVerified(scope, null, ""))
+        assertFalse(isCodexTokenUsageVerified(scope, null, "   "))
+        assertTrue(isCodexTokenUsageVerified(scope, null, "m"))
+        assertFalse(isCodexTokenUsageVerified(scope, null, "other"))
+
+        val sameTurn = scope.copy(revision = "0")
+        assertTrue(isCodexTokenUsageVerified(scope, sameTurn, null))
+        assertTrue(isCodexTokenUsageVerified(scope, sameTurn, " "))
+        assertTrue(isCodexTokenUsageVerified(scope, sameTurn, "m"))
+        assertFalse(isCodexTokenUsageVerified(scope, sameTurn, "other"))
+        assertFalse(isCodexTokenUsageVerified(scope, sameTurn.copy(account = "b"), "m"))
+        assertFalse(isCodexTokenUsageVerified(scope, sameTurn.copy(target = "box"), "m"))
+        assertFalse(isCodexTokenUsageVerified(scope, sameTurn.copy(model = "other"), "m"))
+        assertFalse(isCodexTokenUsageVerified(scope, sameTurn.copy(conversation = "other"), "m"))
     }
 }

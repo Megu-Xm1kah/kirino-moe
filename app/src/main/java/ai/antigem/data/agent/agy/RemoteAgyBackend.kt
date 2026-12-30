@@ -489,6 +489,10 @@ class RemoteAgyBackend(
     private val _isRefreshingUsage = MutableStateFlow(false)
     val isRefreshingUsage: StateFlow<Boolean> = _isRefreshingUsage.asStateFlow()
     @Volatile private var usageFetchedAtMs = 0L
+    @Volatile private var usageHostKey: String = hostKey()
+    private val usageRefreshLock = Any()
+    private var usageRefreshHost: String? = null
+    private var usageRefreshGen = 0L
 
     // ---- approvals (the bridge's pending permissions, shown in the app's approval panel)
     private val _permissions = MutableStateFlow<List<AgyRemotePermission>>(emptyList())
@@ -520,6 +524,7 @@ class RemoteAgyBackend(
     private var pollJob: Job? = null
     private var loopJob: Job? = null
     private var autoConnectJob: Job? = null
+    private var hostJob: Job? = null
     /** The box and attachment generation the open chat belongs to: a late answer from another box is dropped. */
     private val boxScope = CloudBoxScopeTracker { CloudCooldownTracker.canonicalKeyFor(prefs.remoteUrl.value) }
     @Volatile private var attachedScope: CloudBoxScope? = null
@@ -528,10 +533,48 @@ class RemoteAgyBackend(
     /** Optimistic messages the bridge's transcript does not have yet. */
     private val pendingIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    private fun resetHostUsage(host: String = hostKey()) {
+        usageHostKey = host
+        contextFeed.detach()
+        _contextUsage.value = null
+        contextOwner.value = null
+        _usage.value = null
+        _usageLoaded.value = false
+        usageFetchedAtMs = 0L
+        synchronized(usageRefreshLock) {
+            usageRefreshHost = null
+            usageRefreshGen++
+            _isRefreshingUsage.value = false
+        }
+    }
+
+    private fun syncHostUsage(host: String = hostKey()): Boolean {
+        if (host == usageHostKey) return false
+        resetHostUsage(host)
+        return true
+    }
+
+    private fun hasVerifiedOwner(host: String = hostKey()): Boolean {
+        val owner = contextOwner.value ?: return false
+        return owner.first == host && owner.second.isNotBlank()
+    }
+
+    private fun ensureContextOwner() {
+        val host = hostKey()
+        syncHostUsage(host)
+        if (host.isBlank() || hasVerifiedOwner(host)) return
+        backendScope.launch { refreshUsage(force = false) }
+    }
+
     // ------------------------------------------------------------------ lifecycle
 
     /** AGY is enabled on the Cloud tab: check the host and keep its chat list fresh. */
     override fun start() {
+        if (hostJob?.isActive != true) {
+            hostJob = backendScope.launch {
+                prefs.remoteUrl.collect { syncHostUsage(CloudCooldownTracker.canonicalKeyFor(it)) }
+            }
+        }
         // Auto-connect Cloud off: never dial the box in the background (it is also what keeps a
         // suspended box asleep); turning it back on restarts the loop, turning it off stops it.
         if (autoConnectJob?.isActive != true) {
@@ -567,9 +610,11 @@ class RemoteAgyBackend(
 
     /** Stops this backend's loops and forgets the listed chats (the pinned ids stay for routing). */
     override fun stop() {
+        hostJob?.cancel(); hostJob = null
         autoConnectJob?.cancel(); autoConnectJob = null
         loopJob?.cancel(); loopJob = null
         detach()
+        resetHostUsage()
         _conversations.value = emptyList()
         backendScope.launch(worker) {
             localConversations.clear()
@@ -593,6 +638,7 @@ class RemoteAgyBackend(
     }
 
     override fun retryConnections() {
+        syncHostUsage()
         // a redial (or a box switch) opens a new generation: answers of the old requests are dropped
         val id = attachedId?.takeIf { !isDraft(it) }
         if (id != null) attachedScope = boxScope.attach()
@@ -628,13 +674,21 @@ class RemoteAgyBackend(
 
     /** `GET /api/agy/status`: does the host have AGY, and is it running? */
     suspend fun refreshStatus(showProgress: Boolean = false) {
+        val host = hostKey()
+        syncHostUsage(host)
         if (showProgress && _state.value != RemoteAgyState.READY) _state.value = RemoteAgyState.CHECKING
         client.status()
             .onSuccess { st ->
+                if (host != hostKey()) return@onSuccess
+                val wasReady = _state.value == RemoteAgyState.READY
                 _status.value = st
                 _state.value = if (st.installed) RemoteAgyState.READY else RemoteAgyState.NOT_INSTALLED
+                if (_state.value == RemoteAgyState.READY && (!wasReady || !hasVerifiedOwner(host))) {
+                    ensureContextOwner()
+                }
             }
             .onFailure { e ->
+                if (host != hostKey()) return@onFailure
                 _state.value = when {
                     e is RemoteAgyUnavailableException -> if (e.disabled || e.outdated) RemoteAgyState.ERROR else RemoteAgyState.OFFLINE
                     e is java.io.IOException -> RemoteAgyState.OFFLINE
@@ -707,26 +761,40 @@ class RemoteAgyBackend(
 
     /** `GET /api/agy/usage`: the host's signed-in account and quota groups (cached briefly unless [force]). */
     suspend fun refreshUsage(force: Boolean = false) {
+        val host = hostKey()
+        syncHostUsage(host)
         val now = android.os.SystemClock.elapsedRealtime()
         if (!force && _usageLoaded.value && now - usageFetchedAtMs < USAGE_TTL_MS) return
-        if (!_isRefreshingUsage.compareAndSet(false, true)) return
+        val gen = synchronized(usageRefreshLock) {
+            if (_isRefreshingUsage.value && usageRefreshHost == host) return
+            _isRefreshingUsage.value = true
+            usageRefreshHost = host
+            ++usageRefreshGen
+        }
         _usageError.value = null
         try {
-            val host = hostKey()
             client.usage()
                 .onSuccess {
                     if (host != hostKey()) return@onSuccess
+                    usageHostKey = host
                     contextOwner.value = host to it.account.trim()
                     _usage.value = it
                     _usageLoaded.value = true
                     usageFetchedAtMs = android.os.SystemClock.elapsedRealtime()
                 }
                 .onFailure {
-                    contextOwner.value = null
-                    _usageError.value = it.message ?: "Could not read the usage from the Cloud host."
+                    if (host == hostKey()) {
+                        contextOwner.value = null
+                        _usageError.value = it.message ?: "Could not read the usage from the Cloud host."
+                    }
                 }
         } finally {
-            _isRefreshingUsage.value = false
+            synchronized(usageRefreshLock) {
+                if (usageRefreshGen == gen) {
+                    usageRefreshHost = null
+                    _isRefreshingUsage.value = false
+                }
+            }
         }
     }
 
@@ -819,6 +887,7 @@ class RemoteAgyBackend(
     // ------------------------------------------------------------------ AgentChatBackend
 
     override fun startNewChat() {
+        syncHostUsage()
         pollJob?.cancel(); pollJob = null
         cancelPendingPermissions()
         // drop the previous unsent draft: only the new chat is pinned and listed
@@ -841,6 +910,7 @@ class RemoteAgyBackend(
         _permissions.value = emptyList()
         attachedId = id
         attachedScope = boxScope.attach()
+        if (_state.value == RemoteAgyState.READY) ensureContextOwner()
         pollJob?.cancel(); pollJob = null
         backendScope.launch(worker) {
             pendingIds.clear()
@@ -874,6 +944,7 @@ class RemoteAgyBackend(
 
     override fun selectConversation(id: String) {
         contextFeed.detach()
+        syncHostUsage()
         if (attachedId != id) {
             pollJob?.cancel(); pollJob = null
             // leaving the previous chat: its pending request is safely denied, never left hanging
@@ -896,8 +967,10 @@ class RemoteAgyBackend(
         pollJob?.cancel(); pollJob = null
         if (isDraft(id)) {
             _isLoadingConversation.value = false
+            if (_state.value == RemoteAgyState.READY) ensureContextOwner()
             return
         }
+        ensureContextOwner()
         _isLoadingConversation.value = true
         backendScope.launch(worker) {
             if (attachedId != id || !boxScope.isCurrent(scope)) return@launch
@@ -1003,6 +1076,7 @@ class RemoteAgyBackend(
         if (store.currentConversation.value?.id == conv.id) store.currentConversation.value = row
         // the new session's answer carried the model catalog: fill the picker
         if (_availableModels.value.isEmpty()) refreshModels()
+        ensureContextOwner()
         return row
     }
 

@@ -347,10 +347,15 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
             }
         }
     }
-    if (contextDialog) CodexContextDialog(context, window.restored, canChangeHistory, onCompact = {
-        contextDialog = false
-        confirmCompact = true
-    }) { contextDialog = false }
+    if (contextDialog) CodexContextDialog(
+        context,
+        window.restored,
+        canChangeHistory && context != null && window.restored == null,
+        onCompact = {
+            contextDialog = false
+            confirmCompact = true
+        }
+    ) { contextDialog = false }
     if (confirmCompact) AlertDialog(
         onDismissRequest = { confirmCompact = false },
         title = { Text(L.chat.agyChatControls.compactThisChat) },
@@ -511,7 +516,7 @@ private fun CodexContextDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(L.common.close) } },
         dismissButton = {
-            if (canCompact) TextButton(onClick = onCompact) { Text(L.chat.agyChatControls.compactNow) }
+            if (canCompact && reading != null && restored == null) TextButton(onClick = onCompact) { Text(L.chat.agyChatControls.compactNow) }
         }
     )
 }
