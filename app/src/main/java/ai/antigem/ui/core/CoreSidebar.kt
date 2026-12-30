@@ -16,7 +16,13 @@ import ai.antigem.theme.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.clip
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ai.antigem.data.daemon.IdeDaemonManager
+import ai.antigem.data.remote.HostFileUri
+import ai.antigem.ui.components.LocalTalkBackOn
+import ai.antigem.ui.components.a11yMinTouchTarget
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -37,9 +43,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,10 +69,24 @@ import ai.antigem.data.core.CoreScope
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
 import ai.antigem.i18n.L
-import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.agents.AgentStatusEntry
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.settings.SettingsSection
+
+@Composable
+internal fun StudioCoreDrawer(vm: ChatViewModel?) {
+    val conversation = vm?.currentConversation?.collectAsStateWithLifecycle()?.value
+    val activeProject by IdeDaemonManager.activeProject.collectAsStateWithLifecycle()
+    CoreSidebar(
+        visible = true,
+        pull = remember { CorePull() },
+        onClose = {},
+        entries = emptyList(),
+        projectPath = conversation?.workspaceUri?.takeIf { it.isNotBlank() }?.let { HostFileUri.toPath(it) },
+        ciProjectPath = activeProject?.path?.let { HostFileUri.toPath(it) },
+        previewOnly = true
+    )
+}
 
 /** End-edge workspace. Only mount the toolbox while the panel is on screen. */
 @Composable
@@ -90,7 +108,8 @@ internal fun CoreSidebar(
     onOpenSettings: (SettingsSection) -> Unit = {},
     onOpenChat: (String) -> Unit = {},
     onOpenLogs: () -> Unit = {},
-    onEditScript: (String) -> Unit = {}
+    onEditScript: (String) -> Unit = {},
+    previewOnly: Boolean = false
 ) {
     // Swipe right to close: the panel follows the finger, then closes or snaps back. 0 at rest.
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
@@ -101,11 +120,11 @@ internal fun CoreSidebar(
     val swipeClosePx = with(LocalDensity.current) { 64.dp.toPx() }
     LaunchedEffect(visible) { if (visible) swipeOffset = 0f }
 
-    val slide = remember { Animatable(0f) }
+    val slide = remember { Animatable(if (previewOnly) 1f else 0f) }
     var shown by remember { mutableStateOf(visible) }
     var returning by remember { mutableStateOf(false) }
     LaunchedEffect(visible, pull.active, pull.release) {
-        if (pull.active) return@LaunchedEffect
+        if (previewOnly || pull.active) return@LaunchedEffect
         val velocity = if (pull.fraction > 0f) pull.velocity else 0f
         val settle = androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 480f)
         if (pull.fraction > 0f) {
@@ -126,7 +145,7 @@ internal fun CoreSidebar(
     val tracking = pull.active || pull.fraction > 0f || returning
     if (shown || tracking || visible) {
         val registry = ai.antigem.ui.drawer.LocalDrawerVisibility.current
-        DisposableEffect(registry) {
+        if (!previewOnly) DisposableEffect(registry) {
             registry?.setOpen(pull, true)
             onDispose { registry?.clear(pull) }
         }
@@ -137,12 +156,28 @@ internal fun CoreSidebar(
                 val detached = mode != PanelMode.Classic
                 val focus = panels.rightFocus
                 val panelWidth = minOf(MAX_DRAWER_WIDTH_DP.dp, maxWidth * (focus.width / 100f))
-                val scrim = focus.scrim(DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco))
-                val glass = focus.preset == 6
+                val blurAllowed = DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco)
+                val scrim = focus.scrim(blurAllowed)
                 val style = SurfaceWallpaper.styleOf(LocalWindowTheme.current, SurfaceKind.SIDEBAR)
-                val corner = DrawerBackdrop.cornerRadius(DrawerBackdrop.materialOf(style))
+                val material = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
+                val wallpaper = hasSurfaceWallpaper(SurfaceKind.SIDEBAR)
+                val tint = DrawerBackdrop.tintColorOf(style)
+                val corner = DrawerBackdrop.cornerRadius(material)
                 val shape = if (detached) RoundedCornerShape(style?.cornerDp?.coerceIn(0f, 48f)?.dp ?: DETACHED_DRAWER_CORNER_DP.dp)
                     else RoundedCornerShape(topStart = corner, bottomStart = corner)
+                val outline = MaterialTheme.colorScheme.outline.copy(alpha = .7f)
+                val painted = material.customized || tint != null
+                val coating = if (painted) Modifier.wallpaperBackdropMaterial(
+                    surface = SurfaceKind.SIDEBAR,
+                    shape = shape,
+                    fill = if (wallpaper && (material.blurDp ?: 0.dp) <= 0.dp && material.opacity == null)
+                        Color.Transparent else MaterialTheme.colorScheme.surface,
+                    opacity = if (DrawerBackdrop.usesContentBlur(wallpaper, material))
+                        DrawerBackdrop.sheetFillAlpha(wallpaper, material, blurAllowed) else material.opacity,
+                    borderWidth = 0.dp,
+                    borderColor = outline,
+                    blurDp = if (wallpaper) material.blurDp else null
+                ) else Modifier
 
                 Box(
                     modifier = Modifier
@@ -155,6 +190,7 @@ internal fun CoreSidebar(
                         }
                         .background(scrim.copy(alpha = 1f))
                         .clickable(
+                            enabled = !previewOnly,
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = onClose
@@ -169,15 +205,14 @@ internal fun CoreSidebar(
                             translationX = direction * ((1f - progress) * (size.width + 24.dp.toPx()) + swipeOffset)
                         }
                         .drawerFrame(false, mode, focus.width, panels.coreHeight, panels.coreBias)
-                        .appearanceBorder(
-                            style, AppearanceEdge.COMPONENT, shape,
-                            MaterialTheme.colorScheme.primary.copy(alpha = if (detached) .4f else .14f),
-                            if (focus.preset == 5) 0.dp else 1.dp
-                        )
+                        .clip(shape)
+                        .then(if (wallpaper) Modifier.sidebarWallpaper() else Modifier)
+                        .then(coating)
+                        .appearanceTintBehind(tint, shape)
                         .draggable(
                             state = swipeDrag,
                             orientation = Orientation.Horizontal,
-                            enabled = visible,
+                            enabled = visible && !previewOnly,
                             onDragStopped = { velocity ->
                                 if (swipeOffset > swipeClosePx || velocity * direction > 900f) {
                                     onClose()
@@ -190,17 +225,17 @@ internal fun CoreSidebar(
                                 }
                             }
                         ),
-                    color = if (glass) Color.Transparent else MaterialTheme.colorScheme.surface,
-                    shape = shape,
-                    shadowElevation = 16.dp
+                    color = if (wallpaper || painted) Color.Transparent
+                        else MaterialTheme.colorScheme.surface.copy(alpha = if (focus.preset == 6) .86f else 1f),
+                    shape = shape
                 ) {
                     // Back inside the panel wins over the chat's own Back handlers (it composes after them).
-                    BackHandler(enabled = visible, onBack = onClose)
+                    if (!previewOnly) BackHandler(enabled = visible, onBack = onClose)
 
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(LocalWindowColors.current.background.copy(alpha = if (glass) .86f else 1f))
+                            .then(if (visible) Modifier.surfaceAmbient(SurfaceKind.SIDEBAR) else Modifier)
                             .statusBarsPadding()
                             .navigationBarsPadding()
                     ) {
@@ -208,27 +243,27 @@ internal fun CoreSidebar(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                .padding(start = 18.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Outlined.Dashboard, null, Modifier.padding(end = 10.dp).size(20.dp),
-                                tint = MaterialTheme.colorScheme.primary)
                             Text(
                                 text = L.workspacePanel.core,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.3).sp,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(onClick = { onClose(); onOpenSettings(SettingsSection.APPEARANCE) }) {
-                                Icon(Icons.Outlined.Settings, L.common.settings, Modifier.size(19.dp))
+                            val button = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(36.dp)
+                            val iconTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .75f)
+                            IconButton(modifier = button, enabled = !previewOnly,
+                                onClick = { onClose(); onOpenSettings(SettingsSection.APPEARANCE) }) {
+                                Icon(Icons.Outlined.Settings, L.common.settings, Modifier.size(19.dp), tint = iconTint)
                             }
-                            IconButton(onClick = onClose) {
-                                Icon(Icons.Outlined.Close, L.common.close, modifier = Modifier.size(19.dp))
+                            IconButton(modifier = button, enabled = !previewOnly, onClick = onClose) {
+                                Icon(Icons.Outlined.Close, L.common.close, Modifier.size(19.dp), tint = iconTint)
                             }
                         }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
 
                         // ------------------------------------------------------------ body
                         if (!tracking) CoreToolbox(
@@ -236,8 +271,21 @@ internal fun CoreSidebar(
                             agents = { onClose(); onOpenAgentsMenu(null) },
                             logs = { onClose(); onOpenLogs() },
                             open = { path, source, folder -> onClose(); onOpenFile(path, source, folder) },
-                            commands = { CoreCommands(it) }
+                            commands = { if (!previewOnly) CoreCommands(it) },
+                            previewOnly = previewOnly
                         )
+                    }
+                    // Mirror only the border's start/end geometry. The toolbox keeps its own layout direction.
+                    val reversed = if (direction > 0) LayoutDirection.Rtl else LayoutDirection.Ltr
+                    CompositionLocalProvider(LocalLayoutDirection provides reversed) {
+                        Box(Modifier.fillMaxSize().appearanceBorder(
+                            style = if (detached && style?.borderMode == null)
+                                (style ?: SurfaceStyle()).copy(borderMode = "outline") else style,
+                            edge = AppearanceEdge.DRAWER,
+                            shape = if (detached) shape else DrawerBackdrop.sheetShape(corner),
+                            fallbackColor = if (detached) MaterialTheme.colorScheme.primary.copy(alpha = .4f) else outline,
+                            fallbackWidth = if (detached && focus.preset != 5) 1.dp else 0.dp
+                        ))
                     }
                 }
             }
