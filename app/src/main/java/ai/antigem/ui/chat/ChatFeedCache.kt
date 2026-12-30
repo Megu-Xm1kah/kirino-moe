@@ -330,8 +330,9 @@ object ChatFeedCache {
             }
             MessageRole.ASSISTANT -> {
                 val durTag = if (msg.thoughtDurationMs != null && msg.thoughtDurationMs > 0) ":${msg.thoughtDurationMs}" else ""
-                val contentToParse = if (!msg.thoughtText.isNullOrEmpty() && !hasEmbeddedThoughtBlock(msg.content)) {
-                    ChatMarkup.thought(msg.thoughtText.orEmpty(), durTag) + "\n" + ChatMarkup.text(msg.content)
+                val thoughtText = ChatMarkup.visibleReasoning(msg.thoughtText.orEmpty())
+                val contentToParse = if (thoughtText.isNotBlank() && !hasEmbeddedThoughtBlock(msg.content)) {
+                    ChatMarkup.thought(thoughtText, durTag) + "\n" + ChatMarkup.text(msg.content)
                 } else {
                     msg.content
                 }
@@ -736,8 +737,9 @@ object ChatFeedCache {
                     it.status == "RUNNING" || it.status == "PENDING_APPROVAL" || it.status == "AWAITING_CHOICE"
                 }
                 val durTag = if (msg.thoughtDurationMs != null && msg.thoughtDurationMs > 0) ":${msg.thoughtDurationMs}" else ""
-                val contentToParse = if (!msg.thoughtText.isNullOrEmpty() && !hasEmbeddedThoughtBlock(msg.content)) {
-                    val thought = ChatMarkup.thought(msg.thoughtText.orEmpty(), ":streaming$durTag")
+                val thoughtText = ChatMarkup.visibleReasoning(msg.thoughtText.orEmpty())
+                val contentToParse = if (thoughtText.isNotBlank() && !hasEmbeddedThoughtBlock(msg.content)) {
+                    val thought = ChatMarkup.thought(thoughtText, ":streaming$durTag")
                     if (msg.content.isBlank()) {
                         thought
                     } else {

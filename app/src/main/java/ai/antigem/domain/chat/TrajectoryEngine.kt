@@ -1170,7 +1170,7 @@ class TrajectoryEngine(
         for (block in blocks) {
             when (block) {
                 is TurnBlock.Thinking -> {
-                    val thoughtText = block.thought.trim()
+                    val thoughtText = ChatMarkup.visibleReasoning(block.thought.trim())
                     val streamTag = if (block.isStreaming) ":streaming" else ""
                     val durTag = if (block.durationMs != null && block.durationMs > 0) ":${block.durationMs}" else ""
                     if (thoughtText.isNotBlank()) {

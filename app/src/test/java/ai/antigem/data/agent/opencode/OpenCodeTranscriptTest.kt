@@ -5,6 +5,8 @@ import ai.antigem.data.agent.obj
 import ai.antigem.data.agent.str
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolType
+import ai.antigem.ui.components.MarkdownBlock
+import ai.antigem.ui.components.parseMarkdownBlocks
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -86,6 +88,74 @@ class OpenCodeTranscriptTest {
         t.reset("s")
         t.apply("session.execution.failed", obj("{}"))
         assertTrue(t.toChatMessages("s").single().content.contains("<!-- error -->"))
+    }
+
+    @Test
+    fun encryptedReasoningIsHiddenAndItsLeakedContinuationFoldsIntoTheThought() {
+        val blob = "rt1.1.qSRn0dKrqWSXItt7w3yOO/dHbFA/6e5ypyC6C9ARgdtxThjTMNxF+O8JQvZO5K1bQUZGhGKHtl"
+        val leak = "` as text, and the rest of the reasoning continues here"
+        val history = listOf(
+            obj(
+                """{"id":"a","type":"assistant","model":{"id":"m","providerID":"p"},"time":{"created":1},"content":[""" +
+                    """{"type":"reasoning","text":"$blob"},""" +
+                    """{"type":"text","text":"$leak"},""" +
+                    """{"type":"tool","id":"t1","name":"read","state":{"status":"completed","input":{"path":"/a"},"content":[]}}]}"""
+            )
+        )
+        val t = OpenCodeTranscript("s")
+        t.loadHistory(history, active = false)
+        val reply = t.toChatMessages("s").single()
+        assertFalse(reply.content.contains(blob))
+        assertFalse(reply.content.contains("rt1."))
+        assertEquals(leak, reply.thoughtText)
+        val thought = parseMarkdownBlocks(reply.content, reply.toolCalls)
+            .filterIsInstance<MarkdownBlock.AgentThought>()
+            .single()
+        assertEquals(leak, thought.thought)
+    }
+
+    @Test
+    fun encryptedReasoningIsHiddenButAnOrdinaryAnswerOrCodePreambleStaysText() {
+        val blob = "rt1.1.qSRn0dKrqWSXItt7w3yOO/dHbFA/6e5ypyC6C9ARgdtxThjTMNxF+O8JQvZO5K1bQUZGhGKHtl"
+        val history = listOf(
+            obj(
+                """{"id":"a","type":"assistant","model":{"id":"m","providerID":"p"},"time":{"created":1},"content":[""" +
+                    """{"type":"reasoning","text":"$blob"},""" +
+                    """{"type":"text","text":"[ANSWER] plain answer"},""" +
+                    """{"type":"tool","id":"t1","name":"read","state":{"status":"completed","input":{"path":"/a"},"content":[]}},""" +
+                    """{"type":"reasoning","text":"$blob"},""" +
+                    """{"type":"text","text":"`build.yml` runs on push"},""" +
+                    """{"type":"tool","id":"t2","name":"read","state":{"status":"completed","input":{"path":"/b"},"content":[]}}]}"""
+            )
+        )
+        val t = OpenCodeTranscript("s")
+        t.loadHistory(history, active = false)
+        val reply = t.toChatMessages("s").single()
+        assertNull(reply.thoughtText)
+        assertTrue(reply.content.contains("[ANSWER] plain answer"))
+        assertTrue(reply.content.contains("`build.yml` runs on push"))
+        assertFalse(reply.content.contains(blob))
+    }
+
+    @Test
+    fun plaintextReasoningSplitInsideACodeSpanFoldsTheContinuation() {
+        val history = listOf(
+            obj(
+                """{"id":"a","type":"assistant","model":{"id":"m","providerID":"p"},"time":{"created":1},"content":[""" +
+                    """{"type":"reasoning","text":"the model emits closing think tag `"},""" +
+                    """{"type":"text","text":"` or `<!-- /thought -->` at end"},""" +
+                    """{"type":"tool","id":"t1","name":"read","state":{"status":"completed","input":{"path":"/a"},"content":[]}}]}"""
+            )
+        )
+        val t = OpenCodeTranscript("s")
+        t.loadHistory(history, active = false)
+        val reply = t.toChatMessages("s").single()
+        assertEquals("the model emits closing think tag `\n\n` or `<!-- /thought -->` at end", reply.thoughtText)
+        val blocks = parseMarkdownBlocks(reply.content, reply.toolCalls)
+        val thoughts = blocks.filterIsInstance<MarkdownBlock.AgentThought>()
+        assertEquals(2, thoughts.size)
+        assertTrue(thoughts[1].thought.contains("or `<!-- /thought -->` at end"))
+        assertTrue(blocks.none { it is MarkdownBlock.Paragraph && it.text.contains("at end") })
     }
 
     private fun resource(name: String): JsonArray? =

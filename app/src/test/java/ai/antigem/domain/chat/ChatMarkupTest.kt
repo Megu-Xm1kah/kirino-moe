@@ -86,4 +86,27 @@ class ChatMarkupTest {
         val raw = "hello\nsecond line with `inline code` and <!-- normal comment -->\n\nfinal"
         assertEquals(raw, ChatMarkup.text(raw))
     }
+
+    @Test
+    fun encryptedReasoningIsDetectedAndNeverShownAsThought() {
+        val blob = "rt1.1.qSRn0dKrqWSXItt7w3yOO/dHbFA/6e5ypyC6C9ARgdtxThjTMNxF+O8JQvZO5K1bQUZGhGKHtl"
+        assertTrue(ChatMarkup.isEncryptedReasoning(blob))
+        assertFalse(ChatMarkup.isEncryptedReasoning("plain reasoning"))
+        assertFalse(ChatMarkup.isEncryptedReasoning("rt1.short"))
+        assertEquals("", ChatMarkup.thought(blob))
+        assertEquals("plain", ChatMarkup.visibleReasoning("$blob\n\nplain"))
+        assertEquals("plain thought", ChatMarkup.visibleReasoning("plain thought"))
+    }
+
+    @Test
+    fun reasoningContinuationIsDetectedButOrdinaryCodeSpansAreNot() {
+        assertTrue(ChatMarkup.isReasoningContinuation("closing think tag `", "` or `<!-- /thought -->`", false))
+        assertFalse(ChatMarkup.isReasoningContinuation("done", "`build.yml` runs on pushes", true))
+        assertFalse(ChatMarkup.isReasoningContinuation("```", "```kotlin\nval x = 1", true))
+
+        val blob = "rt1.1.qSRn0dKrqWSXItt7w3yOO/dHbFA/6e5ypyC6C9ARgdtxThjTMNxF+O8JQvZO5K1bQUZGhGKHtl"
+        assertTrue(ChatMarkup.isReasoningContinuation(blob, "` leaked reasoning", true))
+        assertFalse(ChatMarkup.isReasoningContinuation(blob, "` leaked reasoning", false))
+        assertFalse(ChatMarkup.isReasoningContinuation(blob, "`build.yml` runs on pushes", true))
+    }
 }

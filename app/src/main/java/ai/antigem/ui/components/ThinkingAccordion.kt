@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
+import ai.antigem.domain.chat.ChatMarkup
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.LocalWindowTheme
 import ai.antigem.theme.LocalWorkspacePaused
@@ -55,6 +56,7 @@ fun ThinkingAccordion(
         }
     }
 
+    val visibleThought = remember(thoughtText) { ChatMarkup.visibleReasoning(thoughtText) }
     val motionAllowed = !panelOptions().eco && !rememberReducedMotion() && !LocalWorkspacePaused.current && !LocalStudioReadOnly.current
     val rotation by animateFloatAsState(
         targetValue = if (isExpanded) 90f else 0f,
@@ -92,8 +94,8 @@ fun ThinkingAccordion(
         label = "thinking_badge_icon_alpha"
     )?.value ?: if (isStreaming) 0.95f else 0.85f
 
-    val previewText = if (isExpanded || isStreaming) "" else remember(thoughtText) {
-        val first = thoughtText.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+    val previewText = if (isExpanded || isStreaming) "" else remember(visibleThought) {
+        val first = visibleThought.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
         ThoughtFormatter().format(first).text.trim().removePrefix("* ").removePrefix("- ")
     }
 
@@ -216,7 +218,7 @@ fun ThinkingAccordion(
 
                 Column(modifier = Modifier.fillMaxWidth()) {
                     val formatter = remember { ThoughtFormatter() }
-                    val formatted = remember(thoughtText) { formatter.format(thoughtText) }
+                    val formatted = remember(visibleThought) { formatter.format(visibleThought) }
                     val visible = rememberStreamingThought(formatted.text, isStreaming && isExpanded)
                     Text(
                         text = remember(formatted, visible.length) {

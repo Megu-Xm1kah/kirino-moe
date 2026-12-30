@@ -940,7 +940,7 @@ class ClaudeTranscript {
         for (part in turn.parts) {
             when (part) {
                 is Part.Thinking -> {
-                    val t = part.trimmed()
+                    val t = ChatMarkup.visibleReasoning(part.trimmed())
                     if (t.isNotBlank()) {
                         val tag = if (part.streaming && turn.isStreaming) ":streaming" else ""
                         contentParts.add(ChatMarkup.thought(t, tag))

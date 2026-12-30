@@ -957,17 +957,32 @@ class OpenCodeTranscript(var sessionId: String = "") {
         val active = isTurnActive && trailing
         for (step in steps) {
             model = step.model ?: model
-            for (p in step.parts) {
+            for ((index, p) in step.parts.withIndex()) {
                 when (p.kind) {
                     Part.Kind.REASONING -> {
                         val t = p.text.toString().trim()
-                        if (t.isNotBlank()) {
+                        if (t.isNotBlank() && !ChatMarkup.isEncryptedReasoning(t)) {
                             val tag = if (p.streaming && active) ":streaming" else ""
                             content.add(ChatMarkup.thought(t, tag))
                             thoughts.add(t)
                         }
                     }
-                    Part.Kind.TEXT -> p.text.toString().trim().takeIf { it.isNotBlank() }?.let { content.add(ChatMarkup.text(it)) }
+                    Part.Kind.TEXT -> {
+                        val t = p.text.toString().trim()
+                        if (t.isNotBlank()) {
+                            val previous = step.parts.getOrNull(index - 1)?.takeIf { it.kind == Part.Kind.REASONING }
+                            val hasToolAfter = step.parts.drop(index + 1).any { it.kind == Part.Kind.TOOL }
+                            if (previous != null &&
+                                ChatMarkup.isReasoningContinuation(previous.text.toString(), t, hasToolAfter)
+                            ) {
+                                val tag = if (p.streaming && active) ":streaming" else ""
+                                content.add(ChatMarkup.thought(t, tag))
+                                thoughts.add(t)
+                            } else {
+                                content.add(ChatMarkup.text(t))
+                            }
+                        }
+                    }
                     Part.Kind.TOOL -> {
                         // a question waiting for its answer: the form's card takes the tool card's place (once the tool
                         // has finished it is answered, even if the form's "replied" event never came)

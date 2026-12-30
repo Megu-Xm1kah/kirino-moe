@@ -760,7 +760,7 @@ class DshTranscript(var sessionId: String = "") {
                     for (b in msg.a("content").orEmpty()) {
                         val block = b.obj() ?: continue
                         when (block.str("type")) {
-                            "reasoning" -> block.str("text")?.trim()?.takeIf { it.isNotBlank() }?.let {
+                            "reasoning" -> block.str("text")?.trim()?.let { ChatMarkup.visibleReasoning(it) }?.takeIf { it.isNotBlank() }?.let {
                                 content.add(ChatMarkup.thought(it))
                                 thoughts.add(it)
                             }
@@ -841,7 +841,7 @@ class DshTranscript(var sessionId: String = "") {
             }
         }
         if (withLive) {
-            val reasoning = liveReasoning.toString().trim()
+            val reasoning = ChatMarkup.visibleReasoning(liveReasoning.toString().trim())
             val text = liveText.toString().trim()
             if (reasoning.isNotBlank()) {
                 // still thinking until the text starts

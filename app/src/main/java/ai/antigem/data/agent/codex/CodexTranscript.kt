@@ -731,7 +731,7 @@ class CodexTranscript(var threadId: String = "") {
                     }
                 }
                 "reasoning" -> {
-                    val text = item.summary.joinToString("\n\n") { it.toString().trim() }.trim().ifBlank { item.reasoning.toString().trim() }
+                    val text = ChatMarkup.visibleReasoning(item.summary.joinToString("\n\n") { it.toString().trim() }.trim().ifBlank { item.reasoning.toString().trim() })
                     if (text.isNotBlank()) {
                         val tag = if (item.streaming && running) ":streaming" else ""
                         content.add(ChatMarkup.thought(text, tag))
