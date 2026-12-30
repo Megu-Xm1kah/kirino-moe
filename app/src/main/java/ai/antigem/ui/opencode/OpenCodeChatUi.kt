@@ -400,7 +400,8 @@ fun OpenCodeContextDialog(backend: OpenCodeChatBackend, onDismiss: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 FilledTonalButton(
                     onClick = { backend.compactNow() },
-                    enabled = !compacting,
+                    enabled = !compacting && usage != null &&
+                        backend.currentConversation.value?.id?.let(backend::canCompactNow) == true,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     if (compacting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp)

@@ -320,6 +320,7 @@ class OpenCodeChatBackend(
      */
     fun refreshContextUsage() {
         val id = attachedId ?: return
+        if (id !in createdSnapshot()) return
         contextJob?.cancel()
         contextJob = backendScope.launch(worker) {
             val data = client.get("/experimental/session/$id/context/usage?topItems=1")
@@ -351,13 +352,23 @@ class OpenCodeChatBackend(
         }
     }
 
+    internal fun canCompactNow(id: String): Boolean {
+        val chat = currentConversation.value
+        val reading = _contextUsage.value ?: return false
+        return id.isNotBlank() && chat?.id == id && chat.agent == AgentKind.OPENCODE &&
+            attachedId == id && reading.first == id && reading.second.limit > 0 &&
+            reading.second.used >= 0 && !_isCompacting.value && id in createdSnapshot()
+    }
+
     /**
      * Compacts the chat on screen now (the context dialog's Compact Now): OpenCode summarizes the history and the
      * window frees up. It does not stop a running reply, so it is refused while a turn is active.
      */
     override fun compactNow() {
         val conv = currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE } ?: return
+        if (!canCompactNow(conv.id)) return
         backendScope.launch(worker) {
+            if (!canCompactNow(conv.id)) return@launch
             if (transcripts[conv.id]?.isTurnActive == true) {
                 _toasts.tryEmit(L.agent.openCodeChatBackend.waitForTheReplyToFinish)
                 return@launch
