@@ -95,11 +95,7 @@ import androidx.compose.ui.unit.sp
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
-import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
-import ai.antigem.ui.bubble.FloatingChatActivity
-import ai.antigem.ui.chat.ChatViewModelHolder
-import ai.antigem.ui.chat.experimentalLayoutEnabled
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ModelFamily
 import ai.antigem.domain.model.ModelQuota
@@ -729,27 +725,18 @@ fun ChatInputBar(
     val attachmentsBusy = isUploadingAttachment || attachmentProgress.isNotEmpty()
     val familyColor = if (selectedModel.family == ModelFamily.CLAUDE) windowColors.primary else windowColors.info
     // Only the main chat supplies the lock callback. Teams and Studio can coexist with a retained chat.
-    val chat = if (onToggleComposerLock == null) null else {
-        val floating = remember(context) {
-            generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
-                .any { it is FloatingChatActivity }
-        }
-        if (floating) ChatViewModelHolder.peekFloating() else ChatViewModelHolder.peek()
-    }
-    val experimental = experimentalLayoutEnabled() && onToggleComposerLock != null
-    val compactPills = experimental || when (chat?.activeAgent?.collectAsState()?.value) {
-        AgentKind.AGY, AgentKind.CODEX, AgentKind.OPENCODE -> true
-        else -> false
-    }
-    val pillShape = RoundedCornerShape(if (compactPills) 10.dp else 18.dp)
-    val pillBackground = if (compactPills) {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.075f).compositeOver(composerSurfaceColor)
+    val chatComposer = onToggleComposerLock != null
+    val widthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val edgePadding = if (chatComposer) (widthDp * 0.035f).dp.coerceIn(12.dp, 24.dp) else 14.dp
+    val pillShape = RoundedCornerShape(18.dp)
+    val pillBackground = if (chatComposer) {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.055f).compositeOver(composerSurfaceColor)
     } else MaterialTheme.colorScheme.background
     val actionPillBorder = BorderStroke(
-        if (compactPills) 0.5.dp else 1.dp,
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+        if (chatComposer) 0.5.dp else 1.dp,
+        MaterialTheme.colorScheme.onSurface.copy(alpha = if (chatComposer) 0.07f else 0.12f)
     )
-    val pillWeight = if (compactPills) FontWeight.Medium else FontWeight.SemiBold
+    val pillWeight = if (chatComposer) FontWeight.Medium else FontWeight.SemiBold
     val fileLinkHandler = LocalFileLinkHandler.current
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     // lines of the typed text (all of them, also those scrolled out of the 6-line box): the expand button from 3 on
@@ -777,8 +764,8 @@ fun ChatInputBar(
                 .fillMaxWidth()
                 .then(if (expanded) Modifier.fillMaxHeight() else Modifier)
                 .padding(
-                    horizontal = if (experimental) 8.dp else 14.dp,
-                    vertical = if (experimental) 3.dp else 6.dp
+                    horizontal = edgePadding,
+                    vertical = if (chatComposer) 5.dp else 6.dp
                 )
         ) {
             QueuedMessagesCard(
@@ -965,7 +952,7 @@ fun ChatInputBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(if (expanded) Modifier.fillMaxHeight() else Modifier)
-                            .padding(if (experimental) 0.dp else 6.dp)
+                            .padding(if (chatComposer) 0.dp else 6.dp)
                     ) {
                         // Live Dictation Listening Banner with Pause / Resume and Stop
                         if (isLiveDictating) {
@@ -1098,7 +1085,7 @@ fun ChatInputBar(
                             .then(if (expanded) Modifier.fillMaxHeight() else Modifier)
                             .focusRequester(focusRequester)
                             .then(pasteReceiver)
-                            .padding(horizontal = 4.dp, vertical = if (experimental) 0.dp else 2.dp),
+                            .padding(horizontal = 4.dp, vertical = if (chatComposer) 0.dp else 2.dp),
                         colors = TextFieldDefaults.colors(
                             focusedContainerColor = Color.Transparent,
                             unfocusedContainerColor = Color.Transparent,
@@ -1111,7 +1098,7 @@ fun ChatInputBar(
                         ),
                         textStyle = TextStyle(
                             fontSize = 15.sp,
-                            lineHeight = if (experimental) 22.sp else 21.sp
+                            lineHeight = if (chatComposer) 22.sp else 21.sp
                         ),
                         // expanded: as tall as the box, longer text scrolls inside
                         lineLimits = if (expanded) TextFieldLineLimits.MultiLine() else TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
@@ -1368,15 +1355,15 @@ fun ChatInputBar(
                         }
                     }
 
-                    // 3. Bottom Action Row: [+] [Model Chip] ... [Voice / Send / Stop Button]
+                    val idleControl = if (chatComposer) Color.Transparent else MaterialTheme.colorScheme.background
+                    val actionSize = if (chatComposer) Modifier.a11yMinTouchTarget(talkBackOn).size(40.dp)
+                        else Modifier.size(36.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(
-                                if (experimental) Modifier
-                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f))
-                                    .padding(horizontal = 8.dp, vertical = 5.dp)
-                                else Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            .padding(
+                                horizontal = if (chatComposer) 8.dp else 4.dp,
+                                vertical = if (chatComposer) 6.dp else 2.dp
                             ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1384,11 +1371,11 @@ fun ChatInputBar(
                         if (showAttach) Surface(
                             onClick = onAttachClick,
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.background,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                            color = idleControl,
+                            border = if (chatComposer) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
                             modifier = Modifier
-                                .then(if (experimental) Modifier.a11yMinTouchTarget(LocalTalkBackOn.current) else Modifier)
-                                .size(34.dp)
+                                .then(if (chatComposer) Modifier.a11yMinTouchTarget(LocalTalkBackOn.current) else Modifier)
+                                .size(if (chatComposer) 36.dp else 34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -1402,19 +1389,15 @@ fun ChatInputBar(
 
                         // Lock: keep the draft text and attachments with this chat, or carry them to the next one
                         if (onToggleComposerLock != null) {
-                            if (!experimental || showAttach) Spacer(modifier = Modifier.width(if (experimental) 4.dp else 6.dp))
+                            if (showAttach) Spacer(modifier = Modifier.width(2.dp))
                             Surface(
                                 onClick = onToggleComposerLock,
                                 shape = CircleShape,
-                                color = if (composerLocked) windowColors.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (composerLocked) windowColors.primary.copy(alpha = 0.45f)
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                ),
+                                color = if (composerLocked) windowColors.primary.copy(alpha = 0.14f) else idleControl,
+                                border = null,
                                 modifier = Modifier
                                     .a11yMinTouchTarget(LocalTalkBackOn.current)
-                                    .size(34.dp)
+                                    .size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -1432,15 +1415,15 @@ fun ChatInputBar(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(horizontal = if (experimental) 4.dp else 6.dp)
-                                .then(if (experimental) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+                                .padding(horizontal = if (chatComposer) 4.dp else 6.dp)
+                                .then(if (chatComposer) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                modifier = if (experimental) Modifier
+                                modifier = if (chatComposer) Modifier
                                     .a11yMinTouchTarget(LocalTalkBackOn.current)
-                                    .widthIn(max = 184.dp)
+                                    .widthIn(max = (widthDp * 0.41f).dp.coerceIn(144.dp, 208.dp))
                                 else Modifier.weight(1f, fill = false),
                                 onClick = {
                                     focusManager.clearFocus(force = true)
@@ -1449,13 +1432,13 @@ fun ChatInputBar(
                                 },
                                 shape = pillShape,
                                 color = pillBackground,
-                                border = if (compactPills) actionPillBorder else BorderStroke(
+                                border = if (chatComposer) actionPillBorder else BorderStroke(
                                     1.dp,
                                     MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                 )
                             ) {
                                 Row(
-                                    modifier = if (compactPills) Modifier.heightIn(min = 32.dp)
+                                    modifier = if (chatComposer) Modifier.heightIn(min = 32.dp)
                                         .padding(horizontal = 8.dp, vertical = 2.dp)
                                     else Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -1463,8 +1446,8 @@ fun ChatInputBar(
                                     Icon(
                                         imageVector = Icons.Outlined.AutoAwesome,
                                         contentDescription = null,
-                                        tint = if (compactPills) MaterialTheme.colorScheme.primary else familyColor,
-                                        modifier = Modifier.size(if (compactPills) 15.dp else 13.dp)
+                                        tint = if (chatComposer) MaterialTheme.colorScheme.onSurfaceVariant else familyColor,
+                                        modifier = Modifier.size(if (chatComposer) 15.dp else 13.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
@@ -1510,7 +1493,7 @@ fun ChatInputBar(
                                         Icon(
                                             imageVector = Icons.Default.KeyboardArrowDown,
                                             contentDescription = L.components.chatInputBar.switchModel,
-                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (compactPills) 0.75f else 0.5f),
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (chatComposer) 0.75f else 0.5f),
                                             modifier = Modifier.size(14.dp)
                                         )
                                     }
@@ -1526,13 +1509,13 @@ fun ChatInputBar(
                                         onToggleSlashCommands()
                                     },
                                     modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current)
-                                        .then(if (compactPills) Modifier.sizeIn(minWidth = 34.dp, minHeight = 32.dp)
+                                        .then(if (chatComposer) Modifier.sizeIn(minWidth = 34.dp, minHeight = 32.dp)
                                             else Modifier.size(width = 34.dp, height = 32.dp))
                                         .semantics { contentDescription = commandLabel },
                                     shape = pillShape,
                                     color = if (slashCommandsOpen) MaterialTheme.colorScheme.secondaryContainer
-                                        else pillBackground,
-                                    border = actionPillBorder
+                                        else if (chatComposer) Color.Transparent else pillBackground,
+                                    border = if (chatComposer) null else actionPillBorder
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
@@ -1541,7 +1524,7 @@ fun ChatInputBar(
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = pillWeight,
                                             color = if (slashCommandsOpen) MaterialTheme.colorScheme.onSecondaryContainer
-                                                else if (compactPills) MaterialTheme.colorScheme.primary
+                                                else if (chatComposer) MaterialTheme.colorScheme.onSurfaceVariant
                                                 else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
@@ -1553,88 +1536,88 @@ fun ChatInputBar(
                                     modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current)
                                         .semantics { contentDescription = L.components.a11y.viewArtifacts(artifactsCount) },
                                     shape = pillShape,
-                                    color = pillBackground,
-                                    border = actionPillBorder
+                                    color = if (chatComposer) Color.Transparent else pillBackground,
+                                    border = if (chatComposer) null else actionPillBorder
                                 ) {
                                     Row(
-                                        modifier = if (compactPills) Modifier.heightIn(min = 32.dp).padding(horizontal = 8.dp)
+                                        modifier = if (chatComposer) Modifier.heightIn(min = 32.dp).padding(horizontal = 4.dp)
                                             else Modifier.height(32.dp).padding(horizontal = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Layers,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(if (compactPills) 15.dp else 16.dp)
+                                            tint = if (chatComposer) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(if (chatComposer) 15.dp else 16.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = "$artifactsCount",
-                                            fontSize = if (compactPills) 12.sp else 11.sp,
+                                            fontSize = if (chatComposer) 12.sp else 11.sp,
                                             fontWeight = pillWeight,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
                             }
-                        }
 
-                        // Live voice call with the agent (Antigravity voice mode); also while the agent works
-                        if (onStartVoiceCall != null && !isRecordingAudio && !isLiveDictating) {
-                            Surface(
-                                onClick = onStartVoiceCall,
-                                shape = CircleShape,
-                                color = if (voiceCallActive) windowColors.info else MaterialTheme.colorScheme.background,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (voiceCallActive) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                ),
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .then(if (voiceCallActive) Modifier.semantics { stateDescription = L.common.active } else Modifier)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.HeadsetMic,
-                                        contentDescription = if (voiceCallActive) L.components.chatInputBar.openVoiceCall else L.components.chatInputBar.startVoiceCall,
-                                        tint = if (voiceCallActive) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                        }
-
-                        // Dedicated Speech-to-Text Live Dictation Button (AGY Hub)
-                        if (voiceEnabled && !isStreaming && !isRecordingAudio) {
-                            Surface(
-                                onClick = {
-                                    if (isLiveDictating) {
-                                        stopLiveDictation()
-                                    } else {
-                                        startLiveDictation()
+                            // Live voice call with the agent (Antigravity voice mode); also while the agent works
+                            if (onStartVoiceCall != null && !isRecordingAudio && !isLiveDictating) {
+                                Surface(
+                                    onClick = onStartVoiceCall,
+                                    shape = CircleShape,
+                                    color = if (voiceCallActive) windowColors.info else idleControl,
+                                    border = if (chatComposer) null else BorderStroke(
+                                        1.dp,
+                                        if (voiceCallActive) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                    ),
+                                    modifier = Modifier
+                                        .a11yMinTouchTarget(talkBackOn)
+                                        .size(if (chatComposer) 36.dp else 34.dp)
+                                        .then(if (voiceCallActive) Modifier.semantics { stateDescription = L.common.active } else Modifier)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.HeadsetMic,
+                                            contentDescription = if (voiceCallActive) L.components.chatInputBar.openVoiceCall else L.components.chatInputBar.startVoiceCall,
+                                            tint = if (voiceCallActive) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
-                                },
-                                shape = CircleShape,
-                                color = if (isLiveDictating) windowColors.info.copy(alpha = 0.15f) else MaterialTheme.colorScheme.background,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isLiveDictating) windowColors.info.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                ),
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .then(if (isLiveDictating) Modifier.semantics { stateDescription = L.common.active } else Modifier)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.GraphicEq,
-                                        contentDescription = if (isLiveDictating) L.components.chatInputBar.stopDictation else L.components.chatInputBar.liveDictation,
-                                        tint = if (isLiveDictating) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
                                 }
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
+
+                            // Dedicated Speech-to-Text Live Dictation Button (AGY Hub)
+                            if (voiceEnabled && !isStreaming && !isRecordingAudio) {
+                                Surface(
+                                    onClick = {
+                                        if (isLiveDictating) {
+                                            stopLiveDictation()
+                                        } else {
+                                            startLiveDictation()
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    color = if (isLiveDictating) windowColors.info.copy(alpha = 0.15f) else idleControl,
+                                    border = if (chatComposer) null else BorderStroke(
+                                        1.dp,
+                                        if (isLiveDictating) windowColors.info.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                    ),
+                                    modifier = Modifier
+                                        .a11yMinTouchTarget(talkBackOn)
+                                        .size(if (chatComposer) 36.dp else 34.dp)
+                                        .then(if (isLiveDictating) Modifier.semantics { stateDescription = L.common.active } else Modifier)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.GraphicEq,
+                                            contentDescription = if (isLiveDictating) L.components.chatInputBar.stopDictation else L.components.chatInputBar.liveDictation,
+                                            tint = if (isLiveDictating) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         // Action Button (Send / Stop / Voice Recorder). While the agent works, a typed message is
@@ -1689,8 +1672,7 @@ fun ChatInputBar(
                                 },
                                 shape = CircleShape,
                                 color = actionColor,
-                                modifier = Modifier
-                                    .size(36.dp)
+                                modifier = actionSize
                                     .semantics {
                                         // one label on the persistent button: the icons inside AnimatedContent come and go
                                         contentDescription = when {
@@ -1737,7 +1719,7 @@ fun ChatInputBar(
                                 enabled = false,
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                modifier = Modifier.size(36.dp)
+                                modifier = actionSize
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -1765,7 +1747,7 @@ fun ChatInputBar(
                                 shape = CircleShape,
                                 color = voiceBgColor,
                                 shadowElevation = 1.dp,
-                                modifier = Modifier.size(36.dp)
+                                modifier = actionSize
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(

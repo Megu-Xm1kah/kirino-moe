@@ -764,8 +764,7 @@ internal fun DockedSwitcher(
     onOpen: (String) -> Unit
 ) {
     val compactChat = currentViewMode == AppViewMode.CHAT &&
-        androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp in 1 until 600 &&
-        ai.antigem.ui.chat.experimentalLayoutEnabled()
+        androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp in 1 until 600
     val scroll = rememberScrollState()
     val density = LocalDensity.current
     val tabHeight = if (rememberTalkBackOn()) 48.dp else 40.dp
