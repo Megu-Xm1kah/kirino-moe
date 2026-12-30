@@ -761,6 +761,7 @@ private fun switcherShortcut(
 internal fun DockedSwitcher(
     currentViewMode: AppViewMode,
     items: List<String>,
+    compactChat: Boolean = false,
     onOpen: (String) -> Unit
 ) {
     val scroll = rememberScrollState()
@@ -794,14 +795,25 @@ internal fun DockedSwitcher(
                         .headerPress(selected = selected) { onOpen(id) },
                     contentAlignment = Alignment.Center
                 ) {
+                    val colors = MaterialTheme.colorScheme
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+                        shape = if (compactChat) CircleShape else RoundedCornerShape(10.dp),
+                        color = when {
+                            !selected -> Color.Transparent
+                            compactChat -> colors.primary.copy(alpha = 0.12f)
+                            else -> colors.primaryContainer
+                        }
                     ) {
                         Icon(
                             icon, contentDescription = label,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp).size(20.dp),
-                            tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                            modifier = if (compactChat) Modifier.padding(5.dp).size(18.dp)
+                                else Modifier.padding(horizontal = 9.dp, vertical = 5.dp).size(20.dp),
+                            tint = when {
+                                compactChat && selected -> colors.primary
+                                compactChat -> colors.onSurfaceVariant.copy(alpha = 0.75f)
+                                selected -> colors.onPrimaryContainer
+                                else -> colors.onSurfaceVariant
+                            }
                         )
                     }
                 }
