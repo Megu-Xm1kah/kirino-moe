@@ -2126,9 +2126,20 @@ object ChatMcp {
         // the transcript lastReply reads: live messages, else the stored chat; it also names the turn
         val messages = liveMessages(vm, target)?.takeIf { it.isNotEmpty() }
             ?: runCatching { JarvisController.readChat(target) }.getOrDefault(emptyList())
-        val raw = messages.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content.orEmpty()
+        val replyMessage = messages.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }
+        val raw = replyMessage?.content.orEmpty()
         val reply = JarvisText.reply(raw).text.trim()
         val lastAssistant = messages.lastOrNull { it.role == MessageRole.ASSISTANT }
+        val model = replyMessage?.tokenUsage?.model?.takeIf { it.isNotBlank() } ?: replyMessage?.modelId
+        // A live setting at delivery, never evidence of the effort used by an older reply.
+        val onScreen = vm.currentConversation.value?.id == target
+        val configuredEffort = when (agent) {
+            AgentKind.CLAUDE -> (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(target))?.effort?.value
+            AgentKind.CODEX -> (if (onScreen) vm.codexBackend else JarvisDriver.codexOf(target))?.effort?.value
+            AgentKind.DSH -> (if (onScreen) vm.dshBackend else JarvisDriver.dshOf(target))?.effort?.value
+            AgentKind.OPENCODE -> (if (onScreen) vm.openCodeBackend else JarvisDriver.openCodeOf(target))?.variant?.value
+            else -> null
+        }
         val waiting = waitingJson(vm, target)
         // the same settle/waiting state is not reported twice: status, waits, reply and the turn that produced them
         val identity = buildString {
@@ -2151,6 +2162,11 @@ object ChatMcp {
             append("\nchat: ").append(target)
             append("\nstatus: ").append(state.optString("state"))
             if (state.optBoolean("busy")) append(" (busy)")
+            val metadata = JSONObject().apply {
+                if (!model.isNullOrBlank()) put("model", model)
+                if (!configuredEffort.isNullOrBlank()) put("configured_effort", configuredEffort)
+            }
+            if (metadata.length() > 0) append("\nworker: ").append(metadata)
             if (waiting.length() > 0) {
                 append("\nwaiting: ")
                 append((0 until waiting.length()).joinToString("; ") { i ->
