@@ -90,28 +90,16 @@ class StepGroupsTest {
     private val named = MarkdownBlock.AgentTool(ToolCall(command = "", name = "system_notice"))
     private val rows = listOf(row(0), row(1, notice), row(2, named), row(3), row(4, notice))
 
-    @Test fun connectsOnlyBoundedNoticesForEveryExpansionCombination() {
-        for (first in listOf(false, true)) for (last in listOf(false, true)) {
-            val open = buildSet {
-                if (first) add("steps_${rows[0].key}")
-                if (last) add("steps_${rows[3].key}")
-            }
-            val feed = StepGroups.apply(rows, true, 1, open, emptyList())
-            val headers = feed.filterIsInstance<StepGroup>()
-            assertEquals(2, headers.size)
-            assertFalse(headers.first().connectedAbove)
-            assertTrue(headers.first().connectedBelow)
-            assertTrue(headers.last().connectedAbove)
-            assertFalse(headers.last().connectedBelow)
-            val blocks = feed.filterIsInstance<AssistantBlock>()
-            assertEquals(rows.filter { it.blockIndex != 0 || first }.filter { it.blockIndex != 3 || last }.map { it.key },
-                blocks.map { it.key })
-            for (block in blocks) when (block.blockIndex) {
-                4 -> assertNull(block.timelineEnd)
-                3 -> assertEquals(true, block.timelineEnd)
-                else -> assertEquals(false, block.timelineEnd)
-            }
-        }
+    @Test fun noticesAndFootersPreserveOneRunAndExpandedOrder() {
+        val first = (0..32).map { row(it, MarkdownBlock.AgentTool(ToolCall(command = "a"))) }
+        val last = (35..100).map { row(it, MarkdownBlock.AgentTool(ToolCall(command = "b"))).copy(messageId = "b") }
+        val input = first + row(33, notice) + row(34, named) + last
+        val closed = StepGroups.apply(input, true, 99, emptySet(), emptyList())
+        val group = closed.filterIsInstance<StepGroup>().single()
+        assertEquals(99, summarize(group.steps).tools)
+        assertEquals(input.slice(33..34), closed.drop(1))
+        val open = StepGroups.apply(input, true, 99, setOf(group.key), emptyList())
+        assertEquals(input.map { it.key }, open.drop(1).map { it.key })
     }
 
     @Test fun numberedPlanBridgesGroupsButFinalListStaysFullWidth() {
@@ -193,7 +181,7 @@ class StepGroupsTest {
 
     @Test fun disabledAndBelowThresholdRowsStayUntouched() {
         assertEquals(rows, StepGroups.apply(rows, false, 1, emptySet(), emptyList()))
-        assertEquals(rows, StepGroups.apply(rows, true, 2, emptySet(), emptyList()))
+        assertEquals(rows, StepGroups.apply(rows, true, 3, emptySet(), emptyList()))
     }
 
     @Test fun standaloneGrepNoMatchDoesNotCountAsFailedInSummaryOrLabel() {

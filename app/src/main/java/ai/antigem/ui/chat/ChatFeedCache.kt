@@ -75,7 +75,8 @@ sealed class ChatFeedItem(val key: String, val contentType: String) {
         val startedAt: Long,
         val endedAt: Long,
         val connectedAbove: Boolean = false,
-        val connectedBelow: Boolean = false
+        val connectedBelow: Boolean = false,
+        val waiting: Boolean = false
     ) : ChatFeedItem("steps_$id", "STEP_GROUP")
 }
 
@@ -150,12 +151,11 @@ object StepGroups {
                 is ChatFeedItem.User -> previous.copy(connectedBelow = true)
                 else -> error("Unexpected timeline anchor: ${previous.contentType}")
             }
-            val children = if (previous is ChatFeedItem.StepGroup && previous.expanded) previous.steps.size else 0
-            for (index in previousHeader + maxOf(1, children) until out.size) {
+            for (index in previousHeader + 1 until out.size) {
                 out[index] = when (val row = out[index]) {
                     is ChatFeedItem.AssistantBlock -> row.copy(timelineEnd = false)
                     is ChatFeedItem.AssistantFooter -> row.copy(onTimeline = true)
-                    else -> error("Unexpected timeline row: ${row.contentType}")
+                    else -> row
                 }
             }
             return true
@@ -184,23 +184,39 @@ object StepGroups {
                 i++
                 continue
             }
+            val start = i
             var j = i
-            val messageId = (item as ChatFeedItem.AssistantBlock).messageId
-            while (j < items.size && (items[j] as? ChatFeedItem.AssistantBlock)?.messageId == messageId && isStep(items[j])) j++
-            @Suppress("UNCHECKED_CAST")
-            val run = items.subList(i, j).toList() as List<ChatFeedItem.AssistantBlock>
+            val run = ArrayList<ChatFeedItem.AssistantBlock>()
+            var waiting = false
+            while (j < items.size) {
+                val row = items[j]
+                when {
+                    isStep(row) -> {
+                        run.add(row as ChatFeedItem.AssistantBlock)
+                        i = j + 1
+                    }
+                    row is ChatFeedItem.AssistantBlock && row.block is MarkdownBlock.AgentTool -> {
+                        val status = row.block.toolCall.status
+                        if (status == "PENDING_APPROVAL" || status == "AWAITING_CHOICE") waiting = true
+                    }
+                    row is ChatFeedItem.AssistantFooter || row is ChatFeedItem.Summary ||
+                        row is ChatFeedItem.JarvisEvent || row is ChatFeedItem.Divider -> Unit
+                    else -> break
+                }
+                j++
+            }
             val next = items.getOrNull(j)
-            i = j
             val first = run.first()
             val firstOfReply = messagesWithRun.add(first.messageId)
+            run.forEach { messagesWithRun.add(it.messageId) }
             if (!enabled || run.size < minSteps) {
-                out.addAll(run)
+                out.addAll(items.subList(start, i))
                 continue
             }
             val msg = byId[first.messageId]
             // still working: a step runs, or the run is the end of a reply that is still coming in (between two steps)
             val atReplyEnd = next !is ChatFeedItem.AssistantBlock || next.messageId != run.last().messageId
-            val live = run.any { isRunning(it) } || (byId[run.last().messageId]?.isStreaming == true && atReplyEnd)
+            val live = !waiting && (run.any { isRunning(it) } || (byId[run.last().messageId]?.isStreaming == true && atReplyEnd))
             val key = "steps_${first.key}"
             val now = System.currentTimeMillis()
             val started: Long
@@ -221,8 +237,13 @@ object StepGroups {
             // Defer marking progress until the next header so leading and trailing prose stays full width.
             val connected = connectPrevious()
             previousHeader = out.size
-            out.add(ChatFeedItem.StepGroup(first.key, run, open, live, started, ended, connectedAbove = connected))
-            if (open) run.forEachIndexed { index, step -> out.add(step.copy(timelineEnd = index == run.lastIndex)) }
+            out.add(ChatFeedItem.StepGroup(first.key, run, open, live, started, ended,
+                connectedAbove = connected, waiting = waiting))
+            for (index in start until i) {
+                val row = items[index]
+                if (!isStep(row)) out.add(row)
+                else if (open) out.add((row as ChatFeedItem.AssistantBlock).copy(timelineEnd = index == i - 1))
+            }
         }
         return out
     }
