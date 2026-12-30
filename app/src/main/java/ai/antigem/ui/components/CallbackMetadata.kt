@@ -22,7 +22,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import ai.antigem.ui.teams.readableAccentOn
 
 internal data class CallbackModel(val model: String, val effort: String?)
 
@@ -62,6 +62,13 @@ internal fun formatCallbackModel(model: String?, effort: String? = null): Callba
 
 internal enum class CallbackOutcome { FINISHED, WAITING, ERROR, BUSY, UNKNOWN }
 
+// The existing row surface has fewer color treatments than there are terminal states.
+internal enum class CallbackState(val surface: CallbackOutcome) {
+    DONE(CallbackOutcome.FINISHED), STOPPED(CallbackOutcome.UNKNOWN), IDLE(CallbackOutcome.UNKNOWN),
+    WAITING(CallbackOutcome.WAITING), FAILED(CallbackOutcome.ERROR), BUSY(CallbackOutcome.BUSY),
+    UNKNOWN(CallbackOutcome.UNKNOWN)
+}
+
 internal fun resolveCallbackAgent(agent: AgentKind?, harness: String): AgentKind? {
     if (agent != null) return agent
     return when (harness.trim().lowercase()) {
@@ -89,64 +96,42 @@ internal fun CallbackMetadata(view: AgentPromptView, matchedModel: String?) {
     )
 }
 
-internal fun callbackOutcome(status: String, waiting: Boolean, error: Boolean, timedOut: Boolean): CallbackOutcome {
-    val state = status.trim().lowercase().removeSuffix(" (busy)")
+internal fun callbackOutcome(status: String, waiting: Boolean, error: Boolean, timedOut: Boolean): CallbackState {
+    val raw = status.trim().lowercase()
+    val state = raw.removeSuffix(" (busy)")
     return when {
-        error || state == "error" || state == "failed" -> CallbackOutcome.ERROR
-        waiting || state == "waiting" -> CallbackOutcome.WAITING
-        timedOut || state == "running" || state == "busy" || status.endsWith(" (busy)") -> CallbackOutcome.BUSY
-        state == "idle" -> CallbackOutcome.FINISHED
-        else -> CallbackOutcome.UNKNOWN
+        error || state == "error" || state == "failed" -> CallbackState.FAILED
+        state in setOf("stopped", "cancelled", "canceled", "interrupted", "terminated", "aborted") -> CallbackState.STOPPED
+        waiting || state == "waiting" -> CallbackState.WAITING
+        timedOut || state == "running" || state == "busy" || raw.endsWith(" (busy)") -> CallbackState.BUSY
+        state in setOf("done", "completed", "success", "succeeded") -> CallbackState.DONE
+        state == "idle" -> CallbackState.IDLE
+        else -> CallbackState.UNKNOWN
     }
 }
 
 private data class OutcomeLabel(val icon: ImageVector, val text: String, val color: Color)
 
 @Composable
-private fun outcomeLabel(outcome: CallbackOutcome): OutcomeLabel {
+private fun outcomeLabel(outcome: CallbackState): OutcomeLabel {
     val colors = MaterialTheme.colorScheme
-    val accent = LocalWindowColors.current.primary
+    val window = LocalWindowColors.current
     return when (outcome) {
-        CallbackOutcome.FINISHED -> OutcomeLabel(Icons.Outlined.Flag, L.jarvis.commandCenter.finished, colors.onSurface)
-        CallbackOutcome.WAITING -> OutcomeLabel(Icons.Outlined.Schedule, L.jarvis.commandCenter.waitingForYou, accent)
-        CallbackOutcome.ERROR -> OutcomeLabel(Icons.Outlined.ErrorOutline, L.components.markdown.error, colors.error)
-        CallbackOutcome.BUSY -> OutcomeLabel(Icons.Outlined.Refresh, L.components.chatMcp.busy, accent)
-        CallbackOutcome.UNKNOWN -> OutcomeLabel(Icons.Outlined.HelpOutline, L.settings.companionSheet.infoUnknown, colors.onSurfaceVariant)
+        CallbackState.DONE -> OutcomeLabel(Icons.Outlined.CheckCircle, L.common.done, window.success.readableAccentOn(colors.background))
+        CallbackState.STOPPED -> OutcomeLabel(Icons.Outlined.StopCircle, L.common.stopped, colors.onSurfaceVariant)
+        CallbackState.IDLE -> OutcomeLabel(Icons.Outlined.Info, L.components.localServerOutput.idle, colors.onSurfaceVariant)
+        CallbackState.WAITING -> OutcomeLabel(Icons.Outlined.Schedule, L.jarvis.commandCenter.waitingForYou,
+            window.warning.readableAccentOn(colors.background))
+        CallbackState.FAILED -> OutcomeLabel(Icons.Outlined.ErrorOutline, L.common.failed, colors.error)
+        CallbackState.BUSY -> OutcomeLabel(Icons.Outlined.Refresh, L.components.chatMcp.busy, window.primary)
+        CallbackState.UNKNOWN -> OutcomeLabel(Icons.Outlined.HelpOutline, L.settings.companionSheet.infoUnknown, colors.onSurfaceVariant)
     }
 }
 
 @Composable
-internal fun CompactCallbackMetadata(view: AgentPromptView, matchedModel: String?, modifier: Modifier) {
-    val outcomeKind = callbackOutcome(view.status, view.waiting.isNotBlank(), view.errorKind != null, view.timedOut)
-    val outcome = outcomeLabel(outcomeKind)
-    val resolvedModel = rememberResolvedCallbackModel(matchedModel ?: view.workerModel)
-    val info = formatCallbackModel(resolvedModel)
-    val level = info.effort ?: view.configuredEffort
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        modifier = modifier
-            .callbackRowSurface(resolveCallbackAgent(view.agent, view.agentName), outcomeKind)
-            .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Icon(outcome.icon, if (view.title.isBlank()) null else outcome.text, Modifier.size(14.dp), tint = outcome.color)
-        Text(
-            view.title.ifBlank { outcome.text }, modifier = Modifier.weight(1.3f),
-            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
-        if (info.model.isNotBlank()) {
-            Text(info.model, modifier = Modifier.weight(1f), color = muted, fontSize = 11.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (!level.isNullOrBlank()) {
-            if (info.effort == null) {
-                Icon(Icons.Outlined.Tune, L.components.chatTelemetry.configured, Modifier.size(12.dp), tint = muted)
-            }
-            Text(level, modifier = Modifier.widthIn(max = 50.dp), color = muted, fontSize = 11.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
+internal fun CallbackStatus(state: CallbackState) {
+    val outcome = outcomeLabel(state)
+    MetadataItem(outcome.icon, outcome.text, outcome.color)
 }
 
 /** Pass turn-specific effort separately. A worker setting is only a fallback at callback time. */

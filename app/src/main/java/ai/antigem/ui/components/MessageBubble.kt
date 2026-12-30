@@ -906,14 +906,24 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
     var showDetails by remember(view, receiver) { mutableStateOf(false) }
     var match by remember(view, receiver, interactive) { mutableStateOf<CallbackMatch?>(null) }
     var loading by remember(view, receiver, interactive) { mutableStateOf(interactive) }
-    if (interactive) {
-        LaunchedEffect(view, receiver, chatId) {
-            match = loadCallbackMatch(view, receiver, chatId)
-            loading = false
+    if (interactive && !ai.antigem.theme.LocalWorkspacePaused.current) {
+        val owner = LocalLifecycleOwner.current
+        LaunchedEffect(view, receiver, chatId, owner) {
+            owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                if (loading) {
+                    match = loadCallbackMatch(view, receiver, chatId)
+                    loading = false
+                }
+            }
         }
     }
 
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    val outcome = callbackOutcome(view.status, view.waiting.isNotBlank(), view.errorKind != null, view.timedOut)
+    Row(
+        modifier.fillMaxWidth().callbackRowSurface(view.agent, outcome.surface)
+            .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Row(
             Modifier.weight(1f)
                 .then(
@@ -924,33 +934,34 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
                 .a11yMinTouchTarget(talkBack)
                 .heightIn(min = 32.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
             view.agent?.let {
                 AgentMark(it, modifier = Modifier.semantics { contentDescription = view.agentName }, size = 18.dp)
             }
-            Column(Modifier.weight(1f)) {
-                CompactCallbackMetadata(view, match?.model, Modifier.fillMaxWidth())
-                match?.turn?.let { turn ->
-                    val style = MaterialTheme.typography.labelSmall
-                    val highlight = Color(0xFF16A34A).readableAccentOn(MaterialTheme.colorScheme.background)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    view.title.ifBlank { view.agentName }, Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    match?.turn?.let { turn ->
+                        val style = MaterialTheme.typography.labelSmall
+                        val highlight = Color(0xFF16A34A).readableAccentOn(MaterialTheme.colorScheme.background)
                         if (turn.tools > 0) ai.antigem.ui.chat.LiveCount(turn.id, turn.tools, true, false, style, highlight)
                         if (turn.thoughts > 0) ai.antigem.ui.chat.LiveCount(turn.id, turn.thoughts, false, false, style, highlight)
                         if (turn.durationMs > 0) Text(formatDuration(turn.durationMs), style = style)
                     }
+                    CallbackStatus(outcome)
+                    if (interactive) Text(
+                        L.common.details, style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold, color = LocalWindowColors.current.primary
+                    )
                 }
-            }
-            if (interactive) {
-                Text(
-                    L.common.details,
-                    modifier = Modifier.widthIn(max = 84.dp),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = LocalWindowColors.current.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
         if (interactive) {

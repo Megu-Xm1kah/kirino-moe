@@ -37,12 +37,18 @@ class CallbackMetadataTest {
     }
 
     @Test fun distinguishesOutcomesWithoutInferringSuccess() {
-        assertEquals(CallbackOutcome.FINISHED, callbackOutcome("idle", false, false, false))
-        assertEquals(CallbackOutcome.ERROR, callbackOutcome("idle", false, true, false))
-        assertEquals(CallbackOutcome.WAITING, callbackOutcome("waiting (busy)", false, false, false))
-        assertEquals(CallbackOutcome.BUSY, callbackOutcome("running", false, false, false))
-        assertEquals(CallbackOutcome.BUSY, callbackOutcome("idle", false, false, true))
-        assertEquals(CallbackOutcome.UNKNOWN, callbackOutcome("unknown", false, false, false))
+        assertEquals(CallbackState.IDLE, callbackOutcome("idle", false, false, false))
+        assertEquals(CallbackState.FAILED, callbackOutcome("idle", false, true, false))
+        assertEquals(CallbackState.WAITING, callbackOutcome("waiting (busy)", false, false, false))
+        assertEquals(CallbackState.BUSY, callbackOutcome("running", false, false, false))
+        assertEquals(CallbackState.BUSY, callbackOutcome("idle", false, false, true))
+        assertEquals(CallbackState.UNKNOWN, callbackOutcome("unknown", false, false, false))
+        assertEquals(CallbackState.DONE, callbackOutcome("completed", false, false, false))
+        assertEquals(CallbackState.BUSY, callbackOutcome("done (busy)", false, false, false))
+        assertEquals(CallbackState.FAILED, callbackOutcome("failed", true, false, false))
+        for (status in listOf("stopped", "cancelled", "interrupted", "terminated")) {
+            assertEquals(CallbackState.STOPPED, callbackOutcome(status, false, false, false))
+        }
     }
 
     @Test fun resolvesHarnessAgentFromExplicitOrLabel() {
