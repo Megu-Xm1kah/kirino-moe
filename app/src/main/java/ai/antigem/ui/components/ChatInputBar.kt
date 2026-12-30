@@ -1592,20 +1592,20 @@ fun ChatInputBar(
                         ComposerActions(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
                             if (showAttach) ComposerShortcut(
                                 Icons.Outlined.AttachFile, L.components.chatInputBar.addAttachments,
-                                composerSurfaceColor, onAttachClick
+                                onAttachClick
                             )
                             if (onToggleComposerLock != null) ComposerShortcut(
                                 if (composerLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                                 if (composerLocked) L.components.chatInputBar.composerLocked
                                 else L.components.chatInputBar.composerUnlocked,
-                                composerSurfaceColor, onToggleComposerLock, composerLocked
+                                onToggleComposerLock, composerLocked
                             )
                             modelPicker(Modifier.layoutId("model").a11yMinTouchTarget(talkBackOn))
                             if (onToggleSlashCommands != null) ComposerShortcut(
                                 Icons.Outlined.Terminal,
                                 if (slashCommandsOpen) L.chat.slashCommandOverlay.closeCommands
                                 else L.chat.slashCommandOverlay.openCommands,
-                                composerSurfaceColor, {
+                                {
                                     focusManager.clearFocus(force = true)
                                     keyboardController?.hide()
                                     onToggleSlashCommands()
@@ -1613,19 +1613,19 @@ fun ChatInputBar(
                             )
                             if (onShowArtifacts != null && artifactsCount > 0) ComposerShortcut(
                                 Icons.Outlined.Layers, L.components.a11y.viewArtifacts(artifactsCount),
-                                composerSurfaceColor, onShowArtifacts, count = artifactsCount
+                                onShowArtifacts, count = artifactsCount
                             )
                             if (onStartVoiceCall != null && !isRecordingAudio && !isLiveDictating) ComposerShortcut(
                                 Icons.Rounded.HeadsetMic,
                                 if (voiceCallActive) L.components.chatInputBar.openVoiceCall
                                 else L.components.chatInputBar.startVoiceCall,
-                                composerSurfaceColor, onStartVoiceCall, voiceCallActive
+                                onStartVoiceCall, voiceCallActive
                             )
                             if (voiceEnabled && !isStreaming && !isRecordingAudio) ComposerShortcut(
                                 Icons.Rounded.GraphicEq,
                                 if (isLiveDictating) L.components.chatInputBar.stopDictation
                                 else L.components.chatInputBar.liveDictation,
-                                composerSurfaceColor, {
+                                {
                                     if (isLiveDictating) stopLiveDictation() else startLiveDictation()
                                 }, isLiveDictating
                             )
@@ -1786,7 +1786,6 @@ fun ChatInputBar(
 private fun ComposerShortcut(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    surface: Color,
     onClick: () -> Unit,
     active: Boolean = false,
     count: Int? = null
