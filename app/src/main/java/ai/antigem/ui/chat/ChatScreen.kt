@@ -2716,6 +2716,8 @@ fun ChatScreen(
                     conversations = conversations,
                     jarvisConversations = jarvisConversations,
                     newChatAgent = newChatAgent,
+                    headerAgents = if (isFreshNewChat && !isReadOnlyChat) newChatPickerAgents else emptyList(),
+                    onPickAgent = pickAgent,
                     cloudProjects = cloudProjects,
                     isCloudWorkspaceMode = isCloudWorkspaceMode,
                     selectedCloudWorkspace = selectedCloudWorkspace,
@@ -5391,6 +5393,8 @@ private fun ChatTopBar(
     conversations: List<ai.antigem.domain.model.Conversation>,
     jarvisConversations: List<ai.antigem.domain.model.Conversation>,
     newChatAgent: ai.antigem.domain.model.AgentKind,
+    headerAgents: Collection<AgentKind>,
+    onPickAgent: (AgentKind) -> Unit,
     cloudProjects: List<ai.antigem.data.agent.agy.AgyCloud.CloudProject>,
     isCloudWorkspaceMode: Boolean,
     selectedCloudWorkspace: String?,
@@ -5466,7 +5470,6 @@ private fun ChatTopBar(
                 onFocusedStatusAgentChange(null)
                 onStatusMenuOpenChange(true)
             }
-            Column {
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -5478,7 +5481,7 @@ private fun ChatTopBar(
                 // same rule as the long-press below: TalkBack offers it as its long-press action
                 val titleConv = currentConv
                 val canPinTitle = titleConv != null && isChatStarted && !titleConv.readOnly && !isInFloatingWindow
-                Box(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f)) {
                 // the real title fades in when the chat gets one (instead of jumping from "New Chat")
                 Crossfade(
                     targetState = displayedChatTitle,
@@ -5494,7 +5497,7 @@ private fun ChatTopBar(
                         if (canPinTitle) onLongClick(label = L.common.addToHomeScreen) { titleMenuOpen = true; true }
                     }
                 ) { chatTitle ->
-                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = if (nativeHeader) 24.dp else 48.dp), contentAlignment = Alignment.CenterStart) {
                         ChatTitleLabel(titleAgent, isCloudChat, chatTitle, nativeHeader)
                     }
                 }
@@ -5508,6 +5511,14 @@ private fun ChatTopBar(
                         }
                     )
                 }
+                if (nativeHeader) WorkspaceLine(
+                    titleAgent, isCloudWorkspaceMode || isCloudChat || currentConv?.isCloud == true,
+                    displayedProjectName, isChatStarted, statusDescription,
+                    openStatus = if (showAgentStatus) openStatus else null,
+                    choose = { onShowProjectPickerDialogChange(true) },
+                    agents = headerAgents, pick = onPickAgent,
+                    focusAgent = if (showAgentStatus) ({ onFocusedStatusAgentChange(titleAgent) }) else null
+                )
                 }
                 Spacer(modifier = Modifier.width(6.dp))
                 Row(
@@ -5516,7 +5527,7 @@ private fun ChatTopBar(
                 ) {
                 Box {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if ((nativeHeader || !isChatStarted) && showAgentStatus) {
+                        if (!nativeHeader && !isChatStarted && showAgentStatus) {
                             HeaderButton(
                                 onClick = openStatus,
                                 modifier = Modifier.size(48.dp).semantics { contentDescription = statusDescription }
@@ -5654,7 +5665,7 @@ private fun ChatTopBar(
                         }
                     }
                 }
-                if ("core" in chatHeaderItems || (nativeHeader && LocalTalkBackOn.current)) {
+                if (!nativeHeader && "core" in chatHeaderItems) {
                     Spacer(modifier = Modifier.width(4.dp))
                     Box(
                         modifier = Modifier
@@ -5702,16 +5713,9 @@ private fun ChatTopBar(
                     }
                 }
                 // shortcut icons chosen in Settings > Appearance > Chat Header Icons (default: just New chat)
-                val headerShortcuts = chatHeaderItems.filter { id ->
-                    when (id) {
-                        "newchat", "ide", "terminal", "browser", "more" -> true
-                        "notes" -> onNavigateToNotes != null
-                        "files" -> onNavigateToFiles != null
-                        // the Run panel lives in the main window, not in the floating chat
-                        "run" -> !isInFloatingWindow
-                        else -> false
-                    }
-                }
+                val headerShortcuts = chatHeaderShortcuts(
+                    chatHeaderItems, nativeHeader, onNavigateToNotes != null, onNavigateToFiles != null
+                )
                 val runsGoing by ai.antigem.data.run.RunManager.runs.collectAsStateWithLifecycle()
                 val anyRunGoing = runsGoing.any { it.status == ai.antigem.data.run.RunStatus.RUNNING }
                 // ⋮ (Chat menu): the open chat's sidebar actions; a new chat without a message has none, so it does nothing
@@ -5800,11 +5804,6 @@ private fun ChatTopBar(
                     }
                 }
                 }
-            }
-            if (nativeHeader) WorkspaceLine(
-                titleAgent, isCloudWorkspaceMode || isCloudChat || currentConv?.isCloud == true,
-                displayedProjectName, isChatStarted
-            ) { onShowProjectPickerDialogChange(true) }
             }
         },
         navigationIcon = {
@@ -5903,7 +5902,7 @@ private fun ChatHeaderSurface(
     TopAppBar(
         // Allow both lines to grow with system text scaling, keeping the normal bar compact.
         expandedHeight = if (nativeHeader) with(LocalDensity.current) {
-            maxOf(96.dp, 40.sp.toDp() + 56.dp)
+            maxOf(64.dp, 36.sp.toDp() + 24.dp)
         } else 52.dp,
         modifier = Modifier
             .then(materialModifier)
@@ -6040,31 +6039,70 @@ private fun ChatTitleLabel(
 @Composable
 private fun WorkspaceLine(
     agent: AgentKind, remote: Boolean, project: String, started: Boolean,
-    choose: (() -> Unit)? = null
+    statusDescription: String,
+    openStatus: (() -> Unit)? = null,
+    choose: (() -> Unit)? = null,
+    agents: Collection<AgentKind> = emptyList(),
+    pick: ((AgentKind) -> Unit)? = null,
+    focusAgent: (() -> Unit)? = null,
+    interactive: Boolean = true
 ) {
     val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    val target = if (remote) L.chat.remoteTarget.cloud else L.chat.remoteTarget.phone
+    var picking by remember(agent, started, agents) { mutableStateOf(false) }
+    val switchable = !started && agents.size > 1 && pick != null
+    val action = if (switchable) ({ picking = true }) else focusAgent
+    val segment = Modifier.heightIn(min = if (LocalTalkBackOn.current) 48.dp else 28.dp)
+    val center = Alignment.CenterVertically
+    val gap = Arrangement.spacedBy(4.dp)
+    val style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
     Row(
-        Modifier.fillMaxWidth().padding(end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Modifier.horizontalScroll(rememberScrollState(), enabled = interactive),
+        verticalAlignment = center, horizontalArrangement = gap
     ) {
-        Icon(if (remote) Icons.Filled.Cloud else Icons.Outlined.Smartphone,
-            null, Modifier.size(14.dp), tint = tint)
-        Text(if (remote) L.chat.remoteTarget.cloud else L.chat.remoteTarget.phone,
-            color = tint, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1,
-            modifier = Modifier.weight(0.8f, fill = false), overflow = TextOverflow.Ellipsis)
-        Box(
-            Modifier.weight(1.6f, fill = false).sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .then(if (!started && choose != null) Modifier.headerPress(
-                    onClickLabel = L.chat.screen.chooseProject, onClick = choose
-                ) else Modifier),
-            contentAlignment = Alignment.Center
+        Row(
+            segment.then(if (openStatus != null) Modifier.headerPress(
+                onClickLabel = L.components.a11y.agentsStatus, onClick = openStatus
+            ) else Modifier).semantics {
+                if (statusDescription.isNotBlank()) contentDescription = "$target, $statusDescription"
+            },
+            verticalAlignment = center, horizontalArrangement = gap
         ) {
-            ChatProjectLabel(project, started)
+            Icon(if (remote) Icons.Filled.Cloud else Icons.Outlined.Smartphone,
+                null, Modifier.size(14.dp), tint = tint)
+            Text(target, color = tint, style = style, maxLines = 1)
         }
-        AgentMark(agent, size = 14.dp)
-        Text(agent.label(), Modifier.weight(1f, fill = false), color = tint,
-            fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("·", color = tint, style = style)
+        Box {
+            Row(
+                segment.then(if (action != null) Modifier.headerPress(onClick = action) else Modifier),
+                verticalAlignment = center, horizontalArrangement = gap
+            ) {
+                AgentMark(agent, size = 14.dp)
+                Text(agent.label(), color = tint, style = style, maxLines = 1)
+            }
+            if (switchable && picking) DropdownMenu(true, { picking = false }) {
+                agents.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.label()) },
+                        leadingIcon = { AgentMark(option, size = 18.dp) },
+                        onClick = { picking = false; pick?.invoke(option) }
+                    )
+                }
+            }
+        }
+        Text("·", color = tint, style = style)
+        Row(
+            segment.then(if (!started && choose != null) Modifier.headerPress(
+                onClickLabel = L.chat.screen.chooseProject, onClick = choose
+            ) else Modifier),
+            verticalAlignment = center, horizontalArrangement = gap
+        ) {
+            Icon(Icons.Outlined.Folder, null, Modifier.size(14.dp), tint = tint)
+            Text(project, Modifier.widthIn(max = 112.dp), color = tint, style = style,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(14.dp), tint = tint)
+        }
     }
 }
 
@@ -6245,28 +6283,24 @@ private fun StudioHeader(vm: ChatViewModel, list: LazyListState, messages: List<
             }
         },
         title = {
-            Column {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    ChatTitleLabel(agent, cloud, title, nativeHeader = true)
+                Column(Modifier.weight(1f)) {
+                    Box(Modifier.heightIn(min = 24.dp), contentAlignment = Alignment.CenterStart) {
+                        ChatTitleLabel(agent, cloud, title, nativeHeader = true)
+                    }
+                    WorkspaceLine(agent, cloudWorkspace || conversation?.isCloud == true, project,
+                        messages.isNotEmpty(), entries.joinToString { "${it.agent.label()}: ${it.label}" },
+                        interactive = interactive)
                 }
                 Spacer(Modifier.width(6.dp))
                 Row(Modifier.chatHeaderControls(true, interactive), verticalAlignment = Alignment.CenterVertically) {
-                    if (showStatus) {
-                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { HeaderAgentHealth(entries) }
-                    }
-                    if ("core" in items || LocalTalkBackOn.current) StudioHeaderIcon(Icons.Outlined.Dashboard)
                     if (!conversation?.id.isNullOrBlank()) {
                         StudioHeaderIcon(if (companion) Icons.Outlined.AutoAwesome else Icons.Outlined.PictureInPictureAlt)
                     }
-                    items.forEach { id ->
-                        if (id in listOf("newchat", "ide", "terminal", "browser", "more", "notes", "files", "run")) {
-                            StudioHeaderIcon(chatShortcutIcon(id))
-                        }
+                    chatHeaderShortcuts(items, native = true).forEach { id ->
+                        StudioHeaderIcon(chatShortcutIcon(id))
                     }
                 }
-            }
-            WorkspaceLine(agent, cloudWorkspace || conversation?.isCloud == true, project, messages.isNotEmpty())
             }
         },
         actions = {}

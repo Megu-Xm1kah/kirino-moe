@@ -25,6 +25,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
+internal fun chatHeaderShortcuts(
+    items: List<String>, native: Boolean, notes: Boolean = true, files: Boolean = true
+) = items.filter { id ->
+    when (id) {
+        "newchat", "ide", "terminal", "browser", "more" -> true
+        "notes" -> notes
+        "files" -> files
+        "run" -> native
+        else -> false // Core has a separate floating-window button and native gesture.
+    }
+}
+
 internal fun sessionWorkers(
     parentId: String,
     chats: List<Conversation>,

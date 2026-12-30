@@ -6,6 +6,22 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ExperimentalSessionBarTest {
+    @Test
+    fun nativeShortcutsLeaveSavedCorePreferenceIntact() {
+        val saved = mutableListOf("newchat", "core")
+        assertEquals(listOf("newchat"), chatHeaderShortcuts(saved, native = true))
+        assertEquals(listOf("newchat", "core"), saved)
+    }
+
+    @Test
+    fun shortcutOrderRespectsAvailableActionsAndWindowMode() {
+        val saved = listOf("files", "run", "core", "terminal", "notes", "more")
+        assertEquals(listOf("run", "terminal", "notes", "more"),
+            chatHeaderShortcuts(saved, native = true, files = false))
+        assertEquals(listOf("files", "terminal", "more"),
+            chatHeaderShortcuts(saved, native = false, notes = false))
+    }
+
     private val root = Conversation(id = "root")
 
     @Test
