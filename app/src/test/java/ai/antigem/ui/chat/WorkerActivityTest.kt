@@ -93,4 +93,35 @@ class WorkerActivityTest {
         assertEquals(ToolType.EDIT_FILE, completed.recent)
         assertEquals(4_500L, completed.durationMs)
     }
+
+    @Test fun zeroCountActiveTurnAndAgyStepPollingGate() {
+        val emptyStreaming = ChatMessage(
+            conversationId = "child",
+            role = MessageRole.ASSISTANT,
+            content = "",
+            isStreaming = true
+        )
+        val zeroTurn = requireNotNull(workerTurn("child", listOf(prompt, emptyStreaming)))
+        assertEquals(0, zeroTurn.tools)
+        assertEquals(0, zeroTurn.thoughts)
+        assertNull(zeroTurn.running)
+        assertFalse(zeroTurn.thinking)
+
+        val toolsOnly = requireNotNull(workerTurn("child", listOf(
+            prompt,
+            emptyStreaming.copy(toolCalls = listOf(read))
+        )))
+        assertEquals(1, toolsOnly.tools)
+        assertEquals(0, toolsOnly.thoughts)
+
+        val thoughtsOnly = requireNotNull(workerTurn("child", listOf(prompt, reply)))
+        assertEquals(0, thoughtsOnly.tools)
+        assertEquals(2, thoughtsOnly.thoughts)
+
+        assertFalse(shouldFetchAgySteps(rawCount = 0, lastRawCount = null, hasCachedTurn = false))
+        assertTrue(shouldFetchAgySteps(rawCount = 1, lastRawCount = null, hasCachedTurn = false))
+        assertFalse(shouldFetchAgySteps(rawCount = 1, lastRawCount = 1, hasCachedTurn = true))
+        assertTrue(shouldFetchAgySteps(rawCount = 1, lastRawCount = 1, hasCachedTurn = false))
+        assertTrue(shouldFetchAgySteps(rawCount = 6, lastRawCount = 1, hasCachedTurn = true))
+    }
 }

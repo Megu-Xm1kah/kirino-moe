@@ -197,46 +197,18 @@ fun AgentToolCallCard(
             chatMcpDetail(chatAction, result).ifEmpty { "Kirino" }
         }
     }
-    val actionPrefix = when {
-        isPendingApproval && chatAction != null -> L.components.agentToolCallCard.approveMcp
-        isPendingApproval && isMcp -> L.components.agentToolCallCard.approveMcp
-        isPendingApproval -> L.components.agentToolCallCard.approveCommand
-        noMatches -> L.files.fileExplorer.noMatches
-        isBash && isRunning -> L.common.running
-        isBash && isSuccess -> L.chat.stepGroupPill.ran
-        chatLabel != null && isRunning -> "$chatLabel…"
-        chatLabel != null && isSuccess && !isFailed -> chatLabel
-        isRunning && isSearch -> L.components.agentToolCallCard.searchingWeb
-        isRunning && isReader -> L.components.agentToolCallCard.fetchingPage
-        isRunning && isMath -> L.components.agentToolCallCard.evaluatingMath
-        isRunning && isViewFile -> L.components.agentToolCallCard.readingFile
-        isRunning && isEditFile -> L.components.agentToolCallCard.editingFile
-        isRunning && isListDir -> L.components.agentToolCallCard.listingDirectory
-        isRunning && (isFind || isGrep) -> L.components.agentToolCallCard.searchingCode
-        isRunning && isGenImg -> L.components.agentToolCallCard.generatingImage
-        isRunning && isMcp -> L.components.agentToolCallCard.executingMcpTool
-        isRunning && isSystemNotice -> L.components.agentToolCallCard.systemEvent
-        isRunning && isUnknownTool -> L.components.agentToolCallCard.runningTool(toolDisplayName)
-        isRunning -> L.components.agentToolCallCard.executingInTermux
-
-        isSuccess && isSystemNotice -> L.components.agentToolCallCard.system
-        isSuccess && isSearch -> L.components.agentToolCallCard.webSearch
-        isSuccess && isReader -> L.components.agentToolCallCard.readPage
-        isSuccess && isMath -> L.components.agentToolCallCard.mathEvaluated
-        isSuccess && isViewFile -> L.components.agentToolCallCard.readFile
-        isSuccess && isEditFile -> if (toolCall.createdFile) L.components.agentToolCallCard.createdFile else L.components.agentToolCallCard.editedFile
-        isSuccess && isListDir -> L.components.agentToolCallCard.listedDirectory
-        isSuccess && (isFind || isGrep) -> L.components.agentToolCallCard.searchedCode
-        isSuccess && isGenImg -> L.components.agentToolCallCard.generatedImage
-        isSuccess && isMcp -> L.components.agentToolCallCard.mcpTool
-        isSuccess && isUnknownTool -> L.components.agentToolCallCard.ranTool(toolDisplayName)
-        isSuccess -> L.components.agentToolCallCard.ranBash
-
-        isTerminated -> L.components.agentToolCallCard.stopped
-        isRejected -> L.components.agentToolCallCard.rejected
-        isFailed -> L.components.agentToolCallCard.failed
-        else -> L.components.agentToolCallCard.tool
-    }
+    val actionPrefix = toolCallActionPrefix(
+        toolCall = toolCall,
+        chatAction = chatAction,
+        noMatches = noMatches,
+        isPendingApproval = isPendingApproval,
+        isRunning = isRunning,
+        isTerminated = isTerminated,
+        isRejected = isRejected,
+        isFailed = isFailed,
+        isSuccess = isSuccess,
+        toolDisplayName = toolDisplayName
+    )
 
     val actionColor = when {
         isPendingApproval -> windowColors.warning
@@ -898,6 +870,156 @@ private val NAME_SPACES = Regex("\\s+")
 /** A tool name as words for the card label: "invoke_subagent" → "invoke subagent", "CronCreate" stays. */
 internal fun readableToolName(name: String): String =
     name.trim().replace('_', ' ').replace(NAME_SPACES, " ").ifBlank { L.components.agentToolCallCard.unnamedTool }
+
+private fun toolCallActionPrefix(
+    toolCall: ToolCall,
+    chatAction: ChatMcpAction?,
+    noMatches: Boolean,
+    isPendingApproval: Boolean,
+    isRunning: Boolean,
+    isTerminated: Boolean,
+    isRejected: Boolean,
+    isFailed: Boolean,
+    isSuccess: Boolean,
+    toolDisplayName: String
+): String {
+    val isSearch = toolCall.toolType == ToolType.SEARCH_WEB
+    val isReader = toolCall.toolType == ToolType.READ_URL
+    val isMath = toolCall.toolType == ToolType.MATH
+    val isViewFile = toolCall.toolType == ToolType.VIEW_FILE
+    val isEditFile = toolCall.toolType == ToolType.EDIT_FILE
+    val isListDir = toolCall.toolType == ToolType.LIST_DIR
+    val isFind = toolCall.toolType == ToolType.FIND
+    val isGrep = toolCall.toolType == ToolType.GREP_SEARCH
+    val isGenImg = toolCall.toolType == ToolType.GENERATE_IMAGE
+    val isMcp = toolCall.toolType == ToolType.MCP
+    val isBash = toolCall.toolType == ToolType.BASH
+    val isSystemNotice = toolCall.toolType == ToolType.SYSTEM_NOTIFICATION || toolCall.name == "system_notice"
+    val isUnknownTool = toolCall.toolType == ToolType.UNKNOWN && !isSystemNotice
+    val chatLabel = chatAction?.label?.invoke()
+
+    return when {
+        isPendingApproval && chatAction != null -> L.components.agentToolCallCard.approveMcp
+        isPendingApproval && isMcp -> L.components.agentToolCallCard.approveMcp
+        isPendingApproval -> L.components.agentToolCallCard.approveCommand
+        noMatches -> L.files.fileExplorer.noMatches
+        isBash && isRunning -> L.common.running
+        isBash && isSuccess -> L.chat.stepGroupPill.ran
+        chatLabel != null && isRunning -> "$chatLabel…"
+        chatLabel != null && isSuccess && !isFailed -> chatLabel
+        isRunning && isSearch -> L.components.agentToolCallCard.searchingWeb
+        isRunning && isReader -> L.components.agentToolCallCard.fetchingPage
+        isRunning && isMath -> L.components.agentToolCallCard.evaluatingMath
+        isRunning && isViewFile -> L.components.agentToolCallCard.readingFile
+        isRunning && isEditFile -> L.components.agentToolCallCard.editingFile
+        isRunning && isListDir -> L.components.agentToolCallCard.listingDirectory
+        isRunning && (isFind || isGrep) -> L.components.agentToolCallCard.searchingCode
+        isRunning && isGenImg -> L.components.agentToolCallCard.generatingImage
+        isRunning && isMcp -> L.components.agentToolCallCard.executingMcpTool
+        isRunning && isSystemNotice -> L.components.agentToolCallCard.systemEvent
+        isRunning && isUnknownTool -> L.components.agentToolCallCard.runningTool(toolDisplayName)
+        isRunning -> L.components.agentToolCallCard.executingInTermux
+
+        isSuccess && isSystemNotice -> L.components.agentToolCallCard.system
+        isSuccess && isSearch -> L.components.agentToolCallCard.webSearch
+        isSuccess && isReader -> L.components.agentToolCallCard.readPage
+        isSuccess && isMath -> L.components.agentToolCallCard.mathEvaluated
+        isSuccess && isViewFile -> L.components.agentToolCallCard.readFile
+        isSuccess && isEditFile -> if (toolCall.createdFile) L.components.agentToolCallCard.createdFile else L.components.agentToolCallCard.editedFile
+        isSuccess && isListDir -> L.components.agentToolCallCard.listedDirectory
+        isSuccess && (isFind || isGrep) -> L.components.agentToolCallCard.searchedCode
+        isSuccess && isGenImg -> L.components.agentToolCallCard.generatedImage
+        isSuccess && isMcp -> L.components.agentToolCallCard.mcpTool
+        isSuccess && isUnknownTool -> L.components.agentToolCallCard.ranTool(toolDisplayName)
+        isSuccess -> L.components.agentToolCallCard.ranBash
+
+        isTerminated -> L.components.agentToolCallCard.stopped
+        isRejected -> L.components.agentToolCallCard.rejected
+        isFailed -> L.components.agentToolCallCard.failed
+        else -> L.components.agentToolCallCard.tool
+    }
+}
+
+/**
+ * Single-line headline mirroring [AgentToolCallCard]'s header: clean action verb + concise target
+ * (e.g. "Read file ChatScreen.kt (lines 6074-6164)", "Ran git status", "Chat status Kirino").
+ */
+internal fun toolCallHeadline(toolCall: ToolCall, project: String? = null): String {
+    val isViewFile = toolCall.toolType == ToolType.VIEW_FILE
+    val isEditFile = toolCall.toolType == ToolType.EDIT_FILE
+    val isListDir = toolCall.toolType == ToolType.LIST_DIR
+    val isMcp = toolCall.toolType == ToolType.MCP
+    val isBash = toolCall.toolType == ToolType.BASH
+    val isSystemNotice = toolCall.toolType == ToolType.SYSTEM_NOTIFICATION || toolCall.name == "system_notice"
+    val isUnknownTool = toolCall.toolType == ToolType.UNKNOWN && !isSystemNotice
+
+    val isPendingApproval = toolCall.status == "PENDING_APPROVAL"
+    val isRunning = toolCall.status == "RUNNING"
+    val isTerminated = toolCall.status == "TERMINATED"
+    val isRejected = toolCall.status == "REJECTED"
+    val noMatches = isGrepNoMatch(toolCall)
+    val finished = !isRunning && !isPendingApproval && !isTerminated && !isRejected
+    val nonzero = toolCall.exitCode != null && toolCall.exitCode != 0
+    val isFailed = finished && !noMatches && (toolCall.status == "FAILED" || nonzero)
+    val isSuccess = finished && !isFailed && !noMatches &&
+        (toolCall.status == "SUCCESS" || toolCall.exitCode == 0)
+
+    val chatAction = if (isMcp || isUnknownTool) chatMcpAction(toolCall) else null
+    val toolDisplayName = readableToolName(toolCall.name)
+    val prefix = toolCallActionPrefix(
+        toolCall = toolCall,
+        chatAction = chatAction,
+        noMatches = noMatches,
+        isPendingApproval = isPendingApproval,
+        isRunning = isRunning,
+        isTerminated = isTerminated,
+        isRejected = isRejected,
+        isFailed = isFailed,
+        isSuccess = isSuccess,
+        toolDisplayName = toolDisplayName
+    )
+
+    val singleLineCommand = toolCall.command.lineSequence()
+        .map { it.trim() }
+        .firstOrNull { it.isNotBlank() }
+        .orEmpty()
+
+    val detail = when {
+        isBash && !isPendingApproval -> shellCardLabel(singleLineCommand)
+        chatAction != null -> {
+            if (isPendingApproval || isTerminated || isRejected || isFailed) {
+                chatAction.label()
+            } else {
+                chatMcpDetail(chatAction, chatMcpResult(toolCall)).ifEmpty { "Kirino" }
+            }
+        }
+        isViewFile || isEditFile || isListDir -> {
+            val range = LINE_RANGE.find(singleLineCommand)?.value.orEmpty()
+            val filePath = toolCall.filePath?.takeIf { it.isNotBlank() }
+            if (filePath != null) {
+                val short = shortPath(filePath, project)
+                val (_, name) = splitPath(short)
+                name.ifBlank { short.ifBlank { singleLineCommand.removeSuffix(range).trim() } } + range
+            } else {
+                val pathPart = singleLineCommand.removeSuffix(range).trim()
+                if ('/' in pathPart) {
+                    val short = shortPath(pathPart, project)
+                    val (_, name) = splitPath(short)
+                    name.ifBlank { short } + range
+                } else {
+                    singleLineCommand
+                }
+            }
+        }
+        isMcp -> singleLineCommand.ifBlank { readableToolName(toolCall.name.substringAfterLast("__")) }
+        else -> singleLineCommand
+    }.trim()
+
+    return when {
+        detail.isEmpty() || detail == prefix -> prefix
+        else -> "$prefix $detail"
+    }
+}
 
 /**
  * A path on a card: a tap copies the whole path, a long press shows the file's details. Both are also actions for

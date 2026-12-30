@@ -84,8 +84,10 @@ import ai.antigem.ui.drawer.panelOptions
 import ai.antigem.ui.teams.readableAccentOn
 import kotlinx.coroutines.delay
 import ai.antigem.i18n.L
+import ai.antigem.ui.components.LocalChatWorkspace
 import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
+import ai.antigem.ui.components.toolCallHeadline
 
 /**
  * The live clock ticks separately. Frame updates affect drawing only.
@@ -116,9 +118,10 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
 @Composable
 private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier, hasWorkers: Boolean = false) {
     val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-    val summary = remember(group.steps) { summarize(group.steps) }
-    val liveText = remember(group.live, group.steps) {
-        if (group.live) liveStepLabel(group.steps) else null
+    val project = LocalChatWorkspace.current
+    val summary = remember(group.steps, project) { summarize(group.steps, project) }
+    val liveText = remember(group.live, group.steps, project) {
+        if (group.live) liveStepLabel(group.steps, project) else null
     }
 
     val background = MaterialTheme.colorScheme.background
@@ -253,8 +256,10 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
                 modifier = Modifier.layoutId(Slot.Arrow).size(14.dp).graphicsLayer {
                     rotationZ = rotation?.value ?: if (group.expanded) 180f else 0f
                 })
-            Text(title, Modifier.layoutId(Slot.Title), style = textStyle,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!group.live || !group.expanded) {
+                Text(title, Modifier.layoutId(Slot.Title), style = textStyle,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     ) { children, constraints ->
         val slots = children.associateBy { it.layoutId }
@@ -267,20 +272,21 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         val time = slots[Slot.Time]?.measure(loose.copy(maxWidth = if (group.live) header else header / 2))
         val gap = 8.dp.roundToPx()
         val padding = 4.dp.roundToPx()
-        val titleSlot = slots.getValue(Slot.Title)
+        val titleSlot = slots[Slot.Title]
         if (!group.live) {
             val available = header - (time?.let { it.width + gap } ?: 0)
-            val action = titleSlot.measure(loose.copy(maxWidth = available.coerceAtLeast(0)))
-            val height = maxOf(constraints.minHeight, maxOf(action.height, time?.height ?: 0, arrow.height) + padding * 2)
+            val action = titleSlot?.measure(loose.copy(maxWidth = available.coerceAtLeast(0)))
+            val height = maxOf(constraints.minHeight, maxOf(action?.height ?: 0, time?.height ?: 0, arrow.height) + padding * 2)
             layout(width, height) {
-                action.placeRelative(start, (height - action.height) / 2)
+                action?.placeRelative(start, (height - action.height) / 2)
                 time?.placeRelative(start + header - time.width, (height - time.height) / 2)
                 arrow.placeRelative(width - arrow.width, (height - arrow.height) / 2)
             }
         } else {
             val tools = slots.getValue(Slot.Tools).measure(loose.copy(maxWidth = header))
             val thoughts = slots.getValue(Slot.Thoughts).measure(loose.copy(maxWidth = header))
-            val action = titleSlot.measure(loose)
+            val action = if (group.expanded) null else titleSlot?.measure(loose)
+            val actionHeight = action?.height ?: 0
             // Keep the arrow on line one. Flow whole counters and the clock only when necessary.
             val split = tools.width + gap + thoughts.width > header
             val used = if (split) thoughts.width else tools.width + gap + thoughts.width
@@ -289,8 +295,8 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
                 if (split || wrapTime) 0 else time?.height ?: 0)
             val second = if (split) maxOf(thoughts.height, if (wrapTime) 0 else time?.height ?: 0) else 0
             val rows = first + second + if (wrapTime) time?.height ?: 0 else 0
-            val height = maxOf(constraints.minHeight, rows + action.height + padding * 2)
-            val top = (height - rows - action.height) / 2
+            val height = maxOf(constraints.minHeight, rows + actionHeight + padding * 2)
+            val top = (height - rows - actionHeight) / 2
             nodeY.floatValue = top + first / 2f
             layout(width, height) {
                 tools.placeRelative(start, top + (first - tools.height) / 2)
@@ -301,7 +307,7 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
                     lineTop + (lineHeight - thoughts.height) / 2)
                 time?.placeRelative(start + header - time.width,
                     if (wrapTime) lineTop + lineHeight else lineTop + (lineHeight - time.height) / 2)
-                action.placeRelative(start, top + rows)
+                action?.placeRelative(start, top + rows)
             }
         }
     }
@@ -474,14 +480,18 @@ private fun DrawScope.drawStepNode(
     }
 }
 
-/** Running tool or streaming thought label, never the thought text. */
-internal fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>): String? {
+/** Running tool headline, streaming thought, or latest completed tool headline; never the thought text. */
+internal fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>, project: String? = null): String? {
     val running = steps.lastOrNull {
         (it.block as? MarkdownBlock.AgentTool)?.toolCall?.status == "RUNNING"
     }
-    if (running != null) return stepLabel(running)
-    return if (steps.any { (it.block as? MarkdownBlock.AgentThought)?.isStreaming == true })
-        L.chat.stepGroupPill.thinking else null
+    if (running != null) return toolCallHeadline((running.block as MarkdownBlock.AgentTool).toolCall, project)
+    if (steps.any { (it.block as? MarkdownBlock.AgentThought)?.isStreaming == true }) {
+        return L.chat.stepGroupPill.thinking
+    }
+    val latestTool = steps.lastOrNull { it.block is MarkdownBlock.AgentTool }
+    if (latestTool != null) return toolCallHeadline((latestTool.block as MarkdownBlock.AgentTool).toolCall, project)
+    return null
 }
 
 private fun Modifier.timelineBranch(rail: Color, above: Boolean, below: Boolean, outer: Boolean) =
@@ -567,7 +577,7 @@ internal data class StepSummary(
     val latest: String
 )
 
-internal fun summarize(steps: List<ChatFeedItem.AssistantBlock>): StepSummary {
+internal fun summarize(steps: List<ChatFeedItem.AssistantBlock>, project: String? = null): StepSummary {
     var tools = 0
     var thoughts = 0
     var running = 0
@@ -589,8 +599,10 @@ internal fun summarize(steps: List<ChatFeedItem.AssistantBlock>): StepSummary {
             else -> {}
         }
     }
-    return StepSummary(tools, thoughts, running, thinking, failed, rejected, steps.lastOrNull { it.block is MarkdownBlock.AgentTool }
-        ?.let { (it.block as MarkdownBlock.AgentTool).toolCall.name.substringAfterLast("__").replace('_', ' ') }.orEmpty())
+    val latest = steps.lastOrNull { it.block is MarkdownBlock.AgentTool }
+        ?.let { toolCallHeadline((it.block as MarkdownBlock.AgentTool).toolCall, project) }
+        .orEmpty()
+    return StepSummary(tools, thoughts, running, thinking, failed, rejected, latest)
 }
 
 private fun plural(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"

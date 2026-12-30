@@ -93,7 +93,12 @@ internal fun CallbackDetails(
                                     Text(L.nativefeed.truncated, color = MaterialTheme.colorScheme.error)
                                 }
                                 val reply = original ?: view.latestReply
-                                if (reply.isNotBlank()) CallbackMarkdown(reply)
+                                if (reply.isNotBlank()) {
+                                    CompositionLocalProvider(
+                                        ai.antigem.ui.components.feedselect.LocalFeedItem provides null,
+                                        ai.antigem.ui.components.feedselect.LocalFeedSelection provides null
+                                    ) { MarkdownContent(content = reply) }
+                                }
                             }
                         }
                     }

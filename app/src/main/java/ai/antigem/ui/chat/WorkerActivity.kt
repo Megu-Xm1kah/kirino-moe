@@ -25,8 +25,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal data class WorkerTurn(
@@ -36,36 +41,137 @@ internal data class WorkerTurn(
 )
 
 private const val WORKER_CACHE_LIMIT = 256
+private const val AGY_POLL_INTERVAL_MS = 2_500L
+private const val AGY_DEDUP_WINDOW_MS = 2_000L
 private val thoughtMarker = Regex("<!-- thought(:streaming)? -->")
 private val cacheLock = Any()
 private val workerTurnCache = object : LinkedHashMap<String, WorkerTurn>(64, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WorkerTurn>): Boolean =
         size > WORKER_CACHE_LIMIT
 }
-private val agyFetchedKey = object : LinkedHashMap<String, Pair<Int, Boolean>>(64, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Int, Boolean>>): Boolean =
+private val agyLastRawStepCount = object : LinkedHashMap<String, Int>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>): Boolean =
+        size > WORKER_CACHE_LIMIT
+}
+private val agyLastPollMs = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>): Boolean =
+        size > WORKER_CACHE_LIMIT
+}
+private val agySettledFetched = object : LinkedHashMap<String, Int>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>): Boolean =
+        size > WORKER_CACHE_LIMIT
+}
+private val agyWorkerMutexes = object : LinkedHashMap<String, Mutex>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Mutex>): Boolean =
         size > WORKER_CACHE_LIMIT
 }
 private val _workerTurnSnapshots = MutableStateFlow<Map<String, WorkerTurn>>(emptyMap())
 internal val workerTurnSnapshots: StateFlow<Map<String, WorkerTurn>> = _workerTurnSnapshots.asStateFlow()
 
+internal fun shouldFetchAgySteps(rawCount: Int, lastRawCount: Int?, hasCachedTurn: Boolean): Boolean =
+    rawCount > 0 && (rawCount != lastRawCount || !hasCachedTurn)
+
 private fun cachedWorkerTurn(workerId: String): WorkerTurn? =
     synchronized(cacheLock) { workerTurnCache[workerId] }
 
-private fun getAgyFetchedKey(workerId: String): Pair<Int, Boolean>? =
-    synchronized(cacheLock) { agyFetchedKey[workerId] }
-
-private fun putAgyFetchedKey(workerId: String, key: Pair<Int, Boolean>) {
-    synchronized(cacheLock) { agyFetchedKey[workerId] = key }
+private fun agyMutex(workerId: String): Mutex = synchronized(cacheLock) {
+    agyWorkerMutexes.getOrPut(workerId) { Mutex() }
 }
 
 private fun cacheWorkerTurn(workerId: String, turn: WorkerTurn) {
-    val snapshot = synchronized(cacheLock) {
+    synchronized(cacheLock) {
         val prev = workerTurnCache.put(workerId, turn)
-        if (prev == turn && _workerTurnSnapshots.value.size == workerTurnCache.size) return
-        LinkedHashMap(workerTurnCache)
+        if (prev == turn &&
+            _workerTurnSnapshots.value[workerId] == turn &&
+            _workerTurnSnapshots.value.size == workerTurnCache.size
+        ) return
+        _workerTurnSnapshots.value = LinkedHashMap(workerTurnCache)
     }
-    _workerTurnSnapshots.value = snapshot
+}
+
+private suspend fun pollActiveAgyWorker(workerId: String) {
+    val mutex = agyMutex(workerId)
+    if (!mutex.tryLock()) return
+    try {
+        val prevRawCount: Int?
+        val hasCachedTurn: Boolean
+        synchronized(cacheLock) {
+            agySettledFetched.remove(workerId)
+            val now = android.os.SystemClock.elapsedRealtime()
+            val lastPoll = agyLastPollMs[workerId] ?: 0L
+            if ((now - lastPoll) < AGY_DEDUP_WINDOW_MS) return
+            agyLastPollMs[workerId] = now
+            prevRawCount = agyLastRawStepCount[workerId]
+            hasCachedTurn = workerTurnCache[workerId] != null
+        }
+        val computed = withContext(Dispatchers.IO) {
+            val hub = AgyHubClient()
+            val rawCount = try {
+                hub.getRawStepCount(workerId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                0
+            }
+            if (!shouldFetchAgySteps(rawCount, prevRawCount, hasCachedTurn)) return@withContext null
+            val steps = try {
+                hub.getCascadeTrajectorySteps(workerId).getOrThrow()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                return@withContext null
+            }
+            if (steps.isEmpty()) return@withContext null
+            val loaded = TrajectoryEngine().ingestStepsDirect(steps, workerId, cascadeRunning = true)
+            val turn = workerTurn(workerId, loaded, includeCompleted = true)
+            rawCount to turn
+        }
+        if (computed != null) {
+            val (rawCount, turn) = computed
+            synchronized(cacheLock) {
+                agyLastRawStepCount[workerId] = rawCount
+            }
+            if (turn != null) {
+                cacheWorkerTurn(workerId, turn)
+            }
+        }
+    } finally {
+        mutex.unlock()
+    }
+}
+
+private suspend fun fetchSettledAgyWorker(workerId: String, stepCount: Int) {
+    val mutex = agyMutex(workerId)
+    mutex.withLock {
+        val alreadyFetched = synchronized(cacheLock) {
+            agySettledFetched[workerId] == stepCount
+        }
+        if (alreadyFetched) return
+        val steps = withContext(Dispatchers.IO) {
+            try {
+                AgyHubClient().getCascadeTrajectorySteps(workerId).getOrThrow()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        } ?: return
+        val turn = if (steps.isNotEmpty()) {
+            withContext(Dispatchers.Default) {
+                val loaded = TrajectoryEngine().ingestStepsDirect(steps, workerId, cascadeRunning = false)
+                workerTurn(workerId, loaded, includeCompleted = true)
+            }
+        } else null
+        synchronized(cacheLock) {
+            agySettledFetched[workerId] = stepCount
+            if (steps.isNotEmpty()) {
+                agyLastRawStepCount[workerId] = steps.size
+            }
+        }
+        if (turn != null) {
+            cacheWorkerTurn(workerId, turn)
+        }
+    }
 }
 
 // Codex and OpenCode can pack many thought blocks into one assistant message.
@@ -181,33 +287,27 @@ internal fun observeWorkerTurn(
     }
     val liveTurn = key(source) { source.collectAsStateWithLifecycle(initialValue = null).value }
 
-    var agyTurn by remember(worker.id) { mutableStateOf(cachedWorkerTurn(worker.id)) }
+    val cachedTurn by remember(worker.id) {
+        workerTurnSnapshots.map { it[worker.id] }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = cachedWorkerTurn(worker.id))
+
     if (!paused && worker.agent == AgentKind.AGY) {
-        LaunchedEffect(worker.id, worker.stepCount, busy, inWaiting) {
+        val lifecycleOwner = LocalLifecycleOwner.current
+        val activeNow = busy || inWaiting
+        val settledStepKey = if (activeNow) 0 else worker.stepCount
+        LaunchedEffect(worker.id, activeNow, settledStepKey, lifecycleOwner) {
             val isBoxChat = ChatViewModelHolder.peek()?.remoteAgyBackend?.isBoxChat(worker.id) == true ||
                 ChatViewModelHolder.peekFloating()?.remoteAgyBackend?.isBoxChat(worker.id) == true
             if (isBoxChat) return@LaunchedEffect
-            val activeNow = busy || inWaiting
-            val fetchKey = worker.stepCount to activeNow
-            if (getAgyFetchedKey(worker.id) == fetchKey) {
-                agyTurn = cachedWorkerTurn(worker.id)
-                return@LaunchedEffect
-            }
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val steps = AgyHubClient().getCascadeTrajectorySteps(worker.id).getOrThrow()
-                    if (steps.isEmpty()) return@runCatching null
-                    val loaded = TrajectoryEngine().ingestStepsDirect(steps, worker.id, cascadeRunning = activeNow)
-                    workerTurn(worker.id, loaded, includeCompleted = true)
+            if (activeNow) {
+                lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    while (true) {
+                        pollActiveAgyWorker(worker.id)
+                        delay(AGY_POLL_INTERVAL_MS)
+                    }
                 }
-            }
-            if (result.isSuccess) {
-                putAgyFetchedKey(worker.id, fetchKey)
-                val computed = result.getOrNull()
-                if (computed != null) {
-                    cacheWorkerTurn(worker.id, computed)
-                    agyTurn = computed
-                }
+            } else {
+                fetchSettledAgyWorker(worker.id, worker.stepCount)
             }
         }
     }
@@ -218,9 +318,9 @@ internal fun observeWorkerTurn(
         }
     }
     return when {
-        worker.agent == AgentKind.AGY -> agyTurn ?: cachedWorkerTurn(worker.id)
+        worker.agent == AgentKind.AGY -> cachedTurn
         liveTurn != null -> liveTurn
-        includeCompleted -> cachedWorkerTurn(worker.id)
+        includeCompleted -> cachedTurn
         else -> null
     }
 }
@@ -307,14 +407,13 @@ internal fun WorkerActivityRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                val showCounts = turn != null && (active || turn.tools > 0 || turn.thoughts > 0)
-                if (showCounts && turn != null) {
+                if (turn != null && (turn.tools > 0 || turn.thoughts > 0)) {
                     val motion = active && !paused && !panelOptions().eco && !rememberReducedMotion() &&
                         LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value == Lifecycle.State.RESUMED
                     val green = Color(0xFF16A34A).readableAccentOn(surface)
                     val run = "${worker.id}:${turn.id}"
-                    LiveCount(run, turn.tools, true, motion, style, green, surface)
-                    LiveCount(run, turn.thoughts, false, motion, style, green, surface)
+                    if (turn.tools > 0) LiveCount(run, turn.tools, true, motion, style, green, surface)
+                    if (turn.thoughts > 0) LiveCount(run, turn.thoughts, false, motion, style, green, surface)
                 }
                 Text(
                     label,

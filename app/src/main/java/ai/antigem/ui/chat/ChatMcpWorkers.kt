@@ -46,6 +46,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ai.antigem.ui.teams.readableAccentOn
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @Composable
 internal fun reduceWorkerMotion(): Boolean =
@@ -105,6 +108,18 @@ private val expandedWorkerGroups = object : LinkedHashMap<String, Boolean>(32, 0
         size > MAX_EXPANDED_WORKER_GROUPS
 }
 
+private fun sumCounts(snap: Map<String, WorkerTurn>, workerIds: List<String>): Pair<Int, Int> {
+    var totalTools = 0
+    var totalThoughts = 0
+    for (id in workerIds) {
+        val t = snap[id] ?: continue
+        totalTools += t.tools
+        totalThoughts += t.thoughts
+    }
+    return totalTools to totalThoughts
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<Conversation>) {
     val open = session.open ?: return
@@ -123,12 +138,29 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
     val pillText = MaterialTheme.colorScheme.onSurfaceVariant
     Column {
         if (workers.size > 1) {
+            val paused = LocalWorkspacePaused.current || LocalStudioReadOnly.current
+            if (!expanded) {
+                workers.forEach { worker ->
+                    key(worker.id) { observeWorkerTurn(session, worker, paused) }
+                }
+            }
+            val workerIds = remember(workers) { workers.map { it.id } }
+            val aggregateCounts = if (!expanded) {
+                remember(workerIds) {
+                    workerTurnSnapshots.map { snap -> sumCounts(snap, workerIds) }.distinctUntilChanged()
+                }.collectAsStateWithLifecycle(initialValue = sumCounts(workerTurnSnapshots.value, workerIds)).value
+            } else 0 to 0
+            val countStyle = MaterialTheme.typography.labelSmall.copy(
+                color = MaterialTheme.colorScheme.onSurfaceVariant.readableAccentOn(background)
+            )
+            val countGreen = Color(0xFF16A34A).readableAccentOn(background)
             val statusTint = when {
                 waiting > 0 -> LocalWindowColors.current.warning.readableAccentOn(background)
                 running > 0 -> MaterialTheme.colorScheme.primary.readableAccentOn(background)
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                else -> countStyle.color
             }
-            Row(
+            val (totalTools, totalThoughts) = aggregateCounts
+            Column(
                 Modifier
                     .fillMaxWidth()
                     .a11yMinTouchTarget(talkBack)
@@ -142,50 +174,69 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                         }
                     }
                     .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (!expanded) {
-                    Row(
-                        Modifier
-                            .widthIn(max = 148.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        workers.forEach { WorkerMark(session, it, 14.dp) }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!expanded) {
+                        Row(
+                            Modifier
+                                .widthIn(max = 148.dp)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            workers.forEach { WorkerMark(session, it, 14.dp) }
+                        }
                     }
-                }
-                Text(
-                    if (waiting == 0 && running == 0) "${workers.size} ${L.chat.experimentalWorkers.lowercase()}"
-                    else L.chat.experimentalWorkers,
-                    Modifier.weight(1f),
-                    style = label,
-                    color = if (waiting == 0 && running == 0) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!expanded && (waiting > 0 || running > 0)) {
                     Text(
-                        text = if (waiting > 0) "$waiting ${L.drawer.chatHistoryDrawer.needsYou.lowercase()}"
-                        else "$running/${workers.size} ${L.drawer.chatHistoryDrawer.running.lowercase()}",
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(statusTint.copy(alpha = 0.12f))
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = statusTint,
-                        maxLines = 1
+                        if (waiting == 0 && running == 0) "${workers.size} ${L.chat.experimentalWorkers.lowercase()}"
+                        else L.chat.experimentalWorkers,
+                        Modifier.weight(1f),
+                        style = label,
+                        color = if (waiting == 0 && running == 0) countStyle.color
+                        else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!expanded && (waiting > 0 || running > 0)) {
+                        Text(
+                            text = if (waiting > 0) "$waiting ${L.drawer.chatHistoryDrawer.needsYou.lowercase()}"
+                            else "$running/${workers.size} ${L.drawer.chatHistoryDrawer.running.lowercase()}",
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(statusTint.copy(alpha = 0.12f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = statusTint,
+                            maxLines = 1
+                        )
+                    }
+                    Icon(
+                        if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = countStyle.color,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
-                Icon(
-                    if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
+                if (!expanded && (totalTools > 0 || totalThoughts > 0)) {
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (totalTools > 0) {
+                            LiveCount("${expandKey}:tools", totalTools, true, false, countStyle, countGreen, background)
+                        }
+                        if (totalThoughts > 0) {
+                            LiveCount("${expandKey}:thoughts", totalThoughts, false, false, countStyle, countGreen, background)
+                        }
+                    }
+                }
             }
         }
         if (workers.size == 1 || expanded) {

@@ -790,8 +790,6 @@ fun ChatScreen(
     val systemConnectionState by viewModel.systemConnectionState.collectAsStateWithLifecycle()
     val isNetworkConnected by viewModel.isNetworkConnectedState.collectAsStateWithLifecycle()
     val isAnyGenerationOrTaskActive by viewModel.isAnyGenerationOrTaskActive.collectAsStateWithLifecycle()
-    val screenAwakeReasons by viewModel.screenAwakeReasons.collectAsStateWithLifecycle()
-    var screenAwakeInfoOpen by remember { mutableStateOf(false) }
     // The floating window's own screen-on flag. The main window's is managed by MainActivity: this screen is not
     // composed on every page there, and the user's keep-screen-on setting has to hold from any page. Only while an
     // agent works AND (the chat is the page in front OR the user asked to always keep it on) AND the window is started.
@@ -965,10 +963,6 @@ fun ChatScreen(
             },
             onDismiss = { showVoicePicker = false }
         )
-    }
-    // the voice agent moved the call to another chat (it started a new one): show that chat
-    LaunchedEffect(Unit) {
-        ai.antigem.data.voice.AgyVoiceCall.conversationMoved.collect { id -> viewModel.selectConversation(id) }
     }
     // the Voice call tile or shortcut opened the app (it was not running, or not ready to call out of sight): once the
     // server is up, open the last chat that had a call and call as the call button does (voice picker, mic permission)
@@ -1807,16 +1801,18 @@ fun ChatScreen(
         ai.antigem.ui.voice.AgyVoiceTranscriptSheet(rec) { openVoiceTranscript = null }
     }
     // the step pills the user opened (Settings → Appearance → Group Agent Steps): only for this visit of this chat,
+    val convKey = currentConv?.id ?: "empty"
+    val isStudioReadOnly = LocalStudioReadOnly.current
     // so another chat (or coming back) starts with every pill closed
-    // (back from a chat opened from this one, the pills that were open are open again: see ChatViewStash)
-    val openStepGroups = remember(currentConv?.id) {
+    // (returning to a chat puts back the pills that were open: see ChatViewStash)
+    val openStepGroups = remember(convKey, isStudioReadOnly) {
         mutableStateMapOf<String, Boolean>().apply {
-            ai.antigem.ui.components.ChatViewStash.takeGroups(currentConv?.id)?.forEach { put(it, true) }
+            if (!isStudioReadOnly && convKey != "empty") {
+                ai.antigem.ui.components.ChatViewStash.takeGroups(convKey)?.forEach { put(it, true) }
+            }
         }
     }
-    val linkOpenGroups by rememberUpdatedState(openStepGroups)
     val expandedStepGroups = openStepGroups.keys.toSet()
-    val convKey = currentConv?.id ?: "empty"
 
     // The chat's rows are built off the main thread: parsing replies (a long one again on every update while it
     // streams, or every message when a big chat opens) never holds up drawing. Updates that come while one is being
@@ -1880,14 +1876,26 @@ fun ChatScreen(
     // debug timing (CHAT_PERF): the first frame with rows of a chat just opened
     if (ChatPerf.on && feedItems.isNotEmpty()) SideEffect { ChatPerf.frame(convKey, feedItems.size) }
 
-    // Fresh LazyListState per conversation, always at the end of the chat (no scroll position is remembered: a chat
-    // opened again holds only its newest part, so the newest message is the one place that is always there).
-    // rememberSaveable: the page is disposed when another page comes in front, and a position while reading older
-    // messages comes back with it (following the tail again jumps to the end below).
-    val hasFeedItems = feedItems.isNotEmpty()
-    val listState = rememberSaveable(convKey, hasFeedItems, saver = LazyListState.Saver) {
-        LazyListState(firstVisibleItemIndex = if (feedItems.isNotEmpty()) feedItems.size else 0)
+    // LazyListState per conversation, keyed only on convKey so loading transitions never destroy it.
+    // Restores the exact saved anchor row and pixel offset when returning to a chat (see ChatViewStash).
+    val savedScroll = remember(convKey, isStudioReadOnly) {
+        if (convKey == "empty" || isStudioReadOnly) null else ai.antigem.ui.components.ChatViewStash.peekScroll(convKey)
     }
+    val listState = rememberSaveable(convKey, saver = LazyListState.Saver) {
+        val initialIndex = when {
+            savedScroll != null && !savedScroll.atBottom -> savedScroll.firstVisibleIndex.coerceAtLeast(0)
+            feedItems.isNotEmpty() -> feedItems.size
+            else -> 0
+        }
+        val initialOffset = if (savedScroll != null && !savedScroll.atBottom) savedScroll.scrollOffset.coerceAtLeast(0) else 0
+        LazyListState(firstVisibleItemIndex = initialIndex, firstVisibleItemScrollOffset = initialOffset)
+    }
+
+    // saved too: a restored list while following the tail is put back at the end (messages may have come meanwhile)
+    var shouldAutoScroll by rememberSaveable(convKey) { mutableStateOf(savedScroll?.atBottom ?: true) }
+    var pendingRestore by remember(convKey) { mutableStateOf(savedScroll?.takeIf { !it.atBottom }) }
+    var didInitialBottomScroll by remember(convKey) { mutableStateOf(savedScroll != null && !savedScroll.atBottom) }
+    val latestFeedNotReady by rememberUpdatedState(feedNotReady)
 
     // rows came above while the loader row was on screen (a fling to the top): the row under it goes back where it was,
     // in the same layout pass as the new rows
@@ -1901,7 +1909,14 @@ fun ChatScreen(
         // while one page loads; each asking again stacked page on page (Antigravity restarted its stream each time)
         var askedAtTotal = -1
         var askedAt = 0L
-        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }.collect { (first, total) ->
+        snapshotFlow {
+            if (latestFeedNotReady || pendingRestore != null || !didInitialBottomScroll) {
+                null
+            } else {
+                listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount
+            }
+        }.collect { state ->
+            val (first, total) = state ?: return@collect
             if (total == 0 || first > FeedWindow.PREFETCH_ROWS) {
                 askedAtTotal = -1
                 // (left the top part before the older rows came: nothing to put back later)
@@ -1962,11 +1977,79 @@ fun ChatScreen(
         }.collect { readingOlder.value = it }
     }
 
-    // saved too: a restored list while following the tail is put back at the end (messages may have come meanwhile)
-    var shouldAutoScroll by rememberSaveable(convKey) { mutableStateOf(true) }
     var isUserDragging by remember { mutableStateOf(false) }
-    LaunchedEffect(listState) {
-        if (shouldAutoScroll && feedItems.isNotEmpty()) listState.requestScrollToItem(feedItems.size)
+
+    LaunchedEffect(convKey, savedScroll) {
+        if (savedScroll != null && !savedScroll.atBottom) {
+            shouldAutoScroll = false
+        }
+    }
+
+    LaunchedEffect(convKey, feedNotReady, feedItems.size) {
+        if (feedNotReady || feedItems.isEmpty()) return@LaunchedEffect
+        val restore = pendingRestore
+        if (restore != null) {
+            val target = ai.antigem.ui.components.ChatViewStash.resolveScrollTarget(restore, feedItems.map { it.key })
+            if (target != null) {
+                shouldAutoScroll = false
+                listState.scrollToItem(target.first, target.second)
+            }
+            pendingRestore = null
+        } else if (!didInitialBottomScroll) {
+            didInitialBottomScroll = true
+            if (shouldAutoScroll) {
+                listState.scrollToItem(feedItems.size)
+            }
+        }
+    }
+
+    val latestHasFeedItems by rememberUpdatedState(feedItems.isNotEmpty())
+    val capturedScrollState = remember(convKey) { arrayOfNulls<ai.antigem.ui.components.ChatScrollState>(1) }
+    LaunchedEffect(convKey, listState, isStudioReadOnly) {
+        if (convKey == "empty" || isStudioReadOnly) return@LaunchedEffect
+        snapshotFlow {
+            if (latestFeedNotReady || !latestHasFeedItems || pendingRestore != null) return@snapshotFlow null
+            val visibleFirst = listState.layoutInfo.visibleItemsInfo.firstOrNull() ?: return@snapshotFlow null
+            ai.antigem.ui.components.ChatScrollState(
+                anchorKey = visibleFirst.key as? String,
+                firstVisibleIndex = listState.firstVisibleItemIndex,
+                scrollOffset = listState.firstVisibleItemScrollOffset,
+                atBottom = !listState.canScrollForward || shouldAutoScroll
+            )
+        }.collect { state ->
+            if (state != null) {
+                capturedScrollState[0] = state
+            }
+        }
+    }
+    val saveCurrentScroll: () -> Unit = {
+        if (convKey != "empty" && !isStudioReadOnly) {
+            ai.antigem.ui.components.ChatViewStash.save(
+                chatId = convKey,
+                openGroups = openStepGroups.keys.toSet(),
+                scroll = capturedScrollState[0]
+            )
+        }
+    }
+    val latestSaveCurrentScroll by rememberUpdatedState(saveCurrentScroll)
+    // the voice agent moved the call to another chat (it started a new one): show that chat
+    LaunchedEffect(Unit) {
+        ai.antigem.data.voice.AgyVoiceCall.conversationMoved.collect { id ->
+            latestSaveCurrentScroll()
+            viewModel.selectConversation(id)
+        }
+    }
+    DisposableEffect(convKey, isStudioReadOnly, capturedScrollState, openStepGroups) {
+        onDispose {
+            if (convKey != "empty" && !isStudioReadOnly) {
+                // The expansion caches may already hold the next chat's maps here: save only what this screen owns.
+                ai.antigem.ui.components.ChatViewStash.saveViewState(
+                    chatId = convKey,
+                    openGroups = openStepGroups.keys.toSet(),
+                    scroll = capturedScrollState[0]
+                )
+            }
+        }
     }
     // live references for the scroll callbacks / snapshot flows (they capture once, the flags change every scroll)
     val disableAutoScroll = rememberUpdatedState { shouldAutoScroll = false }
@@ -2095,7 +2178,8 @@ fun ChatScreen(
     LaunchedEffect(listState) {
         snapshotFlow {
             // A single thought can fill several screens even when the penultimate row is visible.
-            Triple(!listState.canScrollForward, isUserDragging, listState.isScrollInProgress)
+            val canReArm = listState.layoutInfo.totalItemsCount > 0 && !listState.canScrollForward && pendingRestore == null
+            Triple(canReArm, isUserDragging, listState.isScrollInProgress)
         }.collect { (atBottom, dragging, scrolling) ->
             if (atBottom && !dragging && !scrolling) {
                 shouldAutoScroll = true
@@ -2117,7 +2201,7 @@ fun ChatScreen(
             val previous = previousBottomBarHeight
             // previous > 0: the first real measurement only records the state, it never jumps a freshly opened chat
             if (previous != null && previous > 0f && barHeight > previous && (wasAtBottom || atBottom) &&
-                shouldAutoScroll && !isKeyboardAnimating && !isUserDraggingNow.value && !listState.isScrollInProgress) {
+                shouldAutoScroll && pendingRestore == null && !isKeyboardAnimating && !isUserDraggingNow.value && !listState.isScrollInProgress) {
                 listState.scrollToItem(listState.layoutInfo.totalItemsCount)
             }
             previousBottomBarHeight = barHeight
@@ -2157,6 +2241,7 @@ fun ChatScreen(
     var promptsAtSend by remember(convKey) { mutableStateOf(-1) }
     LaunchedEffect(userSentMessageTrigger) {
         if (userSentMessageTrigger > 0) {
+            pendingRestore = null
             shouldAutoScroll = true
             promptsAtSend = rowMessages.count { it.role == ai.antigem.domain.model.MessageRole.USER }
             if (feedItems.isNotEmpty()) scrollToBottom()
@@ -2235,7 +2320,7 @@ fun ChatScreen(
         listState = listState,
         rows = feedItems,
         working = isRunningOrStreaming || tailFinishing || tailCatchUp,
-        shouldAutoScroll = { shouldAutoScroll },
+        shouldAutoScroll = { shouldAutoScroll && pendingRestore == null },
         isUserDragging = { isUserDragging }
     )
 
@@ -2333,6 +2418,7 @@ fun ChatScreen(
             val prevId = conversationBackStack.removeAt(conversationBackStack.lastIndex)
             if (conversations.isEmpty() || conversations.any { it.id.equals(prevId, ignoreCase = true) } ||
                 jarvisConversations.any { it.id.equals(prevId, ignoreCase = true) }) {
+                latestSaveCurrentScroll()
                 viewModel.selectConversation(prevId)
                 break
             }
@@ -2426,7 +2512,7 @@ fun ChatScreen(
                 if (target != null) {
                     val currentId = currentConv?.id
                     if (!currentId.isNullOrBlank() && !currentId.equals(target.id, ignoreCase = true)) {
-                        ai.antigem.ui.components.ChatViewStash.save(currentId, linkOpenGroups.keys.toSet())
+                        latestSaveCurrentScroll()
                         conversationBackStack.add(currentId)
                     }
                     viewModel.selectConversation(target.id)
@@ -2450,7 +2536,7 @@ fun ChatScreen(
                     }
                     if (kind != null) {
                         currentConv?.id?.takeIf { it.isNotBlank() }?.let { currentId ->
-                            ai.antigem.ui.components.ChatViewStash.save(currentId, linkOpenGroups.keys.toSet())
+                            latestSaveCurrentScroll()
                             conversationBackStack.add(currentId)
                         }
                         viewModel.selectConversation(cleanId, kind)
@@ -2499,7 +2585,7 @@ fun ChatScreen(
         workerSession(viewModel, workerParent) { parentId, worker ->
             if (viewModel.currentConversation.value?.id == parentId &&
                 parentId.isNotBlank() && !parentId.equals(worker.id, ignoreCase = true)) {
-                ai.antigem.ui.components.ChatViewStash.save(parentId, linkOpenGroups.keys.toSet())
+                latestSaveCurrentScroll()
                 conversationBackStack.add(parentId)
                 viewModel.selectConversation(worker.id, worker.agent)
             }
@@ -2539,6 +2625,7 @@ fun ChatScreen(
                 onShowPcSheetChange = { showPcSheet = it },
                 onOpenSettings = { showSettingsDialog = true },
                 onOpenAccounts = { showAccountsDialog = true },
+                onBeforeSwitchConversation = { latestSaveCurrentScroll() },
             ) {
         ai.antigem.ui.agents.BridgeVersionDialog()
         if (pendingLoginUrl != null) {
@@ -2723,14 +2810,13 @@ fun ChatScreen(
                     selectedCloudWorkspace = selectedCloudWorkspace,
                     isLocalToolsInstalled = isLocalToolsInstalled,
                     systemConnectionState = systemConnectionState,
-                    isAnyGenerationOrTaskActive = isAnyGenerationOrTaskActive,
-                    screenAwakeReasons = screenAwakeReasons,
                     agentEntries = agentEntries,
                     chatHeaderItems = chatHeaderItems,
                     chatHeaderLabels = chatHeaderLabels,
                     chatHeaderHidden = chatHeaderHidden,
                     chatDrawerActions = chatDrawerActions,
                     conversationBackStack = conversationBackStack,
+                    onBeforeSwitchConversation = { latestSaveCurrentScroll() },
                     navigateBackConversation = navigateBackConversation,
                     isInFloatingWindow = isInFloatingWindow,
                     isDevModeEnabled = isDevModeEnabled,
@@ -2745,8 +2831,6 @@ fun ChatScreen(
                     onFocusedStatusAgentChange = { focusedStatusAgent = it },
                     coreOpen = coreOpen,
                     onCoreOpenChange = { coreOpen = it },
-                    screenAwakeInfoOpen = screenAwakeInfoOpen,
-                    onScreenAwakeInfoOpenChange = { screenAwakeInfoOpen = it },
                     showProjectPickerDialog = showProjectPickerDialog,
                     onShowProjectPickerDialogChange = { showProjectPickerDialog = it },
                     showLocalServerOutputDialog = showLocalServerOutputDialog,
@@ -3867,6 +3951,7 @@ fun ChatScreen(
         onShowSettingsDialogChange = { showSettingsDialog = it },
         onShowLocalServerOutputDialogChange = { showLocalServerOutputDialog = it },
         conversationBackStack = conversationBackStack,
+        onBeforeSwitchConversation = { latestSaveCurrentScroll() },
     )
 
     // Antigravity cloud agents: projects and connections, preview, run a command
@@ -3874,6 +3959,7 @@ fun ChatScreen(
         ai.antigem.ui.cloud.CloudProjectsDialog(
             startWithCreate = showCloudCreate,
             onStartChatIn = { projectId ->
+                latestSaveCurrentScroll()
                 showCloudProjects = false
                 showCloudCreate = false
                 ai.antigem.data.agent.agy.AgyCloud.select(projectId)
@@ -5402,14 +5488,13 @@ private fun ChatTopBar(
     selectedCloudWorkspace: String?,
     isLocalToolsInstalled: Boolean,
     systemConnectionState: ai.antigem.data.remote.SystemConnectionState,
-    isAnyGenerationOrTaskActive: Boolean,
-    screenAwakeReasons: List<String>,
     agentEntries: List<ai.antigem.ui.agents.AgentStatusEntry>,
     chatHeaderItems: List<String>,
     chatHeaderLabels: Map<String, String>,
     chatHeaderHidden: Boolean,
     chatDrawerActions: ai.antigem.ui.drawer.ClaudeDrawerActions,
     conversationBackStack: androidx.compose.runtime.snapshots.SnapshotStateList<String>,
+    onBeforeSwitchConversation: () -> Unit,
     navigateBackConversation: () -> Unit,
     isInFloatingWindow: Boolean,
     isDevModeEnabled: Boolean,
@@ -5424,8 +5509,6 @@ private fun ChatTopBar(
     onFocusedStatusAgentChange: (ai.antigem.domain.model.AgentKind?) -> Unit,
     coreOpen: Boolean,
     onCoreOpenChange: (Boolean) -> Unit,
-    screenAwakeInfoOpen: Boolean,
-    onScreenAwakeInfoOpenChange: (Boolean) -> Unit,
     showProjectPickerDialog: Boolean,
     onShowProjectPickerDialogChange: (Boolean) -> Unit,
     showLocalServerOutputDialog: Boolean,
@@ -5518,8 +5601,7 @@ private fun ChatTopBar(
                     displayedProjectName, isChatStarted, statusDescription,
                     openStatus = if (showAgentStatus) openStatus else null,
                     choose = { onShowProjectPickerDialogChange(true) },
-                    agents = headerAgents, pick = onPickAgent,
-                    focusAgent = if (showAgentStatus) ({ onFocusedStatusAgentChange(titleAgent) }) else null
+                    agents = headerAgents, pick = onPickAgent
                 )
                 }
                 val talkBackOn = LocalTalkBackOn.current
@@ -5541,69 +5623,6 @@ private fun ChatTopBar(
                                 modifier = Modifier.size(48.dp).semantics { contentDescription = statusDescription }
                             ) {
                                 HeaderAgentHealth(agentEntries)
-                            }
-                        }
-                        if (isAnyGenerationOrTaskActive) {
-                            Box(
-                                modifier = Modifier
-                                    .a11yMinTouchTarget(talkBackOn)
-                                    .size(actionSize)
-                                    .clip(CircleShape)
-                                    .headerPress { onScreenAwakeInfoOpenChange(true) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.PhoneAndroid,
-                                    contentDescription = L.chat.screen.screenStaysOn,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                DropdownMenu(
-                                    expanded = screenAwakeInfoOpen,
-                                    onDismissRequest = { onScreenAwakeInfoOpenChange(false) }
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .widthIn(min = 220.dp, max = 300.dp)
-                                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.PhoneAndroid,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = L.chat.screen.screenStaysOn,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = L.chat.screen.theScreenWontTurnOffBy,
-                                            fontSize = 12.5.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                                        )
-                                        screenAwakeReasons.forEach { reason ->
-                                            Text(
-                                                text = "• $reason",
-                                                fontSize = 12.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.padding(top = 4.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = L.chat.screen.itTurnsOffNormallyAgainOnce,
-                                            fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                                        )
-                                    }
-                                }
                             }
                         }
                         if (!nativeHeader) {
@@ -5746,6 +5765,7 @@ private fun ChatTopBar(
                                     "more" -> chatMenuOpen = true
                                     "newchat" -> {
                                         // same as the sidebar's New chat
+                                        onBeforeSwitchConversation()
                                         conversationBackStack.clear()
                                         viewModel.startNewChat()
                                     }
@@ -5801,6 +5821,7 @@ private fun ChatTopBar(
                             onDismiss = { chatMenuOpen = false },
                             claudeActions = chatDrawerActions,
                             onForkConversation = { forkId ->
+                                onBeforeSwitchConversation()
                                 conversationBackStack.clear()
                                 viewModel.forkConversation(forkId)
                             },
@@ -6063,9 +6084,8 @@ private fun headerCoreVisible(items: List<String>, native: Boolean) = showCoreBu
 @Composable
 private fun WorkspaceRow(content: @Composable RowScope.(Boolean) -> Unit) {
     BoxWithConstraints {
-        val compact = maxWidth < with(LocalDensity.current) { 224.sp.toDp() }
-        Row(verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)) {
+        val compact = maxWidth < with(LocalDensity.current) { 248.sp.toDp() }
+        Row(verticalAlignment = Alignment.CenterVertically) {
             content(compact)
         }
     }
@@ -6078,69 +6098,171 @@ private fun WorkspaceLine(
     openStatus: (() -> Unit)? = null,
     choose: (() -> Unit)? = null,
     agents: Collection<AgentKind> = emptyList(),
-    pick: ((AgentKind) -> Unit)? = null,
-    focusAgent: (() -> Unit)? = null
+    pick: ((AgentKind) -> Unit)? = null
 ) {
     val tint = MaterialTheme.colorScheme.onSurfaceVariant
     val target = if (remote) L.chat.remoteTarget.cloud else L.chat.remoteTarget.phone
     var picking by remember(agent, started, agents) { mutableStateOf(false) }
     val switchable = !started && agents.size > 1 && pick != null
-    val action = if (switchable) ({ picking = true }) else focusAgent
+    val talkBackOn = LocalTalkBackOn.current
     // clickable expands touch bounds to the platform minimum without increasing line height.
-    val segment = Modifier.heightIn(min = if (LocalTalkBackOn.current) 48.dp else 20.dp)
+    val segment = Modifier.heightIn(min = if (talkBackOn) 48.dp else 20.dp)
+    val pillMinHeight = if (talkBackOn) 48.dp else 22.dp
+    val pillShape = RoundedCornerShape(999.dp)
+    val pillBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+    val pillBorder = BorderStroke(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
     val projectCap = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380) 84.dp else 112.dp
     val canChoose = !started && choose != null
     val agentName = agent.label()
     val center = Alignment.CenterVertically
     val gap = Arrangement.spacedBy(4.dp)
     val style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp, lineHeight = 15.sp)
-    WorkspaceRow { compact ->
-        val identity = if (compact) segment.widthIn(min = 36.dp) else segment
-        Row(
-            identity.then(if (openStatus != null) Modifier.headerPress(
-                onClickLabel = L.components.a11y.agentsStatus, onClick = openStatus
-            ) else Modifier).clearAndSetSemantics {
-                contentDescription = if (statusDescription.isBlank()) target else "$target, $statusDescription"
-            },
-            verticalAlignment = center, horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
-        ) {
-            if (remote || compact) {
-                Icon(if (remote) Icons.Filled.Cloud else Icons.Outlined.Smartphone,
-                    null, Modifier.size(14.dp), tint = tint)
-            }
-            if (!compact) Text(target, color = tint, style = style, maxLines = 1)
+    val pillDescription = buildString {
+        append(agentName)
+        append(", ")
+        append(target)
+        if (statusDescription.isNotBlank()) {
+            append(", ")
+            append(statusDescription)
         }
-        Text("·", Modifier.clearAndSetSemantics {}, color = tint, style = style)
-        Box {
-            Row(
-                identity.then(if (action != null) Modifier.headerPress(
-                    onClickLabel = if (switchable) L.agents.agyAccountsUi.switch else L.components.a11y.agentsStatus,
-                    onClick = action
-                ) else Modifier)
-                    .clearAndSetSemantics { contentDescription = agentName },
-                verticalAlignment = center, horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
-            ) {
-                AgentMark(agent, size = 14.dp)
-                if (!compact) Text(agentName, color = tint, style = style, maxLines = 1)
-            }
-            if (switchable && picking) DropdownMenu(true, { picking = false }) {
-                agents.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(option.label()) },
-                        leadingIcon = { AgentMark(option, size = 18.dp) },
-                        onClick = { picking = false; pick?.invoke(option) }
+    }
+    WorkspaceRow { compact ->
+        val innerSegment = if (compact) segment.widthIn(min = 36.dp) else segment
+        if (!switchable) {
+            Surface(
+                shape = pillShape,
+                color = pillBg,
+                border = pillBorder,
+                modifier = Modifier
+                    .heightIn(min = pillMinHeight)
+                    .clip(pillShape)
+                    .then(
+                        if (openStatus != null) Modifier.headerPress(
+                            onClickLabel = L.components.a11y.agentsStatus,
+                            onClick = openStatus
+                        ) else Modifier
                     )
+                    .clearAndSetSemantics { contentDescription = pillDescription }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    verticalAlignment = center,
+                    horizontalArrangement = gap
+                ) {
+                    AgentMark(agent, size = 13.dp)
+                    if (!compact) {
+                        Text(
+                            agentName,
+                            modifier = Modifier.widthIn(max = 112.dp),
+                            color = tint,
+                            style = style,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text("·", color = tint.copy(alpha = 0.65f), style = style)
+                    }
+                    if (remote || compact) {
+                        Icon(
+                            if (remote) Icons.Filled.Cloud else Icons.Outlined.Smartphone,
+                            null,
+                            Modifier.size(12.dp),
+                            tint = tint
+                        )
+                    }
+                    if (!compact) {
+                        Text(target, color = tint, style = style, maxLines = 1)
+                    }
+                }
+            }
+        } else {
+            Surface(
+                shape = pillShape,
+                color = pillBg,
+                border = pillBorder,
+                modifier = Modifier.heightIn(min = pillMinHeight)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    verticalAlignment = center,
+                    horizontalArrangement = gap
+                ) {
+                    Box {
+                        Row(
+                            modifier = innerSegment
+                                .headerPress(
+                                    onClickLabel = L.agents.agyAccountsUi.switch,
+                                    onClick = { picking = true }
+                                )
+                                .clearAndSetSemantics { contentDescription = agentName },
+                            verticalAlignment = center,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
+                        ) {
+                            AgentMark(agent, size = 13.dp)
+                            if (!compact) {
+                                Text(
+                                    agentName,
+                                    modifier = Modifier.widthIn(max = 112.dp),
+                                    color = tint,
+                                    style = style,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                null,
+                                Modifier.size(12.dp),
+                                tint = tint.copy(alpha = 0.7f)
+                            )
+                        }
+                        if (picking) DropdownMenu(true, { picking = false }) {
+                            agents.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label()) },
+                                    leadingIcon = { AgentMark(option, size = 18.dp) },
+                                    onClick = { picking = false; pick?.invoke(option) }
+                                )
+                            }
+                        }
+                    }
+                    if (!compact) {
+                        Text("·", Modifier.clearAndSetSemantics {}, color = tint.copy(alpha = 0.65f), style = style)
+                    }
+                    Row(
+                        modifier = innerSegment
+                            .then(
+                                if (openStatus != null) Modifier.headerPress(
+                                    onClickLabel = L.components.a11y.agentsStatus,
+                                    onClick = openStatus
+                                ) else Modifier
+                            )
+                            .clearAndSetSemantics {
+                                contentDescription = if (statusDescription.isBlank()) target else "$target, $statusDescription"
+                            },
+                        verticalAlignment = center,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
+                    ) {
+                        if (remote || compact) {
+                            Icon(
+                                if (remote) Icons.Filled.Cloud else Icons.Outlined.Smartphone,
+                                null,
+                                Modifier.size(12.dp),
+                                tint = tint
+                            )
+                        }
+                        if (!compact) Text(target, color = tint, style = style, maxLines = 1)
+                    }
                 }
             }
         }
-        Text("·", Modifier.clearAndSetSemantics {}, color = tint, style = style)
+        Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
         Row(
-            segment.weight(1f, fill = false).then(if (!started && choose != null) Modifier.headerPress(
-                onClickLabel = L.chat.screen.chooseProject, onClick = choose
+            segment.weight(1f, fill = false).then(if (canChoose) Modifier.headerPress(
+                onClickLabel = L.chat.screen.chooseProject, onClick = choose!!
             ) else Modifier),
             verticalAlignment = center, horizontalArrangement = gap
         ) {
-            if (!compact) Icon(Icons.Outlined.Folder, null, Modifier.size(14.dp), tint = tint)
+            if (!compact) Icon(Icons.Outlined.Folder, null, Modifier.size(13.dp), tint = tint)
             Text(project, Modifier.weight(1f, fill = false).widthIn(max = projectCap), color = tint, style = style,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (canChoose) Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(14.dp), tint = tint)
@@ -7088,6 +7210,7 @@ private fun ChatDrawerHost(
     onShowPcSheetChange: (Boolean) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAccounts: () -> Unit,
+    onBeforeSwitchConversation: () -> Unit,
     content: @Composable () -> Unit
 ) {
     val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
@@ -7133,6 +7256,7 @@ private fun ChatDrawerHost(
                     onWrapChange = { viewModel.setDrawerFilterWrap(it) },
                     onCloseDrawer = { scope.launch { drawerState.close() } },
                     onNewChatWithMember = { m ->
+                        onBeforeSwitchConversation()
                         scope.launch {
                             // close only when the chat was made: startChatWith gives up after 4 s and returns false
                             if (ai.antigem.ui.teams.TeamsNav.startChatWith(viewModel, m)) drawerState.close()
@@ -7145,11 +7269,13 @@ private fun ChatDrawerHost(
                 ),
                 onSelectConversation = { id ->
                     Log.d("CHAT_OPEN_DEBUG", "🎯 [ChatScreen] User selected conversation: id=$id")
+                    onBeforeSwitchConversation()
                     conversationBackStack.clear()
                     viewModel.selectConversation(id)
                     scope.launch { drawerState.close() }
                 },
                 onNewChat = {
+                    onBeforeSwitchConversation()
                     conversationBackStack.clear()
                     IdeDaemonManager.applyDefaultProject()
                     viewModel.startNewChat()
@@ -7161,6 +7287,7 @@ private fun ChatDrawerHost(
                     viewModel.deleteConversation(id)
                 },
                 onForkConversation = { id ->
+                    onBeforeSwitchConversation()
                     conversationBackStack.clear()
                     viewModel.forkConversation(id)
                     scope.launch { drawerState.close() }
@@ -7242,7 +7369,8 @@ private fun ChatCorePanel(
     onRequestedSettingsSectionChange: (ai.antigem.ui.settings.SettingsSection?) -> Unit,
     onShowSettingsDialogChange: (Boolean) -> Unit,
     onShowLocalServerOutputDialogChange: (Boolean) -> Unit,
-    conversationBackStack: androidx.compose.runtime.snapshots.SnapshotStateList<String>
+    conversationBackStack: androidx.compose.runtime.snapshots.SnapshotStateList<String>,
+    onBeforeSwitchConversation: () -> Unit
 ) {
     fun openCorePath(path: String, fileScope: ai.antigem.data.core.CoreScope) {
         when (fileScope) {
@@ -7292,6 +7420,7 @@ private fun ChatCorePanel(
             onShowSettingsDialogChange(true)
         },
         onOpenChat = { id ->
+            onBeforeSwitchConversation()
             conversationBackStack.clear()
             viewModel.selectConversation(id)
         },

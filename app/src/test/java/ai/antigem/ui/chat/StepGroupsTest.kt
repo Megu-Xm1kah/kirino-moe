@@ -8,6 +8,7 @@ import ai.antigem.i18n.L
 import ai.antigem.ui.chat.ChatFeedItem.AssistantBlock
 import ai.antigem.ui.chat.ChatFeedItem.StepGroup
 import ai.antigem.ui.components.MarkdownBlock
+import ai.antigem.ui.components.toolCallHeadline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -20,14 +21,56 @@ class StepGroupsTest {
 
     @Test fun latestRunningToolWinsOverLaterCompletionAndStreamingThought() {
         val older = row(0, MarkdownBlock.AgentTool(ToolCall(command = "first", status = "RUNNING")))
-        val current = row(1, MarkdownBlock.AgentTool(ToolCall(command = "second\nprivate", status = "RUNNING")))
-        val done = row(2, MarkdownBlock.AgentTool(ToolCall(command = "finished", status = "DONE")))
+        val currentTool = ToolCall(command = "second\nprivate", status = "RUNNING")
+        val current = row(1, MarkdownBlock.AgentTool(currentTool))
+        val doneTool = ToolCall(command = "finished", status = "SUCCESS")
+        val done = row(2, MarkdownBlock.AgentTool(doneTool))
         val thought = row(3, MarkdownBlock.AgentThought("private", isStreaming = true))
         val steps = listOf(older, current, done, thought)
-        assertEquals(stepLabel(current), liveStepLabel(steps))
+        assertEquals(toolCallHeadline(currentTool), liveStepLabel(steps))
         assertFalse(liveStepLabel(steps).orEmpty().contains("private"))
         assertEquals(L.chat.stepGroupPill.thinking, liveStepLabel(listOf(thought, done)))
-        assertNull(liveStepLabel(listOf(row(0), done)))
+        assertEquals(toolCallHeadline(doneTool), liveStepLabel(listOf(row(0), done)))
+        assertNull(liveStepLabel(emptyList()))
+        assertNull(liveStepLabel(listOf(row(0))))
+    }
+
+    @Test fun toolCallHeadlineAndSummarizeFormatCleanToolActs() {
+        val readFile = ToolCall(
+            name = "read_file",
+            toolType = ToolType.VIEW_FILE,
+            command = "/repo/app/src/ChatScreen.kt (lines 6074-6164)",
+            filePath = "/repo/app/src/ChatScreen.kt",
+            status = "SUCCESS"
+        )
+        assertEquals(
+            "${L.components.agentToolCallCard.readFile} ChatScreen.kt (lines 6074-6164)",
+            toolCallHeadline(readFile, project = "/repo")
+        )
+
+        val bash = ToolCall(
+            name = "run_command",
+            toolType = ToolType.BASH,
+            command = "cd /repo && git status",
+            status = "SUCCESS"
+        )
+        assertEquals("${L.chat.stepGroupPill.ran} git status", toolCallHeadline(bash))
+
+        val mcp = ToolCall(
+            name = "mcp__kirino__chat_status",
+            toolType = ToolType.MCP,
+            command = "kirino / chat_status",
+            status = "SUCCESS"
+        )
+        assertEquals("${L.components.chatMcp.chatStatus} Kirino", toolCallHeadline(mcp))
+
+        val steps = listOf(
+            row(0, MarkdownBlock.AgentTool(readFile)),
+            row(1, MarkdownBlock.AgentTool(bash)),
+            row(2, MarkdownBlock.AgentTool(mcp))
+        )
+        assertEquals("${L.components.chatMcp.chatStatus} Kirino", liveStepLabel(steps, project = "/repo"))
+        assertEquals("${L.components.chatMcp.chatStatus} Kirino", summarize(steps, project = "/repo").latest)
     }
 
     @Test fun latestGroupKeepsKeyWhenStepsArriveAndExpansionChanges() {

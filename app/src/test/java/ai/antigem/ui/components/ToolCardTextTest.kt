@@ -13,11 +13,145 @@ class ToolCardTextTest {
     fun commandHeadersSummarizeWithoutEchoingArguments() {
         assertEquals("git diff", shellCardLabel("git diff --stat path/to/file"))
         assertEquals("python3", shellCardLabel("/usr/bin/python3 -c 'print(1); print(2)'"))
-        assertEquals("grep", shellCardLabel("grep -E \"a|b\" file"))
+        assertEquals("grep \"a|b\"", shellCardLabel("grep -E \"a|b\" file"))
         assertEquals("echo", shellCardLabel("echo a\\|b 2>&1"))
-        assertEquals("git status + …", shellCardLabel("git status && git diff"))
-        assertEquals("cat + …", shellCardLabel("cat file | head"))
-        assertEquals("pwd + …", shellCardLabel("pwd\nls"))
+        assertEquals("git status, git diff", shellCardLabel("git status && git diff"))
+        assertEquals("cat file", shellCardLabel("cat file | head"))
+        assertEquals("pwd, ls", shellCardLabel("pwd\nls"))
+    }
+
+    @Test
+    fun smartShellCardLabelHandlesChainsFlagsPipesAndHeredocs() {
+        assertEquals("git status", shellCardLabel("cd /repo && git status"))
+        assertEquals("git status", shellCardLabel("git status -sb"))
+        assertEquals("git log", shellCardLabel("git -C ~/projects/kirino log -n 5"))
+        assertEquals("rg \"ChatViewStash\"", shellCardLabel("cd ~/projects/kirino && rg -n \"ChatViewStash\" app/"))
+        assertEquals("rg \"foo\"", shellCardLabel("rg -n \"foo\" app/ | head -n 40"))
+        assertEquals("ls workflows/", shellCardLabel("ls -la .github/workflows/ 2>/dev/null || true"))
+        assertEquals(
+            "git diff, git add +1",
+            shellCardLabel("cd ~/projects/kirino && git diff --check && git add -A && git commit -m \"msg\"")
+        )
+        assertEquals(
+            "gh run list, gh run watch",
+            shellCardLabel("gh run list --limit 5 && gh run watch 52790125392")
+        )
+        assertEquals("python3", shellCardLabel("python3 - <<'PY'\nprint(\"a;b\")\nPY"))
+    }
+
+    @Test
+    fun smartShellCardLabelCoversFileOpsSearchRunnersBuildAndNetwork() {
+        // 1. File & inspection commands
+        assertEquals("cat Foo.kt", shellCardLabel("cat app/src/Foo.kt"))
+        assertEquals("sed ChatScreen.kt", shellCardLabel("sed -n '1,40p' app/src/ChatScreen.kt"))
+        assertEquals("tail build.log", shellCardLabel("tail -n 40 logs/build.log"))
+        assertEquals("chmod build.sh", shellCardLabel("chmod +x scripts/build.sh"))
+        assertEquals("mkdir dist/", shellCardLabel("mkdir -p out/dist/"))
+        assertEquals("rm build/", shellCardLabel("rm -rf app/build/"))
+        assertEquals("tar release.tar.gz", shellCardLabel("tar -xzf dist/release.tar.gz -C /tmp"))
+        assertEquals("unzip apk.zip", shellCardLabel("unzip -P secret -o build/apk.zip -d out/"))
+        assertEquals("du kirino/", shellCardLabel("du -sh ~/projects/kirino/"))
+
+        // 2. Search commands & long-regex fallback
+        assertEquals("find \"*.kt\"", shellCardLabel("find app/src -name \"*.kt\""))
+        assertEquals("find app/", shellCardLabel("find app/ -maxdepth 2 -type f"))
+        assertEquals("rg src/", shellCardLabel("rg -n '(foo|bar|baz|qux|quux|corge)' app/src/"))
+        assertEquals("rg", shellCardLabel("rg -n '(foo|bar|baz|qux|quux|corge)'"))
+
+        // 3. Script, module & wrapper runners
+        assertEquals("pytest test_auth.py", shellCardLabel("python3 -m pytest -q tests/test_auth.py::test_login"))
+        assertEquals("python3 -m http.server", shellCardLabel("python3 -m http.server 8000"))
+        assertEquals("python3 script.py", shellCardLabel("python3 path/to/script.py --flag"))
+        assertEquals("node sync.mjs", shellCardLabel("node path/to/sync.mjs"))
+        assertEquals("bash build_all_apks.sh", shellCardLabel("bash scripts/build_all_apks.sh"))
+        assertEquals("rish id, dumpsys", shellCardLabel("rish -c 'id && dumpsys battery'"))
+        assertEquals("adb shell pm", shellCardLabel("adb shell 'pm list packages'"))
+        assertEquals("adb shell getprop", shellCardLabel("adb -s emulator-5554 shell getprop ro.build.version"))
+        assertEquals("su whoami", shellCardLabel("su -c 'whoami'"))
+
+        // 4. Build tools, package managers & language CLIs
+        assertEquals("gradlew testDebugUnitTest", shellCardLabel("./gradlew :app:testDebugUnitTest --no-daemon"))
+        assertEquals("gradlew assembleRelease", shellCardLabel("gradlew assembleRelease"))
+        assertEquals("pnpm build", shellCardLabel("pnpm run build"))
+        assertEquals("npm dev", shellCardLabel("npm run dev"))
+        assertEquals("npx tsc", shellCardLabel("npx tsc --noEmit"))
+        assertEquals("pnpm vitest", shellCardLabel("pnpm exec vitest run"))
+        assertEquals("uv pytest", shellCardLabel("uv run pytest -q"))
+        assertEquals("go mod tidy", shellCardLabel("go mod tidy"))
+        assertEquals("make build", shellCardLabel("make -j4 build"))
+        assertEquals("cmake --build", shellCardLabel("cmake --build build/"))
+        assertEquals("pkg install android-tools", shellCardLabel("pkg install -y android-tools"))
+        assertEquals("apt update", shellCardLabel("apt update"))
+
+        // 5. Infra, Git 2-level, Docker, Kubectl, SSH & sanitized curl/wget
+        assertEquals("git worktree list", shellCardLabel("git -C /repo worktree list"))
+        assertEquals("git submodule update", shellCardLabel("git submodule update --init"))
+        assertEquals("git stash pop", shellCardLabel("git stash pop"))
+        assertEquals("git remote", shellCardLabel("git remote -v"))
+        assertEquals("docker compose up", shellCardLabel("docker compose up -d"))
+        assertEquals("kubectl get pods", shellCardLabel("kubectl -n prod get pods -o wide"))
+        assertEquals("systemctl restart nginx", shellCardLabel("systemctl restart nginx.service"))
+        assertEquals("ssh prod-box", shellCardLabel("ssh -i ~/.ssh/id_ed25519 -p 2222 root@prod-box 'uptime'"))
+        assertEquals(
+            "curl api.github.com",
+            shellCardLabel("curl -sH 'Authorization: Bearer ghp_secret123' -u user:pass 'https://api.github.com/repos/a/b?token=leaked'")
+        )
+        assertEquals(
+            "wget releases.ubuntu.com",
+            shellCardLabel("wget --header='X-Api-Key: secret' -q https://user:pw@releases.ubuntu.com/24.04/ubuntu.iso?sig=abc")
+        )
+        assertEquals(
+            "curl api.example.com",
+            shellCardLabel("curl --pass mySecret123 https://api.example.com/v1?token=leaked")
+        )
+        assertEquals(
+            "curl api.example.com",
+            shellCardLabel("curl --form-string 'secret=value' --proxy-header 'X-Token: secret' https://api.example.com")
+        )
+        assertEquals(
+            "curl api.example.com",
+            shellCardLabel("curl -sS --compressed --location https://api.example.com/path")
+        )
+        assertEquals(
+            "wget files.example.com",
+            shellCardLabel("wget --ftp-password mySecret123 --proxy-password otherSecret https://files.example.com/a.iso")
+        )
+        assertEquals(
+            "wget files.example.com",
+            shellCardLabel("wget --http-password='secret' --post-data 'token=secret' -q https://files.example.com/a.iso")
+        )
+        assertFalse(shellCardLabel("curl --pass mySecret123 https://api.example.com").contains("mySecret123"))
+        assertFalse(shellCardLabel("wget --ftp-password mySecret123 https://files.example.com").contains("mySecret123"))
+    }
+
+    @Test
+    fun smartShellCardLabelEdgeCases() {
+        // Boilerplate-only falls back cleanly, never blank
+        assertEquals("cd", shellCardLabel("cd ~/projects"))
+        assertEquals("echo", shellCardLabel("echo hi"))
+        assertEquals("…", shellCardLabel("   "))
+
+        // Divider/status echoes and boilerplate are skipped when real commands exist
+        assertEquals("cargo test", shellCardLabel("set -euo pipefail && echo '=== Test ===' && cargo test && echo OK"))
+
+        // Adjacent duplicate labels deduplicate
+        assertEquals("git diff", shellCardLabel("git diff --stat && git diff --check"))
+
+        // Substantive pipe stays as a second command, tail formatting pipe is ignored
+        assertEquals("git diff, rg \"TODO\"", shellCardLabel("git diff | rg \"TODO\" | head -n 20"))
+
+        // Wrapper prefixes
+        assertEquals("git status", shellCardLabel("FOO=1 timeout 30 /usr/bin/git --no-pager -C /tmp status"))
+
+        // Subshell does not split top-level label
+        assertEquals("echo", shellCardLabel("echo $(git rev-parse HEAD; date)"))
+
+        // Long combined label caps cleanly at <= 52 chars while preserving +N
+        val longLabel = shellCardLabel(
+            "rg -n \"abcdefghijklmnopqrst\" app/ && rg -n \"uvwxyz0123456789abcd\" app/ && git status"
+        )
+        assertTrue("Expected <= 52 chars, got ${longLabel.length}: $longLabel", longLabel.length <= 52)
+        assertTrue("Expected +1 suffix, got: $longLabel", longLabel.endsWith(" +1"))
     }
 
     @Test

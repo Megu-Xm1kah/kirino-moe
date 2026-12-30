@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HourglassEmpty
@@ -160,7 +161,8 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
     val onOpenWorker = if (studio) null else session.open
     val previewOnly = onOpenWorker == null
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val expandable = !keyboard && !previewOnly
+    val singleDirectOpen = workers.size == 1 && !keyboard && onOpenWorker != null
+    val expandable = workers.size > 1 && !keyboard && !previewOnly
     var expanded by remember(chat.id, expandable) { mutableStateOf(false) }
     val waiting = workers.count { it.id in session.waiting }
     val running = workers.size - waiting
@@ -193,14 +195,27 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
             val headerModifier = Modifier
                 .fillMaxWidth()
                 .then(
-                    if (expandable) Modifier
-                        .a11yMinTouchTarget(talkBack)
-                        .heightIn(min = 38.dp)
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = if (expanded) L.common.collapse else L.common.expand
-                        ) { expanded = !expanded }
-                    else Modifier.heightIn(min = 36.dp)
+                    when {
+                        singleDirectOpen -> Modifier
+                            .a11yMinTouchTarget(talkBack)
+                            .heightIn(min = 38.dp)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = workers.first().title.ifBlank { workers.first().id }
+                            ) {
+                                if (vm.currentConversation.value?.id == chat.id) {
+                                    onOpenWorker?.invoke(chat.id, workers.first())
+                                }
+                            }
+                        expandable -> Modifier
+                            .a11yMinTouchTarget(talkBack)
+                            .heightIn(min = 38.dp)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = if (expanded) L.common.collapse else L.common.expand
+                            ) { expanded = !expanded }
+                        else -> Modifier.heightIn(min = 36.dp)
+                    }
                 )
                 .padding(horizontal = 12.dp, vertical = 6.dp)
 
@@ -232,7 +247,7 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                             .padding(horizontal = 6.dp, vertical = 1.dp),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurfaceVariant,
+                        color = mutedStyle.color,
                         maxLines = 1
                     )
                     Spacer(Modifier.weight(1f))
@@ -241,7 +256,7 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                             Icons.Default.KeyboardArrowDown,
                             null,
                             Modifier.size(18.dp).rotate(angle),
-                            tint = colors.onSurfaceVariant
+                            tint = mutedStyle.color
                         )
                     }
                 }
@@ -298,12 +313,12 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                                 if (singleStarted > 0L && singleStarted <= System.currentTimeMillis()) {
                                     WorkingClock(singleStarted, mutedStyle, paused)
                                 }
-                                if (expandable) {
+                                if (singleDirectOpen) {
                                     Icon(
-                                        Icons.Default.KeyboardArrowDown,
+                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                         null,
-                                        Modifier.size(18.dp).rotate(angle),
-                                        tint = colors.onSurfaceVariant
+                                        Modifier.size(18.dp),
+                                        tint = mutedStyle.color
                                     )
                                 }
                             }
@@ -314,8 +329,12 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                             ) {
                                 if (singleTurn != null && (singleTurn.tools > 0 || singleTurn.thoughts > 0)) {
                                     val run = "${single.id}:${singleTurn.id}"
-                                    LiveCount(run, singleTurn.tools, true, liveMotion, mutedStyle, greenTint, stripSurface)
-                                    LiveCount(run, singleTurn.thoughts, false, liveMotion, mutedStyle, greenTint, stripSurface)
+                                    if (singleTurn.tools > 0) {
+                                        LiveCount(run, singleTurn.tools, true, liveMotion, mutedStyle, greenTint, stripSurface)
+                                    }
+                                    if (singleTurn.thoughts > 0) {
+                                        LiveCount(run, singleTurn.thoughts, false, liveMotion, mutedStyle, greenTint, stripSurface)
+                                    }
                                 }
                                 Text(
                                     actionText,
@@ -360,8 +379,10 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                         }
                         if (running > 0) WorkerStatus(false, running, stripSurface)
                         if (waiting > 0) WorkerStatus(true, waiting, stripSurface)
-                        if (totalTools > 0 || totalThoughts > 0) {
+                        if (totalTools > 0) {
                             LiveCount("dock_tools_${chat.id}", totalTools, true, false, mutedStyle, greenTint, stripSurface)
+                        }
+                        if (totalThoughts > 0) {
                             LiveCount("dock_thoughts_${chat.id}", totalThoughts, false, false, mutedStyle, greenTint, stripSurface)
                         }
                         Spacer(Modifier.weight(1f))
@@ -396,7 +417,7 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                                     Icons.Default.KeyboardArrowDown,
                                     null,
                                     Modifier.size(18.dp).rotate(angle),
-                                    tint = colors.onSurfaceVariant
+                                    tint = mutedStyle.color
                                 )
                             }
                         }
@@ -405,8 +426,10 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            if (totalTools > 0 || totalThoughts > 0) {
+                            if (totalTools > 0) {
                                 LiveCount("dock_tools_${chat.id}", totalTools, true, false, mutedStyle, greenTint, stripSurface)
+                            }
+                            if (totalThoughts > 0) {
                                 LiveCount("dock_thoughts_${chat.id}", totalThoughts, false, false, mutedStyle, greenTint, stripSurface)
                             }
                             val leadTitle = lead.title.takeIf { it.isNotBlank() }

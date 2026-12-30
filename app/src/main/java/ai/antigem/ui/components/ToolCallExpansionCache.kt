@@ -15,6 +15,10 @@ object ToolCallExpansionCache {
 
     fun setChat(chatId: String?) {
         if (chatId != activeChatId) {
+            val previousChatId = activeChatId
+            if (previousChatId != null) {
+                ChatViewStash.saveTools(previousChatId, expansionMap.toMap())
+            }
             activeChatId = chatId
             expansionMap.clear()
             // back from a chat opened from this one (a subagent's): the cards that were open are open again
@@ -56,9 +60,20 @@ object ToolCallExpansionCache {
     private fun checkChatContext(toolCall: ToolCall) {
         val convId = toolCall.trajectoryId?.takeIf { it.isNotBlank() }
         if (convId != null && activeChatId != null && convId != activeChatId) {
+            val previousChatId = activeChatId
             activeChatId = convId
             // (a chat just put back as it was left keeps its open cards: its cards name the chat by another id)
-            if (restored) restored = false else expansionMap.clear()
+            if (restored) {
+                restored = false
+            } else {
+                if (previousChatId != null) {
+                    ChatViewStash.saveTools(previousChatId, expansionMap.toMap())
+                }
+                expansionMap.clear()
+                val stashed = ChatViewStash.takeTools(convId)
+                stashed?.let { expansionMap.putAll(it) }
+                restored = stashed != null
+            }
         }
     }
 
@@ -87,6 +102,10 @@ object CodeBlockExpansionCache {
 
     fun setChat(chatId: String?) {
         if (chatId != activeChatId) {
+            val previousChatId = activeChatId
+            if (previousChatId != null) {
+                ChatViewStash.saveCode(previousChatId, expansionMap.toMap())
+            }
             activeChatId = chatId
             expansionMap.clear()
             ChatViewStash.takeCode(chatId)?.let { expansionMap.putAll(it) }
@@ -114,29 +133,90 @@ object CodeBlockExpansionCache {
 }
 
 
+data class ChatScrollState(
+    val anchorKey: String?,
+    val firstVisibleIndex: Int,
+    val scrollOffset: Int,
+    val atBottom: Boolean
+)
+
 /**
- * What was open in a chat when another chat was opened from inside it (a subagent's chat from its card): put back the
- * next time that chat is shown (normally by going back), so the view is exactly as it was left. Only the last few
- * chats left this way are kept.
+ * Per-chat view state (open tool/code cards, open step groups, and scroll position) kept in memory across chat
+ * switches so returning to a chat restores the view exactly as it was left.
  */
 object ChatViewStash {
-    private const val MAX_CHATS = 8
+    private const val MAX_CHATS = 32
+    private val lock = Any()
 
-    private fun <V> recent(): LinkedHashMap<String, V> = object : LinkedHashMap<String, V>() {
+    private fun <V> recent(): LinkedHashMap<String, V> = object : LinkedHashMap<String, V>(MAX_CHATS, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>?) = size > MAX_CHATS
     }
 
     private val tools = recent<Map<String, Boolean>>()
     private val code = recent<Map<String, Boolean>>()
     private val groups = recent<Set<String>>()
+    private val scrolls = recent<ChatScrollState>()
 
-    fun save(chatId: String, openGroups: Set<String>) {
-        tools[chatId] = ToolCallExpansionCache.expansionMap.toMap()
-        code[chatId] = CodeBlockExpansionCache.expansionMap.toMap()
-        groups[chatId] = openGroups
+    fun save(chatId: String, openGroups: Set<String>, scroll: ChatScrollState? = null) {
+        val toolsSnap = ToolCallExpansionCache.expansionMap.toMap()
+        val codeSnap = CodeBlockExpansionCache.expansionMap.toMap()
+        synchronized(lock) {
+            tools[chatId] = toolsSnap
+            code[chatId] = codeSnap
+            groups[chatId] = openGroups
+            if (scroll != null) scrolls[chatId] = scroll
+        }
     }
 
-    fun takeTools(chatId: String?): Map<String, Boolean>? = chatId?.let { tools.remove(it) }
-    fun takeCode(chatId: String?): Map<String, Boolean>? = chatId?.let { code.remove(it) }
-    fun takeGroups(chatId: String?): Set<String>? = chatId?.let { groups.remove(it) }
+    /** Saves the state the composable itself owns, without reading the live expansion caches (by then they may be another chat's). */
+    fun saveViewState(chatId: String, openGroups: Set<String>, scroll: ChatScrollState? = null) {
+        synchronized(lock) {
+            groups[chatId] = openGroups
+            if (scroll != null) scrolls[chatId] = scroll
+        }
+    }
+
+    fun saveTools(chatId: String, map: Map<String, Boolean>) {
+        synchronized(lock) { tools[chatId] = map }
+    }
+
+    fun saveCode(chatId: String, map: Map<String, Boolean>) {
+        synchronized(lock) { code[chatId] = map }
+    }
+
+    fun saveScroll(chatId: String, state: ChatScrollState) {
+        synchronized(lock) { scrolls[chatId] = state }
+    }
+
+    fun peekScroll(chatId: String?): ChatScrollState? = chatId?.let {
+        synchronized(lock) { scrolls[it] }
+    }
+
+    fun clearScroll(chatId: String?) {
+        if (chatId == null) return
+        synchronized(lock) { scrolls.remove(chatId) }
+    }
+
+    fun resolveScrollTarget(saved: ChatScrollState, itemKeys: List<Any>): Pair<Int, Int>? {
+        if (saved.atBottom || itemKeys.isEmpty()) return null
+        val offset = saved.scrollOffset.coerceAtLeast(0)
+        val anchorKey = saved.anchorKey
+        if (anchorKey != null) {
+            val exactIndex = itemKeys.indexOfFirst { it == anchorKey }
+            if (exactIndex >= 0) return exactIndex to offset
+        }
+        return saved.firstVisibleIndex.coerceIn(0, itemKeys.lastIndex) to offset
+    }
+
+    fun takeTools(chatId: String?): Map<String, Boolean>? = chatId?.let {
+        synchronized(lock) { tools.remove(it) }
+    }
+
+    fun takeCode(chatId: String?): Map<String, Boolean>? = chatId?.let {
+        synchronized(lock) { code.remove(it) }
+    }
+
+    fun takeGroups(chatId: String?): Set<String>? = chatId?.let {
+        synchronized(lock) { groups.remove(it) }
+    }
 }
