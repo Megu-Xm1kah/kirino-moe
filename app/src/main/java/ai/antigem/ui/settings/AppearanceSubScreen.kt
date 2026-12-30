@@ -35,6 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.preferences.AuthPreferences
+import ai.antigem.data.preferences.ExperimentalLayoutSetting
+import ai.antigem.ui.chat.experimentalLayoutEnabled
 import ai.antigem.theme.*
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -82,6 +84,7 @@ internal fun appearanceTabForSearchTitle(title: String?): AppearanceTab? = when 
     L.settings.dialog.chatTextSize,
     L.settings.dialog.groupAgentSteps,
     L.settings.dialog.foldAfterStepsInARow,
+    L.settings.dialog.experimentalLayout,
     L.settings.dialog.showMessageStats,
     L.settings.dialog.showReplyCost,
     L.workspacePanel.dense,
@@ -1120,6 +1123,38 @@ internal fun TypographySettings(
                     }
                 }
             }
+        }
+        HorizontalDivider()
+        val context = LocalContext.current
+        val experimental = experimentalLayoutEnabled()
+        val setExperimental: (Boolean) -> Unit = { ExperimentalLayoutSetting.set(context, it) }
+        Row(
+            modifier = Modifier
+                .searchableSetting(
+                    SettingsSection.APPEARANCE, L.settings.dialog.experimentalLayout,
+                    hint = L.settings.dialog.experimentalLayoutHelp, keywords = "chat workers session"
+                )
+                .fillMaxWidth()
+                .padding(16.dp)
+                .toggleRowSemantics(experimental, setExperimental),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(L.settings.dialog.experimentalLayout, fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(2.dp))
+                Text(L.settings.dialog.experimentalLayoutHelp, fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+            Switch(
+                checked = experimental,
+                modifier = Modifier.mergedIntoRow(),
+                onCheckedChange = setExperimental,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = windowColors.primary
+                )
+            )
         }
         HorizontalDivider()
         Row(

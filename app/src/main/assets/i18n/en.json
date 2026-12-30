@@ -1148,6 +1148,8 @@
       "one": "{count} year ago",
       "other": "{count} years ago"
     },
+    "chat.experimentalWorkers": "Workers",
+    "chat.experimentalSession": "Session",
     "chat.feedCache.switchedToModelname": "Switched to {modelName}",
     "chat.screen.voiceChat": "Voice chat",
     "chat.screen.voiceCallsNeedMicrophoneAccess": "Voice calls need microphone access.",
@@ -6458,6 +6460,8 @@
     "settings.dialog.antigemConnectsViaGrpcWebTo": "Kirino connects via gRPC-Web to stream live agent steps and tool executions.",
     "settings.dialog.groupAgentSteps": "Group Agent Steps",
     "settings.dialog.foldAfterStepsInARow": "Fold after (steps in a row)",
+    "settings.dialog.experimentalLayout": "Experimental Layout",
+    "settings.dialog.experimentalLayoutHelp": "Try the new chat layout in the main window, floating windows, and Studio. Turn it off to restore the standard layout.",
     "settings.dialog.showMessageStats": "Show Message Stats",
     "settings.dialog.tokenCountsCachePercentageAndTime": "Token counts, cache percentage and time under each reply (tap them for the details)",
     "settings.dialog.showReplyCost": "Show cost",
