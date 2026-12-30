@@ -47,6 +47,8 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.ImageNotSupported
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
@@ -70,6 +72,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -1356,277 +1360,96 @@ fun ChatInputBar(
                         }
                     }
 
-                    val idleControl = if (chatComposer) Color.Transparent else MaterialTheme.colorScheme.background
                     val actionSize = if (chatComposer) Modifier.a11yMinTouchTarget(talkBackOn).size(40.dp)
                         else Modifier.size(36.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                horizontal = if (chatComposer) 8.dp else 4.dp,
-                                vertical = if (chatComposer) 6.dp else 2.dp
-                            ),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // [+] Attachment Button
-                        if (showAttach) Surface(
-                            onClick = onAttachClick,
-                            shape = CircleShape,
-                            color = idleControl,
-                            border = if (chatComposer) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-                            modifier = Modifier
-                                .then(if (chatComposer) Modifier.a11yMinTouchTarget(LocalTalkBackOn.current) else Modifier)
-                                .size(if (chatComposer) 36.dp else 34.dp)
+                    val modelPicker: @Composable (Modifier) -> Unit = { modelModifier ->
+                        Surface(
+                            modifier = modelModifier,
+                            onClick = {
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
+                                onOpenModelSelector()
+                            },
+                            shape = pillShape,
+                            color = pillBackground,
+                            border = if (chatComposer) harnessBorder() else BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                            )
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Row(
+                                modifier = if (chatComposer) Modifier.heightIn(min = 40.dp)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                else Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Add,
-                                    contentDescription = L.components.chatInputBar.addAttachments,
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                                    modifier = Modifier.size(19.dp)
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = if (chatComposer) MaterialTheme.colorScheme.onSurfaceVariant else familyColor,
+                                    modifier = Modifier.size(if (chatComposer) 15.dp else 13.dp)
                                 )
-                            }
-                        }
-
-                        // Lock: keep the draft text and attachments with this chat, or carry them to the next one
-                        if (onToggleComposerLock != null) {
-                            if (showAttach) Spacer(modifier = Modifier.width(2.dp))
-                            Surface(
-                                onClick = onToggleComposerLock,
-                                shape = CircleShape,
-                                color = if (composerLocked) windowColors.primary.copy(alpha = 0.14f) else idleControl,
-                                border = null,
-                                modifier = Modifier
-                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
-                                    .size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (composerLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
-                                        contentDescription = if (composerLocked) L.components.chatInputBar.composerLocked
-                                            else L.components.chatInputBar.composerUnlocked,
-                                        tint = if (composerLocked) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Keep the send/stop target pinned when quota and shortcuts need more room.
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = if (chatComposer) 4.dp else 6.dp)
-                                .then(if (chatComposer) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                modifier = if (chatComposer) Modifier
-                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
-                                    .widthIn(max = (widthDp * 0.48f).dp.coerceIn(168.dp, 244.dp))
-                                else Modifier.weight(1f, fill = false),
-                                onClick = {
-                                    focusManager.clearFocus(force = true)
-                                    keyboardController?.hide()
-                                    onOpenModelSelector()
-                                },
-                                shape = pillShape,
-                                color = pillBackground,
-                                border = if (chatComposer) harnessBorder() else BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = selectedModel.displayName,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
-                            ) {
-                                Row(
-                                    modifier = if (chatComposer) Modifier.heightIn(min = 32.dp)
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                    else Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = if (chatComposer) MaterialTheme.colorScheme.onSurfaceVariant else familyColor,
-                                        modifier = Modifier.size(if (chatComposer) 15.dp else 13.dp)
-                                    )
+
+                                // 5h/7d share left or USD balance badge right beside the model name before the chevron
+                                val left = quota?.pillRemaining
+                                val pctText = quota?.pillText
+                                if (pctText != null) {
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = selectedModel.displayName,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-
-                                    // 5h/7d share left or USD balance badge right beside the model name before the chevron
-                                    val left = quota?.pillRemaining
-                                    val pctText = quota?.pillText
-                                    if (pctText != null) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        // same colour as the model picker's meter for % limits, green for USD balance
-                                        val badgeColor = if (left != null) {
-                                            ai.antigem.ui.models.quotaLeftColor(left, windowColors)
-                                        } else windowColors.success
-                                        val badgeBackground = badgeColor.copy(alpha = 0.15f).compositeOver(pillBackground)
-                                        val badgeText = when {
-                                            !chatComposer -> pctText
-                                            quota?.pillTextOverride != null -> pctText
-                                            else -> L.components.a11y.quotaLeft(pctText)
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(badgeBackground)
-                                                // TalkBack: "48.8% left" / "75% left this week" instead of "7 d 75%"
-                                                .clearAndSetSemantics {
-                                                    contentDescription = if (quota?.pillIsWeekly == true) L.components.a11y.quotaLeftWeekly(pctText) else L.components.a11y.quotaLeft(pctText)
-                                                }
-                                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                                        ) {
-                                            Text(
-                                                text = if (quota?.pillIsWeekly == true) "7d $badgeText" else badgeText,
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (chatComposer) badgeColor.readableAccentOn(badgeBackground) else badgeColor
-                                            )
-                                        }
+                                    // same colour as the model picker's meter for % limits, green for USD balance
+                                    val badgeColor = if (left != null) {
+                                        ai.antigem.ui.models.quotaLeftColor(left, windowColors)
+                                    } else windowColors.success
+                                    val badgeBackground = badgeColor.copy(alpha = 0.15f).compositeOver(pillBackground)
+                                    val badgeText = when {
+                                        !chatComposer -> pctText
+                                        quota?.pillTextOverride != null -> pctText
+                                        else -> L.components.a11y.quotaLeft(pctText)
                                     }
-
-                                    if (showModelArrow) {
-                                        Spacer(modifier = Modifier.width(2.dp))
-                                        Icon(
-                                            imageVector = Icons.Default.KeyboardArrowDown,
-                                            contentDescription = L.components.chatInputBar.switchModel,
-                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (chatComposer) 0.75f else 0.5f),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            if (onToggleSlashCommands != null) {
-                                val commandLabel = if (slashCommandsOpen) L.chat.slashCommandOverlay.closeCommands
-                                    else L.chat.slashCommandOverlay.openCommands
-                                Surface(
-                                    onClick = {
-                                        focusManager.clearFocus(force = true)
-                                        keyboardController?.hide()
-                                        onToggleSlashCommands()
-                                    },
-                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current)
-                                        .then(if (chatComposer) Modifier.sizeIn(minWidth = 34.dp, minHeight = 32.dp)
-                                            else Modifier.size(width = 34.dp, height = 32.dp))
-                                        .semantics { contentDescription = commandLabel },
-                                    shape = pillShape,
-                                    color = if (slashCommandsOpen) MaterialTheme.colorScheme.secondaryContainer
-                                        else if (chatComposer) Color.Transparent else pillBackground,
-                                    border = if (chatComposer) null else actionPillBorder
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            "/",
-                                            modifier = Modifier.clearAndSetSemantics {},
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = pillWeight,
-                                            color = if (slashCommandsOpen) MaterialTheme.colorScheme.onSecondaryContainer
-                                                else if (chatComposer) MaterialTheme.colorScheme.onSurfaceVariant
-                                                else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            }
-                            if (onShowArtifacts != null && artifactsCount > 0) {
-                                Surface(
-                                    onClick = onShowArtifacts,
-                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current)
-                                        .semantics { contentDescription = L.components.a11y.viewArtifacts(artifactsCount) },
-                                    shape = pillShape,
-                                    color = if (chatComposer) Color.Transparent else pillBackground,
-                                    border = if (chatComposer) null else actionPillBorder
-                                ) {
-                                    Row(
-                                        modifier = if (chatComposer) Modifier.heightIn(min = 32.dp).padding(horizontal = 4.dp)
-                                            else Modifier.height(32.dp).padding(horizontal = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Box(
+                                        modifier = Modifier
+                                            .then(if (chatComposer) Modifier.widthIn(max = 72.dp) else Modifier)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(badgeBackground)
+                                            // TalkBack: "48.8% left" / "75% left this week" instead of "7 d 75%"
+                                            .clearAndSetSemantics {
+                                                contentDescription = if (quota?.pillIsWeekly == true) L.components.a11y.quotaLeftWeekly(pctText) else L.components.a11y.quotaLeft(pctText)
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Layers,
-                                            contentDescription = null,
-                                            tint = if (chatComposer) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(if (chatComposer) 15.dp else 16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = "$artifactsCount",
-                                            fontSize = if (chatComposer) 12.sp else 11.sp,
-                                            fontWeight = pillWeight,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            text = if (quota?.pillIsWeekly == true) "7d $badgeText" else badgeText,
+                                            fontSize = 9.5.sp,
+                                            maxLines = if (chatComposer) 1 else Int.MAX_VALUE,
+                                            overflow = if (chatComposer) TextOverflow.Ellipsis else TextOverflow.Clip,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (chatComposer) badgeColor.readableAccentOn(badgeBackground) else badgeColor
                                         )
                                     }
                                 }
-                            }
 
-                            // Live voice call with the agent (Antigravity voice mode); also while the agent works
-                            if (onStartVoiceCall != null && !isRecordingAudio && !isLiveDictating) {
-                                Surface(
-                                    onClick = onStartVoiceCall,
-                                    shape = CircleShape,
-                                    color = if (voiceCallActive) windowColors.info else idleControl,
-                                    border = if (chatComposer) null else BorderStroke(
-                                        1.dp,
-                                        if (voiceCallActive) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                    ),
-                                    modifier = Modifier
-                                        .a11yMinTouchTarget(talkBackOn)
-                                        .size(if (chatComposer) 36.dp else 34.dp)
-                                        .then(if (voiceCallActive) Modifier.semantics { stateDescription = L.common.active } else Modifier)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.HeadsetMic,
-                                            contentDescription = if (voiceCallActive) L.components.chatInputBar.openVoiceCall else L.components.chatInputBar.startVoiceCall,
-                                            tint = if (voiceCallActive) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Dedicated Speech-to-Text Live Dictation Button (AGY Hub)
-                            if (voiceEnabled && !isStreaming && !isRecordingAudio) {
-                                Surface(
-                                    onClick = {
-                                        if (isLiveDictating) {
-                                            stopLiveDictation()
-                                        } else {
-                                            startLiveDictation()
-                                        }
-                                    },
-                                    shape = CircleShape,
-                                    color = if (isLiveDictating) windowColors.info.copy(alpha = 0.15f) else idleControl,
-                                    border = if (chatComposer) null else BorderStroke(
-                                        1.dp,
-                                        if (isLiveDictating) windowColors.info.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                    ),
-                                    modifier = Modifier
-                                        .a11yMinTouchTarget(talkBackOn)
-                                        .size(if (chatComposer) 36.dp else 34.dp)
-                                        .then(if (isLiveDictating) Modifier.semantics { stateDescription = L.common.active } else Modifier)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.GraphicEq,
-                                            contentDescription = if (isLiveDictating) L.components.chatInputBar.stopDictation else L.components.chatInputBar.liveDictation,
-                                            tint = if (isLiveDictating) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                if (showModelArrow) {
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = L.components.chatInputBar.switchModel,
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (chatComposer) 0.75f else 0.5f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                 }
                             }
                         }
-
+                    }
+                    val primaryAction: @Composable () -> Unit = {
                         // Action Button (Send / Stop / Voice Recorder). While the agent works, a typed message is
                         // sent (it is queued, or injected by Claude); Stop shows when the box is empty.
                         val showStop = isStreaming && !canSend
@@ -1639,7 +1462,7 @@ fun ChatInputBar(
                             val queuedSend = !showStop && canSend && (isStreaming || isBackgroundActive) && !sendBlocked
                             val queuedAmber = Color(0xFFF59E0B)
                             val actionColor = when {
-                                showStop -> windowColors.primary
+                                showStop -> if (chatComposer) windowColors.danger else windowColors.primary
                                 sendBlocked -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                 queuedSend -> queuedAmber
                                 isBackgroundActive -> windowColors.warning
@@ -1708,6 +1531,7 @@ fun ChatInputBar(
                                             },
                                             contentDescription = null,
                                             tint = when {
+                                                chatComposer && (mode == "stop" || !sendBlocked) -> Color.White.readableAccentOn(actionColor)
                                                 mode == "stop" -> Color.White
                                                 sendBlocked -> windowColors.textSecondary
                                                 mode == "queue" -> Color(0xFF1F1300)
@@ -1740,7 +1564,7 @@ fun ChatInputBar(
                         } else {
                             // Claude-style Microphone Voice Recorder Button
                             val voiceBgColor = windowColors.onBackground
-                            val voiceIconColor = windowColors.background
+                            val voiceIconColor = if (chatComposer) Color.White.readableAccentOn(voiceBgColor) else windowColors.background
 
                             Surface(
                                 onClick = {
@@ -1767,11 +1591,303 @@ fun ChatInputBar(
                             }
                         }
                     }
+                    if (chatComposer) {
+                        ComposerActions(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                            if (showAttach) ComposerShortcut(
+                                Icons.Outlined.AttachFile, L.components.chatInputBar.addAttachments,
+                                composerSurfaceColor, onAttachClick
+                            )
+                            if (onToggleComposerLock != null) ComposerShortcut(
+                                if (composerLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                                if (composerLocked) L.components.chatInputBar.composerLocked
+                                else L.components.chatInputBar.composerUnlocked,
+                                composerSurfaceColor, onToggleComposerLock, composerLocked
+                            )
+                            modelPicker(Modifier.layoutId("model").a11yMinTouchTarget(talkBackOn))
+                            if (onToggleSlashCommands != null) ComposerShortcut(
+                                Icons.Outlined.Terminal,
+                                if (slashCommandsOpen) L.chat.slashCommandOverlay.closeCommands
+                                else L.chat.slashCommandOverlay.openCommands,
+                                composerSurfaceColor, {
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                    onToggleSlashCommands()
+                                }, slashCommandsOpen
+                            )
+                            if (onShowArtifacts != null && artifactsCount > 0) ComposerShortcut(
+                                Icons.Outlined.Layers, L.components.a11y.viewArtifacts(artifactsCount),
+                                composerSurfaceColor, onShowArtifacts, count = artifactsCount
+                            )
+                            if (onStartVoiceCall != null && !isRecordingAudio && !isLiveDictating) ComposerShortcut(
+                                Icons.Rounded.HeadsetMic,
+                                if (voiceCallActive) L.components.chatInputBar.openVoiceCall
+                                else L.components.chatInputBar.startVoiceCall,
+                                composerSurfaceColor, onStartVoiceCall, voiceCallActive
+                            )
+                            if (voiceEnabled && !isStreaming && !isRecordingAudio) ComposerShortcut(
+                                Icons.Rounded.GraphicEq,
+                                if (isLiveDictating) L.components.chatInputBar.stopDictation
+                                else L.components.chatInputBar.liveDictation,
+                                composerSurfaceColor, {
+                                    if (isLiveDictating) stopLiveDictation() else startLiveDictation()
+                                }, isLiveDictating
+                            )
+                            primaryAction()
+                        }
+                    } else Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (showAttach) Surface(
+                            onClick = onAttachClick,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.background,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.Add, L.components.chatInputBar.addAttachments,
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            modelPicker(Modifier.weight(1f, fill = false))
+                            if (onToggleSlashCommands != null) {
+                                val commandLabel = if (slashCommandsOpen) L.chat.slashCommandOverlay.closeCommands
+                                    else L.chat.slashCommandOverlay.openCommands
+                                Surface(
+                                    onClick = {
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        onToggleSlashCommands()
+                                    },
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current)
+                                        .size(width = 34.dp, height = 32.dp)
+                                        .semantics { contentDescription = commandLabel },
+                                    shape = pillShape,
+                                    color = if (slashCommandsOpen) MaterialTheme.colorScheme.secondaryContainer
+                                        else pillBackground,
+                                    border = actionPillBorder
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            "/",
+                                            modifier = Modifier.clearAndSetSemantics {},
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = pillWeight,
+                                            color = if (slashCommandsOpen) MaterialTheme.colorScheme.onSecondaryContainer
+                                                else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                            if (onShowArtifacts != null && artifactsCount > 0) {
+                                Surface(
+                                    onClick = onShowArtifacts,
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current)
+                                        .semantics { contentDescription = L.components.a11y.viewArtifacts(artifactsCount) },
+                                    shape = pillShape,
+                                    color = pillBackground,
+                                    border = actionPillBorder
+                                ) {
+                                    Row(
+                                        modifier = Modifier.height(32.dp).padding(horizontal = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Layers,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "$artifactsCount",
+                                            fontSize = 11.sp,
+                                            fontWeight = pillWeight,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Live voice call with the agent (Antigravity voice mode); also while the agent works
+                            if (onStartVoiceCall != null && !isRecordingAudio && !isLiveDictating) {
+                                Surface(
+                                    onClick = onStartVoiceCall,
+                                    shape = CircleShape,
+                                    color = if (voiceCallActive) windowColors.info else MaterialTheme.colorScheme.background,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (voiceCallActive) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                    ),
+                                    modifier = Modifier
+                                        .a11yMinTouchTarget(talkBackOn)
+                                        .size(34.dp)
+                                        .then(if (voiceCallActive) Modifier.semantics { stateDescription = L.common.active } else Modifier)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.HeadsetMic,
+                                            contentDescription = if (voiceCallActive) L.components.chatInputBar.openVoiceCall else L.components.chatInputBar.startVoiceCall,
+                                            tint = if (voiceCallActive) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Dedicated Speech-to-Text Live Dictation Button (AGY Hub)
+                            if (voiceEnabled && !isStreaming && !isRecordingAudio) {
+                                Surface(
+                                    onClick = {
+                                        if (isLiveDictating) {
+                                            stopLiveDictation()
+                                        } else {
+                                            startLiveDictation()
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    color = if (isLiveDictating) windowColors.info.copy(alpha = 0.15f) else MaterialTheme.colorScheme.background,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isLiveDictating) windowColors.info.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                    ),
+                                    modifier = Modifier
+                                        .a11yMinTouchTarget(talkBackOn)
+                                        .size(34.dp)
+                                        .then(if (isLiveDictating) Modifier.semantics { stateDescription = L.common.active } else Modifier)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.GraphicEq,
+                                            contentDescription = if (isLiveDictating) L.components.chatInputBar.stopDictation else L.components.chatInputBar.liveDictation,
+                                            tint = if (isLiveDictating) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        primaryAction()
+                    }
                 }
             }
         }
     }
 }
+}
+
+@Composable
+private fun ComposerShortcut(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    surface: Color,
+    onClick: () -> Unit,
+    active: Boolean = false,
+    count: Int? = null
+) {
+    val scheme = MaterialTheme.colorScheme
+    val neutral = scheme.onSurface.readableAccentOn(surface)
+    val accent = scheme.primary.readableAccentOn(surface)
+    val fill = if (active) accent.copy(alpha = 0.18f).compositeOver(surface)
+        else neutral.copy(alpha = 0.09f).compositeOver(surface)
+    val ink = (if (active) accent else neutral).readableAccentOn(fill)
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current)
+            .then(if (count == null) Modifier.size(40.dp) else Modifier.heightIn(min = 40.dp))
+            .semantics {
+                contentDescription = label
+                if (active) stateDescription = L.common.active
+            },
+        shape = RoundedCornerShape(13.dp),
+        color = fill,
+        border = BorderStroke(1.dp, ink.copy(alpha = if (active) 0.65f else 0.19f)),
+        shadowElevation = 1.dp
+    ) {
+        Row(
+            modifier = if (count == null) Modifier else Modifier.padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
+            if (count != null) {
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = count.toString(),
+                    modifier = Modifier.clearAndSetSemantics {}
+                        .background(ink.copy(alpha = 0.12f), CircleShape)
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                    maxLines = 1,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ink
+                )
+            }
+        }
+    }
+}
+
+// Measure shortcuts first, including the scaled count and accessibility targets.
+// When a single line would squeeze the picker, end the first line with it.
+@Composable
+private fun ComposerActions(modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = modifier) { children, constraints ->
+        val width = constraints.maxWidth
+        val gap = 6.dp.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val picker = children.indexOfFirst { it.layoutId == "model" }
+        val items = children.mapIndexed { i, child ->
+            if (i == picker) null else child.measure(loose)
+        }.toMutableList()
+        val remaining = width - items.sumOf { it?.width ?: 0 } - gap * items.lastIndex
+        val leading = items.take(picker).sumOf { requireNotNull(it).width + gap }
+        val minimum = 156.dp.roundToPx()
+        val split = remaining < minimum
+        val pickerWidth = when {
+            !split -> remaining
+            width - leading >= minimum -> width - leading
+            else -> width
+        }
+        items[picker] = children[picker].measure(loose.copy(minWidth = pickerWidth, maxWidth = pickerWidth))
+        val buttons = items.requireNoNulls()
+        val x = IntArray(buttons.size)
+        val y = IntArray(buttons.size)
+        var top = 0
+        var start = 0
+        while (start < buttons.size) {
+            var end = start
+            var used = 0
+            var height = 0
+            while (end < buttons.size) {
+                val button = buttons[end]
+                val next = used + (if (end == start) 0 else gap) + button.width
+                if (next > width) break
+                x[end] = next - button.width
+                used = next
+                height = maxOf(height, button.height)
+                end++
+            }
+            for (i in start until end) {
+                if (end == buttons.size) x[i] += width - used
+                y[i] = top + (height - buttons[i].height) / 2
+            }
+            top += height + gap
+            start = end
+        }
+        layout(width, top - gap) {
+            buttons.forEachIndexed { i, button -> button.placeRelative(x[i], y[i]) }
+        }
+    }
 }
 
 enum class AudioRecordMode { VOICE_NOTE, TRANSCRIBE, LIVE_DICTATION }
