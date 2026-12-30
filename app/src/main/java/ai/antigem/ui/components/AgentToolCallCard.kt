@@ -180,9 +180,24 @@ fun AgentToolCallCard(
         }
     }
 
+    val chatAction = if ((isMcp || isUnknownTool) && ai.antigem.ui.chat.experimentalLayoutEnabled()) {
+        remember(toolCall.name, toolCall.command, toolCall.toolType) { chatMcpAction(toolCall) }
+    } else null
+    val chatLabel = chatAction?.label?.invoke()
+    val chatDetail = when {
+        chatAction == null -> toolCall.command
+        isPendingApproval || isTerminated || isRejected || isFailed -> chatLabel.orEmpty()
+        else -> {
+            val result = remember(toolCall.output, toolCall.status, toolCall.exitCode) { chatMcpResult(toolCall) }
+            chatMcpDetail(chatAction, result).ifEmpty { "Kirino" }
+        }
+    }
     val actionPrefix = when {
+        isPendingApproval && chatAction != null -> L.components.agentToolCallCard.approveMcp
         isPendingApproval && isMcp -> L.components.agentToolCallCard.approveMcp
         isPendingApproval -> L.components.agentToolCallCard.approveCommand
+        chatLabel != null && isRunning -> "$chatLabel…"
+        chatLabel != null && isSuccess && !isFailed -> chatLabel
         isRunning && isSearch -> L.components.agentToolCallCard.searchingWeb
         isRunning && isReader -> L.components.agentToolCallCard.fetchingPage
         isRunning && isMath -> L.components.agentToolCallCard.evaluatingMath
@@ -271,6 +286,7 @@ fun AgentToolCallCard(
 
             val isTimer = toolCall.command.contains("timer", ignoreCase = true) || toolCall.command.contains("schedule", ignoreCase = true)
             val toolIcon = when {
+                chatAction != null -> chatAction.icon
                 isSystemNotice -> if (isTimer) Icons.Outlined.Schedule else Icons.Outlined.Notifications
                 isSearch -> Icons.Outlined.Search
                 isReader -> Icons.Outlined.Language
@@ -346,8 +362,8 @@ fun AgentToolCallCard(
 
             // Command / Target argument
             Text(
-                text = toolCall.command,
-                fontFamily = if (isBash || isMcp || isViewFile || isEditFile) FontFamily.Monospace else FontFamily.Default,
+                text = chatDetail,
+                fontFamily = if (isBash || (isMcp && chatAction == null) || isViewFile || isEditFile) FontFamily.Monospace else FontFamily.Default,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
