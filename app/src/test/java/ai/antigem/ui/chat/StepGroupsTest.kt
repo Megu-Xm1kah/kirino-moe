@@ -4,6 +4,7 @@ import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.domain.model.ToolType
+import ai.antigem.i18n.L
 import ai.antigem.ui.chat.ChatFeedItem.AssistantBlock
 import ai.antigem.ui.chat.ChatFeedItem.StepGroup
 import ai.antigem.ui.components.MarkdownBlock
@@ -125,5 +126,73 @@ class StepGroupsTest {
     @Test fun disabledAndBelowThresholdRowsStayUntouched() {
         assertEquals(rows, StepGroups.apply(rows, false, 1, emptySet(), emptyList()))
         assertEquals(rows, StepGroups.apply(rows, true, 2, emptySet(), emptyList()))
+    }
+
+    @Test fun standaloneGrepNoMatchDoesNotCountAsFailedInSummaryOrLabel() {
+        val noMatch = row(0, MarkdownBlock.AgentTool(
+            ToolCall(command = "grep -n 'needle' src/App.kt", status = "FAILED", exitCode = 1)
+        ))
+        val exitTwo = row(1, MarkdownBlock.AgentTool(
+            ToolCall(command = "grep -n 'needle' src/App.kt", status = "FAILED", exitCode = 2)
+        ))
+        val withOutput = row(2, MarkdownBlock.AgentTool(
+            ToolCall(command = "grep -n 'needle' src/App.kt", status = "FAILED", exitCode = 1, output = "grep: src/App.kt: Permission denied")
+        ))
+
+        assertEquals(0, summarize(listOf(noMatch)).failed)
+        assertEquals("${L.chat.stepGroupPill.ran}: grep -n 'needle' src/App.kt", stepLabel(noMatch))
+
+        assertEquals(1, summarize(listOf(exitTwo)).failed)
+        assertEquals("${L.common.failed}: grep -n 'needle' src/App.kt", stepLabel(exitTwo))
+
+        assertEquals(1, summarize(listOf(withOutput)).failed)
+        assertEquals("${L.common.failed}: grep -n 'needle' src/App.kt", stepLabel(withOutput))
+
+        val combined = summarize(listOf(noMatch, exitTwo, withOutput))
+        assertEquals(3, combined.tools)
+        assertEquals(2, combined.failed)
+    }
+
+    @Test fun disabledGroupingPreservesCallbackAndTimelineMetadata() {
+        fun callbackMessage(msgId: String, chatId: String) = ChatMessage(
+            id = msgId,
+            conversationId = "timeline",
+            role = MessageRole.USER,
+            content = "[from codex chat $chatId] [callback] settled: Check\nchat: $chatId\nstatus: idle\n" +
+                "Details: chat_status with id $chatId; continue: chat_prompt with id $chatId."
+        )
+        val firstCallback = callbackMessage("cb1", "abcdef12")
+        val secondCallback = callbackMessage("cb2", "fedcba98")
+        val assistant = ChatMessage(
+            id = "a1",
+            conversationId = "timeline",
+            role = MessageRole.ASSISTANT,
+            content = "Checking worker output",
+            thoughtText = "inspecting"
+        )
+        val trailing = ChatMessage(
+            id = "a2",
+            conversationId = "timeline",
+            role = MessageRole.ASSISTANT,
+            content = "Done"
+        )
+        val input = listOf(
+            ChatFeedItem.User(firstCallback),
+            row(0),
+            row(1),
+            row(2, MarkdownBlock.Paragraph("Checking worker output")),
+            ChatFeedItem.AssistantFooter(assistant),
+            ChatFeedItem.User(secondCallback),
+            row(3, MarkdownBlock.Paragraph("Done")),
+            ChatFeedItem.AssistantFooter(trailing)
+        )
+
+        val feed = StepGroups.apply(input, false, 1, emptySet(), listOf(firstCallback, assistant, secondCallback, trailing))
+        assertTrue(feed.filterIsInstance<StepGroup>().isEmpty())
+        val callbacks = feed.filterIsInstance<ChatFeedItem.User>()
+        assertEquals(listOf(false, true), callbacks.map { it.connectedAbove })
+        assertEquals(listOf(true, false), callbacks.map { it.connectedBelow })
+        assertEquals(listOf(false, false, false, null), feed.filterIsInstance<AssistantBlock>().map { it.timelineEnd })
+        assertEquals(listOf(true, false), feed.filterIsInstance<ChatFeedItem.AssistantFooter>().map { it.onTimeline })
     }
 }

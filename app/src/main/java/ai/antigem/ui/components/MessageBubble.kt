@@ -78,6 +78,7 @@ import ai.antigem.data.remote.HubMediaResolver
 import kotlinx.coroutines.launch
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
+import ai.antigem.theme.BubbleStyle
 import ai.antigem.theme.ChatBubbleMaterial
 import ai.antigem.theme.LocalChatFontFamily
 import ai.antigem.theme.LocalChatFontTuning
@@ -101,22 +102,27 @@ import java.util.Locale
 import ai.antigem.i18n.L
 
 /**
- * A chat bubble's material: the existing bubble background when neither a raw component override
- * nor a chat tint applies, otherwise the component-scoped material resolved for "bubbles" with the
- * merged shape and fallback width.
+ * A chat bubble's material: the translucent native bubble when neither a raw component override,
+ * a chat/component tint, nor custom bubble styling applies; otherwise the bubble background or
+ * component-scoped material resolved for "bubbles" with the merged shape and fallback width.
  */
 @Composable
 private fun Modifier.bubbleAppearance(bubbleMaterial: ChatBubbleMaterial, callback: Boolean = false): Modifier {
     val appearance = LocalWindowTheme.current.appearance
-    if (appearance?.componentOverride("bubbles") == null) {
-        val shape = if (callback) RoundedCornerShape(12.dp)
-            else RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 5.dp, bottomStart = 18.dp)
-        val tint = if (callback) MaterialTheme.colorScheme.onSurface else LocalWindowColors.current.primary
-        return clip(shape).background(tint.copy(alpha = if (callback) 0.055f else 0.10f))
-    }
     val rawOverride = appearance?.componentOverride("bubbles")
     val style = appearance?.componentStyle("bubbles")
-    if (!shouldApplyComponentMaterial(rawOverride != null, style?.tintColor)) {
+    val useComponentMaterial = shouldApplyComponentMaterial(rawOverride != null, style?.tintColor)
+    val isDefaultMaterial = bubbleMaterial.style == BubbleStyle.SOLID &&
+        bubbleMaterial.opacity == 1f &&
+        bubbleMaterial.borderDp == null &&
+        bubbleMaterial.cornerDp == null
+    if (!useComponentMaterial) {
+        if (isDefaultMaterial) {
+            val shape = if (callback) RoundedCornerShape(12.dp)
+                else RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 5.dp, bottomStart = 18.dp)
+            val tint = if (callback) MaterialTheme.colorScheme.onSurface else LocalWindowColors.current.primary
+            return clip(shape).background(tint.copy(alpha = if (callback) 0.055f else 0.10f))
+        }
         return this.chatBubbleBackground(bubbleMaterial)
     }
     val shape = resolveComponentShape(style?.cornerDp, SurfaceMaterial.bubbleShape(bubbleMaterial))

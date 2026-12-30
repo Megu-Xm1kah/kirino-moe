@@ -57,6 +57,7 @@ import ai.antigem.domain.model.ToolType
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.MarkdownBlock
 import ai.antigem.ui.components.formatDuration
+import ai.antigem.ui.components.isGrepNoMatch
 import ai.antigem.ui.components.rememberReducedMotion
 import ai.antigem.ui.drawer.panelOptions
 import ai.antigem.ui.teams.readableAccentOn
@@ -362,7 +363,7 @@ private fun WorkingClock(startedAt: Long, style: TextStyle) {
 
 /** What the pill says about its steps. */
 @Immutable
-private data class StepSummary(
+internal data class StepSummary(
     val tools: Int,
     val thoughts: Int,
     val running: Int,
@@ -372,7 +373,7 @@ private data class StepSummary(
     val latest: String
 )
 
-private fun summarize(steps: List<ChatFeedItem.AssistantBlock>): StepSummary {
+internal fun summarize(steps: List<ChatFeedItem.AssistantBlock>): StepSummary {
     var tools = 0
     var thoughts = 0
     var running = 0
@@ -412,11 +413,13 @@ private fun elapsed(ms: Long): String {
 
 /** Same rule as the tool tile's red state. */
 private fun failed(t: ToolCall): Boolean =
-    t.status == "FAILED" || t.status == "TERMINATED" ||
-        (t.exitCode != null && t.exitCode != 0 && t.status != "REJECTED" && t.status != "RUNNING")
+    !isGrepNoMatch(t) && (
+        t.status == "FAILED" || t.status == "TERMINATED" ||
+            (t.exitCode != null && t.exitCode != 0 && t.status != "REJECTED" && t.status != "RUNNING")
+        )
 
 /** One line about a step: "Running: npm test", "Read: src/App.kt", "Thinking…", "Thought: Checking the config". */
-private fun stepLabel(step: ChatFeedItem.AssistantBlock): String? = when (val block = step.block) {
+internal fun stepLabel(step: ChatFeedItem.AssistantBlock): String? = when (val block = step.block) {
     is MarkdownBlock.AgentThought -> if (block.isStreaming) L.chat.stepGroupPill.thinking else firstLine(block.thought)?.let { L.chat.stepGroupPill.thoughtValue(it) }
     is MarkdownBlock.AgentTool -> {
         val t = block.toolCall

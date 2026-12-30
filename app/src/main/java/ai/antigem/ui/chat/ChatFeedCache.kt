@@ -136,7 +136,6 @@ object StepGroups {
      * [expandedKeys]: the opened pills' keys.
      */
     fun apply(items: List<ChatFeedItem>, enabled: Boolean, minSteps: Int, expandedKeys: Set<String>, messages: List<ChatMessage>): List<ChatFeedItem> {
-        if (!enabled) return items
         val byId by lazy { messages.associateBy { it.id } }
         val out = ArrayList<ChatFeedItem>(items.size)
         val messagesWithRun = HashSet<String>()
@@ -193,7 +192,7 @@ object StepGroups {
             i = j
             val first = run.first()
             val firstOfReply = messagesWithRun.add(first.messageId)
-            if (run.size < minSteps) {
+            if (!enabled || run.size < minSteps) {
                 out.addAll(run)
                 continue
             }
