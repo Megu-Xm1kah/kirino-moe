@@ -251,13 +251,13 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
     val readings by backend.contextReadings.collectAsState()
     val context = currentChat?.id?.let { readings[it] }
     val messages by backend.messages.collectAsState()
+    val loading by backend.isLoadingConversation.collectAsState()
     val canChangeHistory = !running && messages.isNotEmpty()
     var effortSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
     var reviewSheet by remember { mutableStateOf(false) }
     var contextDialog by remember(currentChat?.id) { mutableStateOf(false) }
     var confirmCompact by remember(currentChat?.id) { mutableStateOf(false) }
-    var limitsDialog by remember { mutableStateOf(false) }
     var showMore by remember(currentChat?.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         notice?.let {
@@ -273,7 +273,7 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
         val usageChip: @Composable () -> Unit = {
             CompactContextMeter(
                 fraction = fraction,
-                label = { L.chat.agyChatControls.contextPercent(it) },
+                fresh = context == null && !running && !loading && messages.isEmpty() && (currentChat?.stepCount ?: 0) == 0,
                 onClick = { contextDialog = true }
             )
         }
@@ -289,15 +289,15 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
             ControlChip(
                 text = if (plan) L.codex.chatUi.planMode else L.codex.chatUi.plan,
                 icon = Icons.Outlined.Lightbulb,
-                color = windowColors.accentTeal,
+                color = ai.antigem.ui.components.HarnessMode,
                 highlighted = plan,
                 onClick = { backend.setPlanMode(!plan) }
             )
             ControlChip(
                 text = codexModeLabel(mode),
-                icon = codexModeIcon(mode),
+                icon = Icons.Outlined.Shield,
                 highlighted = mode == CodexPreferences.MODE_FULL,
-                color = if (mode == CodexPreferences.MODE_FULL) codexModeColor(mode) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                color = ai.antigem.ui.components.HarnessPermission,
                 onClick = { modeSheet = true }
             )
             val reasoningLabel = L.codex.chatUi.reasoningCodexeffortlabel(codexEffortLabel(effort))
@@ -305,28 +305,20 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
                 text = codexEffortLabel(effort),
                 modifier = Modifier.semantics { contentDescription = reasoningLabel },
                 icon = Icons.Outlined.Psychology,
-                color = CodexAccent,
+                color = ai.antigem.ui.components.HarnessEffort,
                 highlighted = effort == "high" || effort == "xhigh" || effort == "max" || effort == "ultra",
                 onClick = { effortSheet = true }
             )
             if (!contextFirst) usageChip()
-            ControlChip(
-                text = L.codex.chatUi.limits,
-                icon = Icons.Outlined.Info,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                onClick = { limitsDialog = true }
-            )
-            if (!running) ControlChip(
-                text = L.codex.chatUi.review,
-                icon = Icons.Outlined.Search,
-                color = CodexAccent,
-                highlighted = false,
-                onClick = { reviewSheet = true }
-            )
             ai.antigem.ui.chat.PromptsChip()
             Box {
                 ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
                 DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                    if (!running) DropdownMenuItem(
+                        text = { Text(L.codex.chatUi.review) },
+                        leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(16.dp)) },
+                        onClick = { showMore = false; reviewSheet = true }
+                    )
                     DropdownMenuItem(
                         text = { Text(L.drawer.chatHistoryDrawer.forkConversation, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
                         leadingIcon = { Icon(Icons.Outlined.AccountTree, null, Modifier.size(16.dp)) },
@@ -361,7 +353,6 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
         },
         dismissButton = { TextButton(onClick = { confirmCompact = false }) { Text(L.common.cancel) } }
     )
-    if (limitsDialog) CodexChatLimitsDialog(backend) { limitsDialog = false }
     if (reviewSheet) CodexReviewDialog(backend, onClose = { reviewSheet = false })
     if (effortSheet) {
         ai.antigem.ui.claude.ClaudePickerSheet(L.common.reasoning, L.codex.chatUi.howLongCodexThinksBeforeAnswering, { effortSheet = false }, agent = AgentKind.CODEX) {
@@ -628,6 +619,7 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
     }
     // the plan's limits count every Codex model together: one group, its meters above the list
     val windows = remember(limits) { codexQuotaWindows(limits) }
+    var limitsDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -648,6 +640,12 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
                     scope.launch { backend.refreshRateLimits() }
                 }
             )
+            TextButton(onClick = { limitsDialog = true }) {
+                Icon(Icons.Outlined.Info, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(L.codex.chatUi.limits)
+            }
+            if (limitsDialog) CodexChatLimitsDialog(backend) { limitsDialog = false }
             // Codex's own models (under the plan's limits) and one group per custom provider ("@provider/model")
             val own = remember(models) { models.filter { ai.antigem.data.agent.codex.codexProviderOf(it.id).isEmpty() } }
             val byProvider = remember(models) { models.filter { ai.antigem.data.agent.codex.codexProviderOf(it.id).isNotEmpty() }.groupBy { ai.antigem.data.agent.codex.codexProviderOf(it.id) } }

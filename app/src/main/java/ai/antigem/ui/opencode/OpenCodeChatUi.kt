@@ -37,7 +37,9 @@ import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -180,6 +182,11 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
     var modeSheet by remember { mutableStateOf(false) }
     var effortSheet by remember { mutableStateOf(false) }
     var contextDialog by remember { mutableStateOf(false) }
+    val chat by backend.currentConversation.collectAsState()
+    val messages by backend.messages.collectAsState()
+    val loading by backend.isLoadingConversation.collectAsState()
+    val running by backend.isStreaming.collectAsState()
+    var showMore by remember(chat?.id) { mutableStateOf(false) }
     var sideQuestion by remember { mutableStateOf(false) }
     // thinking levels of the chat's model: "none" (where the model has it) is the Thinking switch, the rest are Effort
     val model = models.firstOrNull { it.id == selectedModel }
@@ -197,22 +204,31 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                 }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val contextFirst = ai.antigem.ui.drawer.panelOptions().contextFirst
+                val usageChip: @Composable () -> Unit = {
+                    CompactContextMeter(
+                        fraction = contextUsage?.takeIf { it.limit > 0 && it.used >= 0 }?.fraction,
+                        fresh = contextUsage == null && !running && !loading && messages.isEmpty() && (chat?.stepCount ?: 0) == 0,
+                        onClick = { contextDialog = true }
+                    )
+                }
+                if (contextFirst) usageChip()
                 // a Teams member chat runs a hidden crew agent: no agent chip to change
                 if (!agent.startsWith("crew-")) {
                     val name = agents.firstOrNull { it.id == agent }?.name ?: agent
                     ControlChip(
                         text = name.replaceFirstChar { it.uppercase() },
                         icon = openCodeAgentIcon(agent),
-                        color = pickerEmerald,
+                        color = ai.antigem.ui.components.HarnessMode,
                         highlighted = agent != "build",
                         onClick = { agentSheet = true }
                     )
                 }
                 ControlChip(
                     text = openCodeModeLabel(mode),
-                    icon = openCodeModeIcon(mode),
+                    icon = Icons.Outlined.Shield,
                     highlighted = mode == OpenCodePreferences.MODE_AUTO,
-                    color = if (mode == OpenCodePreferences.MODE_AUTO) openCodeModeColor(mode) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                    color = ai.antigem.ui.components.HarnessPermission,
                     onClick = { modeSheet = true }
                 )
                 if (levels.isNotEmpty()) {
@@ -220,7 +236,7 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                     ControlChip(
                         text = ai.antigem.ui.claude.effortLabel(level),
                         icon = Icons.Outlined.Speed,
-                        color = windowColors.accentAlt,
+                        color = ai.antigem.ui.components.HarnessEffort,
                         highlighted = level != null,
                         onClick = { effortSheet = true }
                     )
@@ -229,22 +245,23 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                     ControlChip(
                         text = if (thinkingOff) L.opencode.chatUi.noThinking else L.common.thinking,
                         icon = Icons.Outlined.Lightbulb,
-                        color = if (thinkingOff) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) else windowColors.accentAlt,
+                        color = if (thinkingOff) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) else ai.antigem.ui.components.HarnessEffort,
                         highlighted = !thinkingOff,
                         onClick = { backend.setVariant(if (thinkingOff) null else "none") }
                     )
                 }
-                val fraction = contextUsage?.takeIf { it.limit > 0 }?.fraction
-                CompactContextMeter(
-                    fraction = fraction,
-                    label = { L.opencode.chatUi.contextPercent(it) },
-                    onClick = { contextDialog = true }
-                )
-                ControlChip(
-                    text = L.opencode.chatUi.sideQuestion, icon = Icons.Outlined.Info, color = pickerEmerald,
-                    onClick = { sideQuestion = true }
-                )
+                if (!contextFirst) usageChip()
                 ai.antigem.ui.chat.PromptsChip()
+                Box {
+                    ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
+                    DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                        DropdownMenuItem(
+                            text = { Text(L.opencode.chatUi.sideQuestion) },
+                            leadingIcon = { Icon(Icons.Outlined.Info, null, Modifier.size(16.dp)) },
+                            onClick = { showMore = false; sideQuestion = true }
+                        )
+                    }
+                }
             }
         }
     }
@@ -371,14 +388,17 @@ fun OpenCodeContextDialog(backend: OpenCodeChatBackend, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val u = usage
-                if (u == null) {
+                if (u == null || u.used < 0) {
+                    if (u != null && u.limit > 0) Text(L.dsh.chatUi.tokensTokens(compactTokens(u.limit)))
                     Text(L.opencode.chatUi.contextShowsOnceStarted, fontSize = 13.sp)
                 } else {
-                    Text(
-                        L.opencode.chatUi.contextTokensOf(compactTokens(u.used), compactTokens(u.limit), (u.fraction * 100).toInt()),
-                        fontSize = 13.sp
-                    )
-                    UsageBar(L.opencode.chatUi.used, u.fraction, null)
+                    if (u.limit > 0) {
+                        Text(
+                            L.opencode.chatUi.contextTokensOf(compactTokens(u.used), compactTokens(u.limit), (u.fraction * 100).toInt()),
+                            fontSize = 13.sp
+                        )
+                        UsageBar(L.opencode.chatUi.used, u.fraction, null)
+                    } else Text(L.opencode.chatUi.used + " " + L.dsh.chatUi.tokensTokens(compactTokens(u.used)))
                     if (u.compactionTrigger in 1 until u.limit) {
                         Text(
                             L.opencode.chatUi.compactsAt(compactTokens(u.compactionTrigger)),

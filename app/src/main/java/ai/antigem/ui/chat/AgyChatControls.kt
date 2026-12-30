@@ -156,6 +156,9 @@ fun AgyControlsStrip(
     val models by viewModel.enabledModels.collectAsState()
     val selectedId by viewModel.selectedModelId.collectAsState()
     val chat by viewModel.currentConversation.collectAsState()
+    val messages by viewModel.messages.collectAsState()
+    val loading by viewModel.isLoadingConversation.collectAsState()
+    val running by viewModel.isStreaming.collectAsState()
     val remote by viewModel.activeRemoteTarget.collectAsState()
     val context = if (remote) viewModel.remoteAgyBackend.contextUsage.collectAsState().value
         else viewModel.agyBackend.contextUsage.collectAsState().value
@@ -195,33 +198,38 @@ fun AgyControlsStrip(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val contextFirst = ai.antigem.ui.drawer.panelOptions().contextFirst
+            val usageChip: @Composable () -> Unit = {
+                CompactContextMeter(
+                    fraction = usage?.takeIf { it.estimated_tokens_used >= 0 && maxTokens > 0 }
+                        ?.let { it.estimated_tokens_used.toDouble() / maxTokens },
+                    fresh = usage == null && !running && !loading && messages.isEmpty() && (chat?.stepCount ?: 0) == 0,
+                    onClick = { contextDialog = true }
+                )
+            }
+            if (contextFirst) usageChip()
             preset?.let { p ->
                 ControlChip(
                     text = presetLabel(p),
-                    icon = presetIcon(p),
-                    color = presetColor(p, windowColors),
+                    icon = Icons.Outlined.Shield,
+                    color = ai.antigem.ui.components.HarnessPermission,
                     highlighted = p != AgyPreset.DEFAULT,
                     onClick = { presetSheet = true }
                 )
             }
             if (model != null && levels.size > 1) {
                 ControlChip(
-                    text = L.chat.agyChatControls.thinkingLevel(model.tier?.ifBlank { null } ?: model.levelKey),
+                    text = model.tier?.ifBlank { null } ?: model.levelKey,
                     icon = Icons.Outlined.Psychology,
-                    color = agyViolet(),
+                    color = ai.antigem.ui.components.HarnessEffort,
                     highlighted = true,
                     onClick = { levelSheet = true }
                 )
             }
-            val fraction = usage?.takeIf { it.estimated_tokens_used >= 0 && maxTokens > 0 }?.let { it.estimated_tokens_used.toDouble() / maxTokens }
-            CompactContextMeter(
-                fraction = fraction,
-                label = { L.chat.agyChatControls.contextPercent(it) },
-                onClick = { contextDialog = true }
-            )
+            if (!contextFirst) usageChip()
             PromptsChip()
             if (browserChip) Box {
-                ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, color = agyBlue(), onClick = { showMore = true })
+                ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
                 DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
                     DropdownMenuItem(
                         text = { Text(L.chat.agyChatControls.browser) },
@@ -326,10 +334,16 @@ fun AgyContextDialog(
         title = { Text(L.claude.chatControls.contextWindow, fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (usage == null || (modelLimit <= 0 && usage.max_context_tokens <= 0)) {
+                if (usage == null || usage.estimated_tokens_used < 0) {
+                    val capacity = modelLimit.takeIf { it > 0 } ?: usage?.max_context_tokens ?: 0
+                    if (capacity > 0) Text(L.dsh.chatUi.tokensTokens(java.text.NumberFormat.getIntegerInstance().format(capacity)))
                     Text(L.claude.chatControls.contextUsageShowsOnceThisChat, fontSize = 13.sp)
                 } else {
                     val max = modelLimit.takeIf { it > 0 } ?: usage.max_context_tokens
+                    if (max <= 0) {
+                        Text(L.claude.chatControls.used + " " + L.dsh.chatUi.tokensTokens(tokens(usage.estimated_tokens_used)))
+                        return@Column
+                    }
                     val fraction = usage.estimated_tokens_used.toDouble() / max
                     Text(
                         L.claude.chatControls.compacttokensOfCompacttokens2TokensUsed(tokens(usage.estimated_tokens_used), tokens(max), (fraction * 100).toInt()),

@@ -1,7 +1,8 @@
 package ai.antigem.ui.components
 
-import ai.antigem.theme.LocalWindowColors
-import ai.antigem.ui.claude.usageColor
+import ai.antigem.i18n.L
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
 import ai.antigem.ui.teams.readableAccentOn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,31 +29,48 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+internal val HarnessMode = Color(0xFF45D9D0)
+internal val HarnessPermission = Color(0xFFFFBA58)
+internal val HarnessEffort = Color(0xFFB59AFF)
+
+@Composable
+internal fun harnessSurface(active: Boolean = false): Color {
+    val scheme = MaterialTheme.colorScheme
+    return scheme.onSurface.copy(alpha = if (active) 0.105f else 0.055f).compositeOver(scheme.background)
+}
+
 internal val LocalCompactHarness = staticCompositionLocalOf { false }
 
 @Composable
-internal fun CompactContextMeter(fraction: Double?, label: (Int) -> String, onClick: () -> Unit) {
-    val tint = if (fraction == null) MaterialTheme.colorScheme.onSurfaceVariant
-        else usageColor(fraction, LocalWindowColors.current)
-    val text = if (fraction == null) "${ai.antigem.i18n.L.dsh.chatUi.context} —"
-        else label((fraction * 100).toInt())
-    val background = tint.copy(alpha = 0.10f).compositeOver(MaterialTheme.colorScheme.background)
+internal fun CompactContextMeter(fraction: Double?, fresh: Boolean, onClick: () -> Unit) {
+    val tint = Color(0xFF65E6B6)
+    val percent = fraction?.let { (it * 100).toInt() }
+    val text = when {
+        percent != null -> "$percent%"
+        fresh -> "${L.dsh.chatUi.context} ${L.notes.screen.new}"
+        else -> "${L.dsh.chatUi.context} —"
+    }
+    val description = percent?.let { L.chat.agyChatControls.contextPercent(it) } ?: text
+    val background = harnessSurface()
     val foreground = tint.copy(alpha = 1f).readableAccentOn(background)
     Box(
-        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(role = Role.Button, onClick = onClick),
+        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(
+            enabled = !ai.antigem.ui.chat.LocalStudioReadOnly.current, role = Role.Button, onClick = onClick
+        ),
         contentAlignment = Alignment.Center
     ) {
         Row(
-            Modifier.background(background, RoundedCornerShape(10.dp))
+            Modifier.clearAndSetSemantics { contentDescription = description }
+                .background(background, RoundedCornerShape(50))
                 .heightIn(min = 32.dp).padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             CircularProgressIndicator(
                 progress = { (fraction ?: 0.0).toFloat().coerceIn(0f, 1f) },
-                modifier = if (fraction == null) Modifier.size(15.dp).clearAndSetSemantics {} else Modifier.size(15.dp),
+                modifier = Modifier.size(16.dp),
                 color = foreground,
-                trackColor = tint.copy(alpha = 0.2f),
+                trackColor = foreground.copy(alpha = 0.28f),
                 strokeWidth = 2.dp
             )
             Text(

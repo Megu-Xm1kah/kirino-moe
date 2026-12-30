@@ -154,10 +154,10 @@ fun ControlChip(
     // passive chips are borderless ghosts; an active mode keeps its accent fill and a crisp edge
     val active = highlighted
     val compactHarness = ai.antigem.ui.components.LocalCompactHarness.current
-    val shape = RoundedCornerShape(if (compactHarness) 10.dp else 14.dp)
+    val shape = if (compactHarness) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
     // opaque, theme-derived pill: a see-through tint let a wallpaper show through and washed the text out
     val chipBackground = if (compactHarness) {
-        color.copy(alpha = if (active) 0.15f else 0.075f).compositeOver(MaterialTheme.colorScheme.background)
+        ai.antigem.ui.components.harnessSurface(active)
     } else if (active) {
         color.copy(alpha = 0.14f).compositeOver(MaterialTheme.colorScheme.background)
     } else {
@@ -183,7 +183,7 @@ fun ControlChip(
         // the tint mixed onto the background, solid: over a theme's wallpaper a see-through tint let the picture
         // show through and the chip's text got hard to read (OpenCode's green Thinking chip on Mountain Mist)
         color = chipBackground,
-        border = if (active) BorderStroke(1.dp, contentColor.copy(alpha = 0.45f)) else null
+        border = if (active) BorderStroke(1.dp, contentColor.copy(alpha = if (compactHarness) 0.26f else 0.45f)) else null
     ) {
         val compact = ai.antigem.ui.drawer.panelOptions().dense && !LocalTalkBackOn.current
         val row = if (compactHarness) Modifier.heightIn(min = 32.dp) else Modifier
@@ -193,7 +193,7 @@ fun ControlChip(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (icon != null) {
-                Icon(icon, null, tint = contentColor, modifier = Modifier.size(if (compactHarness) 15.dp else 13.dp))
+                Icon(icon, null, tint = contentColor, modifier = Modifier.size(if (compactHarness) 17.dp else 13.dp))
                 Spacer(Modifier.width(4.dp))
             }
             Text(
