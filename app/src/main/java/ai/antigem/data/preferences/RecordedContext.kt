@@ -1,6 +1,8 @@
 package ai.antigem.data.preferences
 
 import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.MessageRole
 import android.content.Context
 import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +15,51 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+/** Only message metadata. Assistant text and tool deltas must not renew a sample. */
+internal fun contextRevision(id: String, messages: List<ChatMessage>): String {
+    val anchor = messages.lastOrNull {
+        it.role == MessageRole.USER || it.role == MessageRole.SUMMARY
+    } ?: return ""
+    if (anchor.conversationId != id || anchor.id.isBlank() || anchor.id.startsWith("local_")) return ""
+    return "${anchor.role}:${anchor.id}:${anchor.createdAt}"
+}
+
+internal fun contextTarget(box: String? = null): String = when {
+    box != null -> if (box.isBlank()) "" else "box:$box"
+    AuthPreferences.pcOverride != null -> "pc:${AuthPreferences.pcOverride?.pcId}"
+    AuthPreferences.currentRemoteMode -> "bridge:${AuthPreferences.currentBridgeHttpUrl}"
+    else -> "phone"
+}
+
+/** Captured by the producer, never by a collector replaying the last value. */
+internal data class ContextObservation<T>(
+    val scope: ContextScope,
+    val value: T,
+    val at: Long = System.currentTimeMillis(),
+    val persistable: Boolean = true,
+) {
+    fun current(expected: ContextScope?, now: Long) =
+        scope == expected && at > 0 && now >= at && now - at < CONTEXT_TTL_MS
+}
+
+internal class ContextFeed<T> {
+    private val latest = MutableStateFlow<ContextObservation<T>?>(null)
+    val observation = latest.asStateFlow()
+    private val cleared = MutableStateFlow<Pair<ContextScope, Long>?>(null)
+    val reset = cleared.asStateFlow()
+
+    fun publish(scope: ContextScope, value: T, persistable: Boolean = true) {
+        latest.value = ContextObservation(scope, value, persistable = persistable)
+    }
+
+    fun detach() { latest.value = null }
+
+    fun invalidate(scope: ContextScope) {
+        detach()
+        cleared.value = scope to System.currentTimeMillis()
+    }
+}
 
 /** Use stable opaque IDs, including provider in model and host/box in target.
  * revision must survive restart and change on model switches, compaction and recreation.
@@ -89,9 +136,10 @@ internal object RecordedContext {
         submit(context, key, reading)
 
     /** Call before dropping the old identity on delete, compact or model change. */
-    fun invalidate(context: Context, scope: ContextScope) {
-        val key = scope.key() ?: return
-        submit(context, key, ContextRecord("", 0, 0, System.currentTimeMillis()))
+    fun invalidate(context: Context, scope: ContextScope, at: Long = System.currentTimeMillis()) {
+        // Invalidation addresses the whole chat even when its previous model or turn is gone.
+        val key = scope.copy(model = "-", revision = "-").key() ?: return
+        submit(context, key, ContextRecord("", 0, 0, at))
     }
 
     private fun submit(context: Context, key: ContextKey?, reading: ContextRecord?) {

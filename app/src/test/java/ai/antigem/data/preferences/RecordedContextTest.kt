@@ -1,6 +1,8 @@
 package ai.antigem.data.preferences
 
 import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.MessageRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -14,6 +16,43 @@ class RecordedContextTest {
     private val key = requireNotNull(scope.key())
     private val row = ContextRecord(key.version, 42, 100, 1000)
     private val saved = mapOf(key.chat to row)
+
+    @Test fun revisionTracksOnlyStableBoundariesInThisChat() {
+        val user = ChatMessage(id = "u", conversationId = "thread", role = MessageRole.USER,
+            content = "one", createdAt = 100)
+        val answer = user.copy(id = "a", role = MessageRole.ASSISTANT)
+        val revision = contextRevision("thread", listOf(user))
+        assertTrue(revision.isNotBlank())
+        assertEquals(revision, contextRevision("thread", listOf(user.copy(content = "edited"), answer)))
+        assertNotEquals(revision, contextRevision("thread", listOf(user, answer.copy(role = MessageRole.SUMMARY))))
+        assertNotEquals(revision, contextRevision("thread", listOf(user.copy(createdAt = 101))))
+        assertEquals("", contextRevision("other", listOf(user)))
+        assertEquals("", contextRevision("thread", listOf(user.copy(id = "local_pending"))))
+        assertEquals("", contextRevision("thread", emptyList()))
+    }
+
+    @Test fun observationCannotFollowSelectionOrRenewOnReopen() {
+        val source = ContextObservation(scope, 12, 1000)
+        assertTrue(source.current(scope, 1001))
+        assertFalse(source.current(null, 1001))
+        assertFalse(source.current(scope.copy(conversation = "next"), 1001))
+        assertFalse(source.current(scope.copy(account = "other"), 1001))
+        assertFalse(source.current(scope.copy(target = "box"), 1001))
+        assertFalse(source.current(scope.copy(model = "other"), 1001))
+        assertFalse(source.current(scope.copy(revision = "2"), 1001))
+        assertFalse(source.current(scope, 999))
+        assertFalse(source.current(scope, 1000 + CONTEXT_TTL_MS))
+        val feed = ContextFeed<Int>()
+        feed.publish(scope, 12)
+        feed.detach()
+        assertNull(feed.observation.value)
+        assertNull(feed.reset.value)
+        feed.publish(scope, 0)
+        assertEquals(0, feed.observation.value?.value)
+        feed.invalidate(scope)
+        assertNull(feed.observation.value)
+        assertEquals(scope, feed.reset.value?.first)
+    }
 
     @Test fun isolatesOwnersAndVersions() {
         assertNull(scope.copy(account = " ").key())

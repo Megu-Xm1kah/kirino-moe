@@ -12,6 +12,10 @@ import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ChatActivity
+import ai.antigem.data.preferences.ContextFeed
+import ai.antigem.data.preferences.ContextScope
+import ai.antigem.data.preferences.contextRevision
+import ai.antigem.data.preferences.contextTarget
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.Conversation
@@ -211,6 +215,19 @@ class AgyChatBackend(
 
     /** The hub's context window reading for a chat (`/context`, the context chip). */
     data class ContextUsage(val conversationId: String, val usage: exa.language_server_pb.ContextWindowUsage)
+    internal val contextFeed = ContextFeed<exa.language_server_pb.ContextWindowUsage>()
+
+    internal fun contextScope(
+        id: String, model: String = selectedModelId.value, auth: AgyHubClient.AgyAuthInfo = agyAuthInfo.value,
+        rows: List<ChatMessage> = messages.value,
+    ): ContextScope {
+        val owner = auth.email.trim().lowercase().takeIf {
+            auth.status == AgyHubClient.AgyAuthStatus.AUTHENTICATED
+        }.orEmpty()
+        return ContextScope(AgentKind.AGY, owner, contextTarget() + "|" + AuthPreferences.currentHubUrl,
+            id, model, contextRevision(id, rows))
+    }
+
     private val contextByChat = MutableStateFlow<Map<String, ContextUsage>>(emptyMap())
     /** The open chat's latest context window reading; null until the hub sent one for it. */
     val contextUsage: StateFlow<ContextUsage?> = combine(contextByChat, _currentConversation) { readings, conv ->
@@ -349,6 +366,7 @@ class AgyChatBackend(
 
     /** A compaction finished in [conversationId]: the app's context and memory text went with the old history. */
     private fun onCompacted(conversationId: String) {
+        if (activeStreamConversationId == conversationId) contextFeed.invalidate(contextScope(conversationId))
         if (_compacting.value?.conversationId == conversationId) _compacting.value = null
         ai.antigem.data.context.GlobalContext.forget(conversationId)
         ai.antigem.data.memory.AgentMemory.forget(conversationId)
@@ -1456,6 +1474,7 @@ class AgyChatBackend(
 
         persistentStreamJob?.cancel()
         persistentStreamJob = null
+        contextFeed.detach()
         activeStreamConversationId = id
         currentAssistantMsgId = null
         currentTurnStartStep = 0
@@ -1614,6 +1633,7 @@ class AgyChatBackend(
                     kotlinx.coroutines.coroutineScope {
                         val collectJob = launch {
                             try {
+                                val streamTarget = contextTarget() + "|" + hubUrl
                                 agyHubClient.streamAgentStateUpdates(conversationId, hubUrl, stepsPage, probeNoRehydrate).collect { resp ->
                                     if (activeStreamConversationId != conversationId) {
                                         Log.d("CHAT_OPEN_DEBUG", "🌊 [ChatViewModel Stream] Dropping frame for inactive conversation (active=$activeStreamConversationId vs frame=$conversationId)")
@@ -1649,6 +1669,8 @@ class AgyChatBackend(
                                             ai.antigem.ui.chat.ChatPerf.note("full re-send $conversationId size=${resp.adapter.encodedSize(resp)} $steps")
                                         }
                                     }
+                                    val observedOwner = agyAuthInfo.value
+                                    val observedModel = modelOfChat(conversationId)
                                     val (msgs, msgsVersion) = engineLock.withLock {
                                         // the chat may have been left while this frame waited: not this engine's any more
                                         if (activeStreamConversationId != conversationId) return@withLock null
@@ -1663,6 +1685,18 @@ class AgyChatBackend(
                                         if (historyChunk) ai.antigem.ui.chat.ChatPerf.mark("history applied", "", conversationId)
                                         ai.antigem.ui.chat.ChatPerf.emit { trajectoryEngine.toChatMessages(conversationId) } to messagesVersion.incrementAndGet()
                                     } ?: return@collect
+                                    update?.context_window_usage?.let { usage ->
+                                        val reported = if (historyChunk) msgs.lastOrNull {
+                                            it.role == MessageRole.ASSISTANT && !it.modelId.isNullOrBlank()
+                                        }?.modelId else null
+                                        val sourceModel = reported?.let { ref ->
+                                            _availableModels.value.firstOrNull { it.id == ref || it.key == ref }?.id ?: ref
+                                        } ?: observedModel
+                                        val scope = contextScope(conversationId, sourceModel, observedOwner, msgs)
+                                        if (activeStreamConversationId == conversationId && scope.target == streamTarget) {
+                                            contextFeed.publish(scope, usage)
+                                        }
+                                    }
                                     // a compaction finished in this running chat
                                     if (trajectoryEngine.takeLiveCheckpoints() > 0) onCompacted(conversationId)
                                     trajectoryEngine.takeCheckpointsToLoad().takeIf { it.isNotEmpty() }?.let { loadCheckpointDetails(conversationId, it) }
@@ -2071,6 +2105,7 @@ class AgyChatBackend(
     }
 
     override fun selectModel(modelId: String) {
+        if (_selectedModelId.value != modelId) activeStreamConversationId?.let { contextFeed.invalidate(contextScope(it)) }
         _currentConversation.value?.takeIf { it.agent == AgentKind.AGY }?.let { chatModels[it.id] = modelId }
         _selectedModelId.value = modelId
         if (rememberChoices) pickedModelId = modelId
@@ -3659,6 +3694,7 @@ class AgyChatBackend(
 
     /** Stops streaming the current AGY chat because another agent's chat is being opened. */
     override fun detach() {
+        contextFeed.detach()
         persistentStreamJob?.cancel()
         persistentStreamJob = null
         activeStreamConversationId = null

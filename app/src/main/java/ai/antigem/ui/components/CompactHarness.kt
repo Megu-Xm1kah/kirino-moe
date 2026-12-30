@@ -42,15 +42,16 @@ internal fun harnessSurface(active: Boolean = false): Color {
 internal val LocalCompactHarness = staticCompositionLocalOf { false }
 
 @Composable
-internal fun CompactContextMeter(fraction: Double?, fresh: Boolean, onClick: () -> Unit) {
+internal fun CompactContextMeter(fraction: Double?, fresh: Boolean, restored: Boolean = false, onClick: () -> Unit) {
     val tint = Color(0xFF65E6B6)
+    val prefix = if (restored) "~" else ""
     val percent = fraction?.let { (it * 100).toInt() }
     val text = when {
-        percent != null -> "$percent%"
+        percent != null -> "$prefix$percent%"
         fresh -> "${L.dsh.chatUi.context} ${L.notes.screen.new}"
         else -> "${L.dsh.chatUi.context} —"
     }
-    val description = percent?.let { L.chat.agyChatControls.contextPercent(it) } ?: text
+    val description = percent?.let { prefix + L.chat.agyChatControls.contextPercent(it) } ?: text
     val background = harnessSurface()
     val foreground = tint.copy(alpha = 1f).readableAccentOn(background)
     Box(

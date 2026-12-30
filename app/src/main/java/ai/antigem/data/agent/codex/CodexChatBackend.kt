@@ -25,6 +25,10 @@ import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatAttachment
+import ai.antigem.data.preferences.ContextFeed
+import ai.antigem.data.preferences.ContextScope
+import ai.antigem.data.preferences.contextRevision
+import ai.antigem.data.preferences.contextTarget
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
 import ai.antigem.domain.model.ModelFamily
@@ -196,7 +200,24 @@ class CodexChatBackend(
     private val _rateLimits = MutableStateFlow<CodexRateLimits?>(null)
     val rateLimits: StateFlow<CodexRateLimits?> = _rateLimits.asStateFlow()
     private val contextByThread = MutableStateFlow<Map<String, CodexContextReading>>(emptyMap())
-    internal val contextReadings = contextByThread.asStateFlow()
+    internal val contextFeed = ContextFeed<CodexContextReading>()
+    private val verifiedAccount = MutableStateFlow<Pair<String, CodexAccount>?>(null)
+    internal val contextAccount = verifiedAccount.asStateFlow()
+    private fun contextHost() = contextTarget(if (client.remote) hostKey() else null)
+    private var turnContext: ContextScope? = null
+
+    internal fun contextScope(
+        id: String, model: String = selectedModelId.value, verified: Pair<String, CodexAccount>? = verifiedAccount.value,
+        rows: List<ChatMessage> = messages.value,
+    ): ContextScope {
+        val target = contextHost()
+        val owner = verified?.takeIf { it.first == target }?.second
+        val email = owner?.email?.trim()?.lowercase().orEmpty()
+        val accountId = if (email.isBlank() || codexProviderOf(model).isNotEmpty() || isIsolated) ""
+            else "${owner?.type}:$email"
+        return ContextScope(AgentKind.CODEX, accountId, target,
+            id, model, contextRevision(id, rows))
+    }
     val contextReading: StateFlow<CodexContextReading?> = combine(contextByThread, currentConversation) { readings, chat ->
         chat?.takeIf { it.agent == AgentKind.CODEX }?.let { readings[it.id] }
     }.stateIn(backendScope, SharingStarted.Eagerly, null)
@@ -558,11 +579,13 @@ class CodexChatBackend(
 
     /** Reads the account (starts Codex on the server if needed); READY or SIGNED_OUT. */
     suspend fun refreshAccount() {
+        val target = contextHost()
         client.rpc("account/read", buildJsonObject { put("refreshToken", false) })
             .onSuccess { res ->
                 val o = res.obj()
                 val acc = o.o("account")
                 _account.value = acc?.let { CodexAccount(it.str("type").orEmpty(), it.str("email"), it.str("planType")) }
+                verifiedAccount.value = _account.value?.takeIf { target == contextHost() }?.let { target to it }
                 val needsAuth = o?.get("requiresOpenaiAuth")?.toString() == "true"
                 val wasReady = _state.value == CodexState.READY
                 _state.value = if (acc == null && needsAuth) CodexState.SIGNED_OUT else CodexState.READY
@@ -571,6 +594,7 @@ class CodexChatBackend(
                 if (acc != null) refreshRateLimits()
             }
             .onFailure { e ->
+                verifiedAccount.value = null
                 // Codex did not start (or answer): the status shows why
                 _state.value = CodexState.ERROR
                 _status.value = (_status.value ?: CodexStatus()).copy(error = e.message)
@@ -1338,6 +1362,10 @@ class CodexChatBackend(
         transcript = id?.let { shadows.remove(it) } ?: CodexTranscript(id.orEmpty())
         transcript.threadId = id.orEmpty()
         if (id != null) questionStates.remove(id)?.let { transcript.restoreQuestionState(it) }
+        if (left != id) {
+            contextFeed.detach()
+            turnContext = null
+        }
         attachedId = id
         // the attachment's box is fixed here: a late answer carrying another scope is dropped
         attachedScope = if (id == null) {
@@ -1598,6 +1626,7 @@ class CodexChatBackend(
 
     private fun applyModel(modelId: String) {
         val previous = _selectedModelId.value
+        if (previous != modelId) attachedId?.let { contextFeed.invalidate(contextScope(it)) }
         _selectedModelId.value = modelId
         if (rememberChoices && !isIsolated) prefs.setModel(modelId)
         // a custom provider's model starts on the default effort set for it on its provider page; back on Codex's own
@@ -2368,6 +2397,18 @@ class CodexChatBackend(
                 if (used != null && used >= 0) {
                     val reading = CodexContextReading(input, last.long("cachedInputTokens") ?: 0L, output,
                         used, usage.long("modelContextWindow")?.takeIf { it > 0 })
+                    val turn = p.str("turnId")
+                    if (tid == attachedId && (!client.remote || boxScope.isCurrent(attachedScope))) {
+                        val latest = transcript.activeTurnId ?: transcript.turnIds().lastOrNull()
+                        val sourceModel = latest?.let { transcript.turnOfItem("turn_$it")?.model }
+                            ?.takeIf { it.isNotBlank() } ?: transcript.model
+                        val scope = contextScope(tid)
+                        val start = turnContext
+                        if ((turn == null || turn == latest) &&
+                            (sourceModel.isNullOrBlank() || sourceModel == scope.model) &&
+                            (start == null || start.copy(revision = scope.revision) == scope)
+                        ) contextFeed.publish(scope, reading)
+                    }
                     val readings = contextByThread.value - tid + (tid to reading)
                     if (readings != contextByThread.value) {
                         contextByThread.value = if (readings.size <= 32) readings else readings - readings.keys.first()
@@ -2375,6 +2416,7 @@ class CodexChatBackend(
                 }
             }
             "item/completed" -> if (tid != null && p.o("item").str("type") == "contextCompaction") {
+                if (tid == attachedId) contextFeed.invalidate(contextScope(tid))
                 contextByThread.value = contextByThread.value - tid
             }
             "configWarning" -> {
@@ -2406,7 +2448,11 @@ class CodexChatBackend(
         }
         if (tid == null) return
         when (method) {
-            "turn/started" -> { turnStartedAt[tid] = System.nanoTime(); _notice.value = null }
+            "turn/started" -> {
+                turnContext = contextScope(tid)
+                turnStartedAt[tid] = System.nanoTime()
+                _notice.value = null
+            }
             "error" -> if (p.str("willRetry") == "true") _notice.value = L.agent.codexChatBackend.reconnectingO(p.o("error").str("message").orEmpty().take(140))
         }
         val changed = transcript.apply(method, p)

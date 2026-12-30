@@ -23,6 +23,10 @@ import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatAttachment
+import ai.antigem.data.preferences.ContextFeed
+import ai.antigem.data.preferences.ContextScope
+import ai.antigem.data.preferences.contextRevision
+import ai.antigem.data.preferences.contextTarget
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
 import ai.antigem.domain.model.ToolCall
@@ -124,7 +128,24 @@ class OpenCodeChatBackend(
 
     private val _contextUsage = MutableStateFlow<Pair<String, OpenCodeContextUsage>?>(null)
     /** How full the open chat's context window is and what fills it (null until OpenCode answers). */
-    internal val sessionContext = _contextUsage.asStateFlow()
+    internal val contextFeed = ContextFeed<OpenCodeContextUsage>()
+    private val contextOwners = MutableStateFlow<Pair<String, Map<String, String>>?>(null)
+    internal val contextAccounts = contextOwners.asStateFlow()
+
+    internal fun contextScope(
+        id: String, model: String = selectedModelId.value, owners: Pair<String, Map<String, String>>? = contextOwners.value,
+        rows: List<ChatMessage> = messages.value,
+    ): ContextScope {
+        val target = contextTarget(if (client.remote) hostKey() else null)
+        val owner = owners?.takeIf { it.first == target }?.second?.get(providerOf(model)).orEmpty()
+        return ContextScope(AgentKind.OPENCODE, owner, target, id, model, contextRevision(id, rows))
+    }
+
+    private fun resetContext(id: String) {
+        contextJob?.cancel()
+        _contextUsage.value = null
+        contextFeed.invalidate(contextScope(id))
+    }
     val contextUsage: StateFlow<OpenCodeContextUsage?> = combine(_contextUsage, currentConversation) { reading, chat ->
         reading?.takeIf { it.first == chat?.id }?.second
     }.stateIn(backendScope, SharingStarted.Eagerly, null)
@@ -322,18 +343,24 @@ class OpenCodeChatBackend(
         val id = attachedId ?: return
         if (id !in createdSnapshot()) return
         contextJob?.cancel()
+        val requested = contextScope(id)
+        val attachment = attachedScope
         contextJob = backendScope.launch(worker) {
             val data = client.get("/experimental/session/$id/context/usage?topItems=1")
                 .getOrNull()?.obj()?.o("data") ?: return@launch
-            if (attachedId != id) return@launch
+            if (attachedId != id || requested != contextScope(id) ||
+                (client.remote && !boxScope.isCurrent(attachment)) ||
+                !isActive
+            ) return@launch
             val window = data.o("window")
             val limit = window.long("limit") ?: 0L
             val used = data.long("estimatedTotal")
             if (limit <= 0 || used == null || used < 0) {
                 _contextUsage.value = null
+                contextFeed.detach()
                 return@launch
             }
-            _contextUsage.value = id to OpenCodeContextUsage(
+            val reading = OpenCodeContextUsage(
                 used = used,
                 limit = limit,
                 compactionTrigger = window.long("compactionTrigger") ?: 0L,
@@ -349,6 +376,8 @@ class OpenCodeChatBackend(
                     .filter { it.tokens > 0 && it.id.isNotBlank() }
                     .sortedByDescending { it.tokens }
             )
+            _contextUsage.value = id to reading
+            contextFeed.publish(requested, reading)
         }
     }
 
@@ -534,6 +563,8 @@ class OpenCodeChatBackend(
 
     /** Leaves the chat on screen (another agent's chat opens). */
     override fun detach() {
+        contextJob?.cancel()
+        contextFeed.detach()
         _isStreaming.value = false
         _isLoadingConversation.value = false
         _pendingPermissions.value = emptyList()
@@ -723,7 +754,18 @@ class OpenCodeChatBackend(
         backendScope.launch {
             _isRefreshingModels.value = true
             try {
-                client.get("/integration").getOrNull().obj().a("data")?.let { list ->
+                val ownerTarget = contextTarget(if (client.remote) hostKey() else null)
+                val integrations = client.get("/integration").getOrNull().obj().a("data")
+                // The integration list cannot disambiguate multiple active credentials.
+                contextOwners.value = if (ownerTarget != contextTarget(if (client.remote) hostKey() else null))
+                    null else ownerTarget to integrations.orEmpty().mapNotNull { element ->
+                        val integration = element.obj() ?: return@mapNotNull null
+                        val provider = integration.str("id") ?: return@mapNotNull null
+                        val connection = integration.a("connections")?.singleOrNull()?.obj()?.str("id")
+                            ?: return@mapNotNull null
+                        provider to connection
+                    }.toMap()
+                integrations?.let { list ->
                     _connectedProviders.value = list.mapNotNull { it.obj() }
                         .filter { it.a("connections").orEmpty().isNotEmpty() }
                         .map { it.str("name") ?: it.str("id").orEmpty() }
@@ -1048,6 +1090,8 @@ class OpenCodeChatBackend(
     }
 
     override fun selectConversation(id: String) {
+        contextJob?.cancel()
+        contextFeed.detach()
         onRemoteChatCreated?.invoke(id)
         val conv = _conversations.value.find { it.id == id }
             ?: Conversation(id = id, title = L.agent.openCodeChatBackend.opencodeChat, sessionId = id, agent = AgentKind.OPENCODE)
@@ -1700,6 +1744,7 @@ class OpenCodeChatBackend(
                 }
             }
             store.currentConversation.value?.takeIf { it.id == id }?.let { conv ->
+                if (_selectedModelId.value != modelId) resetContext(id)
                 _selectedModelId.value = modelId
                 _variant.value = variant
                 mode?.let { _agent.value = it }
@@ -1729,6 +1774,7 @@ class OpenCodeChatBackend(
     }
 
     override fun selectModel(modelId: String) {
+        if (_selectedModelId.value != modelId) attachedId?.let(::resetContext)
         _selectedModelId.value = modelId
         _variant.value = rememberedVariant(modelId)
         if (rememberChoices) prefs.setModel(modelId)
@@ -2200,8 +2246,12 @@ class OpenCodeChatBackend(
                 return
             }
             // the window freed up: the chip and the dialog read the new size
-            "session.compaction.ended", "session.compaction.failed" -> refreshContextUsage()
+            "session.compaction.ended", "session.compaction.failed" -> {
+                if (type == "session.compaction.ended") attachedId?.let(::resetContext)
+                refreshContextUsage()
+            }
             "session.model.selected" -> OpenCodeTranscript.modelRef(d.o("model"))?.let {
+                if (_selectedModelId.value != it) attachedId?.let(::resetContext)
                 _selectedModelId.value = it
                 _variant.value = d.o("model").str("variant")
                 // another model, another window: the chip reads its own limit again

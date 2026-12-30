@@ -93,6 +93,9 @@ import ai.antigem.ui.agents.ApprovalItem
 import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.UsageBar
 import ai.antigem.ui.components.CompactContextMeter
+import ai.antigem.ui.components.RestoredContextText
+import ai.antigem.ui.components.rememberHarnessContext
+import ai.antigem.ui.components.ContextDisplay
 import ai.antigem.ui.components.CodexAccent
 import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.launch
@@ -248,10 +251,15 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
     val lastPlan by backend.lastPlan.collectAsState()
     val running by backend.isStreaming.collectAsState()
     val currentChat by backend.currentConversation.collectAsState()
-    val readings by backend.contextReadings.collectAsState()
-    val context = currentChat?.id?.let { readings[it] }
+    val selectedModel by backend.selectedModelId.collectAsState()
+    val account by backend.contextAccount.collectAsState()
     val messages by backend.messages.collectAsState()
     val loading by backend.isLoadingConversation.collectAsState()
+    val scope = currentChat?.takeIf { !loading && it.agent == AgentKind.CODEX }?.let {
+        backend.contextScope(it.id, selectedModel, account, messages)
+    }
+    val window = rememberHarnessContext(scope, backend.contextFeed) { it.used to (it.limit ?: 0L) }
+    val context = window.live
     val canChangeHistory = !running && messages.isNotEmpty()
     var effortSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
@@ -272,7 +280,8 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
         val showContext = context != null && context.used > 0L && fraction != null
         val usageChip: @Composable () -> Unit = {
             CompactContextMeter(
-                fraction = fraction,
+                fraction = fraction ?: window.restored?.fraction,
+                restored = window.restored != null,
                 fresh = context == null && !running && !loading && messages.isEmpty() && (currentChat?.stepCount ?: 0) == 0,
                 onClick = { contextDialog = true }
             )
@@ -338,7 +347,7 @@ private fun CodexControlsContent(backend: CodexChatBackend) {
             }
         }
     }
-    if (contextDialog) CodexContextDialog(context, canChangeHistory, onCompact = {
+    if (contextDialog) CodexContextDialog(context, window.restored, canChangeHistory, onCompact = {
         contextDialog = false
         confirmCompact = true
     }) { contextDialog = false }
@@ -472,6 +481,7 @@ fun codexQuotaWindows(limits: ai.antigem.data.agent.codex.CodexRateLimits?): Lis
 @Composable
 private fun CodexContextDialog(
     reading: CodexContextReading?,
+    restored: ContextDisplay?,
     canCompact: Boolean,
     onCompact: () -> Unit,
     onDismiss: () -> Unit
@@ -482,7 +492,9 @@ private fun CodexContextDialog(
         title = { Text(L.claude.chatControls.contextWindow) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (reading == null) {
+                if (restored != null) {
+                    RestoredContextText(restored)
+                } else if (reading == null) {
                     Text(L.claude.chatControls.contextUsageShowsOnceThisChat)
                 } else {
                     val fraction = reading.fraction

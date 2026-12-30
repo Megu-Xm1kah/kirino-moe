@@ -23,6 +23,10 @@ import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatAttachment
+import ai.antigem.data.preferences.ContextFeed
+import ai.antigem.data.preferences.ContextScope
+import ai.antigem.data.preferences.contextRevision
+import ai.antigem.data.preferences.contextTarget
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
 import ai.antigem.domain.model.MessageRole
@@ -94,7 +98,7 @@ data class AgyRemoteSessionStatus(
     val state: String = "",
     val waiting_on: String = "",
     val options: List<String> = emptyList(),
-    val context_used: Long = 0,
+    val context_used: Long = -1,
     val context_limit: Long = 0
 )
 
@@ -431,6 +435,18 @@ class RemoteAgyBackend(
 
     private val _contextUsage = MutableStateFlow<AgyChatBackend.ContextUsage?>(null)
     internal val contextUsage = _contextUsage.asStateFlow()
+    internal val contextFeed = ContextFeed<exa.language_server_pb.ContextWindowUsage>()
+    private val contextOwner = MutableStateFlow<Pair<String, String>?>(null)
+    internal val contextAccount = contextOwner.asStateFlow()
+
+    internal fun contextScope(
+        id: String, model: String = selectedModelId.value, owner: Pair<String, String>? = contextOwner.value,
+        rows: List<ChatMessage> = messages.value,
+    ): ContextScope {
+        val host = hostKey()
+        return ContextScope(AgentKind.AGY, owner?.takeIf { it.first == host }?.second.orEmpty(),
+            contextTarget(host), id, model, contextRevision(id, rows))
+    }
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     override val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
@@ -563,6 +579,7 @@ class RemoteAgyBackend(
 
     /** Leaves the chat on screen: stops polling it, and cancels a pending permission so no turn waits forever. */
     override fun detach() {
+        contextFeed.detach()
         pollJob?.cancel(); pollJob = null
         cancelPendingPermissions()
         boxScope.detach()
@@ -695,13 +712,19 @@ class RemoteAgyBackend(
         if (!_isRefreshingUsage.compareAndSet(false, true)) return
         _usageError.value = null
         try {
+            val host = hostKey()
             client.usage()
                 .onSuccess {
+                    if (host != hostKey()) return@onSuccess
+                    contextOwner.value = host to it.account.trim()
                     _usage.value = it
                     _usageLoaded.value = true
                     usageFetchedAtMs = android.os.SystemClock.elapsedRealtime()
                 }
-                .onFailure { _usageError.value = it.message ?: "Could not read the usage from the Cloud host." }
+                .onFailure {
+                    contextOwner.value = null
+                    _usageError.value = it.message ?: "Could not read the usage from the Cloud host."
+                }
         } finally {
             _isRefreshingUsage.value = false
         }
@@ -737,6 +760,7 @@ class RemoteAgyBackend(
     /** The model picker's choice: remembered for new chats and applied to the open chat. */
     override fun selectModel(modelId: String) {
         if (modelId.isBlank()) return
+        if (modelId != selectedModelId.value) attachedId?.let { contextFeed.invalidate(contextScope(it)) }
         setModelValue(modelId)
         val id = attachedId?.takeIf { !isDraft(it) } ?: return
         backendScope.launch {
@@ -849,6 +873,7 @@ class RemoteAgyBackend(
     }
 
     override fun selectConversation(id: String) {
+        contextFeed.detach()
         if (attachedId != id) {
             pollJob?.cancel(); pollJob = null
             // leaving the previous chat: its pending request is safely denied, never left hanging
@@ -1031,6 +1056,13 @@ class RemoteAgyBackend(
                 estimated_tokens_used = st.context_used.toInt(),
                 max_context_tokens = st.context_limit.toInt()
             )) else null
+            val live = _contextUsage.value
+            if (live == null) contextFeed.detach()
+            else {
+                val scope = contextScope(id, st.model.ifBlank { selectedModelId.value })
+                // A status without the session's model cannot establish a reusable reading.
+                contextFeed.publish(scope, live.usage, persistable = st.model.isNotBlank() && st.id == id)
+            }
             val running = st.state == "running" || st.state == "waiting"
             _isStreaming.value = running
             if (st.state == "error" && _conversationError.value == null) {

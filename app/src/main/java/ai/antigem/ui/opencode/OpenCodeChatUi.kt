@@ -72,6 +72,10 @@ import ai.antigem.ui.agents.ApprovalItem
 import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.UsageBar
 import ai.antigem.ui.components.CompactContextMeter
+import ai.antigem.ui.components.RestoredContextText
+import ai.antigem.ui.components.rememberHarnessContext
+import ai.antigem.ui.components.HarnessContext
+import ai.antigem.data.agent.opencode.OpenCodeContextUsage
 import ai.antigem.ui.components.OpenCodeAccent
 import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.launch
@@ -177,7 +181,8 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
     val models by backend.allModels.collectAsState()
     val variantsByModel by backend.modelVariants.collectAsState()
     val variant by backend.variant.collectAsState()
-    val contextUsage = currentContextReading(backend)?.second
+    val window = currentContextReading(backend)
+    val contextUsage = window.live
     var agentSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
     var effortSheet by remember { mutableStateOf(false) }
@@ -207,7 +212,8 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                 val contextFirst = ai.antigem.ui.drawer.panelOptions().contextFirst
                 val usageChip: @Composable () -> Unit = {
                     CompactContextMeter(
-                        fraction = contextUsage?.takeIf { it.limit > 0 && it.used >= 0 }?.fraction,
+                        fraction = contextUsage?.takeIf { it.limit > 0 && it.used >= 0 }?.fraction ?: window.restored?.fraction,
+                        restored = window.restored != null,
                         fresh = contextUsage == null && !running && !loading && messages.isEmpty() && (chat?.stepCount ?: 0) == 0,
                         onClick = { contextDialog = true }
                     )
@@ -370,16 +376,23 @@ fun OpenCodeSideQuestionDialog(backend: OpenCodeChatBackend, initialQuestion: St
 
 /** This chat's context window: how full it is and what fills it, in OpenCode's own buckets. */
 @Composable
-private fun currentContextReading(backend: OpenCodeChatBackend): Pair<String, ai.antigem.data.agent.opencode.OpenCodeContextUsage>? {
+private fun currentContextReading(backend: OpenCodeChatBackend): HarnessContext<OpenCodeContextUsage> {
     val chat by backend.currentConversation.collectAsState()
-    val reading by backend.sessionContext.collectAsState()
-    return reading?.takeIf { it.first == chat?.id }
+    val model by backend.selectedModelId.collectAsState()
+    val owners by backend.contextAccounts.collectAsState()
+    val messages by backend.messages.collectAsState()
+    val loading by backend.isLoadingConversation.collectAsState()
+    val scope = chat?.takeIf { !loading && it.agent == AgentKind.OPENCODE }?.let {
+        backend.contextScope(it.id, model, owners, messages)
+    }
+    return rememberHarnessContext(scope, backend.contextFeed) { it.used to it.limit }
 }
 
 @Composable
 fun OpenCodeContextDialog(backend: OpenCodeChatBackend, onDismiss: () -> Unit) {
-    val reading = currentContextReading(backend)
-    val usage = reading?.second
+    val window = currentContextReading(backend)
+    val chat by backend.currentConversation.collectAsState()
+    val usage = window.live
     val compacting by backend.isCompacting.collectAsState()
     LaunchedEffect(Unit) { backend.refreshContextUsage() }
     AlertDialog(
@@ -388,7 +401,9 @@ fun OpenCodeContextDialog(backend: OpenCodeChatBackend, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val u = usage
-                if (u == null || u.used < 0) {
+                if (window.restored != null) {
+                    RestoredContextText(window.restored)
+                } else if (u == null || u.used < 0) {
                     if (u != null && u.limit > 0) Text(L.dsh.chatUi.tokensTokens(compactTokens(u.limit)))
                     Text(L.opencode.chatUi.contextShowsOnceStarted, fontSize = 13.sp)
                 } else {
@@ -421,7 +436,7 @@ fun OpenCodeContextDialog(backend: OpenCodeChatBackend, onDismiss: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 FilledTonalButton(
                     onClick = { backend.compactNow() },
-                    enabled = !compacting && reading != null && backend.canCompactNow(reading.first),
+                    enabled = !compacting && usage != null && chat?.id?.let(backend::canCompactNow) == true,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     if (compacting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp)

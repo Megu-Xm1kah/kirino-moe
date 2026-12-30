@@ -61,6 +61,10 @@ import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.PickerOption
 import ai.antigem.ui.claude.UsageBar
 import ai.antigem.ui.components.CompactContextMeter
+import ai.antigem.ui.components.RestoredContextText
+import ai.antigem.ui.components.rememberHarnessContext
+import ai.antigem.ui.components.ContextDisplay
+import ai.antigem.ui.components.HarnessContext
 import exa.language_server_pb.ContextWindowUsage
 
 /** Antigravity's command permission presets, as Settings → Commands & Permissions sets them. */
@@ -160,8 +164,7 @@ fun AgyControlsStrip(
     val loading by viewModel.isLoadingConversation.collectAsState()
     val running by viewModel.isStreaming.collectAsState()
     val remote by viewModel.activeRemoteTarget.collectAsState()
-    val context = if (remote) viewModel.remoteAgyBackend.contextUsage.collectAsState().value
-        else viewModel.agyBackend.contextUsage.collectAsState().value
+    val window = rememberAgyContext(viewModel)
     // the presets are the hub's settings: read here once the hub answers (the Settings page reads them again when it
     // opens). A hub that just started can miss the first read, so it is tried a few times.
     val studio = LocalStudioReadOnly.current
@@ -184,7 +187,7 @@ fun AgyControlsStrip(
         model?.groupKey?.takeIf { it.isNotBlank() }?.let { g -> models.filter { it.groupKey == g }.sortedBy(::levelRank) }.orEmpty()
     }
     val preset = if (isCloud) null else security?.let(::presetOf)
-    val usage = context?.takeIf { it.conversationId == chat?.id }?.usage
+    val usage = window.live
     // the chosen model's own limit: switching models changes it at once (the hub's reading follows with the next reply)
     val maxTokens = model?.contextLimit?.takeIf { !remote && it > 0 } ?: usage?.max_context_tokens ?: 0
     // an agy older than AntiGem needs: asks to update it (Settings → Account & CLI), before the strip may leave early
@@ -202,7 +205,8 @@ fun AgyControlsStrip(
             val usageChip: @Composable () -> Unit = {
                 CompactContextMeter(
                     fraction = usage?.takeIf { it.estimated_tokens_used >= 0 && maxTokens > 0 }
-                        ?.let { it.estimated_tokens_used.toDouble() / maxTokens },
+                        ?.let { it.estimated_tokens_used.toDouble() / maxTokens } ?: window.restored?.fraction,
+                    restored = window.restored != null,
                     fresh = usage == null && !running && !loading && messages.isEmpty() && (chat?.stepCount ?: 0) == 0,
                     onClick = { contextDialog = true }
                 )
@@ -285,7 +289,7 @@ fun AgyControlsStrip(
         }
     }
 
-    if (contextDialog) AgyContextDialog(usage, maxTokens, onCompact) { contextDialog = false }
+    if (contextDialog) AgyContextDialog(usage, maxTokens, onCompact, window.restored) { contextDialog = false }
 
     if (browserDialog) {
         // a chat the hub knows (one with messages) opens at /c/<id>; a new one at the web page's home
@@ -314,12 +318,39 @@ private fun LevelBars(filled: Int, total: Int, color: Color) {
  * (an accidental tap would summarize the chat).
  */
 @Composable
-fun AgyContextDialog(
+internal fun rememberAgyContext(viewModel: ChatViewModel): HarnessContext<ContextWindowUsage> {
+    val remote by viewModel.activeRemoteTarget.collectAsState()
+    val chat by viewModel.currentConversation.collectAsState()
+    val loading by viewModel.isLoadingConversation.collectAsState()
+    val model by viewModel.selectedModelId.collectAsState()
+    val models by viewModel.enabledModels.collectAsState()
+    val capacity = if (remote) 0 else models.firstOrNull { it.id == model }?.contextLimit ?: 0
+    val id = chat?.takeIf { !loading && it.agent == AgentKind.AGY }?.id
+    val scope = if (remote) {
+        val backend = viewModel.remoteAgyBackend
+        val account by backend.contextAccount.collectAsState()
+        val rows by backend.messages.collectAsState()
+        id?.let { backend.contextScope(it, model, account, rows) }
+    } else {
+        val backend = viewModel.agyBackend
+        val auth by backend.agyAuthInfo.collectAsState()
+        val rows by backend.messages.collectAsState()
+        id?.let { backend.contextScope(it, model, auth, rows) }
+    }
+    val feed = if (remote) viewModel.remoteAgyBackend.contextFeed else viewModel.agyBackend.contextFeed
+    return rememberHarnessContext(scope, feed) {
+        it.estimated_tokens_used.toLong() to (capacity.takeIf { n -> n > 0 } ?: it.max_context_tokens).toLong()
+    }
+}
+
+@Composable
+internal fun AgyContextDialog(
     usage: ContextWindowUsage?, modelLimit: Int, onCompact: (() -> Unit)?,
+    restored: ContextDisplay? = null,
     onDismiss: () -> Unit
 ) {
     var confirmCompact by remember { mutableStateOf(false) }
-    if (confirmCompact && onCompact != null) {
+    if (confirmCompact && onCompact != null && usage != null) {
         AlertDialog(
             onDismissRequest = { confirmCompact = false },
             title = { Text(L.chat.agyChatControls.compactThisChat, fontWeight = FontWeight.Bold) },
@@ -334,7 +365,9 @@ fun AgyContextDialog(
         title = { Text(L.claude.chatControls.contextWindow, fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (usage == null || usage.estimated_tokens_used < 0) {
+                if (restored != null) {
+                    RestoredContextText(restored)
+                } else if (usage == null || usage.estimated_tokens_used < 0) {
                     val capacity = modelLimit.takeIf { it > 0 } ?: usage?.max_context_tokens ?: 0
                     if (capacity > 0) Text(L.dsh.chatUi.tokensTokens(java.text.NumberFormat.getIntegerInstance().format(capacity)))
                     Text(L.claude.chatControls.contextUsageShowsOnceThisChat, fontSize = 13.sp)
