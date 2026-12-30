@@ -4031,11 +4031,10 @@ fun ChatScreen(
         ai.antigem.ui.claude.ClaudeUsageDialog(viewModel.claudeAccount, viewModel.claudeBackend) { showClaudeUsage = false }
     }
     if (showAgyContext) {
-        val reading = if (agyOnBox) viewModel.remoteAgyBackend.contextUsage.collectAsStateWithLifecycle().value
-            else viewModel.agyBackend.contextUsage.collectAsStateWithLifecycle().value
-        val usage = reading?.takeIf { it.conversationId == currentConv?.id }?.usage
+        val window = rememberAgyContext(viewModel)
+        val usage = window.live
         val limit = if (agyOnBox) usage?.max_context_tokens ?: 0 else currentModel.contextLimit
-        AgyContextDialog(usage, limit, agyCompact) { showAgyContext = false }
+        AgyContextDialog(usage, limit, agyCompact, window.restored) { showAgyContext = false }
     }
     if (showOpenCodeContext) {
         ai.antigem.ui.opencode.OpenCodeContextDialog(openCodeBackend) { showOpenCodeContext = false }
