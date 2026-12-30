@@ -649,7 +649,7 @@ fun UserMessageBubble(
                     }
                 }
                 if (agentPrompt != null && agentPrompt.isCallback) {
-                    CallbackPromptCard(agentPrompt, onCollapse = { collapseRequests++ })
+                    CallbackPromptCard(agentPrompt, message.conversationId)
                 } else if (displayContent.isNotBlank() && !(audioAtts.isNotEmpty() && (displayContent == "Voice note" || displayContent == "Voice message"))) {
                     // the text, and under it the Show more / Show less toggle, placed only when the text is cut (known
                     // while the text is measured, so both come in the same frame)
@@ -888,17 +888,17 @@ fun UserMessageBubble(
 
 /**
  * A callback from another agent, kept compact: the sender badge and status share one header row, the task title is
- * one line, and the latest reply is a two-line preview with a slim toggle. The full reply is still one tap away.
+ * one line, and Details opens independently of the timeline's scroll position.
  */
 @Composable
-private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, modifier: Modifier = Modifier) {
+private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier: Modifier = Modifier) {
     val chatId = view.callbackChatId
     // Studio renders actual feed items but must never open the sender's chat.
     val interactive = !LocalStudioReadOnly.current && LocalFeedItem.current != null
     val windowColors = LocalWindowColors.current
     val accent = view.agent?.accent() ?: MaterialTheme.colorScheme.onSurfaceVariant
     val reply = view.latestReply
-    var expanded by remember(view) { mutableStateOf(false) }
+    var showDetails by remember(view, receiver) { mutableStateOf(false) }
     val statusText = buildString {
         append(view.status)
         if (view.timedOut) {
@@ -922,7 +922,7 @@ private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, mo
                         view.title.ifBlank { L.components.messageBubble.callbackAgent(view.agentName) },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = if (expanded) Int.MAX_VALUE else 1,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (view.title.isNotBlank()) {
@@ -956,17 +956,12 @@ private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, mo
             }
         }
 
-        if (view.replyTruncated) {
-            Text(
-                text = L.nativefeed.truncated,
-                style = MaterialTheme.typography.labelMedium,
-                color = windowColors.warning.readableAccentOn(MaterialTheme.colorScheme.surface)
-            )
+        view.errorKind?.let {
+            Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
         }
 
-        if (reply.isNotBlank() || view.waiting.isNotBlank() || view.title.isNotBlank()) {
-            if (expanded && reply.isNotBlank()) CallbackMarkdown(reply)
-            else if (reply.isNotBlank()) Text(
+        if (view.isCallback) {
+            if (reply.isNotBlank()) Text(
                 text = remember(reply) { callbackReplyPreview(reply) },
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
@@ -976,21 +971,16 @@ private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, mo
             )
             if (interactive) {
                 Text(
-                    text = if (expanded) L.components.messageBubble.showLess
-                    else L.common.details,
+                    text = L.common.details,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = windowColors.primary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable(role = Role.Button) {
-                            if (expanded) onCollapse()
-                            expanded = !expanded
-                        }
+                        .clickable(role = Role.Button) { showDetails = true }
                         .a11yMinTouchTarget(LocalTalkBackOn.current)
                         .widthIn(min = 48.dp)
                         .padding(vertical = 5.dp, horizontal = 2.dp)
-                        .semantics { stateDescription = if (expanded) L.components.a11y.expanded else L.components.a11y.collapsed }
                 )
             }
         }
@@ -1000,10 +990,13 @@ private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, mo
                 text = L.components.messageBubble.waitingOn(view.waiting),
                 fontSize = 11.5.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                maxLines = if (expanded) Int.MAX_VALUE else 2,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+    if (interactive && showDetails && chatId != null) {
+        CallbackDetails(view, receiver, chatId, statusText) { showDetails = false }
     }
 }
 

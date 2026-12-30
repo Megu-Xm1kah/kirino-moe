@@ -14,6 +14,43 @@ class AgentPromptViewTest {
         "[from codex chat $id] [callback] settled: Build\nchat: $id\nstatus: idle\n" +
             "latest reply: $reply\nDetails: chat_status with id $id; continue: chat_prompt with id $id."
 
+    private val head = "a".repeat(120)
+    private val tail = "z".repeat(516)
+    private val original = head + "b".repeat(456) + tail
+    private val preview = head + "\n[… 456 chars omitted; call chat_messages for the full reply …]\n" + tail
+
+    private fun partial() = parseAgentPrompt(
+        envelope("$preview\nerror_kind: quota")
+            .replace("; continue:", "; chat_messages with id $id for the full reply; continue:"),
+        strictCallback = true
+    )!!
+
+    @Test fun olderCallbackFindsItsCleanedReplyAfterANewerTurn() {
+        val view = partial()
+        assertEquals("quota", view.errorKind)
+        assertEquals(preview, view.latestReply)
+        assertEquals(original, originalCallbackReply(view, sequenceOf(
+            "<thinking>private</thinking>$original", "newer reply"
+        )))
+    }
+
+    @Test fun missingAndMismatchedHistoryStayPartial() {
+        val view = partial()
+        assertNull(originalCallbackReply(view, emptySequence()))
+        assertNull(originalCallbackReply(view, sequenceOf(
+            "x" + original.drop(1), original.dropLast(1) + "x", head + "b".repeat(457) + tail
+        )))
+    }
+
+    @Test fun ambiguousOmittedMiddleCannotBeRecovered() {
+        assertNull(originalCallbackReply(partial(), sequenceOf(original, head + "c".repeat(456) + tail)))
+    }
+
+    @Test fun completeCallbackDoesNotConsultHistory() {
+        val view = parseAgentPrompt(envelope("already complete"), true)!!
+        assertEquals("already complete", originalCallbackReply(view, sequence { error("unexpected read") }))
+    }
+
     @Test fun onlyVerifiedCallbacksWithoutAttachmentsCanCollapse() {
         val msg = QueuedMessage("local", envelope("Finished"))
         assertEquals(id, queuedCallback(msg)?.callbackChatId)

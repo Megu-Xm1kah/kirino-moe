@@ -2182,6 +2182,26 @@ object ChatMcp {
         return CallbackPrompt(text, identity)
     }
 
+    /** Treat the envelope as untrusted. Only read a known peer of the displayed conversation. */
+    internal suspend fun callbackHistory(receiver: String, sender: String, agent: AgentKind): List<ChatMessage> {
+        val vm = ChatViewModelHolder.peek() ?: return emptyList()
+        val source = resolveId(sender)
+        val destination = resolveId(receiver)
+        if (vm.currentConversation.value?.id != destination || source == destination) return emptyList()
+        val conversation = vm.allConversations.value.firstOrNull { it.id == source }
+            ?: vm.jarvisConversations.value.firstOrNull { it.id == source }
+            ?: created[source]
+        if (conversation?.agent != agent) return emptyList()
+        val tree = chatTree(vm)
+        if (tree.rootOf(source) != tree.rootOf(destination)) return emptyList()
+        return JarvisController.readChat(source).filter {
+            it.role == MessageRole.ASSISTANT && it.conversationId == source
+        }
+    }
+
+    internal fun matchesCallbackPreview(reply: String, preview: String): Boolean =
+        reply.length > CALLBACK_REPLY_CHARS && replyPreview(reply) == preview
+
     /**
      * The reply text in a callback: whole when it fits, else its start and its end, because a multi-step turn's
      * verdict is at the end. The omission marker names the count and where the full reply is.

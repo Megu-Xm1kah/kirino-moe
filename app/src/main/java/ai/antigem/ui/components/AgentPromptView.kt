@@ -37,7 +37,8 @@ internal data class AgentPromptView(
     /** The prompt after the tag, for a plain agent-to-agent message. */
     val body: String = "",
     val callbackChatId: String? = null,
-    val replyTruncated: Boolean = false
+    val replyTruncated: Boolean = false,
+    val errorKind: String? = null
 )
 
 // "[from codex chat 1234-…]" at the very start; the rest is the prompt. Only a known harness and a
@@ -74,7 +75,12 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
     // only the trailing Details line ChatMcp appends is plumbing: a reply may quote one itself
     val detailsAt = trailingDetailsAt(payload)
     val useful = if (detailsAt >= 0) payload.substring(0, detailsAt) else payload
-    val lines = useful.lines()
+    val fields = useful.removeSuffix("\n")
+    val errorKind = fields.substringAfterLast('\n').removePrefix("error_kind: ").takeIf {
+        fields.endsWith("\nerror_kind: $it") && it in setOf("quota", "cooldown", "auth", "offline")
+    }
+    val body = if (errorKind == null) fields else fields.substringBeforeLast('\n')
+    val lines = body.lines()
 
     // the header lines in the order they are written: head, chat, status, [waiting], [latest reply + body]
     var at = 0
@@ -121,7 +127,7 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
                 at++
             }
             line.startsWith(REPLY_PREFIX) -> {
-                latestReply = lines.drop(at).joinToString("\n").removePrefix(REPLY_PREFIX).trim()
+                latestReply = body.substringAfter("\n$REPLY_PREFIX").trim()
                 at = lines.size
             }
             line.isBlank() -> at++
@@ -143,7 +149,8 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
         latestReply = latestReply,
         waiting = waiting,
         callbackChatId = if (strictCallback) chatId else null,
-        replyTruncated = truncated
+        replyTruncated = truncated,
+        errorKind = errorKind
     )
 }
 
@@ -169,6 +176,7 @@ internal fun agentPromptDisplay(view: AgentPromptView): String {
     return listOfNotNull(
         view.title.takeIf { it.isNotBlank() },
         status.takeIf { it.isNotBlank() },
+        view.errorKind?.let { "error_kind: $it" },
         view.latestReply.takeIf { it.isNotBlank() }?.let { L.components.messageBubble.latestReply + "\n" + it },
         view.waiting.takeIf { it.isNotBlank() }?.let { L.components.messageBubble.waitingOn(it) }
     ).joinToString("\n\n")
