@@ -25,7 +25,7 @@ import androidx.compose.ui.graphics.Color
 @Composable
 internal fun AppearanceCard(cardBg: Color, cardBorder: BorderStroke, content: @Composable ColumnScope.() -> Unit) {
     Surface(shape = RoundedCornerShape(16.dp), color = cardBg, border = cardBorder) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             content = content)
     }
 }
@@ -58,8 +58,9 @@ internal fun WorkspaceOverlaysSection(cardBg: Color, cardBorder: BorderStroke) {
     AppearanceCard(cardBg, cardBorder) {
         Text(L.settings.studio.overlaysPreviewTitle, style = MaterialTheme.typography.titleMedium)
         val theme = ThemeManager.current
-        ThemeDraftPreview(theme, theme.appearance ?: ThemeAppearance(), scene,
-            Modifier.fillMaxWidth().height(220.dp), instantBlur = true, interactive = true)
+        var source by remember { mutableStateOf(ai.antigem.ui.studio.StudioDataSource.LIVE_CHAT) }
+        AppearancePreview(theme, theme.appearance ?: ThemeAppearance(), scene,
+            ChatPreviewScenario.RICH, source, { source = it })
         PreviewChoices(scene, listOf(
             PreviewScene.SIDEBAR to L.settings.studio.sceneHistory,
             PreviewScene.CORE to L.settings.studio.sceneCore,

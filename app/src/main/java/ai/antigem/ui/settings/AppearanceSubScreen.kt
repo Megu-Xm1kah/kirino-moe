@@ -35,8 +35,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.preferences.AuthPreferences
-import ai.antigem.data.preferences.ExperimentalLayoutSetting
-import ai.antigem.ui.chat.experimentalLayoutEnabled
 import ai.antigem.theme.*
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -84,7 +82,6 @@ internal fun appearanceTabForSearchTitle(title: String?): AppearanceTab? = when 
     L.settings.dialog.chatTextSize,
     L.settings.dialog.groupAgentSteps,
     L.settings.dialog.foldAfterStepsInARow,
-    L.settings.dialog.experimentalLayout,
     L.settings.dialog.showMessageStats,
     L.settings.dialog.showReplyCost,
     L.workspacePanel.dense,
@@ -161,9 +158,9 @@ internal fun AppearanceSubScreen(
                     AppearanceTab.BARS -> L.settings.studio.appearanceTabBars to Icons.Outlined.Menu
                 }
                 val active = selectedTab == tab
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                    .background(if (active) windowColors.primary.copy(alpha = .16f) else Color.Transparent)
-                    .selectable(active, role = Role.Tab) { selectedTab = tab }.padding(6.dp),
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                    .background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                    .selectable(active, role = Role.Tab) { selectedTab = tab }.heightIn(min = 48.dp).padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(icon, null, Modifier.size(18.dp))
                     Text(title, style = MaterialTheme.typography.labelSmall,
@@ -171,8 +168,8 @@ internal fun AppearanceSubScreen(
                 }
             }
         }
-        Column(Modifier.fillMaxSize().bouncyVerticalScroll(scrolls[selectedTab.ordinal]).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.fillMaxSize().bouncyVerticalScroll(scrolls[selectedTab.ordinal]).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (selectedTab) {
                 AppearanceTab.OVERLAYS -> WorkspaceOverlaysSection(cardBg, cardBorder)
                 AppearanceTab.TYPOGRAPHY -> TypographySettings(chatFontScale, onSetChatFontScale,
@@ -868,16 +865,16 @@ internal fun TypographySettings(
     var pendingAppFontScale by remember(appFontScale) { mutableFloatStateOf(appFontScale) }
     AppearanceCard(cardBg, cardBorder) {
         val theme = ThemeManager.current
-        ThemeDraftPreview(theme, theme.appearance ?: ThemeAppearance(), PreviewScene.CHAT,
-            Modifier.fillMaxWidth().height(240.dp), fullScreen = false, scenario = scenario,
-            interactive = true, chatDisplay = ChatPreviewDisplay(
+        var source by remember { mutableStateOf(ai.antigem.ui.studio.StudioDataSource.LIVE_CHAT) }
+        AppearancePreview(theme, theme.appearance ?: ThemeAppearance(), PreviewScene.CHAT,
+            scenario, source, { source = it }, chatDisplay = ChatPreviewDisplay(
                 fontScale = chatFontScale, appFontScale = pendingAppFontScale,
                 appliedAppFontScale = appFontScale,
                 // The preview conversation contains three agent steps.
                 groupAgentSteps = groupAgentSteps && groupStepsMin <= 3,
                 showMessageStats = showMessageStats, showReplyCost = showReplyCost,
                 densePills = panels.dense, contextFirst = panels.contextFirst))
-        PreviewChoices(scenario, listOf(
+        if (source == ai.antigem.ui.studio.StudioDataSource.SHOWCASE) PreviewChoices(scenario, listOf(
             ChatPreviewScenario.RICH to L.settings.studio.scenarioRich,
             ChatPreviewScenario.THINKING to L.settings.studio.scenarioThinking,
             ChatPreviewScenario.TOOLS to L.settings.studio.scenarioTools,
@@ -1123,38 +1120,6 @@ internal fun TypographySettings(
                     }
                 }
             }
-        }
-        HorizontalDivider()
-        val context = LocalContext.current
-        val experimental = experimentalLayoutEnabled()
-        val setExperimental: (Boolean) -> Unit = { ExperimentalLayoutSetting.set(context, it) }
-        Row(
-            modifier = Modifier
-                .searchableSetting(
-                    SettingsSection.APPEARANCE, L.settings.dialog.experimentalLayout,
-                    hint = L.settings.dialog.experimentalLayoutHelp, keywords = "chat workers session"
-                )
-                .fillMaxWidth()
-                .padding(16.dp)
-                .toggleRowSemantics(experimental, setExperimental),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(L.settings.dialog.experimentalLayout, fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(2.dp))
-                Text(L.settings.dialog.experimentalLayoutHelp, fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-            }
-            Switch(
-                checked = experimental,
-                modifier = Modifier.mergedIntoRow(),
-                onCheckedChange = setExperimental,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = windowColors.primary
-                )
-            )
         }
         HorizontalDivider()
         Row(

@@ -3,6 +3,23 @@ package ai.antigem.ui.settings
 import ai.antigem.theme.PreviewScene
 import ai.antigem.theme.ChatPreviewScenario
 import ai.antigem.theme.ThemeDraftPreview
+import ai.antigem.theme.ChatPreviewDisplay
+import ai.antigem.theme.previewUiFontMultiplier
+import ai.antigem.ui.studio.StudioDataSource
+import ai.antigem.ui.studio.StudioLivePreview
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
@@ -108,11 +125,10 @@ fun ThemeAppearanceSettings(
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
-                Box(Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp))) {
-                    ThemeDraftPreview(theme, appearance, scene, Modifier.fillMaxSize(), fullScreen = false,
-                        scenario = scenario, interactive = true)
-                }
-                PreviewChoices(scene, scenario, { scene = it }, { scenario = it })
+                var source by remember { mutableStateOf(StudioDataSource.LIVE_CHAT) }
+                AppearancePreview(theme, appearance, scene, scenario, source, { source = it })
+                PreviewChoices(scene, scenario, { scene = it }, { scenario = it },
+                    includeDialog = true, showScenarios = source == StudioDataSource.SHOWCASE)
                 Column {
                     if (dirty) {
                         Text(
@@ -171,12 +187,72 @@ fun ThemeAppearanceSettings(
 }
 
 @Composable
+internal fun AppearancePreview(
+    theme: AppTheme,
+    appearance: ThemeAppearance,
+    scene: PreviewScene,
+    scenario: ChatPreviewScenario,
+    source: StudioDataSource,
+    onSource: (StudioDataSource) -> Unit,
+    chatDisplay: ChatPreviewDisplay? = null
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val live = source == StudioDataSource.LIVE_CHAT
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AppearanceChoice(L.nativestudio.live, live) { onSource(StudioDataSource.LIVE_CHAT) }
+            AppearanceChoice(L.nativestudio.demo, !live) { onSource(StudioDataSource.SHOWCASE) }
+        }
+        IconButton(onClick = { expanded = true }) {
+            Icon(Icons.Outlined.OpenInFull, L.components.codeBlock.fullscreen)
+        }
+    }
+    val canvas: @Composable () -> Unit = {
+        if (!live && chatDisplay != null) {
+            ThemeDraftPreview(theme, appearance, scene, Modifier.fillMaxSize(), fullScreen = true,
+                scenario = scenario, interactive = expanded, chatDisplay = chatDisplay, showDockedBar = false)
+        } else {
+            val density = LocalDensity.current
+            val ratio = chatDisplay?.let { previewUiFontMultiplier(it) } ?: 1f
+            CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale * ratio)) {
+                StudioLivePreview(theme, appearance, scene, scenario, source, interactive = expanded,
+                    modifier = Modifier.fillMaxSize())
+            }
+        }
+    }
+    val height = (LocalConfiguration.current.screenHeightDp * .46f).coerceIn(300f, 460f).dp
+    Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(14.dp)).clearAndSetSemantics { }) {
+        if (!expanded) canvas()
+        // Block embedded controls without consuming the parent settings scroll.
+        Box(Modifier.matchParentSize().pointerInput(Unit) {
+            awaitPointerEventScope { while (true) awaitPointerEvent() }
+        })
+    }
+    if (expanded) {
+        Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(
+            usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn
+        )) {
+            Surface(Modifier.fillMaxSize()) {
+                Column {
+                    TextButton(onClick = { expanded = false }, modifier = Modifier.align(Alignment.End)) {
+                        Text(L.common.close)
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) { canvas() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun PreviewChoices(
     scene: PreviewScene,
     scenario: ChatPreviewScenario,
     onScene: (PreviewScene) -> Unit,
     onScenario: (ChatPreviewScenario) -> Unit,
-    includeDialog: Boolean = false
+    includeDialog: Boolean = false,
+    showScenarios: Boolean = true
 ) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         listOf(
@@ -191,7 +267,7 @@ internal fun PreviewChoices(
             if (includeDialog || item != PreviewScene.DIALOG) AppearanceChoice(label, scene == item) { onScene(item) }
         }
     }
-    if (scene in listOf(PreviewScene.CHAT, PreviewScene.SIDEBAR, PreviewScene.CORE, PreviewScene.SHEET, PreviewScene.DIALOG)) {
+    if (showScenarios && scene in listOf(PreviewScene.CHAT, PreviewScene.SIDEBAR, PreviewScene.CORE, PreviewScene.SHEET, PreviewScene.DIALOG)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             listOf(
                 ChatPreviewScenario.RICH to L.settings.studio.scenarioRich,
@@ -225,7 +301,7 @@ internal fun AppearanceChoice(label: String, selected: Boolean, enabled: Boolean
                 RoundedCornerShape(14.dp)
             )
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 9.dp)
+            .padding(horizontal = 11.dp, vertical = 8.dp)
     )
 }
 
@@ -294,7 +370,7 @@ internal fun AppearanceSlider(
         Slider(
             state = sliderState,
             onValueChange = { if (enabled) onChange(it.coerceIn(range.start, range.endInclusive)) },
-            modifier = Modifier.fillMaxWidth().height(48.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp).semantics { contentDescription = title },
             enabled = enabled,
             onValueChangeFinished = onChangeFinished,
             colors = sliderColors,

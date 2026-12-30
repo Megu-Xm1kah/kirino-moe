@@ -2,7 +2,6 @@ package ai.antigem.theme
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.BoxWithConstraints
 import ai.antigem.ui.drawer.drawerFrame
 import ai.antigem.ui.drawer.DETACHED_DRAWER_CORNER_DP
 import androidx.compose.material.icons.outlined.*
@@ -175,11 +174,9 @@ fun ThemeDraftPreview(
             val allowed = DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco)
             val frame = if (fullScreen) modifier.fillMaxSize() else modifier.fillMaxWidth().height(210.dp)
                 .clip(shape).border(1.dp, scheme.outline.copy(alpha = .25f), shape)
-            BoxWithConstraints(frame) {
+            Box(frame) {
                 val density = LocalDensity.current
-                // Scale layout and effect radii together, keeping text rasterized at tile resolution.
-                val scale = if (fullScreen) 1f else minOf(maxHeight / 620.dp, maxWidth / 360.dp).coerceIn(.05f, 1f)
-                CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale * previewUiFontMultiplier(chatDisplay))) {
+                CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale * previewUiFontMultiplier(chatDisplay))) {
                     val blur = if (modal || drawer) Modifier.drawerContentBackdrop(
                         material = material, hasSidebarWallpaper = wallpaper.image != null || wallpaper.art != null,
                         drawerVisible = remember { androidx.compose.runtime.mutableStateOf(true) },

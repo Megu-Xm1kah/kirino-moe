@@ -103,6 +103,7 @@ import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.settings.search.searchableSetting
 import ai.antigem.ui.studio.DualSidebarContainer
 import ai.antigem.ui.studio.StudioDataSource
+import androidx.compose.foundation.selection.selectable
 import ai.antigem.ui.studio.StudioDrawerSide
 import ai.antigem.ui.studio.StudioLivePreview
 import kotlin.math.roundToInt
@@ -198,7 +199,7 @@ internal fun AppearanceEditorDialog(
     var activeSide by remember { mutableStateOf(StudioDrawerSide.NONE) }
     var chromeHidden by remember { mutableStateOf(false) }
     var cropMode by remember { mutableStateOf(false) }
-    var dataSource by remember { mutableStateOf(StudioDataSource.SHOWCASE) }
+    var dataSource by remember { mutableStateOf(StudioDataSource.LIVE_CHAT) }
     var themeQuery by remember { mutableStateOf("") }
     var pendingThemeSwitch by remember { mutableStateOf<AppTheme?>(null) }
     val sectionScroll = androidx.compose.runtime.key(surface, category) { rememberScrollState() }
@@ -377,7 +378,7 @@ internal fun AppearanceEditorDialog(
                                 // Preview data source: Showcase all-elements fixture vs Live Chat read-only snapshot.
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        "PREVIEW SOURCE",
+                                        L.nativestudio.source,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         letterSpacing = 0.7.sp,
@@ -392,8 +393,8 @@ internal fun AppearanceEditorDialog(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         listOf(
-                                            StudioDataSource.SHOWCASE to "Showcase",
-                                            StudioDataSource.LIVE_CHAT to "Live chat"
+                                            StudioDataSource.LIVE_CHAT to L.nativestudio.live,
+                                            StudioDataSource.SHOWCASE to L.nativestudio.demo
                                         ).forEach { (src, label) ->
                                             val active = dataSource == src
                                             Box(
@@ -401,8 +402,8 @@ internal fun AppearanceEditorDialog(
                                                     .weight(1f)
                                                     .clip(RoundedCornerShape(9.dp))
                                                     .background(if (active) windowColors.primary.copy(alpha = 0.18f) else Color.Transparent)
-                                                    .clickable { dataSource = src }
-                                                    .padding(vertical = 7.dp),
+                                                    .selectable(active, role = androidx.compose.ui.semantics.Role.RadioButton) { dataSource = src }
+                                                    .padding(vertical = 10.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(
@@ -1460,7 +1461,7 @@ internal fun AppearanceEditorDialog(
                                         Icon(sceneIcon(previewScene), null, tint = windowColors.primary, modifier = Modifier.size(14.dp))
                                         Text(
                                             if (compareOriginal) L.settings.themeAppearance.showingOriginal
-                                            else "${sceneLabel(previewScene)} · ${if (dataSource == StudioDataSource.LIVE_CHAT) "Live" else "Showcase"}",
+                                            else "${sceneLabel(previewScene)} · ${if (dataSource == StudioDataSource.LIVE_CHAT) L.nativestudio.live else L.nativestudio.demo}",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,

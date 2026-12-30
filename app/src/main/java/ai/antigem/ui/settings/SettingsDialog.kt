@@ -1754,7 +1754,7 @@ private fun UnifiedStudioHeroCard(
             }
             Column(Modifier.weight(1f)) {
                 Text(
-                    "Theme & Appearance Studio",
+                    L.settings.dialog.appearance,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = onSurface,
@@ -1789,7 +1789,7 @@ private fun UnifiedStudioHeroCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(Icons.Outlined.Tune, null, tint = c.primary, modifier = Modifier.size(14.dp))
-                    Text("Studio", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = c.primary)
+                    Text(L.settings.themeAppearance.title, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = c.primary)
                 }
             }
         }

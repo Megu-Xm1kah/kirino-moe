@@ -4,6 +4,7 @@ import ai.antigem.data.agent.ModelProfile
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ThinkingPreference
 import ai.antigem.i18n.L
+import androidx.compose.ui.draw.clipToBounds
 import ai.antigem.theme.AppTheme
 import ai.antigem.theme.CHAT_FONT_TUNING_KEY
 import ai.antigem.theme.CODE_FONT_TUNING_KEY
@@ -174,6 +175,7 @@ internal fun DraftThemeScope(
     ) ?: FontFamily.Monospace
 
     CompositionLocalProvider(
+        ai.antigem.ui.chat.LocalStudioReadOnly provides true,
         LocalIsDarkTheme provides draftTheme.dark,
         LocalWindowTheme provides draftTheme,
         LocalWindowColors provides windowColors,
@@ -227,6 +229,7 @@ internal fun StudioLivePreview(
         Box(
             modifier = modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .background(scheme.background)
         ) {
             if (drawer != null) {
@@ -716,7 +719,7 @@ private fun RealSettingsPreviewCanvas() {
         }
         SettingsRowGroup(
             items = listOf(
-                SettingsRowItem(Icons.Outlined.Palette, windowColors.accentPink, "Theme & Appearance Studio", LocalWindowTheme.current.name) {},
+                SettingsRowItem(Icons.Outlined.Palette, windowColors.accentPink, L.settings.dialog.appearance, LocalWindowTheme.current.name) {},
                 SettingsRowItem(Icons.Outlined.Dns, windowColors.info, L.settings.dialog.whereAgentsRun, L.settings.dialog.online, windowColors.success) {},
                 SettingsRowItem(Icons.Outlined.Terminal, windowColors.accentIndigo, L.common.terminal, L.settings.dialog.local) {},
                 SettingsRowItem(Icons.Outlined.SmartToy, windowColors.primary, L.settings.dialog.agents, L.settings.dialog.allAgents) {}
