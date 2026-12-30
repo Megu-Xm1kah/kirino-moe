@@ -49,6 +49,22 @@ class WorkerActivityTest {
         assertEquals(ToolType.GREP_SEARCH, workerAction(turn, "search"))
     }
 
+    @Test fun nonStreamingTurnRetainsPendingCountersUntilResolved() {
+        for ((status, kind) in listOf("PENDING_APPROVAL" to AttentionHub.APPROVAL,
+            "AWAITING_CHOICE" to AttentionHub.QUESTION)) {
+            fun snapshot(result: String) = workerTurn("child", listOf(prompt,
+                reply.copy(isStreaming = false, toolCalls = listOf(
+                    read.copy(status = "SUCCESS"), edit.copy(status = result)))))
+            val paused = requireNotNull(snapshot(status))
+            assertEquals(kind, paused.waiting)
+            assertEquals(2, paused.tools)
+            assertEquals(2, paused.thoughts)
+            assertFalse(paused.thinking)
+            assertNull(snapshot("SUCCESS"))
+            assertNull(snapshot("REJECTED"))
+        }
+    }
+
     @Test fun pendingRequestsHaveSpecificReasonsAndDoNotCountAsRunning() {
         for ((status, kind) in listOf("PENDING_APPROVAL" to AttentionHub.APPROVAL,
             "AWAITING_CHOICE" to AttentionHub.QUESTION)) {

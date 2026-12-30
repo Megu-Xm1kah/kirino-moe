@@ -7,6 +7,7 @@ import ai.antigem.i18n.L
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.LocalWorkspacePaused
 import ai.antigem.ui.components.rememberReducedMotion
+import ai.antigem.ui.drawer.panelOptions
 import ai.antigem.ui.teams.readableAccentOn
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -17,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
@@ -55,8 +58,6 @@ internal fun workerTurn(id: String, messages: List<ChatMessage>): WorkerTurn? {
             thoughts += blocks.coerceAtLeast(1)
         }
     }
-    // A backend can still contain the entire previous reply while a new send starts.
-    if (!streaming) return null
     val waiting = when (calls.values.lastOrNull {
         it.status == "PENDING_APPROVAL" || it.status == "AWAITING_CHOICE"
     }?.status) {
@@ -64,6 +65,8 @@ internal fun workerTurn(id: String, messages: List<ChatMessage>): WorkerTurn? {
         "AWAITING_CHOICE" -> AttentionHub.QUESTION
         else -> null
     }
+    // A pending request can pause streaming. Otherwise reject the previous completed reply.
+    if (!streaming && waiting == null) return null
     return WorkerTurn(user.id, user.createdAt, calls.size, thoughts,
         calls.values.lastOrNull { it.status == "RUNNING" }?.toolType, thinking,
         calls.values.lastOrNull()?.takeIf { it.status == "SUCCESS" }?.toolType, waiting)
@@ -99,11 +102,11 @@ private fun actionLabel(type: ToolType, live: Boolean): String {
     }
 }
 
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun WorkerActivityRow(session: WorkerSession, worker: Conversation, inline: Boolean) {
     val state = session.activity[worker.id]
-    val paused = LocalWorkspacePaused.current
+    val paused = LocalWorkspacePaused.current || LocalStudioReadOnly.current
     val source = remember(worker.id, worker.agent, paused) {
         if (paused) flowOf<WorkerTurn?>(null)
         else JarvisDriver.workerMessages(worker.id, worker.agent).flatMapLatest { messages ->
@@ -129,7 +132,8 @@ internal fun WorkerActivityRow(session: WorkerSession, worker: Conversation, inl
     }
     val started = turn?.started?.takeIf { it > 0 } ?: state?.started ?: 0L
     val colors = MaterialTheme.colorScheme
-    val style = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
+    val surface = if (inline) colors.background else colors.surfaceContainerHigh
+    val style = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant.readableAccentOn(surface))
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             WorkerMark(session, worker, if (inline) 16.dp else 20.dp)
@@ -138,17 +142,20 @@ internal fun WorkerActivityRow(session: WorkerSession, worker: Conversation, inl
                 else MaterialTheme.typography.bodyMedium)
             if (started > 0 && started <= System.currentTimeMillis()) WorkingClock(started, style, paused)
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        // Measure the label at its natural width so it can move below both counters.
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (turn != null) {
-                val motion = !paused && !rememberReducedMotion()
-                val green = Color(0xFF16A34A).readableAccentOn(colors.surfaceContainerHigh)
+                val motion = !paused && !panelOptions().eco && !rememberReducedMotion() &&
+                    LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value == Lifecycle.State.RESUMED
+                val green = Color(0xFF16A34A).readableAccentOn(surface)
                 val run = "${worker.id}:${turn.id}"
                 LiveCount(run, turn.tools, true, motion, style, green)
                 LiveCount(run, turn.thoughts, false, motion, style, green)
             }
-            Text(label, Modifier.weight(1f), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = if (waiting) LocalWindowColors.current.warning else style.color)
+            Text(label, Modifier.align(Alignment.CenterVertically), style = style, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = if (waiting) LocalWindowColors.current.warning.readableAccentOn(surface) else style.color)
         }
     }
 }
