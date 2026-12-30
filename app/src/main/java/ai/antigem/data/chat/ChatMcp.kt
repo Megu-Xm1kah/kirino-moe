@@ -2199,11 +2199,13 @@ object ChatMcp {
 
     /** Treat the envelope as untrusted. Only read a known peer of the displayed conversation. */
     internal suspend fun callbackHistory(receiver: String, sender: String, agent: AgentKind): List<ChatMessage> {
-        val vm = ChatViewModelHolder.peek() ?: return emptyList()
         val source = resolveId(sender)
         val destination = resolveId(receiver)
-        val open = vm.currentConversation.value?.id ?: return emptyList()
-        if (resolveId(open) != destination || source == destination) return emptyList()
+        if (source == destination) return emptyList()
+        val vm = listOfNotNull(ChatViewModelHolder.peek(), ChatViewModelHolder.peekFloating())
+            .firstOrNull { candidate ->
+                candidate.currentConversation.value?.id?.let { resolveId(it) } == destination
+            } ?: return emptyList()
         val conversation = vm.allConversations.value.firstOrNull { it.id == source }
             ?: vm.jarvisConversations.value.firstOrNull { it.id == source }
             ?: created[source]
