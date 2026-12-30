@@ -6,6 +6,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Schedule
@@ -27,6 +32,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +51,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+
+internal fun queuedCallback(msg: QueuedMessage): AgentPromptView? {
+    if (msg.attachmentCount != 0) return null
+    return parseAgentPrompt(msg.text, strictCallback = true)?.takeIf { it.callbackChatId != null }
+}
 
 /**
  * Messages sent while the agent was working, waiting to be delivered (above the input box).
@@ -56,6 +71,12 @@ fun QueuedMessagesCard(
 ) {
     val talkBackOn = rememberTalkBackOn()
     val windowColors = LocalWindowColors.current
+    val (callbacks, drafts) = remember(messages) {
+        messages.map { it to queuedCallback(it)?.agentName }.partition { it.second != null }
+    }
+    val hasCallbacks = callbacks.isNotEmpty()
+    var expandedIds by remember(hasCallbacks) { mutableStateOf(emptySet<String>()) }
+    val expanded = callbacks.any { it.first.id in expandedIds }
     AnimatedVisibility(
         visible = messages.isNotEmpty(),
         enter = fadeIn() + expandVertically(),
@@ -69,7 +90,18 @@ fun QueuedMessagesCard(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
         ) {
             Column(modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = if (!hasCallbacks) Modifier else Modifier.fillMaxWidth()
+                        .heightIn(min = 40.dp)
+                        .a11yMinTouchTarget(talkBackOn)
+                        .clickable(onClickLabel = if (expanded) L.common.collapse else L.common.expand) {
+                            expandedIds = if (expanded) emptySet() else callbacks.map { it.first.id }.toSet()
+                        }
+                        .semantics {
+                            stateDescription = if (expanded) L.components.a11y.expanded else L.components.a11y.collapsed
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Schedule,
                         contentDescription = null,
@@ -89,14 +121,28 @@ fun QueuedMessagesCard(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = L.components.queuedMessagesCard.sendsWhenTheAgentIsDone,
+                        text = if (hasCallbacks) L.components.messageBubble.callbackAgent(
+                            callbacks.mapNotNull { it.second }.distinct().joinToString(", ")
+                        ) + " (${callbacks.size})" else L.components.queuedMessagesCard.sendsWhenTheAgentIsDone,
+                        modifier = Modifier.weight(1f),
                         fontSize = 12.sp,
                         color = windowColors.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (hasCallbacks) Icon(
+                        if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = windowColors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
-                messages.forEach { msg -> QueuedRow(msg, talkBackOn, onSendNow, onDelete) }
+                drafts.forEach { (msg, _) -> QueuedRow(msg, talkBackOn, onSendNow, onDelete) }
+                if (expanded && hasCallbacks) {
+                    Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
+                        callbacks.forEach { (msg, _) -> QueuedRow(msg, talkBackOn, onSendNow, onDelete) }
+                    }
+                }
             }
         }
     }

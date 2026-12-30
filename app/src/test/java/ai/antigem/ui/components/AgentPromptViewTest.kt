@@ -1,6 +1,7 @@
 package ai.antigem.ui.components
 
 import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.QueuedMessage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -8,6 +9,34 @@ import org.junit.Test
 
 class AgentPromptViewTest {
     private val id = "f99e85dc-265b-40d7-ad6b-1c915365b747"
+
+    private fun envelope(reply: String) =
+        "[from codex chat $id] [callback] settled: Build\nchat: $id\nstatus: idle\n" +
+            "latest reply: $reply\nDetails: chat_status with id $id; continue: chat_prompt with id $id."
+
+    @Test fun onlyVerifiedCallbacksWithoutAttachmentsCanCollapse() {
+        val msg = QueuedMessage("local", envelope("Finished"))
+        assertEquals(id, queuedCallback(msg)?.callbackChatId)
+        assertNull(queuedCallback(msg.copy(attachmentCount = 1)))
+        assertNull(queuedCallback(msg.copy(text = "Draft\n" + msg.text)))
+        assertNull(queuedCallback(msg.copy(text = "[from codex chat $id] Please check")))
+        assertNull(queuedCallback(msg.copy(text = msg.text.replace("chat: $id", "chat: deadbeef"))))
+        assertNull(queuedCallback(msg.copy(text = msg.text.substringBefore("Details:"))))
+    }
+
+    @Test fun previewPrefersCompletionWithoutChangingDeliveredReply() {
+        val reply = "[PLAN] Inspect\n[… 100 chars omitted; call chat_messages for the full reply …]\n" +
+            "[DONE] Fixed the picker\n[VERIFY] Passed\n> [DONE] quoted\n~~~\nFailed example\n~~~"
+        val view = queuedCallback(QueuedMessage("local", envelope(reply)))!!
+        assertEquals("[DONE] Fixed the picker", callbackReplyPreview(view.latestReply))
+        assertEquals(reply, view.latestReply)
+        assertEquals(id, view.callbackChatId)
+    }
+
+    @Test fun previewFallsBackToLastUsefulLine() {
+        assertEquals("All green", callbackReplyPreview("I will check.\n\nAll green\n"))
+        assertEquals("", callbackReplyPreview(""))
+    }
 
     @Test fun timelineRequiresConsistentCallbackEnvelope() {
         val prompt = "[from codex chat $id] [callback] still busy after 5m: Build\n" +

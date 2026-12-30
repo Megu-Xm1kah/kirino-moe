@@ -960,7 +960,7 @@ private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, mo
         if (reply.isNotBlank() || view.waiting.isNotBlank() || view.title.isNotBlank()) {
             if (expanded && reply.isNotBlank()) CallbackMarkdown(reply)
             else if (reply.isNotBlank()) Text(
-                text = reply,
+                text = remember(reply) { callbackReplyPreview(reply) },
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),

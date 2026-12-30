@@ -174,6 +174,35 @@ internal fun agentPromptDisplay(view: AgentPromptView): String {
     ).joinToString("\n\n")
 }
 
+private val outcomeLine = Regex(
+    """^(?:\[(?:done|fail|blocked|answer)]|(?:done|completed|committed|implemented|fixed|resolved|failed|blocked|result|finished)\b)""",
+    RegexOption.IGNORE_CASE
+)
+
+/** Select display text only. The delivered reply remains intact for expansion and copying. */
+internal fun callbackReplyPreview(reply: String): String {
+    var fence: String? = null
+    var outcome: String? = null
+    var last: String? = null
+    for (raw in reply.lineSequence()) {
+        val line = raw.trim()
+        if (fence != null) {
+            if (line.startsWith(fence)) fence = null
+            continue
+        }
+        if (line.startsWith("~~~") || line.startsWith("```")) {
+            fence = line.take(3)
+            continue
+        }
+        if (line.isEmpty() || line.startsWith('>') || line.startsWith("error_kind: ") ||
+            line.startsWith("[… ") || line.startsWith(DETAILS_PREFIX)) continue
+        last = line
+        val plain = line.trimStart('#', '*', '-', ' ').removePrefix("I ").removePrefix("I've ")
+        if (outcomeLine.containsMatchIn(plain)) outcome = line
+    }
+    return outcome ?: last ?: reply
+}
+
 /** One line for a queued-message preview: no "[from …]" tag, no chat id, no plumbing. */
 internal fun agentPromptPreview(content: String): String {
     val view = parseAgentPrompt(content) ?: return content
@@ -181,7 +210,7 @@ internal fun agentPromptPreview(content: String): String {
         listOfNotNull(
             L.components.messageBubble.callbackAgent(view.agentName),
             view.title.takeIf { it.isNotBlank() },
-            view.latestReply.takeIf { it.isNotBlank() }
+            callbackReplyPreview(view.latestReply).ifBlank { view.waiting }.takeIf { it.isNotBlank() }
         ).joinToString(": ")
     } else {
         listOf(view.agentName, view.body).filter { it.isNotBlank() }.joinToString(": ")
