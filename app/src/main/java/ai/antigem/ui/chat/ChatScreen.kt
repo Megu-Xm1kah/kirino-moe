@@ -587,13 +587,7 @@ fun ChatScreen(
     // the chat above a managed one, for the strip (its agent's own parent first, then a summon link)
     remember(context) { ai.antigem.data.preferences.SummonedChatLinks.init(context) }
     val summonedLinks by ai.antigem.data.preferences.SummonedChatLinks.links.collectAsStateWithLifecycle()
-    val readOnlyParentTitle = remember(currentConv?.id, currentConv?.parentConversationId, conversations, jarvisConversations, summonedLinks) {
-        val known = conversations + jarvisConversations
-        // the same rule as the sidebar tree: the agent's own parent when it is listed, else a summon link
-        val native = currentConv?.parentConversationId?.takeIf { pid -> known.any { it.id == pid } }
-        val parentId = native ?: currentConv?.id?.let { summonedLinks[it] }
-        parentId?.let { pid -> known.firstOrNull { it.id == pid }?.title?.takeIf { it.isNotBlank() } }
-    }
+    val readOnlyParentTitle = rememberReadOnlyParentTitle(currentConv, conversations, jarvisConversations, summonedLinks)
     // subagents of the chat on screen (and theirs), newest first: the agents chip of the Claude strip
     val chatSubagents = remember(conversations, currentConv?.id) {
         val root = currentConv?.id
@@ -5444,9 +5438,7 @@ private fun ChatTopBar(
             val titleAgent = currentConv?.agent ?: newChatAgent
             val displayedProjectName = chatProjectName(currentConv, isChatStarted, isCloudChat,
                 isCloudWorkspaceMode, selectedCloudWorkspace, cloudProjects)
-            val showAgentStatus = isLocalToolsInstalled || AuthPreferences.currentRemoteMode ||
-                ai.antigem.data.local.LocalEnvironmentManager.isInstalled(context) ||
-                systemConnectionState.status != ai.antigem.data.remote.SystemStatus.OFFLINE
+            val showAgentStatus = showHeaderStatus(context, isLocalToolsInstalled, systemConnectionState)
 
             val projectMaxWidth = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380) 84.dp else 112.dp
             val statusDescription = L.components.a11y.agentStatusValue(
@@ -5497,15 +5489,8 @@ private fun ChatTopBar(
                 }
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                // Reserve title space before measuring the shortcuts. Crowded headers scroll
-                // instead of shrinking individual hit regions or pushing the title off screen.
                 Row(
-                    modifier = Modifier.layout { measurable, constraints ->
-                        val available = constraints.maxWidth
-                        val reserve = minOf(96.dp.roundToPx(), available / 3)
-                        val controls = measurable.measure(constraints.copy(maxWidth = available - reserve))
-                        layout(controls.width, controls.height) { controls.placeRelative(0, 0) }
-                    }.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.chatHeaderControls(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                 Box {
@@ -5674,8 +5659,7 @@ private fun ChatTopBar(
                 }
                 // the floating window: one tap from any chat, hidden inside the window itself
                 val floatingChatId = currentConv?.id
-                val companionShortcut = ai.antigem.ui.drawer.panelOptions().companionShortcut
-                val openGemini = ai.antigem.companion.chat.LocalOpenCompanion.current?.takeIf { companionShortcut }
+                val openGemini = headerCompanion()
                 if (!isInFloatingWindow && !floatingChatId.isNullOrBlank()) {
                     Spacer(modifier = Modifier.width(4.dp))
                     Box(
@@ -6065,8 +6049,108 @@ private fun chatShortcutIcon(id: String) = when (id) {
 }
 
 @Composable
+private fun rememberReadOnlyParentTitle(
+    currentConv: ai.antigem.domain.model.Conversation?,
+    conversations: List<ai.antigem.domain.model.Conversation>,
+    jarvisConversations: List<ai.antigem.domain.model.Conversation>,
+    summonedLinks: Map<String, String>
+): String? = remember(currentConv?.id, currentConv?.parentConversationId, conversations, jarvisConversations, summonedLinks) {
+    val known = conversations + jarvisConversations
+    // Match the sidebar tree. Prefer a listed native parent, then the summon link.
+    val native = currentConv?.parentConversationId?.takeIf { pid -> known.any { it.id == pid } }
+    val parentId = native ?: currentConv?.id?.let { summonedLinks[it] }
+    parentId?.let { pid -> known.firstOrNull { it.id == pid }?.title?.takeIf { it.isNotBlank() } }
+}
+
+// Reserve title space before measuring the shortcuts. Each header owns its scroll position.
+@Composable
+private fun Modifier.chatHeaderControls(interactive: Boolean = true): Modifier =
+    layout { measurable, constraints ->
+        val available = constraints.maxWidth
+        val reserve = minOf(96.dp.roundToPx(), available / 3)
+        val controls = measurable.measure(constraints.copy(maxWidth = available - reserve))
+        layout(controls.width, controls.height) { controls.placeRelative(0, 0) }
+    }.horizontalScroll(rememberScrollState(), enabled = interactive)
+
+@Composable
+private fun headerCompanion(): (() -> Unit)? {
+    val shortcut = ai.antigem.ui.drawer.panelOptions().companionShortcut
+    return ai.antigem.companion.chat.LocalOpenCompanion.current?.takeIf { shortcut }
+}
+
+private fun showHeaderStatus(
+    context: android.content.Context,
+    installed: Boolean,
+    connection: ai.antigem.data.remote.SystemConnectionState
+) = installed || AuthPreferences.currentRemoteMode ||
+    ai.antigem.data.local.LocalEnvironmentManager.isInstalled(context) ||
+    connection.status != ai.antigem.data.remote.SystemStatus.OFFLINE
+
+// Use production status calculations without binding any server, login or setup actions.
+@Composable
+private fun studioHeaderEntries(
+    vm: ChatViewModel,
+    agent: AgentKind?,
+    remote: Boolean,
+    connection: ai.antigem.data.remote.SystemConnectionState
+): List<ai.antigem.ui.agents.AgentStatusEntry> {
+    val enabled by vm.enabledAgents.collectAsStateWithLifecycle()
+    val server by ai.antigem.data.local.LocalServerManager.status.collectAsStateWithLifecycle()
+    val restarting = server is ai.antigem.data.local.LocalServerStatus.Starting ||
+        server is ai.antigem.data.local.LocalServerStatus.Stopping
+    val agy = if (AgentKind.AGY in enabled) {
+        val cli by ai.antigem.data.remote.BridgeInfo.agyCli.collectAsStateWithLifecycle()
+        val hub by vm.hubStatus.collectAsStateWithLifecycle()
+        val stopped by ai.antigem.data.local.LocalServerManager.stoppedByUser.collectAsStateWithLifecycle()
+        ai.antigem.ui.agents.agyStatusEntry(
+            state = connection, authInfo = vm.agyAuthInfo.collectAsStateWithLifecycle().value,
+            isAuthBusy = vm.isAuthBusy.collectAsStateWithLifecycle().value,
+            // Entering Studio must not restart the chat screen's startup grace timer.
+            inStartupGrace = false, serverRestarting = restarting,
+            notInstalled = ai.antigem.ui.agents.agyNotInstalled(connection, cli),
+            stoppedByUser = hub.stoppedByUser || (stopped && server !is ai.antigem.data.local.LocalServerStatus.Running),
+            onSignIn = {}, onCheckAuth = {}, onRetry = {}, onRestartServer = {}
+        )
+    } else null
+    val claude = if (AgentKind.CLAUDE in enabled) {
+        ai.antigem.ui.agents.claudeStatusEntry(
+            state = vm.claudeAccount.state.collectAsStateWithLifecycle().value,
+            status = vm.claudeAccount.status.collectAsStateWithLifecycle().value,
+            error = vm.claudeAccount.statusError.collectAsStateWithLifecycle().value,
+            serverRestarting = restarting, onSignIn = {}, onSetup = {}, onRestartServer = {}, onRetry = {}
+        )
+    } else null
+    val openCode = if (AgentKind.OPENCODE in enabled) {
+        val backend = if (agent == AgentKind.OPENCODE && remote) vm.remoteOpenCodeBackend else vm.openCodeBackend
+        ai.antigem.ui.agents.openCodeStatusEntry(
+            state = backend.state.collectAsStateWithLifecycle().value,
+            status = backend.status.collectAsStateWithLifecycle().value,
+            serverRestarting = restarting, onSetup = {}, onRestartServer = {}, onRetry = {}
+        )
+    } else null
+    val codex = if (AgentKind.CODEX in enabled) {
+        val backend = if (agent == AgentKind.CODEX && remote) vm.remoteCodexBackend else vm.codexBackend
+        ai.antigem.ui.agents.codexStatusEntry(
+            state = backend.chatState.collectAsStateWithLifecycle().value,
+            status = backend.status.collectAsStateWithLifecycle().value,
+            account = backend.account.collectAsStateWithLifecycle().value,
+            serverRestarting = restarting, onSetup = {}, onSignIn = {}, onRestartServer = {}, onRetry = {}
+        )
+    } else null
+    val dsh = if (AgentKind.DSH in enabled) {
+        ai.antigem.ui.agents.dshStatusEntry(
+            state = vm.dshBackend.state.collectAsStateWithLifecycle().value,
+            status = vm.dshBackend.status.collectAsStateWithLifecycle().value,
+            serverRestarting = restarting, onSetup = {}, onRestartServer = {}, onRetry = {}
+        )
+    } else null
+    return listOfNotNull(agy, claude, openCode, codex, dsh)
+}
+
+@Composable
 private fun StudioHeader(vm: ChatViewModel, list: LazyListState, messages: List<ChatMessage>,
-                         conversation: ai.antigem.domain.model.Conversation?, agent: AgentKind, remote: Boolean) {
+                         conversation: ai.antigem.domain.model.Conversation?, agent: AgentKind, remote: Boolean,
+                         interactive: Boolean) {
     val conversations by vm.conversations.collectAsStateWithLifecycle()
     val items by vm.chatHeaderItems.collectAsStateWithLifecycle()
     val workspace by vm.selectedCloudWorkspace.collectAsStateWithLifecycle()
@@ -6074,6 +6158,11 @@ private fun StudioHeader(vm: ChatViewModel, list: LazyListState, messages: List<
     val cloud = agent == AgentKind.DSH || remote
     val title = chatHeaderTitle(conversation, conversations)
     val project = chatProjectName(conversation, messages.isNotEmpty(), cloud, cloud, workspace, projects)
+    val installed by vm.isLocalToolsInstalled.collectAsStateWithLifecycle(initialValue = false)
+    val connection by vm.systemConnectionState.collectAsStateWithLifecycle()
+    val showStatus = showHeaderStatus(LocalContext.current, installed, connection)
+    val entries = if (showStatus) studioHeaderEntries(vm, conversation?.agent, remote, connection) else emptyList()
+    val companion = headerCompanion() != null
     val maxWidth = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380) 84.dp else 112.dp
     ChatHeaderSurface(
         listState = list, messages = messages,
@@ -6085,15 +6174,24 @@ private fun StudioHeader(vm: ChatViewModel, list: LazyListState, messages: List<
         title = {
             Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { ChatTitleLabel(agent, cloud, title) }
-                Box(Modifier.sizeIn(minWidth = 48.dp, maxWidth = maxWidth, minHeight = 48.dp),
-                    contentAlignment = Alignment.Center) {
-                    ChatProjectLabel(project, messages.isNotEmpty())
-                }
-                if ("core" in items) StudioHeaderIcon(Icons.Outlined.Dashboard)
-                if (!conversation?.id.isNullOrBlank()) StudioHeaderIcon(Icons.Outlined.PictureInPictureAlt)
-                items.forEach { id ->
-                    if (id in listOf("newchat", "ide", "terminal", "browser", "more", "notes", "files", "run")) {
-                        StudioHeaderIcon(chatShortcutIcon(id))
+                Spacer(Modifier.width(6.dp))
+                Row(Modifier.chatHeaderControls(interactive), verticalAlignment = Alignment.CenterVertically) {
+                    if (showStatus && messages.isEmpty()) {
+                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { HeaderAgentHealth(entries) }
+                    }
+                    Box(Modifier.sizeIn(minWidth = 48.dp, maxWidth = maxWidth, minHeight = 48.dp),
+                        contentAlignment = Alignment.Center) {
+                        ChatProjectLabel(project, messages.isNotEmpty(),
+                            hasStatus = showStatus && messages.isNotEmpty(), agentEntries = entries)
+                    }
+                    if ("core" in items) StudioHeaderIcon(Icons.Outlined.Dashboard)
+                    if (!conversation?.id.isNullOrBlank()) {
+                        StudioHeaderIcon(if (companion) Icons.Outlined.AutoAwesome else Icons.Outlined.PictureInPictureAlt)
+                    }
+                    items.forEach { id ->
+                        if (id in listOf("newchat", "ide", "terminal", "browser", "more", "notes", "files", "run")) {
+                            StudioHeaderIcon(chatShortcutIcon(id))
+                        }
                     }
                 }
             }
@@ -6180,7 +6278,7 @@ internal fun StudioChatContent(vm: ChatViewModel, interactive: Boolean) {
         val latch = remember { object : NestedScrollConnection {} }
         Column(Modifier.fillMaxSize().clearAndSetSemantics {}) {
             if (hideHeader) Spacer(Modifier.statusBarsPadding())
-            else StudioHeader(vm, list, messages, conversation, agent, remote)
+            else StudioHeader(vm, list, messages, conversation, agent, remote, interactive)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 ChatFeedSection(
                     viewModel = null, context = LocalContext.current, listState = list,
@@ -6202,10 +6300,16 @@ internal fun StudioChatContent(vm: ChatViewModel, interactive: Boolean) {
                 Box(Modifier.matchParentSize().studioFeedScroll(list, interactive))
             }
             val managed by ai.antigem.data.chat.ChatReadOnly.readOnlyIds.collectAsStateWithLifecycle()
-            if (conversation?.readOnly != true) Box(Modifier.fillMaxWidth().focusProperties { canFocus = false }) {
+            if (conversation?.readOnly == true) {
+                ai.antigem.ui.claude.ReadOnlySubagentNote(conversation?.subagentTypeName)
+            } else Box(Modifier.fillMaxWidth().focusProperties { canFocus = false }) {
                 CompositionLocalProvider(LocalStudioReadOnly provides true) {
                     if (id in managed) {
-                        ReadOnlyViewerBar(null, running, onStop = {}, onTakeOver = {})
+                        val conversations by vm.conversations.collectAsStateWithLifecycle()
+                        val jarvis by vm.jarvisConversations.collectAsStateWithLifecycle()
+                        val links by ai.antigem.data.preferences.SummonedChatLinks.links.collectAsStateWithLifecycle()
+                        val parent = rememberReadOnlyParentTitle(conversation, conversations, jarvis, links)
+                        ReadOnlyViewerBar(parent, running, onStop = {}, onTakeOver = {})
                     } else Column {
                         when (agent) {
                             AgentKind.AGY -> AgyControlsStrip(vm, conversation?.isCloud == true,
