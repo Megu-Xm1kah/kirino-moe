@@ -30,6 +30,9 @@ import ai.antigem.ui.core.coreEdgeSwipe
 import ai.antigem.ui.drawer.scrim
 import ai.antigem.ui.drawer.inlineFocus
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
+import ai.antigem.domain.model.AgentKind
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -5440,57 +5443,9 @@ private fun ChatTopBar(
     }
     // The chat's title on the left, the agents' status dot with the project on the right. A thin line shows
     // under the bar only once messages scroll beneath it.
-    val scrolledUnder by remember(listState) { derivedStateOf { listState.canScrollBackward } }
-    val topBarLineAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (scrolledUnder && messages.isNotEmpty()) 1f else 0f,
-        animationSpec = tween(180),
-        label = "top_bar_line"
-    )
-    val topBarLineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-    val headerStyle = LocalWindowTheme.current.appearance?.componentStyle("topBar")
-    val chatMaterial = remember(headerStyle) { DrawerBackdrop.materialOf(headerStyle) }
-    val headerTint = DrawerBackdrop.tintColorOf(headerStyle)
-    val materialShape: Shape = chatMaterial.cornerDp?.let { DrawerBackdrop.headerShape(it) } ?: RectangleShape
-    val hasBlur = (chatMaterial.blurDp ?: 0.dp) > 0.dp
-    val materialBaseFill = if (!hasBlur && chatMaterial.opacity == null && hasThemeWallpaper()) Color.Transparent
-        else MaterialTheme.colorScheme.background
-    val materialBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-    val explicitHeaderBorder = DrawerBackdrop.hasExplicitBorder(headerStyle)
-    val materialModifier = if (chatMaterial.customized) {
-        Modifier.wallpaperBackdropMaterial(
-            surface = SurfaceKind.CHAT,
-            shape = materialShape,
-            fill = materialBaseFill,
-            opacity = chatMaterial.opacity,
-            borderWidth = 0.dp,
-            borderColor = materialBorderColor,
-            blurDp = chatMaterial.blurDp
-        )
-    } else Modifier
-    TopAppBar(
-        // shorter than Material's 64dp: one line of title and the small project pill need less
-        expandedHeight = 52.dp,
-        modifier = Modifier
-            .then(materialModifier)
-            .appearanceTintBehind(headerTint, materialShape)
-            .appearanceBorder(
-                style = headerStyle,
-                edge = AppearanceEdge.HEADER,
-                shape = materialShape,
-                fallbackColor = materialBorderColor,
-                fallbackWidth = 0.dp
-            )
-            .drawWithContent {
-                drawContent()
-                if (!explicitHeaderBorder && topBarLineAlpha > 0f) {
-                    drawLine(
-                        color = topBarLineColor.copy(alpha = topBarLineColor.alpha * topBarLineAlpha),
-                        start = androidx.compose.ui.geometry.Offset(0f, size.height - 0.5f),
-                        end = androidx.compose.ui.geometry.Offset(size.width, size.height - 0.5f),
-                        strokeWidth = 1f
-                    )
-                }
-            },
+    ChatHeaderSurface(
+        listState = listState,
+        messages = messages,
         title = {
             val displayedChatTitle = remember(currentConv?.title, conversations, currentConv?.id) {
                 val fromList = conversations.firstOrNull { it.id == currentConv?.id }
@@ -5988,12 +5943,171 @@ private fun ChatTopBar(
                 }
             }
         },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatHeaderSurface(
+    listState: LazyListState,
+    messages: List<ChatMessage>,
+    title: @Composable () -> Unit,
+    navigationIcon: @Composable () -> Unit,
+    actions: @Composable RowScope.() -> Unit
+) {
+    val scrolledUnder by remember(listState) { derivedStateOf { listState.canScrollBackward } }
+    val topBarLineAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (scrolledUnder && messages.isNotEmpty()) 1f else 0f,
+        animationSpec = tween(180),
+        label = "top_bar_line"
+    )
+    val topBarLineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val headerStyle = LocalWindowTheme.current.appearance?.componentStyle("topBar")
+    val chatMaterial = remember(headerStyle) { DrawerBackdrop.materialOf(headerStyle) }
+    val headerTint = DrawerBackdrop.tintColorOf(headerStyle)
+    val materialShape: Shape = chatMaterial.cornerDp?.let { DrawerBackdrop.headerShape(it) } ?: RectangleShape
+    val hasBlur = (chatMaterial.blurDp ?: 0.dp) > 0.dp
+    val materialBaseFill = if (!hasBlur && chatMaterial.opacity == null && hasThemeWallpaper()) Color.Transparent
+        else MaterialTheme.colorScheme.background
+    val materialBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+    val explicitHeaderBorder = DrawerBackdrop.hasExplicitBorder(headerStyle)
+    val materialModifier = if (chatMaterial.customized) {
+        Modifier.wallpaperBackdropMaterial(
+            surface = SurfaceKind.CHAT,
+            shape = materialShape,
+            fill = materialBaseFill,
+            opacity = chatMaterial.opacity,
+            borderWidth = 0.dp,
+            borderColor = materialBorderColor,
+            blurDp = chatMaterial.blurDp
+        )
+    } else Modifier
+    TopAppBar(
+        // shorter than Material's 64dp: one line of title and the small project pill need less
+        expandedHeight = 52.dp,
+        modifier = Modifier
+            .then(materialModifier)
+            .appearanceTintBehind(headerTint, materialShape)
+            .appearanceBorder(
+                style = headerStyle,
+                edge = AppearanceEdge.HEADER,
+                shape = materialShape,
+                fallbackColor = materialBorderColor,
+                fallbackWidth = 0.dp
+            )
+            .drawWithContent {
+                drawContent()
+                if (!explicitHeaderBorder && topBarLineAlpha > 0f) {
+                    drawLine(
+                        color = topBarLineColor.copy(alpha = topBarLineColor.alpha * topBarLineAlpha),
+                        start = androidx.compose.ui.geometry.Offset(0f, size.height - 0.5f),
+                        end = androidx.compose.ui.geometry.Offset(size.width, size.height - 0.5f),
+                        strokeWidth = 1f
+                    )
+                }
+            },
+        title = title,
+        navigationIcon = navigationIcon,
+        actions = actions,
         colors = TopAppBarDefaults.topAppBarColors(
             // see-through over the theme's wallpaper (TEST, see ThemeExtras); a custom material or tint paints its own layer
             containerColor = if (chatMaterial.customized || headerTint != null) Color.Transparent else ai.antigem.theme.chatPartBackground()
         )
     )
 }
+
+/** The visible chat without ChatScreen's lifecycle, navigation, history loads or send bindings.
+ * Only the transparent scroll surface receives gestures. The feed has no mutation target. */
+@Composable
+internal fun StudioChatContent(vm: ChatViewModel, interactive: Boolean) {
+    val conversation by vm.currentConversation.collectAsState()
+    val messages by vm.messages.collectAsState()
+    val modelId by vm.selectedModelId.collectAsState()
+    val models by vm.availableModels.collectAsState()
+    val quotas by vm.quotas.collectAsState()
+    val thinking by vm.thinkingPreference.collectAsState()
+    val streaming by vm.isStreaming.collectAsState()
+    val agent by vm.activeAgent.collectAsState()
+    val hideHeader by vm.chatHeaderHidden.collectAsState()
+    val grouped by vm.groupAgentSteps.collectAsState()
+    val minimum by vm.groupStepsMin.collectAsState()
+    val stats by vm.showMessageStats.collectAsState()
+    val fontScale by vm.chatFontScale.collectAsState(initial = 1f)
+    val model = models.firstOrNull { it.id == modelId || it.key == modelId }
+        ?: AiModel(modelId, modelId.ifBlank { L.chat.screen.chooseModel })
+    val id = conversation?.id.orEmpty()
+    key(id, agent) {
+        val input = remember { TextFieldState() }
+        val groups = remember { mutableStateMapOf<String, Boolean>() }
+        val feedInput = remember(messages, modelId, models) {
+            FeedInput(id, messages, modelId, { name ->
+                models.firstOrNull { it.id == name || it.key == name }?.displayName ?: name
+            }, emptyList())
+        }
+        val latest by rememberUpdatedState(feedInput)
+        var snapshot by remember(messages.isEmpty()) { mutableStateOf<FeedSnapshot?>(null) }
+        LaunchedEffect(messages.isEmpty()) {
+            if (messages.isEmpty()) return@LaunchedEffect
+            snapshotFlow { latest }.conflate().collect { request ->
+                snapshot = withContext(Dispatchers.Default) { FeedSnapshot.build(request) }
+            }
+        }
+        val rows = remember(snapshot, grouped, minimum) {
+            StepGroups.apply(snapshot?.rows.orEmpty(), grouped, minimum, emptySet(), snapshot?.messages.orEmpty())
+        }
+        val list = remember(rows.isEmpty()) { LazyListState(rows.size) }
+        val latch = remember { object : NestedScrollConnection {} }
+        Column(Modifier.fillMaxSize().clearAndSetSemantics {}) {
+            if (hideHeader) Spacer(Modifier.statusBarsPadding())
+            else ChatHeaderSurface(
+                listState = list,
+                messages = messages,
+                navigationIcon = { Icon(Icons.Filled.Menu, null, Modifier.padding(horizontal = 12.dp)) },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AgentMark(agent, size = 18.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            conversation?.title?.takeIf { it.isNotBlank() } ?: L.chat.screen.antigravityChat,
+                            fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                actions = {}
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                ChatFeedSection(
+                    viewModel = null, context = LocalContext.current, listState = list,
+                    feedItems = rows, feedWindow = null, latestRowMessages = snapshot?.messages.orEmpty(),
+                    chatFontScale = fontScale, inputState = input, scrollAwayLatch = latch,
+                    currentConv = conversation, selectedModelId = modelId, summarizingModelName = model.displayName,
+                    pendingQueuedUserMessage = null, messageCheckpoints = emptyMap(), artifacts = emptyList(),
+                    showMessageStats = stats, isDevModeEnabled = false, isReadOnlyChat = true,
+                    isAgyChat = agent == AgentKind.AGY, isClaudeChat = agent == AgentKind.CLAUDE,
+                    isOpenCodeChat = agent == AgentKind.OPENCODE, isCodexChat = agent == AgentKind.CODEX,
+                    claudeCompacting = false, agyCompacting = false, showWorkingRow = streaming && rows.lastOrNull() !is ChatFeedItem.AssistantFooter,
+                    openStepGroups = groups, onShowArtifactsDrawerChange = {}, onOpenVoiceTranscriptChange = {},
+                    onPendingMessageActionChange = {}, onRestoreSheetForChange = {}, onShowRawPayloadDialogChange = {},
+                    onCarryingFloatingDraftChange = {}, onUserSentMessage = {}
+                )
+                Box(Modifier.matchParentSize()
+                    .scrollable(list, Orientation.Vertical, enabled = interactive, reverseDirection = true)
+                    .pointerInput(Unit) { detectTapGestures {} })
+            }
+            Box(Modifier.fillMaxWidth()) {
+                ChatInputBar(
+                    selectedModel = model, quota = quotas.firstOrNull { it.modelId == modelId },
+                    thinkingPreference = thinking, textFieldState = input, isStreaming = streaming,
+                    onOpenModelSelector = {}, onOpenThinkingSelector = {}, onSendMessage = {},
+                    onStopStreaming = {}, voiceEnabled = false, voiceNotesEnabled = false
+                )
+                Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures {} })
+            }
+        }
+    }
+}
+
 
 /**
  * The chat's message list: the rows of [feedItems] with the selection layer around them, the working row and
@@ -6002,11 +6116,11 @@ private fun ChatTopBar(
  */
 @Composable
 private fun ChatFeedSection(
-    viewModel: ChatViewModel,
+    viewModel: ChatViewModel?,
     context: android.content.Context,
     listState: androidx.compose.foundation.lazy.LazyListState,
     feedItems: List<ChatFeedItem>,
-    feedWindow: FeedWindowState,
+    feedWindow: FeedWindowState?,
     latestRowMessages: List<ai.antigem.domain.model.ChatMessage>,
     chatFontScale: Float,
     inputState: androidx.compose.foundation.text.input.TextFieldState,
@@ -6119,11 +6233,11 @@ private fun ChatFeedSection(
                                 val agyCheckpoint = isAgyChat && feedItem.message.id.startsWith("checkpoint_")
                                 // only the app's own summary of an Antigravity chat can be edited or removed here: every
                                 // other agent keeps its summary itself (an edit here would change nothing it sees)
-                                val appOwned = isAgyChat && !agyCheckpoint
+                                val appOwned = viewModel != null && isAgyChat && !agyCheckpoint
                                 ActiveContextSummaryCard(
                                     summaryText = feedItem.message.content,
-                                    onEditSummary = if (!appOwned) null else ({ viewModel.updateSummaryMessage(feedItem.message.id, it) }),
-                                    onDeleteSummary = if (!appOwned) null else ({ viewModel.deleteSummaryMessage(feedItem.message.id) }),
+                                    onEditSummary = if (!appOwned) null else ({ viewModel?.updateSummaryMessage(feedItem.message.id, it) }),
+                                    onDeleteSummary = if (!appOwned) null else ({ viewModel?.deleteSummaryMessage(feedItem.message.id) }),
                                     caption = if (agyCheckpoint) feedItem.message.rawContent else null,
                                     markdown = !appOwned
                                 )
@@ -6131,7 +6245,7 @@ private fun ChatFeedSection(
                         }
                     }
                     is ChatFeedItem.Divider -> ai.antigem.ui.components.WaveDivider(label = feedItem.label)
-                    is ChatFeedItem.OlderLoader -> FeedOlderLoaderRow(stopped = feedWindow.olderStopped)
+                    is ChatFeedItem.OlderLoader -> FeedOlderLoaderRow(stopped = feedWindow?.olderStopped == true)
                     is ChatFeedItem.VoiceCall -> ai.antigem.ui.voice.VoiceCallMarker(feedItem) {
                         if (feedItem.live) ai.antigem.data.voice.AgyVoiceCall.setMinimized(false)
                         else onOpenVoiceTranscriptChange(feedItem.record)
@@ -6154,7 +6268,7 @@ private fun ChatFeedSection(
                                     if (willDeleteOutput) {
                                         onPendingMessageActionChange(PendingMessageAction(MessageActionType.EDIT, targetMsg))
                                     } else {
-                                        viewModel.revertAndEditLastUserMessage(targetMsg) { restoredText ->
+                                        viewModel?.revertAndEditLastUserMessage(targetMsg) { restoredText ->
                                             onCarryingFloatingDraftChange(false)
                                             inputState.setTextAndPlaceCursorAtEnd(restoredText)
                                         }
@@ -6167,7 +6281,7 @@ private fun ChatFeedSection(
                                     if (willDeleteOutput) {
                                         onPendingMessageActionChange(PendingMessageAction(MessageActionType.RETRY, targetMsg))
                                     } else {
-                                        viewModel.retryMessage(targetMsg.id)
+                                        viewModel?.retryMessage(targetMsg.id)
                                     }
                                 },
                                 onViewRawPayload = { payloadJson ->
@@ -6202,16 +6316,16 @@ private fun ChatFeedSection(
                                 .stepTimeline(feedItem, rail)
                                 .padding(vertical = 2.dp)
                         ) {
-                            val isTool = feedItem.block is MarkdownBlock.AgentTool
+                            val isTool = viewModel != null && feedItem.block is MarkdownBlock.AgentTool
                             val blockView: @Composable () -> Unit = {
                                 MarkdownBlockView(
                                     block = feedItem.block,
                                     isStreaming = feedItem.isLast && feedItem.messageId == streamingId,
-                                    onApproveTool = if (isTool) { { toolCall -> viewModel.approveAndExecuteTerminalTool(toolCall, feedItem.messageId) } } else null,
-                                    onRejectTool = if (isTool) { { toolCall -> if (toolCall.toolType == ToolType.ASK_CHOICE) viewModel.cancelUserChoices(toolCall, feedItem.messageId) else viewModel.rejectTerminalTool(toolCall, feedItem.messageId) } } else null,
-                                    onTerminateTool = if (isTool) { { toolCall -> viewModel.terminateRunningTerminalTool(toolCall, feedItem.messageId) } } else null,
-                                    onSubmitChoices = if (isTool) { { toolCall, responses, summaryPayload -> viewModel.submitUserChoices(toolCall, feedItem.messageId, responses, summaryPayload) } } else null,
-                                    onSkipChoices = if (isTool) { { toolCall, responses -> viewModel.skipUserChoices(toolCall, feedItem.messageId, responses) } } else null
+                                    onApproveTool = if (isTool) { { toolCall -> viewModel?.approveAndExecuteTerminalTool(toolCall, feedItem.messageId) } } else null,
+                                    onRejectTool = if (isTool) { { toolCall -> if (toolCall.toolType == ToolType.ASK_CHOICE) viewModel?.cancelUserChoices(toolCall, feedItem.messageId) else viewModel?.rejectTerminalTool(toolCall, feedItem.messageId) } } else null,
+                                    onTerminateTool = if (isTool) { { toolCall -> viewModel?.terminateRunningTerminalTool(toolCall, feedItem.messageId) } } else null,
+                                    onSubmitChoices = if (isTool) { { toolCall, responses, summaryPayload -> viewModel?.submitUserChoices(toolCall, feedItem.messageId, responses, summaryPayload) } } else null,
+                                    onSkipChoices = if (isTool) { { toolCall, responses -> viewModel?.skipUserChoices(toolCall, feedItem.messageId, responses) } } else null
                                 )
                             }
                             // The chat's text selection (feedselect): text, code and details blocks flow
@@ -6247,7 +6361,7 @@ private fun ChatFeedSection(
                             isDevModeEnabled = isDevModeEnabled,
                             canRetry = !isReadOnlyChat,
                             onRetry = { targetMsg ->
-                                viewModel.retryMessage(targetMsg.id)
+                                viewModel?.retryMessage(targetMsg.id)
                                 onUserSentMessage()
                             },
                             onViewRawPayload = { payloadJson ->
@@ -6264,24 +6378,24 @@ private fun ChatFeedSection(
                                 modelId = selectedModelId,
                                 showStats = showMessageStats,
                                 isDevModeEnabled = isDevModeEnabled,
-                                onApproveTool = { toolCall, msgId ->
-                                    viewModel.approveAndExecuteTerminalTool(toolCall, msgId)
+                                onApproveTool = if (viewModel == null) null else { toolCall, msgId ->
+                                    viewModel?.approveAndExecuteTerminalTool(toolCall, msgId)
                                 },
-                                onRejectTool = { toolCall, msgId ->
+                                onRejectTool = if (viewModel == null) null else { toolCall, msgId ->
                                     if (toolCall.toolType == ToolType.ASK_CHOICE) {
-                                        viewModel.cancelUserChoices(toolCall, msgId)
+                                        viewModel?.cancelUserChoices(toolCall, msgId)
                                     } else {
-                                        viewModel.rejectTerminalTool(toolCall, msgId)
+                                        viewModel?.rejectTerminalTool(toolCall, msgId)
                                     }
                                 },
-                                onTerminateTool = { toolCall, msgId ->
-                                    viewModel.terminateRunningTerminalTool(toolCall, msgId)
+                                onTerminateTool = if (viewModel == null) null else { toolCall, msgId ->
+                                    viewModel?.terminateRunningTerminalTool(toolCall, msgId)
                                 },
-                                onSubmitChoices = { toolCall, msgId, responses, summaryPayload ->
-                                    viewModel.submitUserChoices(toolCall, msgId, responses, summaryPayload)
+                                onSubmitChoices = if (viewModel == null) null else { toolCall, msgId, responses, summaryPayload ->
+                                    viewModel?.submitUserChoices(toolCall, msgId, responses, summaryPayload)
                                 },
-                                onSkipChoices = { toolCall, msgId, responses ->
-                                    viewModel.skipUserChoices(toolCall, msgId, responses)
+                                onSkipChoices = if (viewModel == null) null else { toolCall, msgId, responses ->
+                                    viewModel?.skipUserChoices(toolCall, msgId, responses)
                                 },
                                 summarizingModelName = summarizingModelName,
                                 pendingQueuedUserMessage = pendingQueuedUserMessage,

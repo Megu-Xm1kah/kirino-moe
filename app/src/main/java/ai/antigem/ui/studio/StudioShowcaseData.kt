@@ -10,7 +10,6 @@ import ai.antigem.domain.model.TokenUsage
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.domain.model.ToolType
 import ai.antigem.theme.ChatPreviewScenario
-import ai.antigem.ui.chat.ChatViewModelHolder
 
 /** Whether the Studio live canvas renders the curated all-elements showcase or a read-only snapshot of the user's live chat. */
 internal enum class StudioDataSource {
@@ -38,30 +37,6 @@ internal object StudioShowcaseData {
         baseName = "Gemini Neon",
         tier = "High"
     )
-
-    fun liveMessagesOrNull(): List<ChatMessage>? =
-        ChatViewModelHolder.peek()?.messages?.value?.takeIf { it.isNotEmpty() }
-
-    fun liveTitleOrDefault(source: StudioDataSource): String = when (source) {
-        StudioDataSource.LIVE_CHAT ->
-            ChatViewModelHolder.peek()?.currentConversation?.value?.title?.takeIf { it.isNotBlank() }
-                ?: "Kirino theme studio"
-        StudioDataSource.SHOWCASE -> "Kirino theme studio"
-    }
-
-    fun liveAgentOrDefault(source: StudioDataSource): AgentKind = when (source) {
-        StudioDataSource.LIVE_CHAT ->
-            ChatViewModelHolder.peek()?.currentConversation?.value?.agent ?: AgentKind.AGY
-        StudioDataSource.SHOWCASE -> AgentKind.AGY
-    }
-
-    fun liveConversationsOrShowcase(source: StudioDataSource): List<Conversation> {
-        if (source == StudioDataSource.LIVE_CHAT) {
-            val live = ChatViewModelHolder.peek()?.conversations?.value
-            if (!live.isNullOrEmpty()) return live.take(12)
-        }
-        return showcaseConversations
-    }
 
     val showcaseConversations: List<Conversation> = listOf(
         Conversation(
@@ -102,14 +77,6 @@ internal object StudioShowcaseData {
             agent = AgentKind.DSH
         )
     )
-
-    fun messagesFor(source: StudioDataSource, scenario: ChatPreviewScenario): Pair<List<ChatMessage>, Boolean> {
-        if (source == StudioDataSource.LIVE_CHAT) {
-            val live = liveMessagesOrNull()
-            if (live != null) return live to true
-        }
-        return showcaseMessages(scenario) to false
-    }
 
     fun showcaseMessages(scenario: ChatPreviewScenario): List<ChatMessage> {
         val readTool = ToolCall(

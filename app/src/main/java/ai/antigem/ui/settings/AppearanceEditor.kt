@@ -107,6 +107,12 @@ import ai.antigem.ui.studio.StudioDrawerSide
 import ai.antigem.ui.studio.StudioLivePreview
 import kotlin.math.roundToInt
 
+internal fun PreviewScene.inspectorSurface(): AppearanceSurface = when (this) {
+    PreviewScene.CORE, PreviewScene.SIDEBAR -> AppearanceSurface.SIDEBAR
+    PreviewScene.TERMINAL -> AppearanceSurface.TERMINAL
+    else -> AppearanceSurface.CHAT
+}
+
 private enum class AppearanceCategory { EFFECTS, WALLPAPER, SURFACE, COLORS, FOCUS, FONTS, COMPONENTS, LAYOUT, MORE }
 
 private fun categoryLabel(category: AppearanceCategory): String = when (category) {
@@ -300,7 +306,7 @@ internal fun AppearanceEditorDialog(
             Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                 val canCrop = !compareOriginal &&
                     cropMode &&
-                    previewScene.toSurfaceKind() == surfaceKind &&
+                    previewScene.inspectorSurface().toSurfaceKind() == surfaceKind &&
                     previewAspect != null
                 val cropBaseStyle = displayed?.style ?: effective
                 val gestureModifier = if (canCrop) {
@@ -438,6 +444,8 @@ internal fun AppearanceEditorDialog(
                                                 Surface(
                                                     onClick = {
                                                         previewScene = sc
+                                                        surface = sc.inspectorSurface()
+                                                        cropMode = false
                                                         activeSide = StudioDrawerSide.NONE
                                                     },
                                                     shape = RoundedCornerShape(10.dp),
@@ -719,8 +727,10 @@ internal fun AppearanceEditorDialog(
                                                 category = item
                                                 if (item == AppearanceCategory.FOCUS && previewScene == PreviewScene.TERMINAL) {
                                                     previewScene = PreviewScene.SIDEBAR
+                                                    surface = AppearanceSurface.SIDEBAR
                                                 }
-                                                if (item == AppearanceCategory.WALLPAPER) {
+                                                if (item == AppearanceCategory.WALLPAPER &&
+                                                    previewScene.inspectorSurface().toSurfaceKind() != surfaceKind) {
                                                     previewScene = surfaceKind.toPreviewScene()
                                                 }
                                             }

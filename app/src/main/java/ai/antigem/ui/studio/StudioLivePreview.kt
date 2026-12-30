@@ -10,6 +10,13 @@ import ai.antigem.theme.CODE_FONT_TUNING_KEY
 import ai.antigem.theme.ChatPreviewScenario
 import ai.antigem.theme.ComponentStyles
 import ai.antigem.theme.DrawerBackdrop
+import ai.antigem.theme.drawerContentBackdrop
+import ai.antigem.theme.hasSurfaceWallpaper
+import ai.antigem.theme.rememberSurfaceMaterial
+import ai.antigem.theme.themeWallpaper
+import ai.antigem.ui.chat.StudioChatContent
+import ai.antigem.ui.core.StudioCoreDrawer
+import ai.antigem.ui.drawer.StudioHistoryDrawer
 import ai.antigem.theme.LocalChatFontFamily
 import ai.antigem.theme.LocalChatFontTuning
 import ai.antigem.theme.LocalCodeFontTuning
@@ -184,10 +191,13 @@ internal fun DraftThemeScope(
     }
 }
 
-/**
- * Full-screen live preview inside Theme Studio backed by real Kirino UI components rather than mimic placeholders.
- * Core and Terminal scenes delegate to [ThemeDraftPreview] which renders the real ANSI terminal palette and Core grid.
- */
+internal fun StudioDataSource.liveDrawer(scene: PreviewScene): FocusTarget? =
+    if (this != StudioDataSource.LIVE_CHAT) null else when (scene) {
+        PreviewScene.SIDEBAR -> FocusTarget.History
+        PreviewScene.CORE -> FocusTarget.Core
+        else -> null
+    }
+
 @Composable
 internal fun StudioLivePreview(
     theme: AppTheme,
@@ -198,7 +208,8 @@ internal fun StudioLivePreview(
     interactive: Boolean,
     modifier: Modifier = Modifier
 ) {
-    if (scene == PreviewScene.CORE || scene == PreviewScene.TERMINAL) {
+    val drawer = dataSource.liveDrawer(scene)
+    if ((scene == PreviewScene.CORE && drawer == null) || scene == PreviewScene.TERMINAL) {
         ThemeDraftPreview(
             theme = theme,
             appearance = appearance,
@@ -218,16 +229,15 @@ internal fun StudioLivePreview(
                 .fillMaxSize()
                 .background(scheme.background)
         ) {
-            when (scene) {
+            if (drawer != null) {
+                LiveChatCanvas(interactive = false, drawer = drawer)
+            } else when (scene) {
                 PreviewScene.CHAT -> RealChatPreviewCanvas(
                     scenario = scenario,
                     dataSource = dataSource,
                     interactive = interactive
                 )
-                PreviewScene.SIDEBAR -> RealHistoryOverlayPreview(
-                    scenario = scenario,
-                    dataSource = dataSource
-                )
+                PreviewScene.SIDEBAR -> ShowcaseHistoryPreview(scenario)
                 PreviewScene.SETTINGS -> RealSettingsPreviewCanvas()
                 PreviewScene.SHEET -> RealSheetOverlayPreview(
                     scenario = scenario,
@@ -237,12 +247,37 @@ internal fun StudioLivePreview(
                     scenario = scenario,
                     dataSource = dataSource
                 )
-                else -> RealChatPreviewCanvas(
-                    scenario = scenario,
-                    dataSource = dataSource,
-                    interactive = interactive
-                )
+                PreviewScene.CORE, PreviewScene.TERMINAL -> Unit
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveChatCanvas(interactive: Boolean, drawer: FocusTarget? = null) {
+    val vm = ChatViewModelHolder.peek()
+    Box(Modifier.fillMaxSize()) {
+        val backdrop = if (drawer == null) Modifier else {
+            val panels = panelOptions()
+            Modifier.drawerContentBackdrop(
+                material = rememberSurfaceMaterial(SurfaceKind.SIDEBAR),
+                hasSidebarWallpaper = hasSurfaceWallpaper(SurfaceKind.SIDEBAR),
+                drawerVisible = remember(drawer) { mutableStateOf(drawer == FocusTarget.History) },
+                materialBlurDisabled = rememberMaterialBlurDisabled() || panels.eco,
+                focusDp = panels.resolved(drawer).radius,
+                coreOpen = drawer == FocusTarget.Core,
+                instant = true,
+                exitMs = panels.exitMs
+            )
+        }
+        Box(Modifier.fillMaxSize().then(backdrop).themeWallpaper()) {
+            if (vm != null) StudioChatContent(vm, interactive)
+        }
+        // Each production drawer owns its scrim.
+        when (drawer) {
+            FocusTarget.History -> StudioHistoryDrawer(vm)
+            FocusTarget.Core -> StudioCoreDrawer(vm)
+            else -> Unit
         }
     }
 }
@@ -253,25 +288,15 @@ private fun RealChatPreviewCanvas(
     dataSource: StudioDataSource,
     interactive: Boolean
 ) {
+    if (dataSource == StudioDataSource.LIVE_CHAT) {
+        LiveChatCanvas(interactive)
+        return
+    }
     val windowColors = LocalWindowColors.current
     val scheme = MaterialTheme.colorScheme
-    val vm = remember { ChatViewModelHolder.peek() }
-    val liveMessagesState = if (dataSource == StudioDataSource.LIVE_CHAT && vm != null) {
-        vm.messages.collectAsState().value
-    } else null
-    val liveConvState = if (dataSource == StudioDataSource.LIVE_CHAT && vm != null) {
-        vm.currentConversation.collectAsState().value
-    } else null
-    val usingLive = dataSource == StudioDataSource.LIVE_CHAT && !liveMessagesState.isNullOrEmpty()
-    val messages = remember(usingLive, liveMessagesState, scenario) {
-        if (usingLive) liveMessagesState!! else StudioShowcaseData.showcaseMessages(scenario)
-    }
-    val title = if (usingLive) {
-        liveConvState?.title?.takeIf { it.isNotBlank() } ?: "Kirino theme studio"
-    } else {
-        "Kirino theme studio"
-    }
-    val agent = if (usingLive) liveConvState?.agent ?: AgentKind.AGY else AgentKind.AGY
+    val messages = remember(scenario) { StudioShowcaseData.showcaseMessages(scenario) }
+    val title = "Kirino theme studio"
+    val agent = AgentKind.AGY
     val openStepGroups = remember(dataSource, scenario) {
         mutableStateMapOf<String, Boolean>().apply {
             // Start expanded in Tools scenario so tool cards + timeline rail are immediately visible.
@@ -343,7 +368,7 @@ private fun RealChatPreviewCanvas(
                 ) {
                     Icon(Icons.Outlined.FolderOpen, null, tint = windowColors.primary, modifier = Modifier.size(13.dp))
                     Text(
-                        if (usingLive) "live" else "kirino",
+                        "kirino",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         color = scheme.onSurface
@@ -495,10 +520,7 @@ private fun RealChatPreviewCanvas(
 }
 
 @Composable
-private fun RealHistoryOverlayPreview(
-    scenario: ChatPreviewScenario,
-    dataSource: StudioDataSource
-) {
+private fun ShowcaseHistoryPreview(scenario: ChatPreviewScenario) {
     val scheme = MaterialTheme.colorScheme
     val windowColors = LocalWindowColors.current
     val draftTheme = LocalWindowTheme.current
@@ -513,17 +535,10 @@ private fun RealHistoryOverlayPreview(
     }
     val focus = panels.resolved(FocusTarget.History)
     val scrimAllowed = DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco)
-    val vm = remember { ChatViewModelHolder.peek() }
-    val liveConvs = if (dataSource == StudioDataSource.LIVE_CHAT && vm != null) {
-        vm.conversations.collectAsState().value
-    } else null
-    val conversations = remember(dataSource, liveConvs) {
-        if (dataSource == StudioDataSource.LIVE_CHAT && !liveConvs.isNullOrEmpty()) liveConvs.take(12)
-        else StudioShowcaseData.showcaseConversations
-    }
+    val conversations = StudioShowcaseData.showcaseConversations
 
     Box(Modifier.fillMaxSize()) {
-        RealChatPreviewCanvas(scenario = scenario, dataSource = dataSource, interactive = false)
+        RealChatPreviewCanvas(scenario, StudioDataSource.SHOWCASE, interactive = false)
         Box(
             Modifier
                 .fillMaxSize()
