@@ -108,7 +108,7 @@ import ai.antigem.i18n.L
  * component-scoped material resolved for "bubbles" with the merged shape and fallback width.
  */
 @Composable
-private fun Modifier.bubbleAppearance(bubbleMaterial: ChatBubbleMaterial, callback: Boolean = false): Modifier {
+private fun Modifier.bubbleAppearance(bubbleMaterial: ChatBubbleMaterial): Modifier {
     val appearance = LocalWindowTheme.current.appearance
     val rawOverride = appearance?.componentOverride("bubbles")
     val style = appearance?.componentStyle("bubbles")
@@ -119,10 +119,8 @@ private fun Modifier.bubbleAppearance(bubbleMaterial: ChatBubbleMaterial, callba
         bubbleMaterial.cornerDp == null
     if (!useComponentMaterial) {
         if (isDefaultMaterial) {
-            val shape = if (callback) RoundedCornerShape(12.dp)
-                else RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 5.dp, bottomStart = 18.dp)
-            val tint = if (callback) MaterialTheme.colorScheme.onSurface else LocalWindowColors.current.primary
-            return clip(shape).background(tint.copy(alpha = if (callback) 0.055f else 0.10f))
+            val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 5.dp, bottomStart = 18.dp)
+            return clip(shape).background(LocalWindowColors.current.primary.copy(alpha = 0.10f))
         }
         return this.chatBubbleBackground(bubbleMaterial)
     }
@@ -518,8 +516,8 @@ fun UserMessageBubble(
             .padding(
                 start = 16.dp,
                 end = 16.dp,
-                top = bubbleMaterial.density.userTop,
-                bottom = bubbleMaterial.density.userBottom
+                top = if (workerCard) 0.dp else bubbleMaterial.density.userTop,
+                bottom = if (workerCard) 0.dp else bubbleMaterial.density.userBottom
             ),
         horizontalAlignment = if (workerCard) Alignment.Start else Alignment.End
     ) {
@@ -542,7 +540,7 @@ fun UserMessageBubble(
             modifier = Modifier
                 .then(if (workerCard) Modifier.fillMaxWidth() else Modifier.widthIn(max = 330.dp))
                 .bringIntoViewRequester(bubbleBringIntoView)
-                .bubbleAppearance(bubbleMaterial, callback = workerCard)
+                .then(if (workerCard) Modifier else Modifier.bubbleAppearance(bubbleMaterial))
                 // TalkBack: the actions under the bubble are also in its actions menu (no need to open the row).
                 // A heading: TalkBack's heading navigation jumps prompt to prompt in a long chat (the reply follows each)
                 .semantics {
@@ -564,10 +562,13 @@ fun UserMessageBubble(
                         }
                     }
                 }
-                .clickable(onClickLabel = if (showUserActions) L.components.a11y.hideMessageActions else L.components.a11y.showMessageActions) { showUserActions = !showUserActions }
-                .padding(
-                    horizontal = if (workerCard) 12.dp else bubbleMaterial.density.contentHorizontal,
-                    vertical = if (workerCard) 8.dp else bubbleMaterial.density.contentVertical
+                .then(
+                    if (workerCard) Modifier else Modifier
+                        .clickable(onClickLabel = if (showUserActions) L.components.a11y.hideMessageActions else L.components.a11y.showMessageActions) { showUserActions = !showUserActions }
+                        .padding(
+                            horizontal = bubbleMaterial.density.contentHorizontal,
+                            vertical = bubbleMaterial.density.contentVertical
+                        )
                 )
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -886,89 +887,55 @@ fun UserMessageBubble(
     }
 }
 
-/**
- * A callback from another agent, kept compact: the sender badge and status share one header row, the task title is
- * one line, and Details opens independently of the timeline's scroll position.
- */
+/** The Details label belongs to the row's single tap target. Navigation is a sibling. */
 @Composable
 private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier: Modifier = Modifier) {
-    val chatId = view.callbackChatId
-    // Studio renders actual feed items but must never open the sender's chat.
+    val chatId = view.callbackChatId ?: return
     val interactive = !LocalStudioReadOnly.current && LocalFeedItem.current != null
-    val windowColors = LocalWindowColors.current
-    val reply = view.latestReply
+    val talkBack = LocalTalkBackOn.current
+    val links = LocalFileLinkHandler.current
     var showDetails by remember(view, receiver) { mutableStateOf(false) }
     var matchedModel by remember(view, receiver) { mutableStateOf<String?>(null) }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Modifier.weight(1f)
+                .then(
+                    if (interactive) Modifier.clickable(onClickLabel = L.common.details, role = Role.Button) {
+                        showDetails = true
+                    } else Modifier
+                )
+                .a11yMinTouchTarget(talkBack)
+                .heightIn(min = 32.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            view.agent?.let { AgentMark(it, size = 22.dp) }
-            Text(
-                view.title.ifBlank { L.components.messageBubble.latestReply },
-                modifier = Modifier.weight(1f),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (chatId != null && interactive) {
-                val links = LocalFileLinkHandler.current
-                IconButton(
-                    onClick = { links.onOpenConversation(chatId) },
-                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(48.dp)
-                ) {
-                    Icon(Icons.Outlined.OpenInNew, L.jarvis.panel.openChat, Modifier.size(16.dp))
-                }
+            view.agent?.let {
+                AgentMark(it, modifier = Modifier.semantics { contentDescription = view.agentName }, size = 18.dp)
             }
-        }
-
-        CallbackMetadata(view, matchedModel)
-        view.errorKind?.let {
-            Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
-        }
-
-        if (view.isCallback) {
-            if (reply.isNotBlank()) Text(
-                text = remember(reply) { callbackReplyPreview(reply) },
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            CompactCallbackMetadata(view, matchedModel, Modifier.weight(1f))
             if (interactive) {
                 Text(
-                    text = L.common.details,
-                    fontSize = 11.5.sp,
+                    L.common.details,
+                    modifier = Modifier.widthIn(max = 84.dp),
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = windowColors.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(role = Role.Button) { showDetails = true }
-                        .a11yMinTouchTarget(LocalTalkBackOn.current)
-                        .widthIn(min = 48.dp)
-                        .padding(vertical = 5.dp, horizontal = 2.dp)
+                    color = LocalWindowColors.current.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
-
-        if (view.waiting.isNotBlank()) {
-            Text(
-                text = L.components.messageBubble.waitingOn(view.waiting),
-                fontSize = 11.5.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+        if (interactive) {
+            IconButton(
+                onClick = { links.onOpenConversation(ai.antigem.data.chat.ChatMcp.resolveId(chatId)) },
+                modifier = Modifier.a11yMinTouchTarget(talkBack).size(36.dp)
+            ) {
+                Icon(Icons.Outlined.OpenInNew, L.jarvis.panel.openChat, Modifier.size(16.dp))
+            }
         }
     }
-    if (interactive && showDetails && chatId != null) {
+    if (interactive && showDetails) {
         CallbackDetails(view, receiver, chatId, matchedModel, onModelMatched = { matchedModel = it }) {
             showDetails = false
         }

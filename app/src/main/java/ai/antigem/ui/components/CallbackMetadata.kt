@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 internal data class CallbackModel(val model: String, val effort: String?)
 
@@ -58,6 +59,47 @@ internal fun callbackOutcome(status: String, waiting: Boolean, error: Boolean, t
     }
 }
 
+private data class OutcomeLabel(val icon: ImageVector, val text: String, val color: Color)
+
+@Composable
+private fun outcomeLabel(outcome: CallbackOutcome): OutcomeLabel {
+    val colors = MaterialTheme.colorScheme
+    val accent = LocalWindowColors.current.primary
+    return when (outcome) {
+        CallbackOutcome.FINISHED -> OutcomeLabel(Icons.Outlined.Flag, L.jarvis.commandCenter.finished, colors.onSurface)
+        CallbackOutcome.WAITING -> OutcomeLabel(Icons.Outlined.Schedule, L.jarvis.commandCenter.waitingForYou, accent)
+        CallbackOutcome.ERROR -> OutcomeLabel(Icons.Outlined.ErrorOutline, L.components.markdown.error, colors.error)
+        CallbackOutcome.BUSY -> OutcomeLabel(Icons.Outlined.Refresh, L.components.chatMcp.busy, accent)
+        CallbackOutcome.UNKNOWN -> OutcomeLabel(Icons.Outlined.HelpOutline, L.settings.companionSheet.infoUnknown, colors.onSurfaceVariant)
+    }
+}
+
+@Composable
+internal fun CompactCallbackMetadata(view: AgentPromptView, matchedModel: String?, modifier: Modifier) {
+    val outcome = outcomeLabel(callbackOutcome(view.status, view.waiting.isNotBlank(), view.errorKind != null, view.timedOut))
+    val info = formatCallbackModel(matchedModel ?: view.workerModel)
+    val level = info.effort ?: view.configuredEffort
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(outcome.icon, outcome.text, Modifier.size(14.dp), tint = outcome.color)
+        Text(
+            view.title.ifBlank { outcome.text }, modifier = Modifier.weight(1.3f),
+            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        if (info.model.isNotBlank()) {
+            Text(info.model, modifier = Modifier.weight(1f), color = muted, fontSize = 11.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (!level.isNullOrBlank()) {
+            if (info.effort == null) {
+                Icon(Icons.Outlined.Tune, L.components.chatTelemetry.configured, Modifier.size(12.dp), tint = muted)
+            }
+            Text(level, modifier = Modifier.widthIn(max = 50.dp), color = muted, fontSize = 11.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
 /** Pass turn-specific effort separately. A worker setting is only a fallback at callback time. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -73,20 +115,13 @@ internal fun CallbackMetadata(
     timedOut: Boolean = false
 ) {
     val info = formatCallbackModel(model, effort)
-    val colors = MaterialTheme.colorScheme
-    val accent = LocalWindowColors.current.primary
+    val outcome = outcomeLabel(callbackOutcome(status, waiting, error, timedOut))
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        when (callbackOutcome(status, waiting, error, timedOut)) {
-            CallbackOutcome.FINISHED -> MetadataItem(Icons.Outlined.Flag, L.jarvis.commandCenter.finished, colors.onSurface)
-            CallbackOutcome.WAITING -> MetadataItem(Icons.Outlined.Schedule, L.jarvis.commandCenter.waitingForYou, accent)
-            CallbackOutcome.ERROR -> MetadataItem(Icons.Outlined.ErrorOutline, L.components.markdown.error, colors.error)
-            CallbackOutcome.BUSY -> MetadataItem(Icons.Outlined.Refresh, L.components.chatMcp.busy, accent)
-            CallbackOutcome.UNKNOWN -> MetadataItem(Icons.Outlined.HelpOutline, L.settings.companionSheet.infoUnknown)
-        }
+        MetadataItem(outcome.icon, outcome.text, outcome.color)
         if (harness.isNotBlank()) MetadataItem(Icons.Outlined.SmartToy, harness, description = L.settings.companionSheet.infoHarness)
         if (info.model.isNotEmpty()) MetadataItem(Icons.Outlined.Memory, info.model, description = L.components.tokenUsageDetails.model)
         if (info.effort != null) {
