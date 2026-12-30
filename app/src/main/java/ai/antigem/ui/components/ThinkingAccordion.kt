@@ -59,9 +59,8 @@ fun ThinkingAccordion(
     )
 
     val previewText = if (isExpanded || isStreaming) "" else remember(thoughtText) {
-        thoughtText.lineSequence()
-            .map { it.trim().removePrefix("#").removePrefix("*").removePrefix("-").trim() }
-            .firstOrNull { it.isNotBlank() } ?: ""
+        val first = thoughtText.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+        ThoughtFormatter().format(first).text.trim().removePrefix("* ").removePrefix("- ")
     }
 
     Column(
@@ -177,8 +176,13 @@ fun ThinkingAccordion(
                 Spacer(modifier = Modifier.width(10.dp))
 
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    val formatter = remember { ThoughtFormatter() }
+                    val formatted = remember(thoughtText) { formatter.format(thoughtText) }
+                    val visible = rememberStreamingThought(formatted.text, isStreaming && isExpanded)
                     Text(
-                        text = rememberStreamingThought(thoughtText, isStreaming && isExpanded),
+                        text = remember(formatted, visible.length) {
+                            formatted.subSequence(0, visible.length)
+                        },
                         fontFamily = FontFamily.SansSerif,
                         fontSize = 12.sp,
                         lineHeight = 17.5.sp,

@@ -35,6 +35,10 @@ internal fun thoughtRevealEnd(source: String, start: Int, ticksLeft: Int): Int {
     if (remaining == 0 || ticksLeft <= 1) return source.length
     val minimum = start + 1 + (remaining - 1) / ticksLeft
     var end = minimum
+    // Include the next word when a tick would otherwise reveal only whitespace.
+    if (source[start].isWhitespace()) {
+        while (end < source.length && end - minimum < 12 && source[end].isWhitespace()) end++
+    }
     while (end < source.length && end - minimum < 12 && !source[end].isWhitespace()) end++
     if (end < source.length && !source[end].isWhitespace()) end = minimum
     return thoughtBoundary(source, start, end)
@@ -96,9 +100,10 @@ internal fun rememberStreamingThought(target: String, streaming: Boolean): Strin
                 withFrameNanos { now ->
                     if (now >= nextTick) {
                         val source = latest
+                        if (source.length <= shown.length) return@withFrameNanos
                         val end = thoughtRevealEnd(source, shown.length, ticks--)
                         shown = source.substring(0, end)
-                        nextTick = now + 30_000_000L
+                        nextTick = now + 40_000_000L
                     }
                 }
             }

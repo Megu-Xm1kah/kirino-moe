@@ -7,6 +7,31 @@ import org.junit.Test
 
 class StreamingThoughtTest {
     @Test
+    fun headingsAndInlineStylesCollapseOnlyProseGaps() {
+        val result = ThoughtFormatter().format("\n## **Plan**\r\n\n  \n\nUse *this* and foo_bar_baz.\n")
+        assertEquals("Plan\n\nUse this and foo_bar_baz.", result.text)
+        assertTrue(result.spanStyles.any { it.start == 0 && it.end == 4 && it.item.fontWeight != null })
+        assertTrue(result.spanStyles.any { it.item.fontStyle != null })
+    }
+
+    @Test
+    fun incrementalFormattingPreservesCodeAndInvalidatesCorrectedLines() {
+        val formatter = ThoughtFormatter()
+        val block = "```kt\n**literal**\n\n\n# code\n```"
+        formatter.format(block.take(10))
+        assertEquals(block, formatter.format(block).text)
+        assertEquals("$block\n**open", formatter.format("$block\n**open").text)
+        assertEquals("$block\nopen", formatter.format("$block\n**open**").text)
+        assertEquals("New\n**x**", formatter.format("# New\n`**x**`").text)
+    }
+
+    @Test
+    fun whitespaceDoesNotConsumeAnEntireRevealTick() {
+        val source = "a\n\n  two more"
+        assertEquals("a\n\n  two", source.take(thoughtRevealEnd(source, 1, 10)))
+    }
+
+    @Test
     fun everyCandidateInsideAnExtendedGraphemeRevealsTheWholeCluster() {
         for (cluster in listOf("👨‍👩‍👧‍👦", "🇵🇭", "e\u0301", "✈️", "👍🏽")) {
             val source = cluster + "x".repeat(80)
