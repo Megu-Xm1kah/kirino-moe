@@ -41,7 +41,6 @@ internal data class WorkerTurn(
 )
 
 private const val AGY_POLL_INTERVAL_MS = 2_500L
-private val thoughtMarker = Regex("<!-- thought(:streaming)?(?::[0-9]+)? -->")
 
 internal data class WorkerRequest(
     val id: String, val agent: AgentKind, val active: Boolean,
@@ -145,12 +144,9 @@ internal fun workerTurn(
         streaming = message.isStreaming
         thinking = false
         message.tokenUsage?.durationMs?.takeIf { it > 0L }?.let { usageDurationMs += it }
-        var blocks = 0
-        for (marker in thoughtMarker.findAll(message.content)) {
-            blocks++
-            thinking = streaming && marker.groups[1] != null
-        }
-        thoughts += if (blocks == 0 && !message.thoughtText.isNullOrBlank()) 1 else blocks
+        val activity = ai.antigem.domain.chat.ChatMarkup.thoughtActivity(message.content, message.thoughtText, streaming)
+        thoughts += activity.count
+        thinking = activity.streaming
     }
     val waiting = when (calls.values.lastOrNull {
         it.status == "PENDING_APPROVAL" || it.status == "AWAITING_CHOICE"

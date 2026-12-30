@@ -3815,11 +3815,6 @@ private fun htmlLinkOpenTagEnd(token: String): Int {
  * Full Markdown block parser supporting:
  * Math ($$, \[\], ```math), Fenced Code, <details><summary>, GFM Tables, Headers (1-6), Images, Task Checklists, Blockquotes, Lists, Dividers, Paragraphs.
  */
-private val THOUGHT_COMMENT_START_REGEX = Regex("^<!--\\s*thought(?:[:\\s]+(streaming))?(?:[:\\s]+(?:duration=)?[\"']?([0-9]+)[\"']?)?\\s*-->$", RegexOption.IGNORE_CASE)
-private val THOUGHT_COMMENT_INLINE_REGEX = Regex("^<!--\\s*thought(?:[:\\s]+(streaming))?(?:[:\\s]+(?:duration=)?[\"']?([0-9]+)[\"']?)?\\s*-->([\\s\\S]*?)<!--\\s*/thought\\s*-->$", RegexOption.IGNORE_CASE)
-private val THOUGHT_COMMENT_END_REGEX = Regex("^<!--\\s*/thought\\s*-->$", RegexOption.IGNORE_CASE)
-private val THOUGHT_TAG_START_REGEX = Regex("^<thought(?:[:\\s]+(streaming))?(?:[:\\s]+(?:duration=)?[\"']?([0-9]+)[\"']?)?>", RegexOption.IGNORE_CASE)
-private val THOUGHT_TAG_END_REGEX = Regex("</thought>$", RegexOption.IGNORE_CASE)
 private val ERROR_COMMENT_START_REGEX = Regex("^<!--\\s*error(?:[:\\s]+([a-zA-Z0-9_-]+))?\\s*-->$", RegexOption.IGNORE_CASE)
 private val ERROR_COMMENT_INLINE_REGEX = Regex("^<!--\\s*error(?:[:\\s]+([a-zA-Z0-9_-]+))?\\s*-->([\\s\\S]*?)<!--\\s*/error\\s*-->$", RegexOption.IGNORE_CASE)
 private val ERROR_COMMENT_END_REGEX = Regex("^<!--\\s*/error\\s*-->$", RegexOption.IGNORE_CASE)
@@ -4039,7 +4034,6 @@ private val INLINE_TAG_STRIP_REGEX = Regex("<[^>]+>")
 private val TABLE_SEP_CELL_REGEX = Regex("^:?-+:?$")
 
 // Line patterns of [parseMarkdownBlocks], compiled once (it used to build each of them again for every line it read).
-private val THOUGHT_DURATION_REGEX = Regex("""(?:duration=|:)([0-9]+)""", RegexOption.IGNORE_CASE)
 private val LINKED_IMAGE_LINE_REGEX = Regex("""^\s*\[!\[(.*?)\]\((.*?)\)\]\((.*?)\)\s*$""", RegexOption.IGNORE_CASE)
 private val VIDEO_LINE_REGEX = Regex("^\\s*!\\[(.*?)\\]\\(([^\\s)]+\\.(?:mp4|webm|mov|m4v|3gp|m3u8)(?:\\?[^\\s)]*)?)\\)\\s*$", RegexOption.IGNORE_CASE)
 private val IMAGE_URL_LINE_REGEX = Regex("""^\s*!\[(.*?)\]\(((?:https?://|file://|content://|data:image/)[^\s)]+)\)\s*$""", RegexOption.IGNORE_CASE)
@@ -4172,97 +4166,11 @@ internal fun parseMarkdownBlocksKotlin(
                 continue
             }
 
-            // -1. Sequential Agent Thought Block <!-- thought -->...<!-- /thought --> or <thought>
-            val thoughtCommentInline = if (trimmedLine.startsWith("<!--") && trimmedLine.contains("thought", ignoreCase = true)) {
-                THOUGHT_COMMENT_INLINE_REGEX.matchEntire(trimmedLine)
-            } else null
-            if (thoughtCommentInline != null) {
-                val isExplicitStreaming = trimmedLine.contains(":streaming", ignoreCase = true) || trimmedLine.contains(" streaming", ignoreCase = true)
-                val durationMs = THOUGHT_DURATION_REGEX.find(trimmedLine)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                    ?: thoughtCommentInline.groupValues.getOrNull(2)?.toLongOrNull()
-                val raw = thoughtCommentInline.groupValues[3].trim()
-                if (raw.isNotBlank()) {
-                    result.add(MarkdownBlock.AgentThought(raw, durationMs, isStreaming = isExplicitStreaming))
-                }
-                i++
-                continue
+            val afterThought = ai.antigem.domain.chat.ChatMarkup.readThought(lines, i) { text, duration, streaming ->
+                result.add(MarkdownBlock.AgentThought(text.ifEmpty { L.components.markdown.thinking }, duration, streaming))
             }
-            val thoughtCommentStart = if (trimmedLine.startsWith("<!--") && trimmedLine.contains("thought", ignoreCase = true)) {
-                THOUGHT_COMMENT_START_REGEX.matchEntire(trimmedLine)
-            } else null
-            val thoughtTagStart = if (thoughtCommentStart == null && trimmedLine.startsWith("<thought", ignoreCase = true)) {
-                THOUGHT_TAG_START_REGEX.find(trimmedLine)
-            } else null
-            val thoughtStartMatch = thoughtCommentStart ?: thoughtTagStart
-            if (thoughtStartMatch != null) {
-                val isCommentThought = thoughtCommentStart != null
-                val isExplicitStreaming = trimmedLine.contains(":streaming", ignoreCase = true) || trimmedLine.contains(" streaming", ignoreCase = true)
-                val durationMs = THOUGHT_DURATION_REGEX.find(trimmedLine)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                    ?: thoughtStartMatch.groupValues.getOrNull(2)?.toLongOrNull()
-                val thoughtLines = mutableListOf<String>()
-
-                if (!isCommentThought && THOUGHT_TAG_END_REGEX.containsMatchIn(trimmedLine)) {
-                    val raw = trimmedLine.replaceFirst(THOUGHT_TAG_START_REGEX, "").replace(THOUGHT_TAG_END_REGEX, "").trim()
-                    if (raw.isNotBlank()) {
-                        result.add(MarkdownBlock.AgentThought(raw, durationMs, isStreaming = isExplicitStreaming))
-                    }
-                    i++
-                    continue
-                }
-
-                if (!isCommentThought) {
-                    val firstLine = trimmedLine.replaceFirst(THOUGHT_TAG_START_REGEX, "").trim()
-                    if (firstLine.isNotBlank()) thoughtLines.add(firstLine)
-                }
-
-                i++
-                var closed = false
-                var fenceOpener = 0
-                while (i < lines.size) {
-                    val curr = lines[i]
-                    val currTrimmed = curr.trim()
-                    if (fenceOpener == 0) {
-                        val ticks = fenceLength(curr)
-                        if (ticks != null) {
-                            fenceOpener = ticks
-                            thoughtLines.add(curr)
-                            i++
-                            continue
-                        }
-                        if (currTrimmed.startsWith("~~~")) {
-                            fenceOpener = -1
-                            thoughtLines.add(curr)
-                            i++
-                            continue
-                        }
-                        if (isCommentThought && THOUGHT_COMMENT_END_REGEX.matches(currTrimmed)) {
-                            closed = true
-                            i++
-                            break
-                        }
-                        if (!isCommentThought && THOUGHT_TAG_END_REGEX.containsMatchIn(currTrimmed)) {
-                            val endContent = currTrimmed.replace(THOUGHT_TAG_END_REGEX, "").trim()
-                            if (endContent.isNotBlank()) thoughtLines.add(endContent)
-                            closed = true
-                            i++
-                            break
-                        }
-                    } else if (fenceOpener > 0 && isFenceClose(curr, fenceOpener)) {
-                        fenceOpener = 0
-                    } else if (fenceOpener < 0 && currTrimmed.startsWith("~~~")) {
-                        fenceOpener = 0
-                    }
-                    thoughtLines.add(curr)
-                    i++
-                }
-
-                val finalThought = thoughtLines.joinToString("\n").trim()
-                val isStreamingThought = isExplicitStreaming || !closed
-                if (finalThought.isNotBlank()) {
-                    result.add(MarkdownBlock.AgentThought(finalThought, durationMs, isStreaming = isStreamingThought))
-                } else if (!closed || isExplicitStreaming) {
-                    result.add(MarkdownBlock.AgentThought(L.components.markdown.thinking, durationMs, isStreaming = true))
-                }
+            if (afterThought > i) {
+                i = afterThought
                 continue
             }
 
@@ -4412,6 +4320,17 @@ internal fun parseMarkdownBlocksKotlin(
                 i++
                 continue
             }
+        }
+
+        // Keep thought-shaped examples literal inside tilde fences too.
+        if (line.trimStart().startsWith("~~~")) {
+            val language = line.trimStart().dropWhile { it == '~' }.trim()
+            val body = mutableListOf<String>()
+            i++
+            while (i < lines.size && !lines[i].trimStart().startsWith("~~~")) body.add(lines[i++])
+            if (i < lines.size) i++
+            result.add(MarkdownBlock.Code(language, body.joinToString("\n")))
+            continue
         }
 
         // 3. Fenced Code block starts: ``` (checks if language is math/latex/katex)
@@ -4694,7 +4613,10 @@ fun parseMarkdownBlocks(
     rawText: String,
     toolCalls: List<ai.antigem.domain.model.ToolCall> = emptyList()
 ): List<MarkdownBlock> {
-    if (NativeMarkdown.isAvailable) {
+    // Native inline parsing combines adjacent thoughts and does not filter encrypted payloads.
+    if (NativeMarkdown.isAvailable && !rawText.contains("rt1.") &&
+        !(rawText.contains("~~~") && rawText.contains("thought", ignoreCase = true)) &&
+        !rawText.contains("/thought --><!--", ignoreCase = true)) {
         NativeMarkdown.parseBlocks(rawText, toolCalls, ::parseErrorPayloadToBlock)?.let { return it }
     }
     return parseMarkdownBlocksKotlin(rawText, toolCalls)

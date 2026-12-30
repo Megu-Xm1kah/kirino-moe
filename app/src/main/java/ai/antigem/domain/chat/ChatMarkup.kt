@@ -89,6 +89,120 @@ object ChatMarkup {
         return Continuation(reasoning, answer)
     }
 
+    private const val THOUGHT_ATTRIBUTES =
+        """(?:[:\s]+(streaming))?(?:[:\s]+(?:duration=)?["']?([0-9]+)["']?)?"""
+    private val thoughtComment = Regex("""<!--\s*thought$THOUGHT_ATTRIBUTES\s*-->""", RegexOption.IGNORE_CASE)
+    private val thoughtClose = Regex("""<!--\s*/thought\s*-->""", RegexOption.IGNORE_CASE)
+    private val thoughtTag = Regex("""^<thought$THOUGHT_ATTRIBUTES>""", RegexOption.IGNORE_CASE)
+    private val tagClose = Regex("</thought>$", RegexOption.IGNORE_CASE)
+
+    /** Consume exactly the same thought block for Markdown and for activity counters. */
+    internal fun readThought(
+        lines: List<String>, start: Int, emit: (String, Long?, Boolean) -> Unit
+    ): Int {
+        val line = lines[start].trim()
+        if (!line.startsWith('<') || !line.contains("thought", ignoreCase = true)) return start
+        val comment = line.startsWith("<!--")
+        val opener = if (comment) thoughtComment.find(line, 0)?.takeIf { it.range.first == 0 }
+            else thoughtTag.find(line)
+        if (opener == null) return start
+        fun report(header: MatchResult, raw: String, closed: Boolean) {
+            val text = visibleReasoning(raw.trim())
+            val streaming = !closed || header.groups[1] != null
+            if (text.isNotBlank() || (streaming && raw.isBlank())) {
+                emit(text, header.groups[2]?.value?.toLongOrNull(), streaming)
+            }
+        }
+        if (comment && opener.value.length < line.length) {
+            // Several inline blocks may be concatenated. Never treat prose after a marker as metadata.
+            if (!line.endsWith("-->")) return start
+            var header: MatchResult = opener
+            val blocks = mutableListOf<Pair<MatchResult, String>>()
+            while (true) {
+                val from = header.range.last + 1
+                val close = thoughtClose.find(line, from) ?: return start
+                blocks.add(header to line.substring(from, close.range.first))
+                var next = close.range.last + 1
+                while (next < line.length && line[next].isWhitespace()) next++
+                if (next == line.length) break
+                header = thoughtComment.find(line, next)?.takeIf { it.range.first == next } ?: return start
+            }
+            blocks.forEach { (head, text) -> report(head, text, true) }
+            return start + 1
+        }
+        val body = StringBuilder()
+        if (!comment) {
+            val rest = line.substring(opener.value.length)
+            val end = tagClose.find(rest)
+            if (end != null) {
+                report(opener, rest.substring(0, end.range.first), true)
+                return start + 1
+            }
+            if (rest.isNotBlank()) body.appendLine(rest.trim())
+        }
+        var fence = 0
+        var index = start + 1
+        while (index < lines.size) {
+            val part = lines[index++]
+            val trimmed = part.trim()
+            if (fence != 0) {
+                if (closesFence(part, fence)) fence = 0
+            } else {
+                fence = openerFence(part) ?: 0
+                if (fence == 0 && (if (comment) thoughtClose.matches(trimmed) else tagClose.containsMatchIn(trimmed))) {
+                    if (!comment) body.append(trimmed.replace(tagClose, "").trim())
+                    report(opener, body.toString(), true)
+                    return index
+                }
+            }
+            body.appendLine(part)
+        }
+        report(opener, body.toString(), false)
+        return index
+    }
+
+    internal data class ThoughtActivity(val count: Int, val streaming: Boolean)
+
+    /** Only inspect possible marker lines in one assistant message. Skip literal and nested payloads. */
+    internal fun thoughtActivity(content: String, fallback: String? = null, live: Boolean = false): ThoughtActivity {
+        var count = 0
+        var streaming = false
+        if (content.contains('<') && content.contains("thought", ignoreCase = true)) {
+            val lines = content.lines()
+            var fence = 0
+            var hiddenUntil: String? = null
+            var i = 0
+            while (i < lines.size) {
+                val line = lines[i].trim()
+                val hidden = hiddenUntil
+                if (fence != 0) {
+                    if (closesFence(line, fence)) fence = 0
+                } else if (hidden != null) {
+                    if (line.endsWith(hidden, true)) hiddenUntil = null
+                } else {
+                    fence = openerFence(line) ?: 0
+                    if (fence == 0 && line.startsWith('<')) {
+                        val next = readThought(lines, i) { _, _, active -> count++; streaming = active }
+                        if (next > i) {
+                            i = next
+                            continue
+                        }
+                        hiddenUntil = when {
+                            line.startsWith("<details", true) -> "</details>"
+                            line.startsWith("<error", true) -> "</error>"
+                            line.startsWith("<!-- error", true) -> "<!-- /error -->"
+                            line.startsWith("<!--") -> "-->"
+                            else -> null
+                        }?.takeUnless { line.endsWith(it, true) }
+                    }
+                }
+                i++
+            }
+        }
+        if (count == 0 && visibleReasoning(fallback.orEmpty()).isNotBlank()) return ThoughtActivity(1, live)
+        return ThoughtActivity(count, live && streaming)
+    }
+
     fun thought(text: String, tag: String = ""): String {
         val visible = visibleReasoning(text)
         if (visible.isBlank()) return ""

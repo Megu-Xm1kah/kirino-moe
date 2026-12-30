@@ -547,14 +547,13 @@ object ChatFeedCache {
 
     private val TABLE_SEPARATOR = Regex("^\\|?[\\s:|-]*-[\\s:|-]*$")
     private val LINK_REFERENCE = Regex("^\\[[^\\]]+\\]:")
-    private val EMBEDDED_THOUGHT_LINE = Regex("(?im)^[ \\t]*(?:<!--\\s*thought(?:[:\\s][^>]*?)?\\s*-->|<thought(?:[:\\s>]))")
     private val THOUGHT_COMMENT_START = Regex("^<!--\\s*thought(?:[:\\s][^>]*?)?\\s*-->$", RegexOption.IGNORE_CASE)
     private val THOUGHT_COMMENT_END = Regex("^<!--\\s*/thought\\s*-->$", RegexOption.IGNORE_CASE)
     private val ERROR_COMMENT_START = Regex("^<!--\\s*error(?:[:\\s][^>]*?)?\\s*-->$", RegexOption.IGNORE_CASE)
     private val ERROR_COMMENT_END = Regex("^<!--\\s*/error\\s*-->$", RegexOption.IGNORE_CASE)
 
     internal fun hasEmbeddedThoughtBlock(content: String): Boolean =
-        EMBEDDED_THOUGHT_LINE.containsMatchIn(content)
+        ChatMarkup.thoughtActivity(content).count > 0
 
     /** No multiline construct left open at the end of [segment]. */
     internal fun segmentBalanced(segment: String): Boolean {

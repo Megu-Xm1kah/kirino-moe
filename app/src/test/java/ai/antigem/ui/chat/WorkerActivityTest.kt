@@ -45,6 +45,44 @@ class WorkerActivityTest {
     private val read = ToolCall(id = "read", command = "private", toolType = ToolType.VIEW_FILE)
     private val edit = ToolCall(id = "edit", command = "private", toolType = ToolType.EDIT_FILE)
 
+    @Test fun agyWorkerAndFeedAgreeOnThirtySevenToolsAndTenThoughts() {
+        val tools = (1..37).map { read.copy(id = "t$it", status = "SUCCESS") }
+        val content = (1..10).joinToString("\n\n") { n ->
+            ai.antigem.domain.chat.ChatMarkup.thought("plan $n", if (n == 10) ":streaming:240" else ":$n")
+        } + "\n\n" + tools.joinToString("\n\n") { "<!-- tool_call:${it.id} -->" }
+        val message = reply.copy(content = content, toolCalls = tools,
+            thoughtText = (1..10).joinToString("\n\n") { "plan $it" })
+        val turn = requireNotNull(workerTurn("child", listOf(prompt, message)))
+        val rows = ChatFeedCache.getOrParse(message)
+        val group = StepGroups.apply(rows, true, 1, emptySet(), listOf(message))
+            .filterIsInstance<ChatFeedItem.StepGroup>().single()
+        val summary = summarize(group.steps)
+        assertEquals(37, turn.tools)
+        assertEquals(10, turn.thoughts)
+        assertEquals(summary.tools, turn.tools)
+        assertEquals(summary.thoughts, turn.thoughts)
+        assertTrue(turn.thinking)
+    }
+
+    @Test fun countVisibleReasoningOnlyOnceAndIgnoreLiteralOrEncryptedMarkers() {
+        val content = listOf(
+            "```html", "<!-- thought -->literal<!-- /thought -->", "```",
+            "~~~", "<thought>literal</thought>", "~~~",
+            "use `<!-- thought -->`", "<!-- thought -->rt1.abcdefghijklmnop<!-- /thought -->",
+            "<!-- thought duration=\"900\" -->one<!-- /thought -->",
+            "<thought streaming duration='11'>two</thought>"
+        ).joinToString("\n")
+        val message = reply.copy(content = content, thoughtText = "one\n\ntwo")
+        val turn = requireNotNull(workerTurn("child", listOf(prompt, message)))
+        assertEquals(2, turn.thoughts)
+        assertTrue(turn.thinking)
+        val blocks = ai.antigem.ui.components.parseMarkdownBlocksKotlin(content)
+            .filterIsInstance<ai.antigem.ui.components.MarkdownBlock.AgentThought>()
+        assertEquals(listOf(900L, 11L), blocks.map { it.durationMs })
+        assertEquals(0, requireNotNull(workerTurn("child", listOf(prompt,
+            reply.copy(content = "", thoughtText = "rt1.abcdefghijklmnop")))).thoughts)
+    }
+
     @Test fun countsOnlyCurrentTurnAndKeepsLatestRunningAction() {
         val turn = requireNotNull(workerTurn("child", listOf(
             prompt.copy(id = "old"), reply.copy(toolCalls = listOf(read.copy(id = "old"))),
