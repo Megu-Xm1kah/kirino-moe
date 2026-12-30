@@ -42,7 +42,8 @@ fun AppDrawerContent(
     modifier: Modifier = Modifier,
     visible: androidx.compose.runtime.State<Boolean>? = null
 ) {
-    PublishDrawerVisibility(visible, isOpen)
+    val preview = LocalStudioHistory.current
+    if (!preview) PublishDrawerVisibility(visible, isOpen)
     val conversations by vm.conversations.collectAsState()
     val currentId by remember(vm) {
         vm.currentConversation.map { it?.id }.distinctUntilChanged()
@@ -78,30 +79,30 @@ fun AppDrawerContent(
         errorMessage = errorMessage,
         groupByWorkspace = groupByWorkspace,
         showArchived = showArchived,
-        onToggleShowArchived = { vm.setShowArchivedChats(it) },
-        onToggleGroupByWorkspace = { vm.setGroupChatsByWorkspace(it) },
+        onToggleShowArchived = { if (!preview) vm.setShowArchivedChats(it) },
+        onToggleGroupByWorkspace = { if (!preview) vm.setGroupChatsByWorkspace(it) },
         drawerFilters = drawerFilters,
-        onRetry = { vm.retryConnections() },
+        onRetry = { if (!preview) vm.retryConnections() },
         isOpen = isOpen,
         onSelectConversation = onSelectConversation,
         onNewChat = onNewChat,
         onDeleteConversation = onDeleteConversation,
         onForkConversation = onForkConversation,
-        onTerminateInstance = { vm.terminateInstance(it) },
-        onSearchQueryChange = { vm.searchConversations(it) },
+        onTerminateInstance = { if (!preview) vm.terminateInstance(it) },
+        onSearchQueryChange = { if (!preview) vm.searchConversations(it) },
         authInfo = authInfo,
         isAuthBusy = isAuthBusy,
-        onLogin = { vm.loginToAgyHub(force = true) },
-        onLogout = { vm.logoutFromAgyHub() },
-        onCheckAuth = { vm.checkAgyAuthStatus(userInitiated = true) },
-        onCancelLogin = { vm.cancelAgyLogin() },
+        onLogin = { if (!preview) vm.loginToAgyHub(force = true) },
+        onLogout = { if (!preview) vm.logoutFromAgyHub() },
+        onCheckAuth = { if (!preview) vm.checkAgyAuthStatus(userInitiated = true) },
+        onCancelLogin = { if (!preview) vm.cancelAgyLogin() },
         onOpenSettings = onOpenSettings,
         onOpenThemes = onOpenThemes,
         pcButton = pcButton,
         agyEnabled = AgentKind.AGY in enabledAgents,
         accountsButton = accountsButton ?: {
             StandardAccounts(vm) { section ->
-                onOpenSettingsSection?.invoke(section) ?: run {
+                if (!preview) onOpenSettingsSection?.invoke(section) ?: run {
                     vm.requestSettingsSection(section)
                     onOpenSettings()
                 }
@@ -269,13 +270,14 @@ private fun StandardAccounts(vm: ChatViewModel, onOpenSettingsSection: (String) 
             onStop = { vm.dshBackend.stopServer() }
         )
     } else null
+    val preview = LocalStudioHistory.current
     var showDialog by remember { mutableStateOf(false) }
     ai.antigem.ui.agents.AccountsButton(
         agy = agyEntry,
         claude = claudeEntry,
         agyAuth = agyAuthInfo,
         claudeStatus = claudeStatus,
-        onClick = { showDialog = true },
+        onClick = { if (!preview) showDialog = true },
         openCode = openCodeEntry,
         codex = codexEntry,
         codexEmail = codexAccount?.email,

@@ -164,7 +164,7 @@ data class DrawerFilters(
  * Chat and Teams each keep their own selection, so opening the drawer on a page shows that page's choice.
  */
 object DrawerFilterSelection {
-    private class Selection {
+    internal class Selection {
         var agent by mutableStateOf<ai.antigem.domain.model.AgentKind?>(null)
         var jarvis by mutableStateOf(false)
         var teams by mutableStateOf(false)
@@ -176,7 +176,7 @@ object DrawerFilterSelection {
     /** Which page's selection the drawer shows; MainActivity keeps it on the page on screen. */
     var onTeams by mutableStateOf(false)
 
-    private val current: Selection get() = if (onTeams) teamsSelection else chatSelection
+    internal val current: Selection get() = if (onTeams) teamsSelection else chatSelection
 
     var agent: ai.antigem.domain.model.AgentKind?
         get() = current.agent
@@ -190,7 +190,9 @@ object DrawerFilterSelection {
 }
 
 /** The Teams tree's expanded member rows, kept across drawer instances like the filter choice. */
-object DrawerTreeExpansion {
+object DrawerTreeExpansion : DrawerExpansion()
+
+open class DrawerExpansion {
     var members by mutableStateOf(listOf<String>())
 
     /** Parents whose full worker list the user chose to show (a few children show otherwise). */
@@ -249,6 +251,7 @@ fun ChatHistoryDrawer(
     modifier: Modifier = Modifier
 ) {
     val windowColors = LocalWindowColors.current
+    val preview = LocalStudioHistory.current
     // the grouped extras, under their old names so the rest of the file reads the same
     val filterOrder = drawerFilters.order
     val filterWrap = drawerFilters.wrap
@@ -283,9 +286,11 @@ fun ChatHistoryDrawer(
         isInitialGracePeriod = false
     }
     val context = LocalContext.current
-    LaunchedEffect(context) { ai.antigem.data.preferences.TrashedChats.init(context) }
-    LaunchedEffect(context) { ai.antigem.data.preferences.DrawerSwipePrefs.init(context) }
-    LaunchedEffect(context) { ai.antigem.data.preferences.DrawerTabPrefs.init(context) }
+    if (!preview) {
+        LaunchedEffect(context) { ai.antigem.data.preferences.TrashedChats.init(context) }
+        LaunchedEffect(context) { ai.antigem.data.preferences.DrawerSwipePrefs.init(context) }
+        LaunchedEffect(context) { ai.antigem.data.preferences.DrawerTabPrefs.init(context) }
+    }
     val trashedEntries by ai.antigem.data.preferences.TrashedChats.entries.collectAsState()
     val swipeConfig by ai.antigem.data.preferences.DrawerSwipePrefs.config.collectAsState()
     val tabConfig by ai.antigem.data.preferences.DrawerTabPrefs.config.collectAsState()
@@ -297,13 +302,13 @@ fun ChatHistoryDrawer(
             ai.antigem.data.local.chroot.ChrootManager.exitBehavior(context) != ai.antigem.data.local.chroot.ChrootExitBehavior.KEEP_RUNNING)
     }
     // pinned chats (app level, by conversation id) sit at the top of the list
-    remember { ai.antigem.data.preferences.PinnedChats.init(context) }
+    if (!preview) remember { ai.antigem.data.preferences.PinnedChats.init(context) }
     val pinnedIds by ai.antigem.data.preferences.PinnedChats.ids.collectAsState()
     // Box (remote host) OpenCode/Codex chats: ids of the chats that live on the cloud box
     val boxOpenCodeIds by ai.antigem.data.agent.dsh.DshPreferences.boxOpenCodeIdsSnapshot.collectAsState()
     val boxCodexIds by ai.antigem.data.agent.dsh.DshPreferences.boxCodexIdsSnapshot.collectAsState()
     // cross-harness summons (display only): a chat started by another chat nests under it
-    remember { ai.antigem.data.preferences.SummonedChatLinks.init(context) }
+    if (!preview) remember { ai.antigem.data.preferences.SummonedChatLinks.init(context) }
     val summonedLinks by ai.antigem.data.preferences.SummonedChatLinks.links.collectAsState()
     // chats waiting on the user (a question or an approval). The attention feed already tracks every
     // chat's waiting items across harnesses - question forms included - so no polling is needed.
@@ -328,7 +333,7 @@ fun ChatHistoryDrawer(
     // one-time repair of old summon edges: each parent's chat_new output holds the child's id, so a
     // leaked child is matched exactly (see SummonedChatRepair). Runs once the list has synced.
     LaunchedEffect(hasReceivedInitialSync) {
-        if (!hasReceivedInitialSync ||
+        if (preview || !hasReceivedInitialSync ||
             !ai.antigem.data.preferences.SummonedChatLinks.needsRepair()
         ) return@LaunchedEffect
         runCatching {
@@ -341,7 +346,17 @@ fun ChatHistoryDrawer(
     }
 
     // filters live in a shared holder so moving between the chat drawer and the Teams room keeps them
-    val filterState = DrawerFilterSelection
+    val shared = DrawerFilterSelection.current
+    val filterState = if (!preview) shared else remember(shared, shared.agent, shared.jarvis, shared.teams) {
+        DrawerFilterSelection.Selection().apply {
+            agent = shared.agent
+            jarvis = shared.jarvis
+            teams = shared.teams
+        }
+    }
+    val expansion = if (!preview) DrawerTreeExpansion else remember {
+        DrawerExpansion().apply { showAllChildren = DrawerTreeExpansion.showAllChildren }
+    }
     var showFilterDialog by remember { mutableStateOf(false) }
     val visibleAgents = remember(enabledAgents, conversations) {
         val base = if (enabledAgents.isNotEmpty()) enabledAgents else conversations.map { it.agent }.distinct().toSet()
@@ -594,8 +609,10 @@ fun ChatHistoryDrawer(
     val pinTargetIds = selectedChatIds.filter { effectiveParentById[it] == null }
     val allPinnedSelected = pinTargetIds.isNotEmpty() && pinTargetIds.all { it in pinnedIds }
     // back leaves the current mode before it closes the drawer
-    BackHandler(enabled = selectionActive) { selectedChatIds = emptySet() }
-    BackHandler(enabled = showTrash) { showTrash = false }
+    if (!preview) {
+        BackHandler(enabled = selectionActive) { selectedChatIds = emptySet() }
+        BackHandler(enabled = showTrash) { showTrash = false }
+    }
     val selectableIds = remember(filtered) {
         filtered.filter { conversationHasActions(it) }.map { it.id }.toSet()
     }
@@ -704,7 +721,7 @@ fun ChatHistoryDrawer(
     }
     // 7-day retention: expired entries are really deleted once the drawer opens and the list is in
     LaunchedEffect(isOpen, hasReceivedInitialSync) {
-        if (!isOpen || !hasReceivedInitialSync) return@LaunchedEffect
+        if (preview || !isOpen || !hasReceivedInitialSync) return@LaunchedEffect
         val expired = ai.antigem.data.preferences.TrashedChats.expired().filter { it.id in allChatsById }
         if (expired.isEmpty()) return@LaunchedEffect
         deleteForever(expired)
@@ -733,7 +750,7 @@ fun ChatHistoryDrawer(
                     expandedParentIds,
                     hiddenAncestorsById,
                     crossHarnessIds,
-                    showAllChildrenFor = DrawerTreeExpansion.showAllChildren,
+                    showAllChildrenFor = expansion.showAllChildren,
                     currentConversationId = currentConversationId
                 )
                 val idxInTree = sectionTree.indexOfFirst { !it.isMoreRow && it.conv.id == currentConversationId }
@@ -789,7 +806,7 @@ fun ChatHistoryDrawer(
                     expandedParentIds,
                     hiddenAncestorsById,
                     crossHarnessIds,
-                    showAllChildrenFor = DrawerTreeExpansion.showAllChildren,
+                    showAllChildrenFor = expansion.showAllChildren,
                     currentConversationId = currentConversationId
                 )
                 val idxInTree = groupTree.indexOfFirst { !it.isMoreRow && it.conv.id == currentConversationId }
@@ -1180,7 +1197,7 @@ fun ChatHistoryDrawer(
                             .size(36.dp)
                             .clip(CircleShape)
                             .background(if (active) windowColors.primary.copy(alpha = DrawerBackdrop.ACTIVE_TINT_ALPHA) else Color.Transparent)
-                            .clickable(onClick = onClick),
+                            .clickable(enabled = !preview) { if (!preview) onClick() },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -1829,7 +1846,7 @@ fun ChatHistoryDrawer(
                                         expandedParentIds,
                                         hiddenAncestorsById,
                                         crossHarnessIds,
-                                        showAllChildrenFor = DrawerTreeExpansion.showAllChildren,
+                                        showAllChildrenFor = expansion.showAllChildren,
                                         currentConversationId = currentConversationId
                                     )
                                 items(visibleTree, key = { it.key }) { item ->
@@ -1842,9 +1859,9 @@ fun ChatHistoryDrawer(
                                             onToggle = {
                                                 val parentId = item.moreForParent?.id
                                                 if (parentId != null) {
-                                                    DrawerTreeExpansion.showAllChildren =
-                                                        if (item.moreShowingAll) DrawerTreeExpansion.showAllChildren - parentId
-                                                        else DrawerTreeExpansion.showAllChildren + parentId
+                                                    expansion.showAllChildren =
+                                                        if (item.moreShowingAll) expansion.showAllChildren - parentId
+                                                        else expansion.showAllChildren + parentId
                                                 }
                                             }
                                         )
@@ -1985,7 +2002,7 @@ fun ChatHistoryDrawer(
                                             expandedParentIds,
                                             hiddenAncestorsById,
                                             crossHarnessIds,
-                                            showAllChildrenFor = DrawerTreeExpansion.showAllChildren,
+                                            showAllChildrenFor = expansion.showAllChildren,
                                             currentConversationId = currentConversationId
                                         )
                                     items(groupTree, key = { it.key }) { item ->
@@ -1998,9 +2015,9 @@ fun ChatHistoryDrawer(
                                                 onToggle = {
                                                     val parentId = item.moreForParent?.id
                                                     if (parentId != null) {
-                                                        DrawerTreeExpansion.showAllChildren =
-                                                            if (item.moreShowingAll) DrawerTreeExpansion.showAllChildren - parentId
-                                                            else DrawerTreeExpansion.showAllChildren + parentId
+                                                        expansion.showAllChildren =
+                                                            if (item.moreShowingAll) expansion.showAllChildren - parentId
+                                                            else expansion.showAllChildren + parentId
                                                     }
                                                 }
                                             )
@@ -2141,7 +2158,7 @@ fun ChatHistoryDrawer(
                 Box {
                     var toolsMenu by remember { mutableStateOf(false) }
                     Surface(
-                        onClick = { toolsMenu = true },
+                        onClick = { if (!preview) toolsMenu = true },
                         shape = RoundedCornerShape(8.dp),
                         color = Color.Transparent,
                         modifier = Modifier.padding(end = 4.dp)
@@ -2808,6 +2825,7 @@ private fun ChatHistoryItemRow(
     onSelectToggle: () -> Unit = {},
     onEnterSelection: () -> Unit = {}
 ) {
+    val preview = LocalStudioHistory.current
     val windowColors = LocalWindowColors.current
     val isSubagent = depth > 0 || hiddenAncestors > 0
     // one fixed step per nesting level: a grandchild's title always sits right of its parent's
@@ -2831,7 +2849,7 @@ private fun ChatHistoryItemRow(
     // swipe: each direction runs the action picked in Swipe actions, then the row snaps back
     val rightAction = if (swipeConfig.rightEnabled) swipeConfig.rightAction else DrawerSwipePrefs.Action.NONE
     val leftAction = if (swipeConfig.leftEnabled) swipeConfig.leftAction else DrawerSwipePrefs.Action.NONE
-    fun canRun(action: DrawerSwipePrefs.Action): Boolean = when (action) {
+    fun canRun(action: DrawerSwipePrefs.Action): Boolean = !preview && when (action) {
         DrawerSwipePrefs.Action.PIN -> onTogglePin != null
         // a child moves with its parent, and a running chat cannot be archived cleanly
         DrawerSwipePrefs.Action.ARCHIVE -> claudeActions != null && !conv.isRunning && !isSubagent
@@ -2844,6 +2862,7 @@ private fun ChatHistoryItemRow(
         positionalThreshold = { distance -> distance * 0.6f }
     )
     LaunchedEffect(dismissState.currentValue) {
+        if (preview) return@LaunchedEffect
         val action = when (dismissState.currentValue) {
             SwipeToDismissBoxValue.StartToEnd -> rightAction
             SwipeToDismissBoxValue.EndToStart -> leftAction
@@ -2980,9 +2999,11 @@ private fun ChatHistoryItemRow(
                 }
             )
             .combinedClickable(
+                enabled = !preview,
                 onLongClickLabel = if (selectionMode) L.drawer.chatHistoryDrawer.toggleSelection
                 else if (hasActions) L.common.options else null,
                 onLongClick = when {
+                    preview -> null
                     selectionMode -> onSelectToggle
                     hasActions -> {
                         {
@@ -2993,6 +3014,7 @@ private fun ChatHistoryItemRow(
                     else -> null
                 },
                 onClick = {
+                    if (preview) return@combinedClickable
                     if (selectionMode) {
                         onSelectToggle()
                     } else {
@@ -3163,7 +3185,7 @@ private fun ChatHistoryItemRow(
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
                     .clickable {
-                        onTerminateInstance(activeInst, conv.title)
+                        if (!preview) onTerminateInstance(activeInst, conv.title)
                     }
             ) {
                 Row(
@@ -3192,7 +3214,7 @@ private fun ChatHistoryItemRow(
                     .a11yMinTouchTarget(LocalTalkBackOn.current)
                     .size(26.dp)
                     .clip(CircleShape)
-                    .clickable { showActions = true },
+                    .clickable(enabled = !preview) { if (!preview) showActions = true },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -4123,6 +4145,10 @@ private fun TeamsDrawerTree(
     onCloseDrawer: () -> Unit,
     onAddMember: (() -> Unit)? = null
 ) {
+    val preview = LocalStudioHistory.current
+    val expansion = if (!preview) DrawerTreeExpansion else remember {
+        DrawerExpansion().apply { members = DrawerTreeExpansion.members }
+    }
     val version by ai.antigem.data.teams.TeamCore.version.collectAsState()
     val members by ai.antigem.data.teams.TeamCore.members.collectAsState()
     val chats = remember(version) { ai.antigem.data.teams.TeamCore.chats() }
@@ -4131,7 +4157,7 @@ private fun TeamsDrawerTree(
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).animateContentSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                .clip(RoundedCornerShape(8.dp)).clickable { newGroup = true }
+                .clip(RoundedCornerShape(8.dp)).clickable(enabled = !preview) { if (!preview) newGroup = true }
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -4152,8 +4178,8 @@ private fun TeamsDrawerTree(
                 title = ch.title.ifBlank { L.drawer.chatHistoryDrawer.untitledGroup },
                 open = false,
                 expandable = false,
-                onClick = { ai.antigem.ui.teams.TeamsNav.openChat(ch.id); onCloseDrawer() },
-                onLongClick = { renamingChat = ch },
+                onClick = { if (!preview) { ai.antigem.ui.teams.TeamsNav.openChat(ch.id); onCloseDrawer() } },
+                onLongClick = if (preview) null else ({ renamingChat = ch }),
                 trailing = {
                     if (unread > 0) Text("$unread", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary)
@@ -4179,7 +4205,7 @@ private fun TeamsDrawerTree(
                 }
             }
             members.forEach { m ->
-                val open = m.id in DrawerTreeExpansion.members
+                val open = m.id in expansion.members
                 // no count pill to fill while closed, so the topics load only when the member is open
                 val topics = remember(m.id, open, version) {
                     if (!open) emptyList()
@@ -4191,8 +4217,8 @@ private fun TeamsDrawerTree(
                     subtitle = m.role,
                     titleColor = m.accentColor(),
                     open = open,
-                    onClick = { DrawerTreeExpansion.members = if (open) DrawerTreeExpansion.members - m.id else DrawerTreeExpansion.members + m.id },                    // the member's page (profile, models, growth) stays one long press away
-                    onLongClick = { ai.antigem.ui.teams.TeamsNav.open(m.id); onCloseDrawer() }
+                    onClick = { expansion.members = if (open) expansion.members - m.id else expansion.members + m.id },                    // the member's page (profile, models, growth) stays one long press away
+                    onLongClick = if (preview) null else ({ ai.antigem.ui.teams.TeamsNav.open(m.id); onCloseDrawer() })
                 )
                 TeamsTreeChildren(open) {
                     if (onNewChatWithMember != null) {
