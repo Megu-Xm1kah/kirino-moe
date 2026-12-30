@@ -500,7 +500,7 @@ private fun codexMeters(limits: CodexRateLimits?, now: Long): List<CodexMeter> =
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun CodexLimitMeter(meter: CodexMeter, compact: Boolean, modifier: Modifier = Modifier) {
+private fun CodexLimitMeter(meter: CodexMeter, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val fraction = meter.percent / 100f
     val tint = quotaLeftColor(fraction, LocalWindowColors.current)
@@ -510,21 +510,21 @@ private fun CodexLimitMeter(meter: CodexMeter, compact: Boolean, modifier: Modif
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start)
         ) {
             Text(meter.label, color = colors.onBackground, fontWeight = FontWeight.SemiBold,
-                fontSize = if (compact) 13.sp else 16.sp, modifier = Modifier.weight(1f))
+                fontSize = 13.sp, modifier = Modifier.weight(1f))
             Text(L.codex.chatUi.percentRemaining(meter.percent), color = tint,
-                fontWeight = FontWeight.Bold, fontSize = if (compact) 13.sp else 16.sp)
+                fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
         val pill = RoundedCornerShape(50)
-        Box(Modifier.fillMaxWidth().height(if (compact) 5.dp else 8.dp)
+        Box(Modifier.fillMaxWidth().height(5.dp)
             .background(colors.onBackground.copy(alpha = 0.13f), pill)) {
-            if (fraction > 0f) Box(Modifier.fillMaxWidth(fraction).height(if (compact) 5.dp else 8.dp)
+            if (fraction > 0f) Box(Modifier.fillMaxWidth(fraction).height(5.dp)
                 .background(tint, pill))
         }
         meter.reset?.let { reset ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Schedule, null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
                 Spacer(Modifier.width(4.dp))
-                Text(reset, color = colors.onSurfaceVariant, fontSize = if (compact) 12.sp else 13.sp,
+                Text(reset, color = colors.onSurfaceVariant, fontSize = 12.sp,
                     lineHeight = 17.sp)
             }
         }
@@ -532,26 +532,17 @@ private fun CodexLimitMeter(meter: CodexMeter, compact: Boolean, modifier: Modif
 }
 
 @Composable
-private fun CodexLimitsSummary(meters: List<CodexMeter>, onClick: () -> Unit) {
+private fun CodexLimitsSummary(meters: List<CodexMeter>) {
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp))
             .background(colors.primary.copy(alpha = 0.09f))
-            .clickable(role = Role.Button, onClickLabel = L.codex.settings.usageLimits, onClick = onClick)
             .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${L.codex.providers.chatgpt} · ${L.codex.chatUi.limits}", Modifier.weight(1f),
-                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
-            Icon(Icons.Outlined.Info, null, Modifier.size(18.dp), tint = colors.primary)
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            meters.forEach { CodexLimitMeter(it, modifier = Modifier.weight(1f)) }
         }
-        if (meters.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                meters.forEach { CodexLimitMeter(it, compact = true, modifier = Modifier.weight(1f)) }
-            }
-        }
-    }
 }
 
 @Composable
@@ -589,30 +580,6 @@ private fun CodexContextDialog(
         dismissButton = {
             if (canCompact && reading != null && restored == null) TextButton(onClick = onCompact) { Text(L.chat.agyChatControls.compactNow) }
         }
-    )
-}
-
-@Composable
-private fun CodexChatLimitsDialog(backend: CodexChatBackend, meters: List<CodexMeter>, onDismiss: () -> Unit) {
-    var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(backend) {
-        backend.refreshRateLimits()
-        loading = false
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.background,
-        title = { Text(L.codex.settings.usageLimits, fontSize = 20.sp, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                when {
-                    meters.isNotEmpty() -> meters.forEach { CodexLimitMeter(it, compact = false) }
-                    loading -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = CodexAccent)
-                    else -> Text(L.codex.settings.noLimitsReportedForThisAccount)
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(L.common.close) } }
     )
 }
 
@@ -715,7 +682,6 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
         } while (true)
     }
     val meters = codexMeters(limits, now)
-    var limitsDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -736,8 +702,7 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
                     scope.launch { backend.refreshRateLimits() }
                 }
             )
-            CodexLimitsSummary(meters) { limitsDialog = true }
-            if (limitsDialog) CodexChatLimitsDialog(backend, meters) { limitsDialog = false }
+            if (meters.isNotEmpty()) CodexLimitsSummary(meters)
             // Codex's own models (under the plan's limits) and one group per custom provider ("@provider/model")
             val own = remember(models) { models.filter { ai.antigem.data.agent.codex.codexProviderOf(it.id).isEmpty() } }
             val byProvider = remember(models) { models.filter { ai.antigem.data.agent.codex.codexProviderOf(it.id).isNotEmpty() }.groupBy { ai.antigem.data.agent.codex.codexProviderOf(it.id) } }
