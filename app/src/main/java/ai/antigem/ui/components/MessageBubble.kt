@@ -53,7 +53,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -1159,9 +1159,10 @@ fun formatDuration(durationMs: Long): String {
 }
 
 @Composable
-private fun messageActionTint(lightAlpha: Float): Color {
+private fun messageActionTint(alpha: Float): Color {
     val colors = MaterialTheme.colorScheme
-    return colors.onSurface.copy(alpha = if (colors.surface.luminance() < 0.5f) 0.72f else lightAlpha)
+    return colors.onSurface.copy(alpha = alpha).compositeOver(colors.background)
+        .readableAccentOn(colors.background, minContrast = 3f)
 }
 
 private fun formatCompactTokens(count: Int): String {

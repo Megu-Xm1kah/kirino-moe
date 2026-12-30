@@ -735,7 +735,7 @@ fun ChatInputBar(
     val edgePadding = if (chatComposer) (widthDp * 0.035f).dp.coerceIn(12.dp, 24.dp) else 14.dp
     val pillShape = RoundedCornerShape(18.dp)
     val pillBackground = if (chatComposer) {
-        Color.Black.copy(alpha = 0.16f).compositeOver(composerSurfaceColor)
+        harnessSurface()
     } else MaterialTheme.colorScheme.background
     val actionPillBorder = BorderStroke(
         if (chatComposer) 0.5.dp else 1.dp,
@@ -1410,9 +1410,9 @@ fun ChatInputBar(
                                         ai.antigem.ui.models.quotaLeftColor(left, windowColors)
                                     } else windowColors.success
                                     val badgeBackground = badgeColor.copy(alpha = 0.15f).compositeOver(pillBackground)
-                                    val badgeText = when {
-                                        !chatComposer -> pctText
+                                    val quotaLabel = when {
                                         quota?.pillTextOverride != null -> pctText
+                                        quota?.pillIsWeekly == true -> L.components.a11y.quotaLeftWeekly(pctText)
                                         else -> L.components.a11y.quotaLeft(pctText)
                                     }
                                     Box(
@@ -1420,17 +1420,14 @@ fun ChatInputBar(
                                             .then(if (chatComposer) Modifier.widthIn(max = 72.dp) else Modifier)
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(badgeBackground)
-                                            // TalkBack: "48.8% left" / "75% left this week" instead of "7 d 75%"
-                                            .clearAndSetSemantics {
-                                                contentDescription = if (quota?.pillIsWeekly == true) L.components.a11y.quotaLeftWeekly(pctText) else L.components.a11y.quotaLeft(pctText)
-                                            }
+                                            .clearAndSetSemantics { contentDescription = quotaLabel }
                                             .padding(horizontal = 4.dp, vertical = 1.dp)
                                     ) {
                                         Text(
-                                            text = if (quota?.pillIsWeekly == true) "7d $badgeText" else badgeText,
+                                            text = if (chatComposer || quota?.pillIsWeekly == true) quotaLabel else pctText,
                                             fontSize = 9.5.sp,
-                                            maxLines = if (chatComposer) 1 else Int.MAX_VALUE,
-                                            overflow = if (chatComposer) TextOverflow.Ellipsis else TextOverflow.Clip,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             fontWeight = FontWeight.Bold,
                                             color = if (chatComposer) badgeColor.readableAccentOn(badgeBackground) else badgeColor
                                         )
