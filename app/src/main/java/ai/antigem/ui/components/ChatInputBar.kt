@@ -1868,7 +1868,7 @@ private fun ComposerActions(modifier: Modifier, content: @Composable () -> Unit)
             while (end < buttons.size) {
                 val button = buttons[end]
                 val next = used + (if (end == start) 0 else gap) + button.width
-                if (next > width) break
+                if (end > start && next > width) break
                 x[end] = next - button.width
                 used = next
                 height = maxOf(height, button.height)
@@ -1881,7 +1881,7 @@ private fun ComposerActions(modifier: Modifier, content: @Composable () -> Unit)
             top += height + gap
             start = end
         }
-        layout(width, top - gap) {
+        layout(width, (top - gap).coerceAtLeast(0)) {
             buttons.forEachIndexed { i, button -> button.placeRelative(x[i], y[i]) }
         }
     }

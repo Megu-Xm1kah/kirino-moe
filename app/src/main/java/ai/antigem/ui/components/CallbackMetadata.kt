@@ -81,7 +81,7 @@ internal fun CompactCallbackMetadata(view: AgentPromptView, matchedModel: String
     val level = info.effort ?: view.configuredEffort
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(outcome.icon, outcome.text, Modifier.size(14.dp), tint = outcome.color)
+        Icon(outcome.icon, if (view.title.isBlank()) null else outcome.text, Modifier.size(14.dp), tint = outcome.color)
         Text(
             view.title.ifBlank { outcome.text }, modifier = Modifier.weight(1.3f),
             fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis

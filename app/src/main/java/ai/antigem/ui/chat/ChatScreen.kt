@@ -6096,7 +6096,10 @@ private fun WorkspaceLine(
         Text("·", Modifier.clearAndSetSemantics {}, color = tint, style = style)
         Box {
             Row(
-                identity.then(if (action != null) Modifier.headerPress(onClick = action) else Modifier)
+                identity.then(if (action != null) Modifier.headerPress(
+                    onClickLabel = if (switchable) L.agents.agyAccountsUi.switch else L.components.a11y.agentsStatus,
+                    onClick = action
+                ) else Modifier)
                     .clearAndSetSemantics { contentDescription = agentName },
                 verticalAlignment = center, horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
             ) {

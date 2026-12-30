@@ -5,6 +5,7 @@ import ai.antigem.i18n.L
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.agents.AgentMark
 import ai.antigem.ui.components.MarkdownBlock
+import ai.antigem.theme.LocalWorkspacePaused
 import ai.antigem.ui.components.rememberReducedMotion
 import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.chatMcpOperation
@@ -42,7 +43,8 @@ internal fun WorkerMark(session: WorkerSession, worker: Conversation, diameter: 
         return
     }
     val accent = worker.agent.accent()
-    val angle = if (rememberReducedMotion()) null else rememberInfiniteTransition(label = "Running worker").animateFloat(
+    val angle = if (rememberReducedMotion() || LocalWorkspacePaused.current) null
+    else rememberInfiniteTransition(label = "Running worker").animateFloat(
         initialValue = 0f, targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)),
         label = "Worker arc"
