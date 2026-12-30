@@ -45,6 +45,20 @@ class StepGroupsTest {
         }
     }
 
+    @Test fun numberedPlanBridgesGroupsButFinalListStaysFullWidth() {
+        val plan = listOf(
+            MarkdownBlock.Paragraph("[PLAN]"), MarkdownBlock.Numbered("1", "Inspect"),
+            MarkdownBlock.Bullet(1, "Check"), MarkdownBlock.Task(false, "Verify"),
+            MarkdownBlock.Header(2, "Progress"), MarkdownBlock.Blockquote("Running")
+        )
+        val input = listOf(row(0)) + plan.mapIndexed { i, block -> row(i + 1, block) } +
+            listOf(row(7), row(8, plan[1]))
+        val feed = StepGroups.apply(input, true, 1, emptySet(), emptyList())
+        assertEquals(List<Boolean?>(plan.size) { false } + listOf(null),
+            feed.filterIsInstance<AssistantBlock>().map { it.timelineEnd })
+        assertTrue(feed.filterIsInstance<StepGroup>().last().connectedAbove)
+    }
+
     @Test fun onlyProseBetweenGroupsJoinsTheRail() {
         val prose = MarkdownBlock.Paragraph("Checking the result")
         val input = listOf(row(0, prose), row(1), row(2, prose), row(3, notice), row(4, prose), row(5), row(6, prose))

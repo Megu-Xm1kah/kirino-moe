@@ -232,6 +232,35 @@ private fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>): String? {
     }
 }
 
+internal fun Modifier.stepTimeline(item: ChatFeedItem, rail: Color): Modifier {
+    val footer = item is ChatFeedItem.AssistantFooter
+    val end = when (item) {
+        is ChatFeedItem.AssistantBlock -> item.timelineEnd ?: return this
+        is ChatFeedItem.AssistantFooter -> if (item.onTimeline) false else return this
+        else -> return this
+    }
+    val block = (item as? ChatFeedItem.AssistantBlock)?.block
+    val thought = block is MarkdownBlock.AgentThought
+    val branch = thought || block is MarkdownBlock.AgentTool
+    return drawBehind {
+        val x = stepRailX(if (footer) 16.dp else 0.dp)
+        // Row, MarkdownBlockView, accordion and header insets, then half the disclosure icon.
+        val y = if (thought) minOf(center.y, (2 + 4 + 2 + 3 + 7.5f).dp.toPx()) else center.y
+        val bottom = when {
+            !end -> size.height
+            thought -> maxOf(y, size.height - 12.dp.toPx())
+            else -> y
+        }
+        val stroke = 1.5.dp.toPx()
+        drawLine(rail, Offset(x, 0f), Offset(x, bottom), stroke)
+        if (branch) {
+            val dx = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) -10.dp.toPx() else 10.dp.toPx()
+            drawLine(rail, Offset(x, y), Offset(x + dx, y), stroke)
+            drawCircle(rail, 3.dp.toPx(), Offset(x, y))
+        }
+    }.padding(start = if (branch) 24.dp else 30.dp)
+}
+
 internal fun DrawScope.stepRailX(outerPadding: androidx.compose.ui.unit.Dp = 0.dp): Float {
     val inset = outerPadding.roundToPx() + 24.dp.roundToPx() / 2f
     return if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) inset else size.width - inset

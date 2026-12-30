@@ -5,6 +5,7 @@ import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolType
 import ai.antigem.ui.components.MarkdownBlock
+import ai.antigem.ui.components.isFeedText
 import ai.antigem.ui.components.parseMarkdownBlocks
 import ai.antigem.ui.components.CodeBlockCache
 import ai.antigem.ui.components.MarkdownTextCache
@@ -139,7 +140,8 @@ object StepGroups {
                 // A turn can span several assistant messages, each with its own action footer.
                 // Only these rows may bridge groups. User prompts and other feed boundaries reset the run.
                 val block = (item as? ChatFeedItem.AssistantBlock)?.block
-                if (item !is ChatFeedItem.AssistantFooter && block !is MarkdownBlock.Paragraph &&
+                if (item !is ChatFeedItem.AssistantFooter && block?.isFeedText != true &&
+                    block !is MarkdownBlock.HorizontalRule &&
                     !(block is MarkdownBlock.AgentTool && block.isNotice())
                 ) {
                     previousHeader = -1
