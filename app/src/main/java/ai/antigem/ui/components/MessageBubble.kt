@@ -896,6 +896,7 @@ fun UserMessageBubble(
 }
 
 /** The Details label belongs to the row's single tap target. Navigation is a sibling. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier: Modifier = Modifier) {
     val chatId = view.callbackChatId ?: return
@@ -903,7 +904,14 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
     val talkBack = LocalTalkBackOn.current
     val links = LocalFileLinkHandler.current
     var showDetails by remember(view, receiver) { mutableStateOf(false) }
-    var matchedModel by remember(view, receiver) { mutableStateOf<String?>(null) }
+    var match by remember(view, receiver, interactive) { mutableStateOf<CallbackMatch?>(null) }
+    var loading by remember(view, receiver, interactive) { mutableStateOf(interactive) }
+    if (interactive) {
+        LaunchedEffect(view, receiver, chatId) {
+            match = loadCallbackMatch(view, receiver, chatId)
+            loading = false
+        }
+    }
 
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -921,7 +929,18 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
             view.agent?.let {
                 AgentMark(it, modifier = Modifier.semantics { contentDescription = view.agentName }, size = 18.dp)
             }
-            CompactCallbackMetadata(view, matchedModel, Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                CompactCallbackMetadata(view, match?.model, Modifier.fillMaxWidth())
+                match?.turn?.let { turn ->
+                    val style = MaterialTheme.typography.labelSmall
+                    val highlight = Color(0xFF16A34A).readableAccentOn(MaterialTheme.colorScheme.background)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (turn.tools > 0) ai.antigem.ui.chat.LiveCount(turn.id, turn.tools, true, false, style, highlight)
+                        if (turn.thoughts > 0) ai.antigem.ui.chat.LiveCount(turn.id, turn.thoughts, false, false, style, highlight)
+                        if (turn.durationMs > 0) Text(formatDuration(turn.durationMs), style = style)
+                    }
+                }
+            }
             if (interactive) {
                 Text(
                     L.common.details,
@@ -944,7 +963,7 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
         }
     }
     if (interactive && showDetails) {
-        CallbackDetails(view, receiver, chatId, matchedModel, onModelMatched = { matchedModel = it }) {
+        CallbackDetails(view, chatId, match, loading) {
             showDetails = false
         }
     }

@@ -28,6 +28,19 @@ class AgentPromptViewTest {
         strictCallback = true
     )!!
 
+    @Test fun callbackUsesOnlyTheTurnEndingAtItsUniqueReply() {
+        val view = parseAgentPrompt(envelope("first"), strictCallback = true)!!
+        val prompt = ChatMessage(id = "origin", conversationId = id, role = MessageRole.USER, content = "go")
+        val history = listOf(prompt, assistant("progress").copy(thoughtText = "reason"),
+            assistant("first").copy(tokenUsage = TokenUsage(durationMs = 1234L)),
+            prompt.copy(id = "later"), assistant("second"))
+        val turn = requireNotNull(matchCallback(view, history.asSequence())?.turn)
+        assertEquals("origin", turn.id)
+        assertEquals(1, turn.thoughts)
+        assertEquals(1234L, turn.durationMs)
+        assertNull(matchCallback(view, (history + assistant("first")).asSequence()))
+    }
+
     private fun assistant(text: String, usage: String? = null, model: String? = null) = ChatMessage(
         conversationId = id, role = MessageRole.ASSISTANT, content = text,
         tokenUsage = TokenUsage(model = usage), modelId = model

@@ -15,59 +15,77 @@ import androidx.compose.ui.unit.dp
 import ai.antigem.data.chat.ChatMcp
 import ai.antigem.data.jarvis.JarvisText
 import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.MessageRole
+import ai.antigem.ui.chat.WorkerTurn
+import ai.antigem.ui.chat.workerTurn
 import ai.antigem.i18n.L
 import ai.antigem.ui.drawer.FocusDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class CallbackMatch(val reply: String, val model: String?)
+internal data class CallbackMatch(val reply: String, val model: String?, val turn: WorkerTurn? = null)
 
 /** Bind metadata to the same unique turn as the text, even for an uncut legacy callback. */
 internal fun matchCallback(view: AgentPromptView, assistants: Sequence<ChatMessage>): CallbackMatch? {
     if (view.latestReply.isBlank()) return null
-    return assistants.mapNotNull { message ->
+    val history = assistants.toList()
+    val index = history.indices.singleOrNull { index ->
+        val message = history[index]
+        if (message.role != MessageRole.ASSISTANT) return@singleOrNull false
         val reply = JarvisText.reply(message.content).text.trim()
         val matches = if (view.replyTruncated) ChatMcp.matchesCallbackPreview(reply, view.latestReply)
             else reply == view.latestReply
-        if (!matches) return@mapNotNull null
-        val model = message.tokenUsage?.model?.takeIf { it.isNotBlank() }
-            ?: message.modelId?.takeIf { it.isNotBlank() }
-        CallbackMatch(reply, model)
-    }.singleOrNull()
+        matches
+    } ?: return null
+    val message = history[index]
+    val model = message.tokenUsage?.model?.takeIf { it.isNotBlank() }
+        ?: message.modelId?.takeIf { it.isNotBlank() }
+    val turn = workerTurn(message.conversationId, history.subList(0, index + 1), includeCompleted = true)
+    return CallbackMatch(JarvisText.reply(message.content).text.trim(), model, turn)
+}
+
+internal suspend fun loadCallbackMatch(view: AgentPromptView, receiver: String, sender: String): CallbackMatch? {
+    val agent = view.agent ?: return null
+    if (view.latestReply.isBlank()) return null
+    return try {
+        withContext(Dispatchers.IO) {
+            val allowed = ChatMcp.callbackHistory(receiver, sender, agent)
+            val match = matchCallback(view, allowed.asSequence()) ?: return@withContext null
+            // The guard returns assistants only. Recover prompt boundaries for the same snapshot.
+            val source = allowed.first().conversationId
+            val history = try {
+                ai.antigem.data.jarvis.JarvisController.readChat(source)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@withContext match
+            }
+            val replies = history.filter { it.role == MessageRole.ASSISTANT }
+            if (history.any { it.conversationId != source } ||
+                replies.size != allowed.size || replies.indices.any {
+                    replies[it].id != allowed[it].id || replies[it].content != allowed[it].content
+                }) return@withContext match
+            matchCallback(view, history.asSequence()) ?: match
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
 }
 
 @Composable
 internal fun CallbackDetails(
     view: AgentPromptView,
-    receiver: String,
     sender: String,
-    matchedModel: String?,
-    onModelMatched: (String) -> Unit,
+    match: CallbackMatch?,
+    loading: Boolean,
     dismiss: () -> Unit
 ) {
     val links = LocalFileLinkHandler.current
-    var loading by remember(view, receiver) { mutableStateOf(view.replyTruncated) }
-    var original by remember(view, receiver) { mutableStateOf<String?>(null) }
-    LaunchedEffect(view, receiver) {
-        if (view.latestReply.isBlank()) {
-            loading = false
-            return@LaunchedEffect
-        }
-        val match = try {
-            withContext(Dispatchers.IO) {
-                val history = ChatMcp.callbackHistory(receiver, sender, requireNotNull(view.agent))
-                matchCallback(view, history.asSequence())
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
-        original = match?.reply
-        match?.model?.let(onModelMatched)
-        loading = false
-    }
+    val original = match?.reply
+    val matchedModel = match?.model
 
     val scrollState = rememberScrollState()
     val dialogSurfaceColor = MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp)
