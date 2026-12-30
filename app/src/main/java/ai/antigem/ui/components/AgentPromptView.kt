@@ -36,7 +36,8 @@ internal data class AgentPromptView(
     val waiting: String = "",
     /** The prompt after the tag, for a plain agent-to-agent message. */
     val body: String = "",
-    val callbackChatId: String? = null
+    val callbackChatId: String? = null,
+    val replyTruncated: Boolean = false
 )
 
 // "[from codex chat 1234-…]" at the very start; the rest is the prompt. Only a known harness and a
@@ -79,17 +80,19 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
     var at = 0
     val head = lines.getOrNull(at).orEmpty().trim().also { at++ }
     val timedOut = head.startsWith("still busy after ")
+    var truncated = false
     if (strictCallback) {
         // Only the sender ID can be a navigation target. Reply text may quote other chats.
         val details = if (detailsAt >= 0) payload.substring(detailsAt).trimEnd() else ""
         val prefix = DETAILS_PREFIX + chatId
         val suffix = DETAILS_CONTINUE + chatId + "."
-        val validDetails = details == prefix + suffix ||
-            details == prefix + "; chat_messages with id $chatId for the full reply" + suffix
+        truncated = details == prefix + "; chat_messages with id $chatId for the full reply" + suffix
+        val validDetails = details == prefix + suffix || truncated
         if (!validDetails || agent == null ||
             !(head.startsWith("settled: ") || (timedOut && head.contains(": "))) ||
             lines.getOrNull(1) != "chat: $chatId" ||
-            lines.getOrNull(2)?.startsWith("status: ") != true
+            lines.getOrNull(2)?.startsWith("status: ") != true ||
+            lines[2].removePrefix("status: ").isBlank()
         ) return null
     }
     val title = when {
@@ -103,14 +106,18 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
     while (at < lines.size) {
         val line = lines[at]
         when {
-            line.startsWith("chat: ") -> at++
+            line.startsWith("chat: ") -> {
+                if (strictCallback && at != 1) return null
+                at++
+            }
             line.startsWith("status: ") -> {
+                if (strictCallback && at != 2) return null
                 status = line.removePrefix("status: ").trim()
                 at++
             }
             // a waiting line before the reply is a header; one after it belongs to the reply
             line.startsWith("waiting: ") -> {
-                waiting = line.removePrefix("waiting: ").trim().take(300)
+                waiting = line.removePrefix("waiting: ").trim()
                 at++
             }
             line.startsWith(REPLY_PREFIX) -> {
@@ -135,7 +142,8 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
         timedOut = timedOut,
         latestReply = latestReply,
         waiting = waiting,
-        callbackChatId = if (strictCallback) chatId else null
+        callbackChatId = if (strictCallback) chatId else null,
+        replyTruncated = truncated
     )
 }
 

@@ -1,6 +1,5 @@
 package ai.antigem.ui.components
 
-import ai.antigem.ui.chat.experimentalLayoutEnabled
 import ai.antigem.ui.agents.AgentMark
 import ai.antigem.ui.chat.LocalStudioReadOnly
 import ai.antigem.ui.components.feedselect.LocalFeedItem
@@ -108,13 +107,13 @@ import ai.antigem.i18n.L
  */
 @Composable
 private fun Modifier.bubbleAppearance(bubbleMaterial: ChatBubbleMaterial, callback: Boolean = false): Modifier {
-    if (experimentalLayoutEnabled()) {
+    val appearance = LocalWindowTheme.current.appearance
+    if (appearance?.componentOverride("bubbles") == null) {
         val shape = if (callback) RoundedCornerShape(12.dp)
             else RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 5.dp, bottomStart = 18.dp)
         val tint = if (callback) MaterialTheme.colorScheme.onSurface else LocalWindowColors.current.primary
         return clip(shape).background(tint.copy(alpha = if (callback) 0.055f else 0.10f))
     }
-    val appearance = LocalWindowTheme.current.appearance
     val rawOverride = appearance?.componentOverride("bubbles")
     val style = appearance?.componentStyle("bubbles")
     if (!shouldApplyComponentMaterial(rawOverride != null, style?.tintColor)) {
@@ -487,9 +486,8 @@ fun UserMessageBubble(
     val contextBlocks = remember(message.sentContent) { message.sentContent?.let { countContextBlocks(it) } ?: 0 }
     // A prompt another agent sent shows its sender as a badge and hides the "[from …]" tag; a callback shows its
     // title/status/reply, not the chat id and Details plumbing. The full prompt (eye icon) keeps the raw text.
-    val experimental = experimentalLayoutEnabled()
-    val agentPrompt = remember(message.content, experimental) {
-        parseAgentPrompt(message.content, strictCallback = experimental)
+    val agentPrompt = remember(message.content) {
+        parseAgentPrompt(message.content, strictCallback = true)
     }
     val workerCard = agentPrompt?.callbackChatId != null
     val displayContent = remember(message.content, agentPrompt) {
@@ -888,16 +886,12 @@ fun UserMessageBubble(
 @Composable
 private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, modifier: Modifier = Modifier) {
     val chatId = view.callbackChatId
-    val experimental = chatId != null
     // Studio renders actual feed items but must never open the sender's chat.
-    val interactive = !experimental || (!LocalStudioReadOnly.current && LocalFeedItem.current != null)
+    val interactive = !LocalStudioReadOnly.current && LocalFeedItem.current != null
     val windowColors = LocalWindowColors.current
     val accent = view.agent?.accent() ?: MaterialTheme.colorScheme.onSurfaceVariant
-    val reply = if (experimental) view.latestReply else remember(view.latestReply) {
-        view.latestReply.replace(Regex("\\n\\s*\\n\\s*\\n+"), "\n\n").trim()
-    }
+    val reply = view.latestReply
     var expanded by remember(view) { mutableStateOf(false) }
-    var replyOverflows by remember(view) { mutableStateOf(false) }
     val statusText = buildString {
         append(view.status)
         if (view.timedOut) {
@@ -914,7 +908,7 @@ private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, mo
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (experimental) {
+            if (chatId != null) {
                 view.agent?.let { AgentMark(it, size = 22.dp) }
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -932,13 +926,13 @@ private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, mo
             if (statusText.isNotBlank()) {
                 Text(
                     text = statusText,
-                    fontSize = if (experimental) 11.sp else 10.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = accent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .then(if (experimental) Modifier.widthIn(max = 112.dp) else Modifier)
+                        .widthIn(max = 112.dp)
                         .clip(RoundedCornerShape(50))
                         .background(accent.copy(alpha = 0.10f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -948,48 +942,45 @@ private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, mo
                 val links = LocalFileLinkHandler.current
                 IconButton(
                     onClick = { links.onOpenConversation(chatId) },
-                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(32.dp)
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(48.dp)
                 ) {
                     Icon(Icons.Outlined.OpenInNew, L.jarvis.panel.openChat, Modifier.size(16.dp))
                 }
             }
         }
 
-        if (!experimental && view.title.isNotBlank()) {
+        if (view.replyTruncated) {
             Text(
-                text = view.title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                text = L.nativefeed.truncated,
+                style = MaterialTheme.typography.labelMedium,
+                color = windowColors.warning.readableAccentOn(MaterialTheme.colorScheme.surface)
             )
         }
 
-        if (reply.isNotBlank()) {
-            Text(
+        if (reply.isNotBlank() || view.waiting.isNotBlank() || view.title.isNotBlank()) {
+            if (expanded && reply.isNotBlank()) CallbackMarkdown(reply)
+            else if (reply.isNotBlank()) Text(
                 text = reply,
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-                maxLines = if (expanded) Int.MAX_VALUE else 2,
-                overflow = TextOverflow.Ellipsis,
-                onTextLayout = { if (!expanded) replyOverflows = it.hasVisualOverflow }
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
-            if (interactive && (expanded || replyOverflows)) {
+            if (interactive) {
                 Text(
                     text = if (expanded) L.components.messageBubble.showLess
-                    else L.components.messageBubble.showMoreLinecountLines(reply.lines().size),
+                    else L.common.details,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = windowColors.primary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(role = Role.Button) {
-                            if (experimental && expanded) onCollapse()
+                            if (expanded) onCollapse()
                             expanded = !expanded
                         }
-                        .padding(vertical = 2.dp, horizontal = 2.dp)
+                        .padding(vertical = 14.dp, horizontal = 2.dp)
                         .semantics { stateDescription = if (expanded) L.components.a11y.expanded else L.components.a11y.collapsed }
                 )
             }
@@ -1000,7 +991,7 @@ private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, mo
                 text = L.components.messageBubble.waitingOn(view.waiting),
                 fontSize = 11.5.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                maxLines = 2,
+                maxLines = if (expanded) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -1231,6 +1222,7 @@ private fun formatCompactTokens(count: Int): String {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TokenUsageTelemetryPill(
     usage: ai.antigem.domain.model.TokenUsage,
@@ -1242,9 +1234,9 @@ fun TokenUsageTelemetryPill(
         ((usage.cachedTokens.toDouble() / totalInput.toDouble()) * 100.0).toInt().coerceIn(0, 100)
     } else 0
 
-    val inputColor = windowColors.info
-    val outputColor = windowColors.success
-    val cacheColor = windowColors.warning
+    val inputColor = Color(0xFF48D9F5)
+    val outputColor = Color(0xFF60DDB1)
+    val cacheColor = Color(0xFFFFC561)
     // the telemetry row sits on the chat surface: keep each hue but blend it only as far as 4.5:1 needs
     val telemetrySurface = MaterialTheme.colorScheme.background
     val inputOnSurface = inputColor.readableAccentOn(telemetrySurface)
@@ -1254,15 +1246,14 @@ fun TokenUsageTelemetryPill(
     // tap: the reply's full usage and model (the raw payload, when there is one, opens from there)
     var showDetails by remember { mutableStateOf(false) }
     val showCost by ai.antigem.data.preferences.ReplyCostSetting.show.collectAsState()
-    val compact = experimentalLayoutEnabled()
+    val durationColor = Color(0xFFB9A2FF).readableAccentOn(telemetrySurface)
 
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
             .clickable(onClickLabel = L.common.details, role = Role.Button) { showDetails = true }
     ) {
-        // one quiet line, always: the model name gives way (…) before anything wraps
-        Row(
+        FlowRow(
             modifier = Modifier
                 .padding(horizontal = 3.dp, vertical = 2.dp)
                 // TalkBack: exact counts in words, not the icon names
@@ -1275,16 +1266,16 @@ fun TokenUsageTelemetryPill(
                         if (usage.isEstimated) add(L.components.tokenUsageDetails.tokenCountsAreEstimates)
                     }.joinToString(", ")
                 },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            TelemetryMetric(Icons.Outlined.ArrowDownward, formatCompactTokens(usage.promptTokens), if (compact) muted else inputOnSurface)
-            TelemetryMetric(Icons.Outlined.ArrowUpward, formatCompactTokens(usage.outputTokens), if (compact) muted else outputOnSurface)
-            if (!compact && usage.cachedTokens > 0) {
+            TelemetryMetric(Icons.Outlined.ArrowDownward, formatCompactTokens(usage.promptTokens), inputOnSurface)
+            TelemetryMetric(Icons.Outlined.ArrowUpward, formatCompactTokens(usage.outputTokens), outputOnSurface)
+            if (usage.cachedTokens > 0) {
                 TelemetryMetric(Icons.Outlined.Bolt, "${formatCompactTokens(usage.cachedTokens)} ($cachePct%)", cacheOnSurface)
             }
-            if (!compact && usage.durationMs > 0) {
-                TelemetryMetric(Icons.Outlined.Schedule, formatDuration(usage.durationMs), muted)
+            if (usage.durationMs > 0) {
+                TelemetryMetric(Icons.Outlined.Schedule, formatDuration(usage.durationMs), durationColor)
             }
             // what the reply cost, when the agent reports it (OpenCode, Claude) and Settings → Appearance turns it on
             // (off by default: the details sheet shows it either way)
@@ -1300,8 +1291,7 @@ fun TokenUsageTelemetryPill(
                         color = muted
                     ),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             if (usage.isEstimated) {

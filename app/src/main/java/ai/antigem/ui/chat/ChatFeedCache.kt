@@ -17,7 +17,15 @@ sealed class ChatFeedItem(val key: String, val contentType: String) {
     @Immutable
     data class Summary(val message: ChatMessage) : ChatFeedItem("summary_${message.id}", "SUMMARY")
     @Immutable
-    data class User(val message: ChatMessage) : ChatFeedItem("user_${message.id}", "USER")
+    data class User(
+        val message: ChatMessage,
+        val connectedAbove: Boolean = false,
+        val connectedBelow: Boolean = false
+    ) : ChatFeedItem("user_${message.id}", "USER") {
+        // Computed once per cached message, outside the streaming grouping loop.
+        val callback = message.content.trimStart().startsWith("[from") &&
+            ai.antigem.ui.components.parseAgentPrompt(message.content, strictCallback = true)?.callbackChatId != null
+    }
     /** News Jarvis' teams sent to a Jarvis chat (shown as a card, not as the user's words). */
     @Immutable
     data class JarvisEvent(val message: ChatMessage) : ChatFeedItem("jarvis_event_${message.id}", "JARVIS_EVENT")
@@ -133,9 +141,35 @@ object StepGroups {
         val out = ArrayList<ChatFeedItem>(items.size)
         val messagesWithRun = HashSet<String>()
         var previousHeader = -1
+        // Commit intervening rows only when the next anchor is known.
+        fun connectPrevious(): Boolean {
+            if (previousHeader < 0) return false
+            val previous = out[previousHeader]
+            out[previousHeader] = when (previous) {
+                is ChatFeedItem.StepGroup -> previous.copy(connectedBelow = true)
+                is ChatFeedItem.User -> previous.copy(connectedBelow = true)
+                else -> error("Unexpected timeline anchor: ${previous.contentType}")
+            }
+            val children = if (previous is ChatFeedItem.StepGroup && previous.expanded) previous.steps.size else 0
+            for (index in previousHeader + maxOf(1, children) until out.size) {
+                out[index] = when (val row = out[index]) {
+                    is ChatFeedItem.AssistantBlock -> row.copy(timelineEnd = false)
+                    is ChatFeedItem.AssistantFooter -> row.copy(onTimeline = true)
+                    else -> error("Unexpected timeline row: ${row.contentType}")
+                }
+            }
+            return true
+        }
         var i = 0
         while (i < items.size) {
             val item = items[i]
+            if (item is ChatFeedItem.User && item.callback) {
+                val connected = connectPrevious()
+                previousHeader = out.size
+                out.add(if (connected) item.copy(connectedAbove = true) else item)
+                i++
+                continue
+            }
             if (!isStep(item)) {
                 // A turn can span several assistant messages, each with its own action footer.
                 // Only these rows may bridge groups. User prompts and other feed boundaries reset the run.
@@ -160,7 +194,6 @@ object StepGroups {
             val first = run.first()
             val firstOfReply = messagesWithRun.add(first.messageId)
             if (run.size < minSteps) {
-                previousHeader = -1
                 out.addAll(run)
                 continue
             }
@@ -186,19 +219,7 @@ object StepGroups {
             }
             val open = key in expandedKeys
             // Defer marking progress until the next header so leading and trailing prose stays full width.
-            val connected = previousHeader >= 0
-            if (connected) {
-                val previous = out[previousHeader] as ChatFeedItem.StepGroup
-                out[previousHeader] = previous.copy(connectedBelow = true)
-                val lastChild = previousHeader + if (previous.expanded) previous.steps.size else 0
-                for (index in maxOf(previousHeader + 1, lastChild) until out.size) {
-                    out[index] = when (val row = out[index]) {
-                        is ChatFeedItem.AssistantBlock -> row.copy(timelineEnd = false)
-                        is ChatFeedItem.AssistantFooter -> row.copy(onTimeline = true)
-                        else -> error("Unexpected timeline row: ${row.contentType}")
-                    }
-                }
-            }
+            val connected = connectPrevious()
             previousHeader = out.size
             out.add(ChatFeedItem.StepGroup(first.key, run, open, live, started, ended, connectedAbove = connected))
             if (open) run.forEachIndexed { index, step -> out.add(step.copy(timelineEnd = index == run.lastIndex)) }

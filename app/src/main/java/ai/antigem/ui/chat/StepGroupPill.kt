@@ -66,25 +66,30 @@ import ai.antigem.ui.components.a11yMinTouchTarget
  */
 @Composable
 fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier = Modifier) {
-    val experimental = experimentalLayoutEnabled()
-    val session = if (experimental && !LocalStudioReadOnly.current) LocalWorkerSession.current else null
+    val session = if (!LocalStudioReadOnly.current) LocalWorkerSession.current else null
     if (session != null && session.workers.isNotEmpty()) {
         val ids = remember(group.steps) { chatMcpWorkerIds(group.steps) }
         val workers = remember(ids, session.workers) { ids.mapNotNull(session.byId::get) }
         if (workers.isNotEmpty()) {
             androidx.compose.foundation.layout.Column(modifier) {
-                StepGroupRow(group, onToggle, Modifier, experimental)
-                ChatMcpWorkers(group.key, session, workers)
+                val continues = group.expanded || group.connectedBelow
+                StepGroupRow(group, onToggle, Modifier, hasWorkers = true)
+                val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                androidx.compose.foundation.layout.Column(
+                    Modifier.timelineBranch(rail, above = true, below = continues, outer = false)
+                ) {
+                    ChatMcpWorkers(group.key, session, workers)
+                }
             }
             return
         }
     }
-    StepGroupRow(group, onToggle, modifier, experimental)
+    StepGroupRow(group, onToggle, modifier)
 }
 
 @Composable
-private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier, experimental: Boolean) {
-    val rail = MaterialTheme.colorScheme.primary.copy(alpha = if (experimental) 0.18f else 0.35f)
+private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier, hasWorkers: Boolean = false) {
+    val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
     val summary = remember(group.steps) { summarize(group.steps) }
     val liveText = remember(group.steps) {
         liveStepLabel(group.steps) ?: when {
@@ -118,8 +123,7 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         StepNode.Active -> liveColor
         StepNode.Failed -> errorColor
         StepNode.Rejected -> mutedColor
-        StepNode.Reasoning -> if (experimental) mutedColor else Color(0xFFB9A2FF).readableAccentOn(background)
-        StepNode.Done -> if (experimental) mutedColor else Color(0xFF60DDB1).readableAccentOn(background)
+        StepNode.Reasoning, StepNode.Done -> mutedColor
     }
     val label = when (node) {
         StepNode.Active -> liveText ?: L.chat.stepGroupPill.working
@@ -128,9 +132,9 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         StepNode.Reasoning -> plural(summary.thoughts, "thought", "thoughts")
         StepNode.Done -> if (summary.tools > 0) {
             plural(summary.tools, L.chat.stepGroupPill.toolCall, L.chat.stepGroupPill.toolCalls)
-        } else L.common.done
+        } else L.common.details
     }
-    val primary = if (!experimental && node == StepNode.Done) textColor else accent
+    val primary = accent
     val detail = if (group.live) "" else summary.latest
     val title = remember(label, detail, primary, mutedColor) {
         buildAnnotatedString {
@@ -154,9 +158,9 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         modifier = modifier
             .drawBehind {
                 val x = stepRailX()
-                val radius = (if (experimental) 6.5.dp else 8.4.dp).toPx()
+                val radius = 6.5.dp.toPx()
                 if (group.connectedAbove) drawLine(rail, Offset(x, 0f), Offset(x, center.y - radius), 1.5.dp.toPx())
-                if (group.expanded || group.connectedBelow) drawLine(rail, Offset(x, center.y + radius), Offset(x, size.height), 1.5.dp.toPx())
+                if (hasWorkers || group.expanded || group.connectedBelow) drawLine(rail, Offset(x, center.y + radius), Offset(x, size.height), 1.5.dp.toPx())
                 drawStepNode(node, Offset(x, center.y), radius, accent)
             }
             .a11yMinTouchTarget(LocalTalkBackOn.current)
@@ -250,8 +254,26 @@ private fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>): String? {
     }
 }
 
-@Composable
+private fun Modifier.timelineBranch(rail: Color, above: Boolean, below: Boolean, outer: Boolean) =
+    drawBehind {
+        val x = stepRailX(if (outer) 16.dp else 0.dp)
+        val y = minOf(center.y, (if (outer) 32.dp else 24.dp).toPx())
+        val point = Offset(x, y)
+        val stroke = 1.5.dp.toPx()
+        if (above) drawLine(rail, Offset(x, 0f), point, stroke)
+        if (below) drawLine(rail, point, Offset(x, size.height), stroke)
+        val dx = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) -10.dp else 10.dp
+        drawLine(rail, point, Offset(x + dx.toPx(), y), stroke)
+        drawCircle(rail, 3.dp.toPx(), point)
+    }.padding(start = 30.dp)
+
 internal fun Modifier.stepTimeline(item: ChatFeedItem, rail: Color): Modifier {
+    val lineColor = rail.copy(alpha = 0.18f)
+    if (item is ChatFeedItem.User) {
+        return if (item.connectedAbove || item.connectedBelow)
+            timelineBranch(lineColor, item.connectedAbove, item.connectedBelow, outer = true)
+        else this
+    }
     val footer = item is ChatFeedItem.AssistantFooter
     val end = when (item) {
         is ChatFeedItem.AssistantBlock -> item.timelineEnd ?: return this
@@ -261,7 +283,6 @@ internal fun Modifier.stepTimeline(item: ChatFeedItem, rail: Color): Modifier {
     val block = (item as? ChatFeedItem.AssistantBlock)?.block
     val thought = block is MarkdownBlock.AgentThought
     val branch = thought || block is MarkdownBlock.AgentTool
-    val lineColor = if (experimentalLayoutEnabled()) rail.copy(alpha = 0.18f) else rail
     return drawBehind {
         val x = stepRailX(if (footer) 16.dp else 0.dp)
         // Row, MarkdownBlockView, accordion and header insets, then half the disclosure icon.

@@ -90,6 +90,30 @@ class StepGroupsTest {
         assertEquals(input.map { it.key }, feed.map { it.key.removePrefix("steps_") })
     }
 
+    @Test fun onlyValidatedCallbacksBridgeProgressAndExpandedSteps() {
+        val id = "abcdef12"
+        val body = "[from codex chat $id] [callback] settled: Check\nchat: $id\nstatus: idle\n" +
+            "Details: chat_status with id $id; continue: chat_prompt with id $id."
+        for (valid in listOf(true, false)) {
+            val message = ChatMessage(
+                id = "callback", conversationId = "timeline", role = MessageRole.USER,
+                content = if (valid) body else body.replace("chat: $id", "chat: other123")
+            )
+            val input = listOf(row(0), row(1, notice), ChatFeedItem.User(message), row(2, named), row(3))
+            val feed = StepGroups.apply(input, true, 1, setOf("steps_${row(0).key}"), listOf(message))
+            val callback = feed.filterIsInstance<ChatFeedItem.User>().single()
+            assertEquals(valid, callback.connectedAbove)
+            assertEquals(valid, callback.connectedBelow)
+            val headers = feed.filterIsInstance<StepGroup>()
+            assertEquals(valid, headers.first().connectedBelow)
+            assertEquals(valid, headers.last().connectedAbove)
+            val blocks = feed.filterIsInstance<AssistantBlock>()
+            assertEquals(!valid, blocks.first().timelineEnd)
+            assertEquals(if (valid) listOf(false, false) else listOf(null, null),
+                blocks.drop(1).map { it.timelineEnd })
+        }
+    }
+
     @Test fun dividerBreaksEvenWithProgressOnBothSides() {
         val prose = MarkdownBlock.Paragraph("Progress")
         val input = listOf(row(0), row(1, prose), ChatFeedItem.Divider("gap", "Gap"), row(2, prose), row(3))

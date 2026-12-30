@@ -38,10 +38,10 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
     var peek by remember(session.parentId, key) { mutableStateOf<String?>(null) }
     val label = MaterialTheme.typography.labelMedium
     val running = workers.count(session::busy)
-    Column(Modifier.padding(start = 18.dp)) {
-        Row(
+    Column {
+        if (workers.size > 1) Row(
             Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }
-                .heightIn(min = 36.dp),
+                .heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -54,7 +54,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
             Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                 contentDescription = null, modifier = Modifier.size(16.dp))
         }
-        if (expanded) workers.forEach { worker ->
+        if (workers.size == 1 || expanded) workers.forEach { worker ->
             val busy = session.busy(worker)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(

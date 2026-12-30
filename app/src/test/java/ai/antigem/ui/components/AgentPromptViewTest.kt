@@ -16,6 +16,11 @@ class AgentPromptViewTest {
             "continue: chat_prompt with id $id."
         val view = parseAgentPrompt(prompt, strictCallback = true)!!
         assertEquals(id, view.callbackChatId)
+        assertTrue(view.replyTruncated)
+        assertNull(parseAgentPrompt(prompt.replace("status: running (busy)", "status: "), true))
+        assertNull(parseAgentPrompt(prompt.replace("latest reply:", "status: idle\nlatest reply:"), true))
+        val full = prompt.replace("; chat_messages with id $id for the full reply", "")
+        assertEquals(false, parseAgentPrompt(full, true)!!.replyTruncated)
         assertTrue(view.timedOut)
         assertEquals("start\n\n\nend", view.latestReply)
         assertNull(parseAgentPrompt(prompt.replace("chat: $id", "chat: other123"), true))

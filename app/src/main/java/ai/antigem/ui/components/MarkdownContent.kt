@@ -3,7 +3,6 @@ package ai.antigem.ui.components
 import ai.antigem.data.clipboard.SafeClipboard
 import ai.antigem.ui.components.feedselect.FeedBlock
 import ai.antigem.ui.components.feedselect.LocalFeedItem
-import ai.antigem.ui.chat.experimentalLayoutEnabled
 import ai.antigem.ui.components.feedselect.isInFeedSelection
 import ai.antigem.ui.components.feedselect.rememberFeedText
 import android.annotation.SuppressLint
@@ -3146,7 +3145,24 @@ internal fun AnnotatedString.withMentionHighlights(
 
 // Markdown is also rendered outside the conversation (file previews, IDE, settings).
 @Composable
-private fun useEditorialTypography() = LocalFeedItem.current != null && experimentalLayoutEnabled()
+private fun useEditorialTypography() = LocalFeedItem.current != null
+
+/** Keep inline emphasis and code, without link actions, embeds or executable blocks. */
+@Composable
+internal fun CallbackMarkdown(text: String) {
+    val colors = LocalWindowColors.current
+    val dark = isAppInDarkTheme()
+    val density = LocalDensity.current
+    val mono = LocalMonoFontFamily.current
+    val tuning = LocalCodeFontTuning.current
+    val styled = remember(text, colors, dark, density, mono, tuning) {
+        val parsed = MarkdownTextCache.getOrCompute(
+            text, false, dark, density, null, MarkdownPalette.of(colors), mono, tuning
+        ).annotatedString
+        AnnotatedString(parsed.text, spanStyles = parsed.spanStyles)
+    }
+    Text(styled, style = inlineBodyStyle())
+}
 
 @Composable
 private fun inlineBodyStyle(): TextStyle {
