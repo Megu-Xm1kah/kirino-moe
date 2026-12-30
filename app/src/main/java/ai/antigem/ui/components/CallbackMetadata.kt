@@ -129,9 +129,9 @@ private fun outcomeLabel(outcome: CallbackState): OutcomeLabel {
 }
 
 @Composable
-internal fun CallbackStatus(state: CallbackState) {
+internal fun CallbackStatus(state: CallbackState, surface: Color) {
     val outcome = outcomeLabel(state)
-    MetadataItem(outcome.icon, outcome.text, outcome.color)
+    MetadataItem(outcome.icon, outcome.text, outcome.color.readableAccentOn(surface))
 }
 
 /** Pass turn-specific effort separately. A worker setting is only a fallback at callback time. */

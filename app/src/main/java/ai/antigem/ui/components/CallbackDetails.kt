@@ -27,9 +27,11 @@ import kotlinx.coroutines.withContext
 internal data class CallbackMatch(val reply: String, val model: String?, val turn: WorkerTurn? = null)
 
 /** Bind metadata to the same unique turn as the text, even for an uncut legacy callback. */
-internal fun matchCallback(view: AgentPromptView, assistants: Sequence<ChatMessage>): CallbackMatch? {
+internal fun matchCallback(view: AgentPromptView, assistants: Sequence<ChatMessage>): CallbackMatch? =
+    matchCallback(view, assistants.toList())
+
+private fun matchCallback(view: AgentPromptView, history: List<ChatMessage>): CallbackMatch? {
     if (view.latestReply.isBlank()) return null
-    val history = assistants.toList()
     val index = history.indices.singleOrNull { index ->
         val message = history[index]
         if (message.role != MessageRole.ASSISTANT) return@singleOrNull false
@@ -50,23 +52,7 @@ internal suspend fun loadCallbackMatch(view: AgentPromptView, receiver: String, 
     if (view.latestReply.isBlank()) return null
     return try {
         withContext(Dispatchers.IO) {
-            val allowed = ChatMcp.callbackHistory(receiver, sender, agent)
-            val match = matchCallback(view, allowed.asSequence()) ?: return@withContext null
-            // The guard returns assistants only. Recover prompt boundaries for the same snapshot.
-            val source = allowed.first().conversationId
-            val history = try {
-                ai.antigem.data.jarvis.JarvisController.readChat(source)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                return@withContext match
-            }
-            val replies = history.filter { it.role == MessageRole.ASSISTANT }
-            if (history.any { it.conversationId != source } ||
-                replies.size != allowed.size || replies.indices.any {
-                    replies[it].id != allowed[it].id || replies[it].content != allowed[it].content
-                }) return@withContext match
-            matchCallback(view, history.asSequence()) ?: match
+            matchCallback(view, ChatMcp.callbackHistory(receiver, sender, agent))
         }
     } catch (cancelled: CancellationException) {
         throw cancelled

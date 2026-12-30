@@ -919,6 +919,15 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
     }
 
     val outcome = callbackOutcome(view.status, view.waiting.isNotBlank(), view.errorKind != null, view.timedOut)
+    val colors = MaterialTheme.colorScheme
+    val window = LocalWindowColors.current
+    val accent = view.agent?.accent() ?: colors.onSurfaceVariant
+    val surface = when (outcome.surface) {
+        CallbackOutcome.ERROR -> window.danger.copy(alpha = 0.12f)
+        CallbackOutcome.WAITING -> window.warning.copy(alpha = 0.13f)
+        CallbackOutcome.BUSY -> accent.copy(alpha = 0.12f)
+        else -> accent.copy(alpha = 0.055f)
+    }.compositeOver(colors.background)
     Row(
         modifier.fillMaxWidth().callbackRowSurface(view.agent, outcome.surface)
             .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -942,7 +951,7 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     view.title.ifBlank { view.agentName }, Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    style = MaterialTheme.typography.labelMedium, color = colors.onSurface.readableAccentOn(surface), maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
                 FlowRow(
                     Modifier.fillMaxWidth(),
@@ -950,16 +959,17 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     match?.turn?.let { turn ->
-                        val style = MaterialTheme.typography.labelSmall
-                        val highlight = Color(0xFF16A34A).readableAccentOn(MaterialTheme.colorScheme.background)
-                        if (turn.tools > 0) ai.antigem.ui.chat.LiveCount(turn.id, turn.tools, true, false, style, highlight)
-                        if (turn.thoughts > 0) ai.antigem.ui.chat.LiveCount(turn.id, turn.thoughts, false, false, style, highlight)
+                        val style = MaterialTheme.typography.labelSmall.copy(
+                            color = colors.onSurfaceVariant.readableAccentOn(surface))
+                        val highlight = Color(0xFF16A34A).readableAccentOn(surface)
+                        if (turn.tools > 0) ai.antigem.ui.chat.LiveCount(turn.id, turn.tools, true, false, style, highlight, surface)
+                        if (turn.thoughts > 0) ai.antigem.ui.chat.LiveCount(turn.id, turn.thoughts, false, false, style, highlight, surface)
                         if (turn.durationMs > 0) Text(formatDuration(turn.durationMs), style = style)
                     }
-                    CallbackStatus(outcome)
+                    CallbackStatus(outcome, surface)
                     if (interactive) Text(
                         L.common.details, style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold, color = LocalWindowColors.current.primary
+                        fontWeight = FontWeight.SemiBold, color = window.primary.readableAccentOn(surface)
                     )
                 }
             }

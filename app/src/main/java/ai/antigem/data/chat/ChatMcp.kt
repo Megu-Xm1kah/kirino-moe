@@ -2226,8 +2226,19 @@ object ChatMcp {
         if (conversation?.agent != agent) return emptyList()
         val tree = chatTree(vm)
         if (tree.rootOf(source) != tree.rootOf(destination)) return emptyList()
-        return JarvisController.readChat(source).filter {
-            it.role == MessageRole.ASSISTANT && it.conversationId == source
+        // Keep turn boundaries from the same authorized snapshot. Never return prompt text.
+        val history = if (agent == AgentKind.AGY && vm.remoteAgyBackend.isBoxChat(source)) {
+            vm.remoteAgyBackend.messages.value
+        } else JarvisController.readChat(source)
+        if (history.any { it.conversationId != source }) return emptyList()
+        return history.mapNotNull { message ->
+            when (message.role) {
+                MessageRole.ASSISTANT, MessageRole.TOOL -> message
+                MessageRole.USER -> if (ai.antigem.data.jarvis.JarvisEvents.isEventMessage(message.content)) null
+                    else ChatMessage(id = message.id, conversationId = source, role = MessageRole.USER,
+                        content = "", createdAt = message.createdAt)
+                else -> null
+            }
         }
     }
 
