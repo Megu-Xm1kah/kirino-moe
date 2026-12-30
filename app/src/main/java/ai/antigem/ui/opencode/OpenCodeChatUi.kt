@@ -175,7 +175,7 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
     val models by backend.allModels.collectAsState()
     val variantsByModel by backend.modelVariants.collectAsState()
     val variant by backend.variant.collectAsState()
-    val contextUsage = currentContextUsage(backend)
+    val contextUsage = currentContextReading(backend)?.second
     var agentSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
     var effortSheet by remember { mutableStateOf(false) }
@@ -353,15 +353,16 @@ fun OpenCodeSideQuestionDialog(backend: OpenCodeChatBackend, initialQuestion: St
 
 /** This chat's context window: how full it is and what fills it, in OpenCode's own buckets. */
 @Composable
-private fun currentContextUsage(backend: OpenCodeChatBackend): ai.antigem.data.agent.opencode.OpenCodeContextUsage? {
+private fun currentContextReading(backend: OpenCodeChatBackend): Pair<String, ai.antigem.data.agent.opencode.OpenCodeContextUsage>? {
     val chat by backend.currentConversation.collectAsState()
     val reading by backend.sessionContext.collectAsState()
-    return reading?.takeIf { it.first == chat?.id }?.second
+    return reading?.takeIf { it.first == chat?.id }
 }
 
 @Composable
 fun OpenCodeContextDialog(backend: OpenCodeChatBackend, onDismiss: () -> Unit) {
-    val usage = currentContextUsage(backend)
+    val reading = currentContextReading(backend)
+    val usage = reading?.second
     val compacting by backend.isCompacting.collectAsState()
     LaunchedEffect(Unit) { backend.refreshContextUsage() }
     AlertDialog(
@@ -400,8 +401,7 @@ fun OpenCodeContextDialog(backend: OpenCodeChatBackend, onDismiss: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 FilledTonalButton(
                     onClick = { backend.compactNow() },
-                    enabled = !compacting && usage != null &&
-                        backend.currentConversation.value?.id?.let(backend::canCompactNow) == true,
+                    enabled = !compacting && reading != null && backend.canCompactNow(reading.first),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     if (compacting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp)
