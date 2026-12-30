@@ -223,7 +223,7 @@ class OpenCodeChatBackend(
      */
     private val transcripts = java.util.concurrent.ConcurrentHashMap<String, OpenCodeTranscript>()
     private val transcript get() = transcriptOf(attachedId ?: "")
-    private fun transcriptOf(id: String) = transcripts.computeIfAbsent(id) { OpenCodeTranscript() }
+    private fun transcriptOf(id: String) = transcripts.computeIfAbsent(id) { OpenCodeTranscript(it) }
     /** How many chats keep their live transcript after they are left (the least recent ones go first). */
     private val maxTranscripts = 8
     private var attachedId: String? = null
@@ -1058,7 +1058,7 @@ class OpenCodeChatBackend(
         backendScope.launch(worker) {
             attachedId = id
             attachedScope = if (client.remote) boxScope.attach() else null
-            transcriptOf(id).reset(id)
+            if (transcriptOf(id).isTurnActive) emitNow() else transcriptOf(id).reset(id)
             if (!draft) reload(id) else emitNow()
             if (store.currentConversation.value?.id == id) _isLoadingConversation.value = false
         }
@@ -1127,14 +1127,16 @@ class OpenCodeChatBackend(
             if (oldestPrompt > 0) while (items.size > oldestPrompt + 1) items.removeAt(items.lastIndex)
         }
         // (read after the messages, as the check below expects)
-        val active = client.get("/session/active").getOrNull().obj().o("data")?.containsKey(id) == true
+        val activeSnapshot = client.get("/session/active").getOrNull().obj().o("data")
         val sessionInfo = sessionInfoQ.await()
         val perms = permsQ.await()
         val forms = formsQ.await()
         if (attachedId != id || (client.remote && !boxScope.isCurrent(scope))) return
         // a turn started while this was loading (a message sent right after the last reply): the snapshot is older than
         // what is on screen, and the turn's end loads it again
-        if (!active && transcript.isTurnActive && (turnStartedAt[id] ?: 0L) > reloadStartedAt) return
+        val wasActive = transcript.isTurnActive
+        val active = activeSnapshot?.containsKey(id) ?: wasActive
+        if (!active && wasActive && (turnStartedAt[id] ?: 0L) > reloadStartedAt) return
         if (sessionInfo != null) {
             val boundary = sessionInfo.o("revert").str("messageID")
             _stagedUndo.value = if (boundary == null) _stagedUndo.value - id else _stagedUndo.value + (id to boundary)
@@ -1168,7 +1170,7 @@ class OpenCodeChatBackend(
         }
         if (active) {
             running.add(id)
-            lastActivityAt[id] = System.currentTimeMillis()
+            if (!wasActive) lastActivityAt[id] = System.currentTimeMillis()
             startWatchdog(id)
         } else running.remove(id)
         emitNow()
@@ -1299,7 +1301,7 @@ class OpenCodeChatBackend(
         backendScope.launch(worker) {
             if (attachedId != conv.id) {
                 attachedId = conv.id
-                transcript.reset(conv.id)
+                if (!transcript.isTurnActive) transcript.reset(conv.id)
             }
             // OpenCode was still replying in this chat: the message waits in its queue (its checkpoint is mid-turn)
             val busy = transcript.isTurnActive
@@ -1980,16 +1982,15 @@ class OpenCodeChatBackend(
     private fun startWatchdog(id: String) {
         if (watchdogJobs[id]?.isActive == true) return
         watchdogJobs[id] = backendScope.launch(worker) {
-            var noticeShown = false
             while (isActive && transcriptOf(id).isTurnActive) {
                 delay(5_000)
                 val chat = transcriptOf(id)
                 if (!chat.isTurnActive) break
                 val quiet = System.currentTimeMillis() - (lastActivityAt[id] ?: 0L)
                 if (!chat.isWaitingOnModel) {
-                    if (noticeShown) {
-                        chat.setNotice(null)
-                        noticeShown = false
+                    lastActivityAt[id] = System.currentTimeMillis()
+                    if (chat.waitingNotice != null) {
+                        chat.waitingNotice = null
                         if (id == attachedId) emitNow()
                     }
                     continue
@@ -2004,14 +2005,14 @@ class OpenCodeChatBackend(
                             L.agent.openCodeChatBackend.noAnswerFromTheModel,
                             L.agent.openCodeChatBackend.modelDidNotAnswerForSeconds(model, stallMs / 1000)
                         )
+                        chat.waitingNotice = null
                         chat.setNotice(null)
                         if (id == attachedId) emitNow()
                         interrupt(id)
                         break
                     }
                     quiet >= STALL_NOTICE_MS -> {
-                        chat.setNotice(L.agent.openCodeChatBackend.waitingForTheModelToAnswer(quiet / 1000))
-                        noticeShown = true
+                        chat.waitingNotice = L.agent.openCodeChatBackend.waitingForTheModelToAnswer(quiet / 1000)
                         if (id == attachedId) emitNow()
                     }
                 }
@@ -2143,16 +2144,19 @@ class OpenCodeChatBackend(
         if (sid == null) return
         // every session's events join their own transcript; only the attached chat's reach the screen
         val attached = sid == attachedId
-        lastActivityAt[sid] = System.currentTimeMillis()
-        if (type == "session.execution.started") {
+        val transcript = transcriptOf(sid)
+        val changed = transcript.apply(type, d)
+        if (changed && type != "session.renamed") {
+            lastActivityAt[sid] = System.currentTimeMillis()
+            transcript.waitingNotice = null
+        }
+        if (transcript.isTurnActive && (type == "session.execution.started" || watchdogJobs[sid]?.isActive != true)) {
             turnStartedAt[sid] = System.nanoTime()
             startWatchdog(sid)
         }
         if (type == "session.execution.succeeded" || type == "session.execution.failed" || type == "session.execution.interrupted" || type == "session.idle") {
             watchdogJobs.remove(sid)?.cancel()
         }
-        val transcript = transcriptOf(sid)
-        val changed = transcript.apply(type, d)
         if (!attached) return
         if (type == "session.retry.scheduled" && transcript.retries > OpenCodeTranscript.MAX_RETRIES) {
             // OpenCode would keep retrying a provider that keeps failing: stop after a few tries and say why
@@ -2236,7 +2240,7 @@ class OpenCodeChatBackend(
         _isCompacting.value = transcript.compacting
         _notice.value = when {
             transcript.compacting -> L.agent.openCodeChatBackend.compactingTheConversation
-            else -> transcript.retryNotice
+            else -> transcript.waitingNotice ?: transcript.retryNotice
         }
     }
 

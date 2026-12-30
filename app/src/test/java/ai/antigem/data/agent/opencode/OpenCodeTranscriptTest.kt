@@ -27,6 +27,40 @@ import org.junit.Test
  */
 class OpenCodeTranscriptTest {
 
+    @Test
+    fun reasoningResumesOnlyInItsSessionAndSurvivesLaggingHistory() {
+        val t = OpenCodeTranscript("s")
+        t.apply("session.execution.started", obj("{}"))
+        t.waitingNotice = "waiting"
+        assertFalse(t.apply("session.reasoning.delta", obj("""{"sessionID":"other","assistantMessageID":"a","delta":"foreign"}""")))
+        assertEquals("waiting", t.waitingNotice)
+        t.apply("session.reasoning.delta", obj("""{"sessionID":"s","assistantMessageID":"a","delta":"partial"}"""))
+        assertNull(t.waitingNotice)
+        assertTrue(t.isWaitingOnModel)
+        t.loadHistory(emptyList(), active = true)
+        t.apply("session.reasoning.ended", obj("""{"assistantMessageID":"a","text":""}"""))
+        val snapshot = obj("""{"id":"a","type":"assistant","time":{"created":1},"content":[{"type":"reasoning","text":"par"}]}""")
+        t.mergeHistory(listOf(snapshot), active = true)
+        assertEquals("partial", t.toChatMessages("s").single().thoughtText)
+        t.apply("session.execution.succeeded", obj("""{"error":{"message":"gateway failed"}}"""))
+        t.loadHistory(listOf(snapshot), active = false)
+        val reply = t.toChatMessages("s").single()
+        assertFalse(reply.isStreaming)
+        assertEquals("partial", reply.thoughtText)
+        assertTrue(reply.content.contains("gateway failed"))
+    }
+
+    @Test
+    fun explicitErrorFinishAndFailureWithoutPayloadAreVisible() {
+        val t = OpenCodeTranscript("s")
+        t.apply("session.step.ended", obj("""{"assistantMessageID":"a","finish":"error","message":"upstream unavailable"}"""))
+        t.apply("session.idle", obj("{}"))
+        assertTrue(t.toChatMessages("s").single().content.contains("upstream unavailable"))
+        t.reset("s")
+        t.apply("session.execution.failed", obj("{}"))
+        assertTrue(t.toChatMessages("s").single().content.contains("<!-- error -->"))
+    }
+
     private fun resource(name: String): JsonArray? =
         javaClass.classLoader?.getResource("opencode/$name")?.readText()?.let { OpenCodeJson.parseToJsonElement(it).jsonArray }
 

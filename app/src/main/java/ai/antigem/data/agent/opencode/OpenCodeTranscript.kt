@@ -113,6 +113,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
         var cost = 0.0
         var completed: Long? = null
         var finish: String? = null
+        var liveStep = false
         var error: String? = null
         var errorTitle: String? = null
         /** The provider rejected the account (expired sign-in, invalid key): the card offers to reconnect. */
@@ -159,6 +160,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
     /** Last retry notice while the provider is busy ("Retrying (attempt 3): overloaded"). */
     var retryNotice: String? = null
         private set
+    internal var waitingNotice: String? = null
     var compacting = false
         private set
     var lastTitle: String? = null
@@ -166,6 +168,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
 
     fun reset(id: String) {
         sessionId = id
+        waitingNotice = null
         messages.clear(); shellResults.clear(); subagentResults.clear()
         made = HashMap()
         pendingPermissions.clear()
@@ -178,10 +181,44 @@ class OpenCodeTranscript(var sessionId: String = "") {
 
     val isEmpty get() = messages.isEmpty()
 
+    // History can trail the event stream, including the last snapshot after a failure.
+    private fun liveSteps(active: Boolean) = messages.values.filter {
+        it.liveStep && (active || isTurnActive || it.error != null || it.parts.any { p -> p.kind == Part.Kind.REASONING })
+    }
+
+    private fun restoreSteps(steps: List<Msg>, active: Boolean) {
+        for (old in steps) {
+            val stored = messages[old.id]
+            if (stored == null) {
+                if (active && isTurnActive) messages[old.id] = old
+                continue
+            }
+            if (stored === old || stored.role != "assistant") continue
+            if (stored.error == null && old.error != null) {
+                stored.error = old.error
+                stored.errorTitle = old.errorTitle
+                stored.errorAuth = old.errorAuth
+                stored.liveStep = true
+            }
+            for ((index, part) in old.parts.withIndex()) {
+                if (part.kind != Part.Kind.REASONING && !(active && part.kind == Part.Kind.TEXT)) continue
+                val pos = stored.parts.indexOfFirst { it.key == part.key }
+                if (pos < 0) stored.parts.add(index.coerceAtMost(stored.parts.size), part)
+                else {
+                    val saved = stored.parts[pos]
+                    if (!part.text.startsWith(saved.text)) continue
+                    stored.parts[pos] = part
+                }
+                stored.liveStep = true
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ history
 
     /** Replaces everything with the stored messages ([items] newest or oldest first, both work). */
     fun loadHistory(items: List<JsonObject>, active: Boolean) {
+        val live = liveSteps(active)
         // prompts sent a moment ago (and the app's own error cards) that the stored list does not show yet stay visible:
         // without this a prompt sent while the previous turn's history was loading vanished, and its reply was glued
         // to the answer before it
@@ -195,8 +232,11 @@ class OpenCodeTranscript(var sessionId: String = "") {
             messages.clear()
             for (m in merged) messages[m.id] = m
         }
+        restoreSteps(live, active)
         isTurnActive = active
         if (!active) {
+            waitingNotice = null
+            retryNotice = null
             for (msg in messages.values) for (part in msg.parts) {
                 part.streaming = false
                 if (part.kind == Part.Kind.TOOL && part.toolStatus == "RUNNING") part.toolStatus = "TERMINATED"
@@ -228,6 +268,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
             return
         }
         val storedIds = items.mapNotNull { it.str("id") }.toHashSet()
+        val live = liveSteps(active)
         val held = messages.values.iterator()
         while (held.hasNext()) {
             val m = held.next()
@@ -238,8 +279,11 @@ class OpenCodeTranscript(var sessionId: String = "") {
         val ordered = messages.values.sortedBy { it.created }
         messages.clear()
         for (m in ordered) messages[m.id] = m
+        restoreSteps(live, active)
         isTurnActive = active
         if (!active) {
+            waitingNotice = null
+            retryNotice = null
             for (msg in messages.values) for (part in msg.parts) {
                 part.streaming = false
                 if (part.kind == Part.Kind.TOOL && part.toolStatus == "RUNNING") part.toolStatus = "TERMINATED"
@@ -277,7 +321,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
                 msg.completed = m.o("time").long("completed")
                 msg.finish = m.str("finish")
                 applyTokens(msg, m.o("tokens"), m.dbl("cost"))
-                m.o("error")?.let { setError(msg, it) }
+                failure(m)?.let { setError(msg, it) }
                 // the provider failed and OpenCode tried again: say so (live it was only a passing notice)
                 m.o("retry")?.let { r ->
                     msg.parts.add(noticePart("retry:$id", L.agent.openCodeTranscript.retriedAttempt(r.long("attempt") ?: 2),
@@ -319,8 +363,9 @@ class OpenCodeTranscript(var sessionId: String = "") {
             }
             "idle" -> {
                 // a failed run leaves its error on the idle marker
-                if (m.str("outcome") == "failed") {
-                    m.o("error")?.let { err -> lastAssistant()?.let { setError(it, err) } }
+                failure(m)?.let { err ->
+                    val target = lastAssistant() ?: Msg(id, "assistant", created).also { messages[id] = it }
+                    if (target.error == null) setError(target, err)
                 }
             }
             // background results, subagent results, model / agent switches: a System card each (they were dropped)
@@ -396,11 +441,11 @@ class OpenCodeTranscript(var sessionId: String = "") {
 
     /** Applies one event of this session; returns true when something visible changed. */
     fun apply(type: String, d: JsonObject): Boolean {
+        if (sessionId.isNotEmpty() && d.str("sessionID")?.let { it != sessionId } == true) return false
         when (type) {
             "session.execution.started" -> { isTurnActive = true; retryNotice = null; retries = 0 }
-            "session.execution.succeeded", "session.idle" -> endTurn(null)
-            "session.execution.interrupted" -> endTurn(null)
-            "session.execution.failed" -> endTurn(d.o("error"))
+            "session.execution.succeeded", "session.idle", "session.execution.interrupted",
+            "session.execution.failed" -> endTurn(failure(d, type == "session.execution.failed"))
             "session.inbox.enqueued" -> {
                 val id = d.str("inboxID") ?: return false
                 val item = d.o("item")
@@ -424,20 +469,23 @@ class OpenCodeTranscript(var sessionId: String = "") {
                 msg.agent = d.str("agent") ?: msg.agent
             }
             "session.step.ended" -> {
-                val msg = messages[d.str("assistantMessageID")] ?: return false
+                val msg = assistant(d.str("assistantMessageID") ?: return false, null)
                 msg.finish = d.str("finish")
+                failure(d)?.let { setError(msg, it) }
                 msg.completed = System.currentTimeMillis()
                 applyTokens(msg, d.o("tokens"), d.dbl("cost"))
                 msg.parts.forEach { it.streaming = false }
             }
             "session.step.failed" -> {
-                val msg = messages[d.str("assistantMessageID")] ?: return false
-                d.o("error")?.let { setError(msg, it) }
+                val msg = assistant(d.str("assistantMessageID") ?: return false, null)
+                failure(d, true)?.let { setError(msg, it) }
                 msg.parts.forEach { it.streaming = false }
             }
             "session.text.started", "session.text.delta", "session.text.ended",
             "session.reasoning.started", "session.reasoning.delta", "session.reasoning.ended" -> {
                 val msg = assistant(d.str("assistantMessageID") ?: return false, null)
+                waitingNotice = null
+                retryNotice = null
                 val reasoning = type.startsWith("session.reasoning")
                 val key = (if (reasoning) "reasoning:" else "text:") + (d.long("ordinal") ?: 0L)
                 val part = msg.parts.find { it.key == key }
@@ -446,7 +494,9 @@ class OpenCodeTranscript(var sessionId: String = "") {
                     type.endsWith(".started") -> part.streaming = true
                     type.endsWith(".delta") -> { part.text.append(d.str("delta").orEmpty()); part.streaming = true }
                     else -> {
-                        d.str("text")?.let { part.text.setLength(0); part.text.append(it); part.textRev++ }
+                        d.str("text")?.takeUnless { reasoning && it.isBlank() }?.let {
+                            part.text.setLength(0); part.text.append(it); part.textRev++
+                        }
                         part.streaming = false
                     }
                 }
@@ -691,7 +741,15 @@ class OpenCodeTranscript(var sessionId: String = "") {
         }
     }
 
+    private fun failure(data: JsonObject, failed: Boolean = false): JsonObject? {
+        data.o("error")?.let { return it.o("error") ?: it }
+        val detail = data.str("error")
+        if (!failed && detail == null && data.str("outcome") != "failed" && data.str("finish") != "error") return null
+        return buildJsonObject { put("message", detail ?: data.str("message") ?: L.agent.openCodeChatBackend.unknownError) }
+    }
+
     private fun endTurn(error: JsonObject?) {
+        waitingNotice = null
         isTurnActive = false
         retryNotice = null
         compacting = false
@@ -705,15 +763,17 @@ class OpenCodeTranscript(var sessionId: String = "") {
         if (error != null) {
             val target = lastAssistant()
             if (target != null && target.error == null) setError(target, error) else if (target == null) {
-                addError(errorTitle(error), error.str("message").orEmpty())
+                addError(errorTitle(error), error.str("message") ?: error.toString())
             }
         }
     }
 
     private fun assistant(id: String, started: Long?): Msg =
-        messages[id] ?: Msg(id, "assistant", started ?: System.currentTimeMillis()).also { messages[id] = it }
+        (messages[id] ?: Msg(id, "assistant", started ?: System.currentTimeMillis()).also { messages[id] = it })
+            .also { it.liveStep = true }
 
-    private fun lastAssistant(): Msg? = messages.values.lastOrNull { it.role == "assistant" }
+    private fun lastAssistant(): Msg? =
+        messages.values.lastOrNull { it.role != "notice" }?.takeIf { it.role == "assistant" }
 
     private fun findTool(toolId: String?): Part? {
         if (toolId == null) return null
