@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.sp
 import ai.antigem.ui.drawer.FocusDialog as Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -50,7 +51,10 @@ import androidx.compose.ui.window.DialogProperties
 /** Tiles shown before the rest of the pictures fold into a "+N" tile. */
 private const val MAX_TILES = 4
 
-/** Thumbnails are loaded at this size (a long chat of screenshots stays smooth); the viewer loads them whole. */
+@Composable
+internal fun toolPreviewHeight() = (LocalConfiguration.current.screenHeightDp.dp * 0.75f).coerceIn(180.dp, 900.dp)
+
+/** Keep grid thumbnails small in long chats. */
 private const val THUMB_PX = 480
 
 /**
@@ -118,9 +122,10 @@ private fun PictureTile(image: ChatAttachment, name: String, whole: Boolean, onO
         .clip(shape)
         .border(BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)), shape)
     if (whole) {
-        Box(frame.heightIn(min = 72.dp, max = 340.dp), contentAlignment = Alignment.Center) {
+        Box(frame.heightIn(min = 72.dp, max = toolPreviewHeight()), contentAlignment = Alignment.Center) {
             UserMessageImageItem(
                 attachment = image,
+                sizePx = 2048,
                 // while it is fetched or decoded: a light frame as high as the empty one was (nothing jumps)
                 modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
                 contentScale = ContentScale.Fit,
@@ -186,6 +191,7 @@ private fun ToolPicturesViewer(images: List<ChatAttachment>, names: List<String>
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     UserMessageImageItem(
                         attachment = images[page],
+                        sizePx = 2048,
                         modifier = Modifier.fillMaxWidth(),
                         contentScale = ContentScale.Fit,
                         imageModifier = Modifier.fillMaxWidth(),

@@ -180,7 +180,7 @@ fun AgentToolCallCard(
         }
     }
 
-    val chatAction = if ((isMcp || isUnknownTool) && ai.antigem.ui.chat.experimentalLayoutEnabled()) {
+    val chatAction = if (isMcp || isUnknownTool) {
         remember(toolCall.name, toolCall.command, toolCall.toolType) { chatMcpAction(toolCall) }
     } else null
     val chatLabel = chatAction?.label?.invoke()
@@ -473,7 +473,7 @@ fun AgentToolCallCard(
                                 val b64 = displayUri.substringAfter("base64,")
                                 if (b64.isNotBlank()) {
                                     android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                                } else null
+                                } else displayUri
                             } catch (_: Exception) { displayUri }
                         }
                         displayUri.startsWith("file://") -> {
@@ -488,22 +488,26 @@ fun AgentToolCallCard(
                     }
                 }
             }
+                val maxHeight = toolPreviewHeight()
+                var ratio by remember(displayUri) { mutableFloatStateOf(0f) }
+                var failed by remember(coilData) { mutableStateOf(false) }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = if (hasComponentStyle) Color.Transparent else windowColors.terminalBg,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
+                        .padding(vertical = 4.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(10.dp),
+                            .padding(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .heightIn(max = maxHeight)
+                                .then(if (ratio > 0f) Modifier.aspectRatio(ratio) else Modifier.fillMaxWidth())
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(windowColors.editorBg)
                                 .clickable(onClickLabel = L.components.agentToolCallCard.fullView) {
@@ -511,7 +515,7 @@ fun AgentToolCallCard(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (isResolvingImage || (coilData == null && displayUri.startsWith("data:image/"))) {
+                            if (isResolvingImage || (coilData == null && displayUri.isNotBlank())) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -526,16 +530,29 @@ fun AgentToolCallCard(
                                 }
                             } else {
                                 AsyncImage(
-                                    model = ImageRequest.Builder(context)
-                                        .data(coilData)
-                                        .crossfade(true)
-                                        .build(),
-                                    contentDescription = toolCall.command,
+                                    model = remember(context, coilData) {
+                                        ImageRequest.Builder(context)
+                                            .data(coilData)
+                                            .size(2048)
+                                            .scale(coil.size.Scale.FIT)
+                                            .crossfade(true)
+                                            .build()
+                                    },
+                                    onSuccess = { state ->
+                                        val drawable = state.result.drawable
+                                        if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+                                            ratio = drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight
+                                        }
+                                        failed = false
+                                    },
+                                    onError = { failed = true },
+                                    contentDescription = toolCall.command.ifBlank { L.components.agentToolCallCard.generatedImage },
                                     contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 140.dp, max = 340.dp)
+                                    modifier = if (ratio > 0f) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(180.dp)
                                 )
+                                if (failed || displayUri.isBlank()) {
+                                    Icon(Icons.Default.BrokenImage, L.components.markdown.failedToLoadImage)
+                                }
                             }
                         }
 
@@ -544,18 +561,11 @@ fun AgentToolCallCard(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.End
                         ) {
-                            Text(
-                                text = L.components.agentToolCallCard.tapImageToEnlargeDoubleTap,
-                                fontSize = 11.sp,
-                                color = Color.Gray,
-                                modifier = Modifier.weight(1f)
-                            )
-
                             IconButton(
                                 onClick = { showFullScreenViewer = true },
-                                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Fullscreen,
@@ -579,7 +589,7 @@ fun AgentToolCallCard(
                                         isBoxChat = isBoxChat
                                     )
                                 },
-                                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Download,
