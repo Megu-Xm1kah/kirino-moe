@@ -3,6 +3,8 @@ package ai.antigem.ui.chat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -14,28 +16,141 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ai.antigem.i18n.L
+import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.Conversation
+import ai.antigem.domain.model.MessageRole
+import ai.antigem.ui.agents.AgentMark
+import ai.antigem.ui.components.formatCallbackModel
+import ai.antigem.ui.components.label
+import ai.antigem.ui.components.rememberHarnessContext
 import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
 
-/**
- * What the composer becomes in a chat an orchestrator marked read-only: one compact line saying who manages it,
- * a Stop while it works, and Take over to unlock the normal input at once. The chat itself still runs and takes
- * prompts from the orchestrator; only the human's input is folded away.
- *
- * The surrounding chat column already applies navigationBarsPadding and the IME inset, so this strip sits above
- * the gesture and 3-button navigation bars without adding a second inset.
- */
+private data class WorkerInfo(val model: String, val effort: String?, val context: String?)
+
+private fun contextLabel(used: Long?, limit: Long?, restored: Double?): String? {
+    val live = if (used != null && limit != null && limit > 0) used.toDouble() / limit else null
+    val fraction = live ?: restored ?: return null
+    return (if (live == null) "~" else "") + L.chat.agyChatControls.contextPercent((fraction * 100).toInt())
+}
+
+@Composable
+private fun workerInfo(vm: ChatViewModel, chat: Conversation): WorkerInfo {
+    val id = chat.id
+    val rows = vm.messages.collectAsState().value
+    val loading = vm.isLoadingConversation.collectAsState().value
+    val draft = ai.antigem.data.chat.PendingChatDrafts.configOf(id)
+    val reply = rows.lastOrNull { it.conversationId == id && it.role == MessageRole.ASSISTANT }
+    // A selected model can still belong to the previous screen. Only use chat-owned evidence.
+    val recorded = if (chat.agent == AgentKind.AGY && !vm.remoteAgyBackend.isBoxChat(id))
+        vm.agyBackend.recordedModelOfChat(id) else null
+    val model = recorded.orEmpty().ifBlank { chat.modelId }.ifBlank { draft?.model.orEmpty() }
+        .ifBlank { reply?.tokenUsage?.model.orEmpty() }.ifBlank { reply?.modelId.orEmpty() }
+    val catalog = vm.enabledModels.collectAsState().value
+    val entry = catalog.firstOrNull { model.isNotBlank() && (it.id == model || it.key == model) }
+    val ready = !loading && model.isNotBlank()
+    var effort = draft?.effort?.takeIf { draft.model == model }
+    val context = when (chat.agent) {
+        AgentKind.CODEX -> {
+            val backend = vm.codexBackendFor(id)
+            val owner = backend.contextAccount.collectAsState().value
+            val scope = if (ready) backend.contextScope(id, model, owner, rows) else null
+            val window = rememberHarnessContext(scope, backend.contextFeed) { it.used to (it.limit ?: 0L) }
+            // The shared effort flow isn't cleared when a thread has no saved effort.
+            effort = vm.codexPrefs.effortOf(id) ?: effort
+            contextLabel(window.live?.used, window.live?.limit, window.restored?.fraction)
+        }
+        AgentKind.OPENCODE -> {
+            val backend = vm.openCodeBackendFor(id)
+            val owners = backend.contextAccounts.collectAsState().value
+            val scope = if (ready) backend.contextScope(id, model, owners, rows) else null
+            val window = rememberHarnessContext(scope, backend.contextFeed) { it.used to it.limit }
+            if (ready && backend.currentConversation.collectAsState().value?.id == id &&
+                !backend.isLoadingConversation.collectAsState().value &&
+                backend.selectedModelId.collectAsState().value == model
+            ) effort = backend.variant.collectAsState().value ?: effort
+            contextLabel(window.live?.used, window.live?.limit, window.restored?.fraction)
+        }
+        else -> {
+            effort = entry?.levelKey?.takeIf { it.isNotBlank() } ?: effort
+            if (ready && vm.selectedModelId.collectAsState().value == model) {
+                val window = rememberAgyContext(vm)
+                val limit = entry?.contextLimit?.takeIf { it > 0 && !vm.remoteAgyBackend.isBoxChat(id) }
+                contextLabel(window.live?.estimated_tokens_used?.toLong(),
+                    limit?.toLong() ?: window.live?.max_context_tokens?.toLong(), window.restored?.fraction)
+            } else null
+        }
+    }
+    val display = entry?.displayName?.takeIf { it.isNotBlank() } ?: model
+    val info = formatCallbackModel(display, effort ?: formatCallbackModel(model).effort)
+    return WorkerInfo(info.model.ifBlank { chat.agent.label() }, info.effort, context)
+}
+
+@Composable
+private fun WorkerPanel(
+    agent: AgentKind, info: WorkerInfo, parent: String?, busy: Boolean,
+    onStop: () -> Unit, onTakeOver: () -> Unit, modifier: Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    Surface(
+        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(22.dp), color = colors.surfaceContainerHigh,
+        contentColor = colors.onSurface, border = BorderStroke(1.dp, colors.outlineVariant)
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AgentMark(agent, size = 30.dp)
+                Text(info.model, Modifier.weight(1f), style = type.titleMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                info.effort?.let {
+                    Text(it, style = type.labelLarge, color = colors.primary, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 88.dp))
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.Lock, null, Modifier.size(16.dp))
+                Text(L.chat.screen.readOnlyManaged, Modifier.weight(1f), style = type.labelLarge)
+                info.context?.let { Text(it, style = type.labelMedium, color = colors.onSurfaceVariant) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(parent?.let { L.chat.screen.readOnlyUnder(it) }.orEmpty(), Modifier.weight(1f),
+                    style = type.bodySmall, color = colors.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (busy) {
+                    FilledIconButton(onClick = onStop, modifier = Modifier.size(48.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = colors.errorContainer, contentColor = colors.onErrorContainer
+                        )) {
+                        Icon(Icons.Default.Stop, L.common.stop)
+                    }
+                }
+                Button(onClick = onTakeOver, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(L.chat.screen.takeOver)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun ReadOnlyViewerBar(
+    vm: ChatViewModel,
+    chat: Conversation?,
     parentTitle: String?,
     busy: Boolean,
     onStop: () -> Unit,
@@ -44,6 +159,13 @@ fun ReadOnlyViewerBar(
 ) {
     val talkBack = LocalTalkBackOn.current
     val parent = parentTitle?.takeIf { it.isNotBlank() }
+    if (chat == null || chat.readOnly) return
+    if (chat.agent == AgentKind.AGY || chat.agent == AgentKind.CODEX || chat.agent == AgentKind.OPENCODE) {
+        key(chat.id, chat.agent) {
+            WorkerPanel(chat.agent, workerInfo(vm, chat), parent, busy, onStop, onTakeOver, modifier)
+        }
+        return
+    }
     Surface(
         modifier = modifier
             .fillMaxWidth()

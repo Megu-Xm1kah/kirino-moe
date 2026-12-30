@@ -3706,14 +3706,14 @@ fun ChatScreen(
                             onOpenSubagent = { id -> fileLinkHandler.onOpenConversation(id) }
                         )
                     }
-                    if (isOpenCodeChat) {
+                    if (isOpenCodeChat && !(isManagedReadOnly && !isSubagentReadOnly)) {
                         ai.antigem.ui.opencode.OpenCodeControlsStrip(openCodeBackend)
                         val stagedUndo by openCodeBackend.stagedUndo.collectAsStateWithLifecycle()
                         if (!isActivelyRunning && currentConv?.id?.let(stagedUndo::containsKey) == true) {
                             TextButton(onClick = { openCodeBackend.redoUndo() }) { Text("Redo") }
                         }
                     }
-                    if (isCodexChat) {
+                    if (isCodexChat && !(isManagedReadOnly && !isSubagentReadOnly)) {
                         ai.antigem.ui.codex.CodexControlsStrip(codexBackend)
                     }
                     if (ai.antigem.ui.local.isLocalChatOnScreen()) {
@@ -3773,6 +3773,8 @@ fun ChatScreen(
                 // viewer strip's Take over: its note above is the whole story.
                 if (isManagedReadOnly && !isSubagentReadOnly) {
                     ReadOnlyViewerBar(
+                        vm = viewModel,
+                        chat = currentConv,
                         parentTitle = readOnlyParentTitle,
                         busy = isActivelyRunning,
                         onStop = { showStopConfirmDialog = true },
@@ -6427,7 +6429,7 @@ private fun StudioChatPreview(vm: ChatViewModel, interactive: Boolean) {
                         val jarvis by vm.jarvisConversations.collectAsStateWithLifecycle()
                         val links by ai.antigem.data.preferences.SummonedChatLinks.links.collectAsStateWithLifecycle()
                         val parent = rememberReadOnlyParentTitle(conversation, conversations, jarvis, links)
-                        ReadOnlyViewerBar(parent, running, onStop = {}, onTakeOver = {})
+                        ReadOnlyViewerBar(vm, conversation, parent, running, onStop = {}, onTakeOver = {})
                     } else Column {
                         ActiveWorkerStrip(vm)
                         when (agent) {
