@@ -1,6 +1,45 @@
 package ai.antigem.ui.components
 
 import ai.antigem.domain.model.ChatAttachment
+import ai.antigem.domain.model.ToolCall
+import ai.antigem.domain.model.ToolType
+
+private val commandHead = Regex("""(?:[A-Za-z_]\w*=\S+\s+)*(?:[\w./+-]*/)?([\w.+-]+)(?:[ \t]+([a-z][a-z0-9-]*))?""")
+private val subcommandTools = setOf("git", "gh", "npm", "pnpm", "yarn", "cargo", "docker", "go")
+
+/** Header only. Never use this abbreviated text for approval, copying or execution. */
+internal fun shellCardLabel(command: String): String {
+    val text = command.trim()
+    val head = commandHead.matchAt(text, 0)
+    val name = head?.groupValues?.get(1)?.take(24) ?: "…"
+    val verb = head?.groupValues?.get(2).orEmpty()
+    val label = if (name in subcommandTools && verb.length in 1..16) "$name $verb" else name
+    var quote: Char? = null
+    var escaped = false
+    for ((index, ch) in text.withIndex()) {
+        when {
+            escaped -> escaped = false
+            ch == '\\' && quote != '\'' -> escaped = true
+            quote != null -> if (ch == quote) quote = null
+            ch == '\'' || ch == '"' -> quote = ch
+            ch == '&' && text.getOrNull(index - 1) in listOf('>', '<') -> continue
+            ch in ";&|\n" && index < text.lastIndex -> return "$label + …"
+        }
+    }
+    return label
+}
+
+// Accept only literal arguments and known grep flags. Shell operators, expansions,
+// redirections, wrappers and diagnostic output must retain the original failure.
+private val plainGrep = Regex(
+    """[ \t]*(?:/usr/bin/|/bin/)?grep(?:[ \t]+-[inrRFHEhwx]+)*[ \t]+(?:--[ \t]+)?(?:[\w./+:]+|'[^'\r\n]+'|"[^"\r\n$\\`]+")(?:[ \t]+[\w./+][\w./+:-]*)*[ \t]*"""
+)
+
+internal fun isGrepNoMatch(call: ToolCall): Boolean =
+    call.toolType == ToolType.BASH && call.exitCode == 1 &&
+        (call.status == "FAILED" || call.status == "SUCCESS") &&
+        !call.detailPending && call.output.isEmpty() && call.images.isEmpty() &&
+        plainGrep.matches(call.command)
 
 /**
  * Text helpers of the tool cards: what a card shows under its pictures, a read page's text, the pictures a shell

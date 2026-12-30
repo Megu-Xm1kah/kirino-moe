@@ -167,8 +167,12 @@ fun AgentToolCallCard(
     val isRunning = toolCall.status == "RUNNING"
     val isTerminated = toolCall.status == "TERMINATED"
     val isRejected = toolCall.status == "REJECTED"
-    val isSuccess = toolCall.status == "SUCCESS" || (toolCall.status != "FAILED" && !isTerminated && !isRejected && !isPendingApproval && toolCall.exitCode == 0)
-    val isFailed = toolCall.status == "FAILED" || (toolCall.exitCode != null && toolCall.exitCode != 0 && !isTerminated && !isRejected)
+    val noMatches = remember(toolCall) { isGrepNoMatch(toolCall) }
+    val finished = !isRunning && !isPendingApproval && !isTerminated && !isRejected
+    val nonzero = toolCall.exitCode != null && toolCall.exitCode != 0
+    val isFailed = finished && !noMatches && (toolCall.status == "FAILED" || nonzero)
+    val isSuccess = finished && !isFailed && !noMatches &&
+        (toolCall.status == "SUCCESS" || toolCall.exitCode == 0)
     // the header's picture count: an image file read whose step came without its detail (Antigravity) counts as 1
     // until opening it reads the real pictures (no fetch, just the file name)
     val badgeCount = remember(shownImages.size, isViewFile, toolCall.detailPending, isSuccess, toolCall.filePath) {
@@ -185,6 +189,7 @@ fun AgentToolCallCard(
     } else null
     val chatLabel = chatAction?.label?.invoke()
     val chatDetail = when {
+        isBash && !isPendingApproval -> remember(toolCall.command) { shellCardLabel(toolCall.command) }
         chatAction == null -> toolCall.command
         isPendingApproval || isTerminated || isRejected || isFailed -> chatLabel.orEmpty()
         else -> {
@@ -196,6 +201,9 @@ fun AgentToolCallCard(
         isPendingApproval && chatAction != null -> L.components.agentToolCallCard.approveMcp
         isPendingApproval && isMcp -> L.components.agentToolCallCard.approveMcp
         isPendingApproval -> L.components.agentToolCallCard.approveCommand
+        noMatches -> L.files.fileExplorer.noMatches
+        isBash && isRunning -> L.common.running
+        isBash && isSuccess -> L.chat.stepGroupPill.ran
         chatLabel != null && isRunning -> "$chatLabel…"
         chatLabel != null && isSuccess && !isFailed -> chatLabel
         isRunning && isSearch -> L.components.agentToolCallCard.searchingWeb
@@ -316,11 +324,11 @@ fun AgentToolCallCard(
                     tint = windowColors.primary,
                     modifier = Modifier.size(14.dp)
                 )
-            } else if (isSuccess) {
+            } else if (isSuccess || noMatches) {
                 Icon(
                     imageVector = toolIcon,
                     contentDescription = null,
-                    tint = windowColors.success,
+                    tint = if (noMatches) MaterialTheme.colorScheme.onSurfaceVariant else windowColors.success,
                     modifier = Modifier.size(14.dp)
                 )
             } else if (isTerminated) {
@@ -439,21 +447,19 @@ fun AgentToolCallCard(
                         color = Color.Red
                     )
                 }
-            } else if (toolCall.exitCode != null && !isRunning && !isPendingApproval && !isRejected) {
-                // green only for exit 0: a command that ran but exited non-zero is not a success
-                val exitOk = isSuccess && toolCall.exitCode == 0
+            } else if (isFailed && nonzero) {
                 Spacer(Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .background(if (exitOk) windowColors.success.copy(alpha = 0.12f) else Color.Red.copy(alpha = 0.12f))
+                        .background(windowColors.danger.copy(alpha = 0.12f))
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = "exit ${toolCall.exitCode}",
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (exitOk) windowColors.success else Color.Red
+                        color = windowColors.danger
                     )
                 }
             }
@@ -811,6 +817,7 @@ fun AgentToolCallCard(
                             // how it ended comes first: a failed or stopped call did not "complete"
                             isRejected -> L.components.agentToolCallCard.rejectedNoOutput
                             isTerminated -> L.components.agentToolCallCard.stoppedNoOutput
+                            noMatches -> "${L.files.fileExplorer.noMatches} · exit ${toolCall.exitCode}"
                             isFailed -> L.components.agentToolCallCard.failedNoOutput
                             isViewFile -> L.components.agentToolCallCard.fileInspectedByModel
                             isEditFile -> L.components.agentToolCallCard.fileModificationCompleted

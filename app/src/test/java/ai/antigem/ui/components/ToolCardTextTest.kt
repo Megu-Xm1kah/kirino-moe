@@ -1,5 +1,7 @@
 package ai.antigem.ui.components
 
+import ai.antigem.domain.model.ToolCall
+import ai.antigem.domain.model.ToolType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -7,6 +9,37 @@ import org.junit.Test
 
 /** Tool cards: filler text under pictures, a read page's text, picture names, pictures named by shell commands. */
 class ToolCardTextTest {
+    @Test
+    fun commandHeadersSummarizeWithoutEchoingArguments() {
+        assertEquals("git diff", shellCardLabel("git diff --stat path/to/file"))
+        assertEquals("python3", shellCardLabel("/usr/bin/python3 -c 'print(1); print(2)'"))
+        assertEquals("grep", shellCardLabel("grep -E \"a|b\" file"))
+        assertEquals("echo", shellCardLabel("echo a\\|b 2>&1"))
+        assertEquals("git status + …", shellCardLabel("git status && git diff"))
+        assertEquals("cat + …", shellCardLabel("cat file | head"))
+        assertEquals("pwd + …", shellCardLabel("pwd\nls"))
+    }
+
+    @Test
+    fun noMatchRequiresCompleteStandaloneGrepWithNoDiagnostics() {
+        val call = ToolCall(command = "grep -n 'some text' src/file.kt", status = "FAILED", exitCode = 1)
+        assertTrue(isGrepNoMatch(call))
+        assertTrue(isGrepNoMatch(call.copy(command = "/usr/bin/grep -E 'a|b' file")))
+        assertFalse(isGrepNoMatch(call.copy(output = "Permission denied")))
+        assertFalse(isGrepNoMatch(call.copy(exitCode = 2)))
+        assertFalse(isGrepNoMatch(call.copy(detailPending = true)))
+        assertFalse(isGrepNoMatch(call.copy(toolType = ToolType.MCP)))
+        for (status in listOf("TERMINATED", "RUNNING", "PENDING_APPROVAL", "REJECTED")) {
+            assertFalse(isGrepNoMatch(call.copy(status = status)))
+        }
+        for (command in listOf(
+            "grep foo file && false", "grep foo file | head", "grep foo file; false",
+            "grep foo file\nfalse", "grep foo < missing", "grep foo 2>/dev/null",
+            "grep foo $(false)", "git grep foo", "rg foo", "sh -c 'grep foo'"
+        )) {
+            assertFalse(command, isGrepNoMatch(call.copy(command = command)))
+        }
+    }
 
     @Test
     fun fillerUnderPictures() {
