@@ -90,6 +90,41 @@ class StepGroupsTest {
     private val named = MarkdownBlock.AgentTool(ToolCall(command = "", name = "system_notice"))
     private val rows = listOf(row(0), row(1, notice), row(2, named), row(3), row(4, notice))
 
+    @Test fun imagesSplitRunsAndPendingPromptsDoNotCrossBoundaries() {
+        val pending = row(3, MarkdownBlock.AgentTool(ToolCall(command = "?", status = "PENDING_APPROVAL")))
+        for (call in listOf(
+            ToolCall(command = "", toolType = ToolType.GENERATE_IMAGE),
+            ToolCall(command = "", output = "data:image/png;base64,AAAA"),
+            ToolCall(command = "", output = "file:///preview.webp?size=2"),
+            ToolCall(command = "", images = listOf(ai.antigem.domain.model.ChatAttachment("id", "img", "path", true)))
+        )) {
+            val image = row(1, MarkdownBlock.AgentTool(call))
+            val feed = StepGroups.apply(listOf(row(0), image, row(2), pending), true, 1, emptySet(), emptyList())
+            assertEquals(listOf(false, true), feed.filterIsInstance<StepGroup>().map { it.waiting })
+            assertEquals(listOf(image, pending), feed.filterIsInstance<AssistantBlock>())
+        }
+        val unrelated = StepGroups.apply(listOf(row(0), pending.copy(messageId = "other")), true, 1, emptySet(), emptyList())
+        assertFalse(unrelated.filterIsInstance<StepGroup>().single().waiting)
+    }
+
+    @Test fun submittedChoiceDoesNotSplitOrPauseActivity() {
+        val submitted = row(1, MarkdownBlock.AgentTool(ToolCall(command = "", status = "SUCCESS", toolType = ToolType.ASK_CHOICE)))
+        val feed = StepGroups.apply(listOf(row(0), submitted, row(2)), true, 2, emptySet(), emptyList())
+        val group = feed.filterIsInstance<StepGroup>().single()
+        assertFalse(group.waiting)
+        assertEquals(2, group.steps.size)
+        assertEquals(submitted, feed.last())
+    }
+
+    @Test fun terminalToolStillDeterminesInterruptionAfterFinalThought() {
+        for (status in listOf("STOPPED", "REJECTED", "TERMINATED", "CANCELLED")) {
+            val tool = row(0, MarkdownBlock.AgentTool(ToolCall(command = "", status = status)))
+            assertTrue(endedInterrupted(listOf(tool, row(1))))
+            assertFalse(endedInterrupted(listOf(tool, row(1), row(2, MarkdownBlock.AgentTool(
+                ToolCall(command = "", status = "SUCCESS"))))))
+        }
+    }
+
     @Test fun promptsAndErrorsRemainAccessibleAcrossAssistantFooters() {
         val message = ChatMessage(id = "reply", conversationId = "timeline",
             role = MessageRole.ASSISTANT, content = "", isStreaming = true)

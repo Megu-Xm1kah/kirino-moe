@@ -115,6 +115,13 @@ object StepGroups {
     private fun MarkdownBlock.AgentTool.isNotice() =
         toolCall.toolType == ToolType.SYSTEM_NOTIFICATION || toolCall.name == "system_notice"
 
+    private fun MarkdownBlock.AgentTool.isImageBoundary(): Boolean {
+        val call = toolCall
+        return call.toolType == ToolType.GENERATE_IMAGE || call.images.isNotEmpty() ||
+            ai.antigem.ui.components.isPreviewImageUri(call.output, call.name) ||
+            (call.output.startsWith("file://") && call.output.matches(IMAGE_FILE))
+    }
+
     fun isStep(item: ChatFeedItem): Boolean {
         if (item !is ChatFeedItem.AssistantBlock) return false
         return when (val block = item.block) {
@@ -122,9 +129,7 @@ object StepGroups {
             is MarkdownBlock.AgentTool -> {
                 val t = block.toolCall
                 t.status != "PENDING_APPROVAL" && t.status != "AWAITING_CHOICE" &&
-                    t.toolType != ToolType.ASK_CHOICE && t.toolType != ToolType.GENERATE_IMAGE &&
-                    !block.isNotice() &&
-                    !t.output.startsWith("data:image/") && !(t.output.startsWith("file://") && t.output.matches(IMAGE_FILE))
+                    t.toolType != ToolType.ASK_CHOICE && !block.isNotice() && !block.isImageBoundary()
             }
             else -> false
         }
@@ -199,8 +204,10 @@ object StepGroups {
                         i = j + 1
                     }
                     row is ChatFeedItem.AssistantBlock && row.block is MarkdownBlock.AgentTool -> {
+                        if (row.block.isImageBoundary()) break
                         val status = row.block.toolCall.status
-                        if (status == "PENDING_APPROVAL" || status == "AWAITING_CHOICE") waiting = true
+                        if (row.messageId == run.last().messageId &&
+                            (status == "PENDING_APPROVAL" || status == "AWAITING_CHOICE")) waiting = true
                     }
                     row is ChatFeedItem.AssistantBlock && row.block is MarkdownBlock.AgentError -> Unit
                     row is ChatFeedItem.AssistantFooter || row is ChatFeedItem.Summary ||

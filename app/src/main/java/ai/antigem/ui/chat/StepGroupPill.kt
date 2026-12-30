@@ -138,11 +138,10 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = textColor, fontFeatureSettings = "tnum")
     }
     val mutedStyle = remember(mutedColor, textStyle) { textStyle.copy(color = mutedColor) }
-    val lastStatus = (group.steps.last().block as? MarkdownBlock.AgentTool)?.toolCall?.status
     val node = when {
         group.waiting -> StepNode.Waiting
         group.live -> StepNode.Active
-        lastStatus in listOf("TERMINATED", "REJECTED", "CANCELLED", "INTERRUPTED") -> StepNode.Rejected
+        endedInterrupted(group.steps) -> StepNode.Rejected
         else -> StepNode.Done
     }
     val accent = when (node) {
@@ -392,6 +391,14 @@ internal fun LiveCount(
 }
 
 private enum class Slot { Tools, Thoughts, Time, Arrow, Title }
+
+internal fun endedInterrupted(steps: List<ChatFeedItem.AssistantBlock>): Boolean {
+    val tool = steps.lastOrNull { it.block is MarkdownBlock.AgentTool }?.block as? MarkdownBlock.AgentTool
+    return when (tool?.toolCall?.status) {
+        "STOPPED", "TERMINATED", "REJECTED", "CANCELED", "CANCELLED", "INTERRUPTED", "ABORTED" -> true
+        else -> false
+    }
+}
 
 private enum class StepNode { Active, Waiting, Rejected, Done }
 
