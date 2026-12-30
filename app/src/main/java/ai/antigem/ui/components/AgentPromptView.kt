@@ -35,7 +35,8 @@ internal data class AgentPromptView(
     val latestReply: String = "",
     val waiting: String = "",
     /** The prompt after the tag, for a plain agent-to-agent message. */
-    val body: String = ""
+    val body: String = "",
+    val callbackChatId: String? = null
 )
 
 // "[from codex chat 1234-…]" at the very start; the rest is the prompt. Only a known harness and a
@@ -55,7 +56,7 @@ private const val DETAILS_CONTINUE = "; continue: chat_prompt with id "
 private const val REPLY_PREFIX = "latest reply: "
 
 /** The prompt another agent sent, or null for a normal user message. */
-internal fun parseAgentPrompt(content: String): AgentPromptView? {
+internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false): AgentPromptView? {
     val text = content.trimStart()
     val match = FROM_TAG.find(text) ?: return null
     val token = match.groupValues[1].lowercase()
@@ -78,6 +79,19 @@ internal fun parseAgentPrompt(content: String): AgentPromptView? {
     var at = 0
     val head = lines.getOrNull(at).orEmpty().trim().also { at++ }
     val timedOut = head.startsWith("still busy after ")
+    if (strictCallback) {
+        // Only the sender ID can be a navigation target. Reply text may quote other chats.
+        val details = if (detailsAt >= 0) payload.substring(detailsAt).trimEnd() else ""
+        val prefix = DETAILS_PREFIX + chatId
+        val suffix = DETAILS_CONTINUE + chatId + "."
+        val validDetails = details == prefix + suffix ||
+            details == prefix + "; chat_messages with id $chatId for the full reply" + suffix
+        if (!validDetails || agent == null ||
+            !(head.startsWith("settled: ") || (timedOut && head.contains(": "))) ||
+            lines.getOrNull(1) != "chat: $chatId" ||
+            lines.getOrNull(2)?.startsWith("status: ") != true
+        ) return null
+    }
     val title = when {
         head.startsWith("settled: ") -> head.removePrefix("settled: ")
         timedOut -> head.substringAfter(": ", "")
@@ -120,7 +134,8 @@ internal fun parseAgentPrompt(content: String): AgentPromptView? {
         status = status,
         timedOut = timedOut,
         latestReply = latestReply,
-        waiting = waiting
+        waiting = waiting,
+        callbackChatId = if (strictCallback) chatId else null
     )
 }
 

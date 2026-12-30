@@ -9,6 +9,21 @@ import org.junit.Test
 class AgentPromptViewTest {
     private val id = "f99e85dc-265b-40d7-ad6b-1c915365b747"
 
+    @Test fun timelineRequiresConsistentCallbackEnvelope() {
+        val prompt = "[from codex chat $id] [callback] still busy after 5m: Build\n" +
+            "chat: $id\nstatus: running (busy)\nlatest reply: start\n\n\nend\n" +
+            "Details: chat_status with id $id; chat_messages with id $id for the full reply; " +
+            "continue: chat_prompt with id $id."
+        val view = parseAgentPrompt(prompt, strictCallback = true)!!
+        assertEquals(id, view.callbackChatId)
+        assertTrue(view.timedOut)
+        assertEquals("start\n\n\nend", view.latestReply)
+        assertNull(parseAgentPrompt(prompt.replace("chat: $id", "chat: other123"), true))
+        assertNull(parseAgentPrompt(prompt.replace("chat_prompt with id $id", "chat_prompt with id other123"), true))
+        assertNull(parseAgentPrompt(prompt.substringBefore("Details:"), true))
+        assertNull(parseAgentPrompt("[from codex chat $id] Check this", true)!!.callbackChatId)
+    }
+
     @Test fun ordinaryBracketsStayText() {
         assertNull(parseAgentPrompt("[from Alice chat example] Hello"))
         assertNull(parseAgentPrompt("[from agy chat short] Hello"))

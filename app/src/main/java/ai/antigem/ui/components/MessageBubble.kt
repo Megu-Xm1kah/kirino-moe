@@ -1,6 +1,9 @@
 package ai.antigem.ui.components
 
 import ai.antigem.ui.chat.experimentalLayoutEnabled
+import ai.antigem.ui.agents.AgentMark
+import ai.antigem.ui.chat.LocalStudioReadOnly
+import ai.antigem.ui.components.feedselect.LocalFeedItem
 
 import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import ai.antigem.data.clipboard.SafeClipboard
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SelectAll
@@ -483,8 +487,12 @@ fun UserMessageBubble(
     val contextBlocks = remember(message.sentContent) { message.sentContent?.let { countContextBlocks(it) } ?: 0 }
     // A prompt another agent sent shows its sender as a badge and hides the "[from …]" tag; a callback shows its
     // title/status/reply, not the chat id and Details plumbing. The full prompt (eye icon) keeps the raw text.
-    val agentPrompt = remember(message.content) { parseAgentPrompt(message.content) }
-    val displayContent = remember(message.content) {
+    val experimental = experimentalLayoutEnabled()
+    val agentPrompt = remember(message.content, experimental) {
+        parseAgentPrompt(message.content, strictCallback = experimental)
+    }
+    val workerCard = agentPrompt?.callbackChatId != null
+    val displayContent = remember(message.content, agentPrompt) {
         agentPrompt?.let { agentPromptDisplay(it) } ?: formatUserDisplayContent(message.content)
     }
     if (showFullPrompt) {
@@ -508,7 +516,7 @@ fun UserMessageBubble(
                 top = bubbleMaterial.density.userTop,
                 bottom = bubbleMaterial.density.userBottom
             ),
-        horizontalAlignment = Alignment.End
+        horizontalAlignment = if (workerCard) Alignment.Start else Alignment.End
     ) {
         if (!message.contextSummary.isNullOrBlank() && message.contextSummary != "null") {
             ContextSummaryCheckpointBanner(summaryText = message.contextSummary)
@@ -525,7 +533,6 @@ fun UserMessageBubble(
             }
         }
 
-        val workerCard = agentPrompt?.isCallback == true && experimentalLayoutEnabled()
         Box(
             modifier = Modifier
                 .then(if (workerCard) Modifier.fillMaxWidth() else Modifier.widthIn(max = 330.dp))
@@ -637,7 +644,7 @@ fun UserMessageBubble(
                     }
                 }
                 if (agentPrompt != null && agentPrompt.isCallback) {
-                    CallbackPromptCard(agentPrompt)
+                    CallbackPromptCard(agentPrompt, onCollapse = { collapseRequests++ })
                 } else if (displayContent.isNotBlank() && !(audioAtts.isNotEmpty() && (displayContent == "Voice note" || displayContent == "Voice message"))) {
                     // the text, and under it the Show more / Show less toggle, placed only when the text is cut (known
                     // while the text is measured, so both come in the same frame)
@@ -879,11 +886,14 @@ fun UserMessageBubble(
  * one line, and the latest reply is a two-line preview with a slim toggle. The full reply is still one tap away.
  */
 @Composable
-private fun CallbackPromptCard(view: AgentPromptView, modifier: Modifier = Modifier) {
-    val experimental = experimentalLayoutEnabled()
+private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, modifier: Modifier = Modifier) {
+    val chatId = view.callbackChatId
+    val experimental = chatId != null
+    // Studio previews do not provide a live feed item.
+    val interactive = !experimental || (!LocalStudioReadOnly.current && LocalFeedItem.current != null)
     val windowColors = LocalWindowColors.current
     val accent = view.agent?.accent() ?: MaterialTheme.colorScheme.onSurfaceVariant
-    val reply = remember(view.latestReply) {
+    val reply = if (experimental) view.latestReply else remember(view.latestReply) {
         view.latestReply.replace(Regex("\\n\\s*\\n\\s*\\n+"), "\n\n").trim()
     }
     var expanded by remember(view) { mutableStateOf(false) }
@@ -905,7 +915,19 @@ private fun CallbackPromptCard(view: AgentPromptView, modifier: Modifier = Modif
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (experimental) {
-                Box(Modifier.weight(1f, fill = false)) { AgentPromptBadge(view) }
+                view.agent?.let { AgentMark(it, size = 22.dp) }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        view.title.ifBlank { L.components.messageBubble.callbackAgent(view.agentName) },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = if (expanded) Int.MAX_VALUE else 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (view.title.isNotBlank()) {
+                        Text(view.agentName, fontSize = 11.sp, color = accent)
+                    }
+                }
             } else AgentPromptBadge(view)
             if (statusText.isNotBlank()) {
                 Text(
@@ -916,14 +938,24 @@ private fun CallbackPromptCard(view: AgentPromptView, modifier: Modifier = Modif
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
+                        .then(if (experimental) Modifier.widthIn(max = 112.dp) else Modifier)
                         .clip(RoundedCornerShape(50))
                         .background(accent.copy(alpha = 0.10f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
+            if (chatId != null && interactive) {
+                val links = LocalFileLinkHandler.current
+                IconButton(
+                    onClick = { links.onOpenConversation(chatId) },
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(32.dp)
+                ) {
+                    Icon(Icons.Outlined.OpenInNew, L.jarvis.panel.openChat, Modifier.size(16.dp))
+                }
+            }
         }
 
-        if (view.title.isNotBlank()) {
+        if (!experimental && view.title.isNotBlank()) {
             Text(
                 text = view.title,
                 fontSize = 14.sp,
@@ -944,7 +976,7 @@ private fun CallbackPromptCard(view: AgentPromptView, modifier: Modifier = Modif
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { if (!expanded) replyOverflows = it.hasVisualOverflow }
             )
-            if (expanded || replyOverflows) {
+            if (interactive && (expanded || replyOverflows)) {
                 Text(
                     text = if (expanded) L.components.messageBubble.showLess
                     else L.components.messageBubble.showMoreLinecountLines(reply.lines().size),
@@ -953,7 +985,10 @@ private fun CallbackPromptCard(view: AgentPromptView, modifier: Modifier = Modif
                     color = windowColors.primary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable(role = Role.Button) { expanded = !expanded }
+                        .clickable(role = Role.Button) {
+                            if (experimental && expanded) onCollapse()
+                            expanded = !expanded
+                        }
                         .padding(vertical = 2.dp, horizontal = 2.dp)
                         .semantics { stateDescription = if (expanded) L.components.a11y.expanded else L.components.a11y.collapsed }
                 )
