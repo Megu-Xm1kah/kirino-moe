@@ -14,7 +14,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -31,8 +30,7 @@ import kotlinx.coroutines.delay
 import ai.antigem.i18n.L
 import ai.antigem.i18n.LocalLanguageVersion
 
-// The "working" row of the Claude Code VS Code extension: a pulsing star glyph and a playful verb that is "decoded"
-// in with a running cursor. Same glyphs, verbs and timings as the extension.
+// The star pulses independently of whole-word label changes.
 
 private val GLYPHS = listOf("·", "✢", "*", "✶", "✻", "✽").let { it + it.reversed() }
 
@@ -57,12 +55,6 @@ private fun verbsFor(claude: Boolean): List<String> =
     if (claude) VERBS else VERBS.filter { it != L.components.agentWorkingSpinner.clauding }
 
 /**
- * Decoder slots for the longest verb. The dots are drawn separately.
- * Worked out each time, not once: the language (and so the longest text) can change while the app runs.
- */
-private fun textWidth() = (VERBS + L.components.agentWorkingSpinner.compacting2).maxOf { it.length }
-
-/**
  * The width (px) of the widest text the row can show, per text setup (density, font scale, language): the same for
  * every working row, so it is measured once for the app's life. The word style is fixed (only its color changes).
  */
@@ -72,7 +64,6 @@ private val wordWidthCache = java.util.concurrent.ConcurrentHashMap<String, Int>
 private val glyphLayoutCache = java.util.concurrent.ConcurrentHashMap<String, List<androidx.compose.ui.text.TextLayoutResult>>()
 
 private const val GLYPH_STEP_MS = 120L
-private const val DECODE_FRAME_MS = 40L
 /** The verb changes after 2 s, then 3 s, then every 5 s. */
 private val WORD_DELAYS_MS = longArrayOf(2_000, 3_000)
 private const val WORD_DELAY_MS = 5_000L
@@ -111,7 +102,7 @@ fun AgentWorkingSpinner(
     val wordRef = remember(measurer, wordStyle, language) { measurer.measure(L.components.agentWorkingSpinner.compacting, wordStyle) }
     val wordWidth = remember(measurer, wordStyle, setup) {
         wordWidthCache.getOrPut(setup) {
-            (VERBS + L.components.agentWorkingSpinner.compacting2).maxOf { measurer.measure("$it...", wordStyle).size.width } + measurer.measure("▌", wordStyle).size.width
+            (VERBS + L.components.agentWorkingSpinner.compacting2).maxOf { measurer.measure("$it...", wordStyle).size.width }
         }
     }
     val glyphBox = remember(glyphLayouts) { glyphLayouts.maxOf { it.size.width } }
@@ -122,12 +113,11 @@ fun AgentWorkingSpinner(
 
     val glyphStep = remember { mutableIntStateOf(0) }
     val reduced = rememberReducedMotion()
-    val shown = remember(language, claude, reduced) { mutableStateOf(" ".repeat(textWidth())) }
     val target = if (reduced) {
         if (compacting) L.components.agentWorkingSpinner.compacting2 else L.common.thinking
     } else {
         GlyphTicker(glyphStep)
-        WordDecoder(shown, compacting, language, claude)
+        if (compacting) L.components.agentWorkingSpinner.compacting2 else WorkingVerb(language, claude)
     }
     val targetLayout = remember(measurer, target, wordStyle) { measurer.measure(target, wordStyle) }
     val dots = remember(measurer, wordStyle) { measurer.measure("...", wordStyle) }
@@ -141,13 +131,9 @@ fun AgentWorkingSpinner(
         // state is read here only: a tick redraws this layer and nothing else
         val glyph = glyphLayouts[if (reduced) GLYPHS.indexOf("✻") else glyphStep.intValue]
         drawText(glyph, topLeft = Offset((glyphBox - glyph.size.width) / 2f, glyphBaseline - glyph.firstBaseline))
-        val word = if (reduced) targetLayout else measurer.measure(shown.value, wordStyle, softWrap = false, maxLines = 1)
         val left = (glyphBox + gapPx).toFloat()
         val dotStart = left + targetLayout.size.width
-        // A wider cursor or a leftover letter from the previous verb cannot displace the dots.
-        clipRect(right = dotStart) {
-            drawText(word, topLeft = Offset(left, wordBaseline - word.firstBaseline))
-        }
+        drawText(targetLayout, topLeft = Offset(left, wordBaseline - targetLayout.firstBaseline))
         drawText(dots, topLeft = Offset(dotStart, wordBaseline - dots.firstBaseline))
     }
 }
@@ -167,51 +153,19 @@ private fun GlyphTicker(step: androidx.compose.runtime.MutableIntState) {
 }
 
 @Composable
-private fun WordDecoder(shown: androidx.compose.runtime.MutableState<String>, compacting: Boolean, language: Int, claude: Boolean): String {
-    var verb by remember { mutableStateOf(verbsFor(claude).random()) }
-    val claudeNow by androidx.compose.runtime.rememberUpdatedState(claude)
+private fun WorkingVerb(language: Int, claude: Boolean): String {
+    val choices = remember(language, claude) { verbsFor(claude) }
+    var verb by remember(choices) { mutableStateOf(choices.random()) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(lifecycleOwner) {
+    LaunchedEffect(lifecycleOwner, choices) {
         var changes = 0
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 delay(WORD_DELAYS_MS.getOrElse(changes) { WORD_DELAY_MS })
                 changes++
-                verb = verbsFor(claudeNow).random()
+                verb = choices.random()
             }
         }
     }
-    // a new language (or another agent): a verb it can show right away, not after the next change
-    LaunchedEffect(language, claude) { if (verb !in verbsFor(claude)) verb = verbsFor(claude).random() }
-    // A cursor runs over the old text; the three characters behind it flicker through '.' and '_' before settling.
-    val label = if (compacting) L.components.agentWorkingSpinner.compacting2 else verb
-    LaunchedEffect(label, language, lifecycleOwner) {
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val target = label.padEnd(textWidth())
-            var cursor = 0
-            while (cursor - 3 < target.length) {
-                // the old text can be shorter or longer than the new one (it was in another language): cut or pad it to
-                // the new length, so every index the cursor writes exists
-                val next = StringBuilder(shown.value.take(target.length).padEnd(target.length))
-                for (behind in 0..3) {
-                    val k = cursor - behind
-                    if (k < 0 || k >= target.length) continue
-                    val want = target[k]
-                    next.setCharAt(
-                        k,
-                        when {
-                            want == ' ' -> ' '
-                            behind == 3 -> want
-                            behind == 0 -> '▌'
-                            else -> charArrayOf('.', '_', want).random()
-                        }
-                    )
-                }
-                shown.value = next.toString()
-                cursor++
-                delay(DECODE_FRAME_MS)
-            }
-        }
-    }
-    return label
+    return verb
 }
