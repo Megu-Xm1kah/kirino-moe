@@ -6578,6 +6578,7 @@ private fun ChatFeedSection(
                         CompositionLocalProvider(LocalFeedItem provides feedItem.key) {
                             UserMessageBubble(
                                 message = feedItem.message,
+                                modifier = Modifier.stepTimeline(feedItem, MaterialTheme.colorScheme.primary),
                                 isLastUserMessage = true,
                                 isDevModeEnabled = isDevModeEnabled,
                                 // (dsh can't take a sent message back)
