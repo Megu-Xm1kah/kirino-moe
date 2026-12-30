@@ -116,7 +116,9 @@ internal fun CallbackDetails(
 @Composable
 private fun CallbackBackdrop() {
     val blur = rememberSurfaceMaterial(SurfaceKind.CHAT).blurDp
-    val enabled = shouldUseMaterialBackdropBlur(blur, rememberMaterialBlurDisabled(), Build.VERSION.SDK_INT)
+    val enabled = shouldUseMaterialBackdropBlur(
+        blur, rememberMaterialBlurDisabled() || ai.antigem.ui.drawer.panelOptions().eco, Build.VERSION.SDK_INT
+    )
     val radius = with(LocalDensity.current) { if (enabled) (blur ?: 0.dp).roundToPx() else 0 }
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
     LaunchedEffect(window, radius) {
@@ -128,6 +130,7 @@ private fun CallbackBackdrop() {
                 window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
             } else {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                window.attributes = window.attributes.apply { blurBehindRadius = 0 }
             }
         }
     }

@@ -543,6 +543,7 @@ private fun CodexLimitsSummary(meters: List<CodexMeter>) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             meters.forEach { CodexLimitMeter(it, modifier = Modifier.weight(1f)) }
         }
+    }
 }
 
 @Composable
