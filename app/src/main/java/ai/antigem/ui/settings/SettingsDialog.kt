@@ -2188,29 +2188,26 @@ private fun rememberDeviceToolRows(onNavigate: (SettingsSection) -> Unit): Devic
     }
     val adb by ai.antigem.data.adb.AdbConnectManager.state.collectAsState()
     val connected = adb.connectedDevice
-    val accessMode by ai.antigem.data.adb.DeviceAccess.mode.collectAsState()
     val shizuku by ai.antigem.data.adb.ShizukuShell.status.collectAsState()
     val root by ai.antigem.data.adb.RootShell.state.collectAsState()
     val c = ai.antigem.theme.LocalWindowColors.current
+    val readyLabels = buildList {
+        if (connected != null) add("ADB")
+        if (shizuku.ready) add(L.settings.dialog.shizuku)
+        if (root.check == ai.antigem.data.adb.RootShell.Check.GRANTED) add(L.common.root)
+    }
     return DeviceToolRows(
         adb = SettingsRowItem(
             Icons.Outlined.PhonelinkSetup, c.accentTeal, SettingsSection.ADB_CONNECT.title,
-            when (accessMode) {
-                ai.antigem.data.adb.DeviceAccess.Mode.ADB -> when {
-                    connected != null -> L.settings.dialog.connected
-                    adb.adbInstalled == false -> L.common.notInstalled
-                    else -> null
-                }
-                ai.antigem.data.adb.DeviceAccess.Mode.SHIZUKU -> if (shizuku.ready) L.settings.dialog.shizuku else L.settings.dialog.shizukuNotReady
-                ai.antigem.data.adb.DeviceAccess.Mode.ROOT ->
-                    if (root.check == ai.antigem.data.adb.RootShell.Check.GRANTED) L.common.root else L.settings.dialog.rootNotGranted
+            when {
+                readyLabels.isNotEmpty() -> readyLabels.joinToString(" · ")
+                adb.adbInstalled == false -> L.common.notInstalled
+                else -> null
             },
-            when (accessMode) {
-                ai.antigem.data.adb.DeviceAccess.Mode.ADB ->
-                    if (connected != null) c.success else if (adb.adbInstalled == false) c.warning else null
-                ai.antigem.data.adb.DeviceAccess.Mode.SHIZUKU -> if (shizuku.ready) c.success else c.warning
-                ai.antigem.data.adb.DeviceAccess.Mode.ROOT ->
-                    if (root.check == ai.antigem.data.adb.RootShell.Check.GRANTED) c.success else c.warning
+            when {
+                readyLabels.isNotEmpty() -> c.success
+                adb.adbInstalled == false -> c.warning
+                else -> null
             }
         ) { onNavigate(SettingsSection.ADB_CONNECT) }
     )

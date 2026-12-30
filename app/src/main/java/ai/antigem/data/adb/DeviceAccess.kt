@@ -27,14 +27,14 @@ import kotlin.concurrent.schedule
 import kotlin.concurrent.thread
 
 /**
- * How AntiGem gets shell-level access to this phone, picked in Settings → ADB Connect:
+ * Shell-level access to this phone, configured in Settings -> ADB Connect:
  *  - ADB: the terminal's adb, connected over Wireless debugging ([AdbConnectManager]).
  *  - Shizuku: commands run through Shizuku as the shell user, no pairing ([ShizukuShell]).
  *  - Root: commands run through the phone's su ([RootShell]).
  *
- * The picked mode is what Android Automation uses (keys, installs, `android_adb_shell`…). In chat every mode that is
- * set up can be used: `adb` in the terminal, `rish` for Shizuku, `su` for root (`android-su` in the Ubuntu chroot,
- * whose own su is Ubuntu's). `rish` and `android-su` reach the app through its local server ([serveExec]).
+ * Each method works independently once set up: `adb` in the terminal, `rish` for Shizuku, and `su` for root
+ * (`android-su` in the Ubuntu chroot, whose own su is Ubuntu's). `rish` and `android-su` reach the app through its
+ * local server ([serveExec]). [mode] only remembers the last viewed setup tab in Settings.
  */
 object DeviceAccess {
     private const val TAG = "DeviceAccess"

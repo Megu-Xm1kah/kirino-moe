@@ -66,10 +66,14 @@ fun AdbConnectScreen(cardBg: Color, cardBorder: BorderStroke) {
     }
 }
 
-/** ADB, Shizuku or root: what Android Automation uses. In chat, any of them that is set up can be asked for. */
+/** Setup and status tabs for ADB, Shizuku, and root. Each method works independently once set up. */
 @Composable
 private fun ModePicker(mode: DeviceAccess.Mode, cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     val modes = DeviceAccess.Mode.entries
+    val adb by AdbConnectManager.state.collectAsState()
+    val shizuku by ShizukuShell.status.collectAsState()
+    val root by RootShell.state.collectAsState()
     val su = if (AdbConnectManager.inChroot) "android-su -c" else "su -c"
     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
         Column(Modifier.searchableSetting(SettingsSection.ADB_CONNECT, L.settings.adbConnect.howAntigemReachesThisPhone, keywords = "adb shizuku root mode access")
@@ -77,11 +81,27 @@ private fun ModePicker(mode: DeviceAccess.Mode, cardBg: Color, cardBorder: Borde
             Text(L.settings.adbConnect.howAntigemReachesThisPhone, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 modes.forEachIndexed { i, m ->
+                    val ready = when (m) {
+                        DeviceAccess.Mode.ADB -> adb.connectedDevice != null
+                        DeviceAccess.Mode.SHIZUKU -> shizuku.ready
+                        DeviceAccess.Mode.ROOT -> root.check == RootShell.Check.GRANTED
+                    }
                     SegmentedButton(
                         selected = m == mode,
                         onClick = { DeviceAccess.setMode(m) },
-                        shape = SegmentedButtonDefaults.itemShape(i, modes.size)
-                    ) { Text(m.label) }
+                        shape = SegmentedButtonDefaults.itemShape(i, modes.size),
+                        icon = {}
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (ready) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(windowColors.success))
+                            }
+                            Text(m.label)
+                        }
+                    }
                 }
             }
             Hint(
