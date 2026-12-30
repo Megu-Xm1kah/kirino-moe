@@ -47,12 +47,11 @@ import ai.antigem.ui.chat.ChatFeedCache
 import ai.antigem.ui.chat.ChatFeedItem
 import ai.antigem.ui.chat.ChatViewModelHolder
 import ai.antigem.ui.chat.StepGroupPill
-import ai.antigem.ui.chat.stepRailX
+import ai.antigem.ui.chat.stepTimeline
 import ai.antigem.ui.chat.StepGroups
 import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.components.AssistantMessageFooter
 import ai.antigem.ui.components.ChatInputBar
-import ai.antigem.ui.components.MarkdownBlock
 import ai.antigem.ui.components.MarkdownBlockView
 import ai.antigem.ui.components.ThinkingAccordion
 import ai.antigem.ui.components.UserMessageBubble
@@ -130,8 +129,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -397,6 +394,7 @@ private fun RealChatPreviewCanvas(
                     is ChatFeedItem.Divider -> WaveDivider(label = feedItem.label)
                     is ChatFeedItem.User -> UserMessageBubble(
                         message = feedItem.message,
+                        modifier = Modifier.stepTimeline(feedItem, scheme.primary),
                         isLastUserMessage = false,
                         canEdit = false
                     )
@@ -421,25 +419,11 @@ private fun RealChatPreviewCanvas(
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                     is ChatFeedItem.AssistantBlock -> {
-                        val end = feedItem.timelineEnd
-                        val progress = feedItem.block is MarkdownBlock.Paragraph
-                        val rail = scheme.primary.copy(alpha = 0.35f)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
-                                .then(
-                                    if (end == null) Modifier else Modifier.drawBehind {
-                                        val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
-                                        val x = stepRailX()
-                                        val y = center.y
-                                        drawLine(rail, Offset(x, 0f), Offset(x, if (end) y else size.height), 1.5.dp.toPx())
-                                        if (!progress) {
-                                            drawLine(rail, Offset(x, y), Offset(x + (if (rtl) -10f else 10f).dp.toPx(), y), 1.5.dp.toPx())
-                                            drawCircle(rail, 3.dp.toPx(), Offset(x, y))
-                                        }
-                                    }.padding(start = if (progress) 30.dp else 24.dp)
-                                )
+                                .stepTimeline(feedItem, scheme.primary)
                                 .padding(vertical = 2.dp)
                         ) {
                             MarkdownBlockView(
@@ -451,11 +435,7 @@ private fun RealChatPreviewCanvas(
                     is ChatFeedItem.AssistantFooter -> AssistantMessageFooter(
                         message = feedItem.message,
                         showStats = true,
-                        modifier = if (!feedItem.onTimeline) Modifier else Modifier.drawBehind {
-                            val x = stepRailX(16.dp)
-                            val rail = scheme.primary.copy(alpha = 0.35f)
-                            drawLine(rail, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
-                        }.padding(start = 30.dp),
+                        modifier = Modifier.stepTimeline(feedItem, scheme.primary),
                         canRetry = false
                     )
                     else -> Unit
