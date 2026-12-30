@@ -81,6 +81,13 @@ class WorkerActivityTest {
         assertEquals(summary.tools, turn.tools)
         assertEquals(summary.thoughts, turn.thoughts)
         assertTrue(turn.thinking)
+        for (agent in listOf(AgentKind.CODEX, AgentKind.OPENCODE)) {
+            val request = WorkerRequest("child", agent, true, prompt.createdAt, 0L, 0)
+            val detached = requireNotNull(workerTurn("child", listOf(prompt, message.copy(isStreaming = false)),
+                activeRequest = request))
+            assertEquals(37, detached.tools)
+            assertEquals(10, detached.thoughts)
+        }
 
         val view = ai.antigem.ui.components.AgentPromptView(AgentKind.AGY, "AGY", true, latestReply = "finished")
         val callback = ai.antigem.ui.components.matchCallback(view, sequenceOf(
