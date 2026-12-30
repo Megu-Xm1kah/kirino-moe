@@ -773,6 +773,8 @@
     "agents.agentQuestion.next": "Next",
     "agents.agentQuestion.skipQuestion": "Skip question",
     "agents.agentQuestion.submit": "Submit",
+    "agents.agentQuestion.asyncReply": "Your answer will be sent as a chat message.",
+    "agents.agentQuestion.sendReply": "Send reply",
     "agents.agentQuestion.labelHasValue": "{label} has {value}",
     "agents.agentQuestion.aQuestion": "a question",
     "agents.agentQuestion.questionsCount": {

@@ -1,6 +1,14 @@
 package ai.antigem.ui.agents
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.ui.text.style.TextOverflow
+import ai.antigem.data.agent.codex.CodexTranscript
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -102,6 +110,21 @@ fun AgentQuestionPanel(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    key(question.agent, question.messageId, question.toolCall.id) {
+        QuestionBody(question, onSubmit, onSkip, onCancel, modifier)
+    }
+}
+
+@Composable
+private fun QuestionBody(
+    question: PendingQuestion,
+    onSubmit: (List<AskQuestionResponseItemDto>, String) -> Unit,
+    onSkip: (List<AskQuestionResponseItemDto>) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier
+) {
+    var minimized by remember { mutableStateOf(false) }
+    val asyncReply = question.agent == AgentKind.CODEX && CodexTranscript.isAsyncQuestionToolId(question.toolCall.id)
     val questionnaire = question.toolCall.questionnaire ?: return
     val questions = questionnaire.questions
     if (questions.isEmpty()) return
@@ -138,12 +161,17 @@ fun AgentQuestionPanel(
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.38f)),
-        shadowElevation = 6.dp
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.24f))
     ) {
-        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp)) {
+        Column(Modifier.animateContentSize().padding(horizontal = 12.dp)) {
             // header
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().clickable(
+                    role = Role.Button,
+                    onClickLabel = if (minimized) L.common.expand else L.common.collapse
+                ) { minimized = !minimized }.heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
@@ -151,15 +179,17 @@ fun AgentQuestionPanel(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        L.agents.agentQuestion.labelHasValue(
+                        if (minimized) current.prompt else L.agents.agentQuestion.labelHasValue(
                             question.agent.label(),
                             if (questions.size > 1) L.agents.agentQuestion.questionsCount(questions.size) else L.agents.agentQuestion.aQuestion
                         ),
+                        maxLines = if (minimized) 1 else Int.MAX_VALUE,
+                        overflow = TextOverflow.Ellipsis,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.semantics { heading() }
                     )
-                    if (questions.size > 1) {
+                    if (!minimized && questions.size > 1) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
                             questions.forEachIndexed { i, q ->
                                 Box(
@@ -186,12 +216,12 @@ fun AgentQuestionPanel(
                         }
                     }
                 }
-                IconButton(onClick = onCancel, modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(30.dp)) {
-                    Icon(Icons.Outlined.Close, L.agents.agentQuestion.dismissQuestion, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), modifier = Modifier.size(18.dp))
-                }
+                Icon(if (minimized) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    null, tint = accent)
             }
-
-            Spacer(Modifier.height(10.dp))
+            if (minimized) return@Column
+            if (asyncReply) Text(L.agents.agentQuestion.asyncReply, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
             AnimatedContent(
                 targetState = page,
                 transitionSpec = {
@@ -271,6 +301,9 @@ fun AgentQuestionPanel(
             Spacer(Modifier.height(8.dp))
             val isLast = page >= questions.lastIndex
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onCancel, modifier = Modifier.a11yMinTouchTarget(talkBackOn)) {
+                    Icon(Icons.Outlined.Close, L.agents.agentQuestion.dismissQuestion, modifier = Modifier.size(18.dp))
+                }
                 TextButton(onClick = { onSkip(responses(skipAll = true)) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Text(if (questions.size > 1) L.agents.agentQuestion.skipAll else L.common.skip, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                 }
@@ -296,6 +329,7 @@ fun AgentQuestionPanel(
                     Text(
                         when {
                             !isLast -> if (answered(current)) L.agents.agentQuestion.next else L.agents.agentQuestion.skipQuestion
+                            asyncReply -> L.agents.agentQuestion.sendReply
                             else -> L.agents.agentQuestion.submit
                         },
                         fontSize = 13.sp,
@@ -313,8 +347,8 @@ private fun OptionCard(label: String, description: String?, selected: Boolean, m
     Surface(
         onClick = onClick,
         shape = shape,
-        color = if (selected) accent.copy(alpha = 0.1f) else Color.Transparent,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) accent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+        color = if (selected) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.045f),
+        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.55f)) else null,
         modifier = Modifier
             .fillMaxWidth()
             .semantics {
@@ -323,7 +357,7 @@ private fun OptionCard(label: String, description: String?, selected: Boolean, m
                 else semanticSelected = selected
             }
     ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             // radio / checkbox
             val indicatorShape = if (multi) RoundedCornerShape(5.dp) else CircleShape
             Box(

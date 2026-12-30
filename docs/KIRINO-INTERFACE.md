@@ -57,6 +57,12 @@ Measure tree rows and draw continuous ancestor rails and elbows through grandchi
 
 Size inline previews from the image aspect ratio with a cap relative to the available screen. Keep tall images readable without wide side gutters or repeated instructions. Open an immersive edge-to-edge viewer. A tap toggles controls. Keep close, download and refresh clear of system insets. Put long prompts in accessible details. Preserve pinch, pan, double-tap, existing actions and error recovery. Bound decoding for large images even when zooming.
 
+## Questions and activity
+
+Tap the question header to minimize it while reading output. Expand it to resume the same page, choices and write-in draft while mounted. Minimizing never submits, skips or dismisses. Check single and multiple choices, write-ins, multiple pages, large fonts and a second request arriving. A live Codex request accepts structured answers. An async question can survive turn completion and sends a chat reply. Confirm that the transcript distinguishes a reply from dismissal after reopening.
+
+For the next activity pass, keep full commands and output in details. Prefer concise command summaries, distinguish confirmed search misses from failures, animate active work sparingly and respect reduced motion and Eco. Fold queued callbacks together while keeping per-item actions. Prefer delivered results in callback previews.
+
 ## Verification matrix
 
 All rows are pending for the integrated rollout. Record the revision, device or window, harness, relevant settings and observed result per row. Use synthetic content and redacted captures. Inspect actual renders before visual sign-off.
