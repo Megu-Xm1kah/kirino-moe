@@ -1099,21 +1099,15 @@ fun ChatHistoryDrawer(
     val sidebarStyle = ai.antigem.theme.SurfaceWallpaper.styleOf(LocalWindowTheme.current, SurfaceKind.SIDEBAR)
     val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
     val sidebarTint = DrawerBackdrop.tintColorOf(sidebarStyle)
-    val materialBlurDisabled = rememberMaterialBlurDisabled()
     val sidebarCorner = DrawerBackdrop.cornerRadius(sidebarMaterial)
     val panels = panelOptions()
+    val blurAllowed = DrawerBackdrop.contentBlurAllowed(rememberMaterialBlurDisabled() || panels.eco)
     val mode = panels.history
     val detached = mode != PanelMode.Classic
     val sidebarShape = if (detached) RoundedCornerShape(sidebarStyle?.cornerDp?.coerceIn(0f, 48f)?.dp ?: DETACHED_DRAWER_CORNER_DP.dp)
         else DrawerBackdrop.sheetShape(sidebarCorner)
     val sidebarBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
     val sidebarBlur = (sidebarMaterial.blurDp ?: 0.dp) > 0.dp
-    val contentBlur = DrawerBackdrop.usesContentBlur(showSidebarWallpaper, sidebarMaterial)
-    val sheetFillAlpha = DrawerBackdrop.sheetFillAlpha(
-        hasSidebarWallpaper = showSidebarWallpaper,
-        material = sidebarMaterial,
-        supportsBlur = DrawerBackdrop.contentBlurAllowed(materialBlurDisabled)
-    )
     val sidebarBaseFill = if (!showSidebarWallpaper || sidebarBlur || sidebarMaterial.opacity != null) {
         MaterialTheme.colorScheme.surface
     } else Color.Transparent
@@ -1122,10 +1116,10 @@ fun ChatHistoryDrawer(
             surface = SurfaceKind.SIDEBAR,
             shape = sidebarShape,
             fill = sidebarBaseFill,
-            opacity = if (showSidebarWallpaper) sidebarMaterial.opacity else if (contentBlur) sheetFillAlpha else sidebarMaterial.opacity,
+            opacity = DrawerBackdrop.sheetOpacity(showSidebarWallpaper, sidebarMaterial, blurAllowed),
             borderWidth = 0.dp,
             borderColor = sidebarBorderColor,
-            blurDp = if (showSidebarWallpaper) sidebarMaterial.blurDp else null
+            blurDp = if (showSidebarWallpaper && blurAllowed) sidebarMaterial.blurDp else null
         )
     } else Modifier
     ModalDrawerSheet(

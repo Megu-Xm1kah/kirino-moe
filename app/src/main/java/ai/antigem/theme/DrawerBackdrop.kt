@@ -100,6 +100,15 @@ object DrawerBackdrop {
     fun contentBlurDp(material: SurfaceMaterialSpec): Dp =
         (material.blurDp ?: 0.dp).coerceIn(0.dp, MAX_BLUR_DP.dp)
 
+    internal fun sheetOpacity(wallpaper: Boolean, material: SurfaceMaterialSpec, blurAllowed: Boolean): Float? =
+        when {
+            usesContentBlur(wallpaper, material) -> sheetFillAlpha(wallpaper, material, blurAllowed)
+            // With wallpaper blur bypassed, match the opaque surface fallback and honor explicit opacity.
+            wallpaper && !blurAllowed && (material.blurDp ?: 0.dp) > 0.dp ->
+                material.opacity ?: MATERIAL_BLUR_FALLBACK_TINT
+            else -> material.opacity
+        }
+
     /**
      * Opacity of the drawer's own fill over the chat. Transparent/translucent drawers without wallpaper get the
      * frosted tint when blur is available and a readable scrim when it is not.

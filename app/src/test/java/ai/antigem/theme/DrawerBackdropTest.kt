@@ -8,6 +8,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DrawerBackdropTest {
+    @Test fun disabledDrawerBlurPreservesWallpaperOverridesAndFloorsContentTint() {
+        val glass = SurfaceMaterialSpec(blurDp = 12.dp)
+        assertEquals(MATERIAL_BLUR_FALLBACK_TINT, DrawerBackdrop.sheetOpacity(true, glass, false))
+        assertEquals(null, DrawerBackdrop.sheetOpacity(true, glass, true))
+        assertEquals(null, DrawerBackdrop.sheetOpacity(true, SurfaceMaterialSpec(), false))
+        val clear = glass.copy(opacity = 0f)
+        assertEquals(0f, DrawerBackdrop.sheetOpacity(true, clear, false))
+        assertEquals(DrawerBackdrop.FALLBACK_SCRIM_ALPHA, DrawerBackdrop.sheetOpacity(false, clear, false))
+    }
+
     @Test
     fun hardwareBlurIsLimitedToAndroid12AndNewer() {
         assertFalse(DrawerBackdrop.supportsContentBlur(sdkInt = 30))

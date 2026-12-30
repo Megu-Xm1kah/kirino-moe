@@ -172,11 +172,10 @@ internal fun CoreSidebar(
                     shape = shape,
                     fill = if (wallpaper && (material.blurDp ?: 0.dp) <= 0.dp && material.opacity == null)
                         Color.Transparent else MaterialTheme.colorScheme.surface,
-                    opacity = if (DrawerBackdrop.usesContentBlur(wallpaper, material))
-                        DrawerBackdrop.sheetFillAlpha(wallpaper, material, blurAllowed) else material.opacity,
+                    opacity = DrawerBackdrop.sheetOpacity(wallpaper, material, blurAllowed),
                     borderWidth = 0.dp,
                     borderColor = outline,
-                    blurDp = if (wallpaper) material.blurDp else null
+                    blurDp = if (wallpaper && blurAllowed) material.blurDp else null
                 ) else Modifier
 
                 Box(
