@@ -99,6 +99,7 @@ import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
 import ai.antigem.ui.bubble.FloatingChatActivity
 import ai.antigem.ui.chat.ChatViewModelHolder
+import ai.antigem.ui.chat.experimentalLayoutEnabled
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ModelFamily
 import ai.antigem.domain.model.ModelQuota
@@ -735,7 +736,8 @@ fun ChatInputBar(
         }
         if (floating) ChatViewModelHolder.peekFloating() else ChatViewModelHolder.peek()
     }
-    val compactPills = when (chat?.activeAgent?.collectAsState()?.value) {
+    val experimental = experimentalLayoutEnabled() && onToggleComposerLock != null
+    val compactPills = experimental || when (chat?.activeAgent?.collectAsState()?.value) {
         AgentKind.AGY, AgentKind.CODEX, AgentKind.OPENCODE -> true
         else -> false
     }
@@ -774,7 +776,10 @@ fun ChatInputBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (expanded) Modifier.fillMaxHeight() else Modifier)
-                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .padding(
+                    horizontal = if (experimental) 8.dp else 14.dp,
+                    vertical = if (experimental) 3.dp else 6.dp
+                )
         ) {
             QueuedMessagesCard(
                 messages = queuedMessages,
@@ -960,7 +965,7 @@ fun ChatInputBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(if (expanded) Modifier.fillMaxHeight() else Modifier)
-                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                            .padding(if (experimental) 0.dp else 6.dp)
                     ) {
                         // Live Dictation Listening Banner with Pause / Resume and Stop
                         if (isLiveDictating) {
@@ -1093,7 +1098,7 @@ fun ChatInputBar(
                             .then(if (expanded) Modifier.fillMaxHeight() else Modifier)
                             .focusRequester(focusRequester)
                             .then(pasteReceiver)
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                            .padding(horizontal = 4.dp, vertical = if (experimental) 0.dp else 2.dp),
                         colors = TextFieldDefaults.colors(
                             focusedContainerColor = Color.Transparent,
                             unfocusedContainerColor = Color.Transparent,
@@ -1106,7 +1111,7 @@ fun ChatInputBar(
                         ),
                         textStyle = TextStyle(
                             fontSize = 15.sp,
-                            lineHeight = 21.sp
+                            lineHeight = if (experimental) 22.sp else 21.sp
                         ),
                         // expanded: as tall as the box, longer text scrolls inside
                         lineLimits = if (expanded) TextFieldLineLimits.MultiLine() else TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
@@ -1367,7 +1372,12 @@ fun ChatInputBar(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 4.dp, end = 4.dp, bottom = 2.dp, top = 2.dp),
+                            .then(
+                                if (experimental) Modifier
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f))
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                                else Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // [+] Attachment Button
@@ -1376,7 +1386,9 @@ fun ChatInputBar(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.background,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier
+                                .then(if (experimental) Modifier.a11yMinTouchTarget(LocalTalkBackOn.current) else Modifier)
+                                .size(34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -1390,7 +1402,7 @@ fun ChatInputBar(
 
                         // Lock: keep the draft text and attachments with this chat, or carry them to the next one
                         if (onToggleComposerLock != null) {
-                            Spacer(modifier = Modifier.width(6.dp))
+                            if (!experimental || showAttach) Spacer(modifier = Modifier.width(if (experimental) 4.dp else 6.dp))
                             Surface(
                                 onClick = onToggleComposerLock,
                                 shape = CircleShape,
@@ -1416,15 +1428,20 @@ fun ChatInputBar(
                             }
                         }
 
+                        // Keep the send/stop target pinned when quota and shortcuts need more room.
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(horizontal = 6.dp),
+                                .padding(horizontal = if (experimental) 4.dp else 6.dp)
+                                .then(if (experimental) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                modifier = Modifier.weight(1f, fill = false),
+                                modifier = if (experimental) Modifier
+                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
+                                    .widthIn(max = 184.dp)
+                                else Modifier.weight(1f, fill = false),
                                 onClick = {
                                     focusManager.clearFocus(force = true)
                                     keyboardController?.hide()
