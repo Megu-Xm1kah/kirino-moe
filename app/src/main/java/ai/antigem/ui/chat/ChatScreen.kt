@@ -6282,6 +6282,17 @@ internal fun Modifier.studioFeedScroll(list: LazyListState, interactive: Boolean
  * Only the transparent scroll surface receives gestures. The feed has no mutation target. */
 @Composable
 internal fun StudioChatContent(vm: ChatViewModel, interactive: Boolean) {
+    CompositionLocalProvider(
+        LocalStudioReadOnly provides true,
+        LocalWorkerSession provides null,
+        LocalFileLinkHandler provides remember { FileLinkHandler() }
+    ) {
+        StudioChatPreview(vm, interactive)
+    }
+}
+
+@Composable
+private fun StudioChatPreview(vm: ChatViewModel, interactive: Boolean) {
     val experimentalLayout = experimentalLayoutEnabled()
     val conversation by vm.currentConversation.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()

@@ -889,7 +889,7 @@ fun UserMessageBubble(
 private fun CallbackPromptCard(view: AgentPromptView, onCollapse: () -> Unit, modifier: Modifier = Modifier) {
     val chatId = view.callbackChatId
     val experimental = chatId != null
-    // Studio previews do not provide a live feed item.
+    // Studio renders actual feed items but must never open the sender's chat.
     val interactive = !experimental || (!LocalStudioReadOnly.current && LocalFeedItem.current != null)
     val windowColors = LocalWindowColors.current
     val accent = view.agent?.accent() ?: MaterialTheme.colorScheme.onSurfaceVariant
