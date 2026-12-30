@@ -1,0 +1,62 @@
+package ai.antigem.ui.chat
+
+import ai.antigem.data.attention.AttentionHub
+import ai.antigem.domain.model.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class WorkerActivityTest {
+    private val prompt = ChatMessage(id = "turn", conversationId = "child", role = MessageRole.USER,
+        content = "", createdAt = 1234L)
+    private val reply = ChatMessage(conversationId = "child", role = MessageRole.ASSISTANT,
+        content = "<!-- thought -->private<!-- /thought -->\n<!-- thought:streaming -->private<!-- /thought -->",
+        thoughtText = "private", isStreaming = true)
+    private val read = ToolCall(id = "read", command = "private", toolType = ToolType.VIEW_FILE)
+    private val edit = ToolCall(id = "edit", command = "private", toolType = ToolType.EDIT_FILE)
+
+    @Test fun countsOnlyCurrentTurnAndKeepsLatestRunningAction() {
+        val turn = requireNotNull(workerTurn("child", listOf(
+            prompt.copy(id = "old"), reply.copy(toolCalls = listOf(read.copy(id = "old"))),
+            prompt, reply.copy(toolCalls = listOf(read, edit, read.copy(id = "done", status = "SUCCESS")))
+        )))
+        assertEquals("turn", turn.id)
+        assertEquals(1234L, turn.started)
+        assertEquals(3, turn.tools)
+        assertEquals(2, turn.thoughts)
+        assertTrue(turn.thinking)
+        assertEquals(ToolType.EDIT_FILE, workerAction(turn, "search"))
+        assertFalse(turn.toString().contains("private"))
+    }
+
+    @Test fun ignoresCompletedSnapshotsMissingBoundariesAndOtherWorkers() {
+        assertNull(workerTurn("child", listOf(prompt, reply.copy(isStreaming = false))))
+        assertNull(workerTurn("child", listOf(prompt, reply, prompt.copy(id = "next"))))
+        assertNull(workerTurn("child", listOf(reply)))
+        assertNull(workerTurn("child", listOf(prompt, reply.copy(conversationId = "parent"))))
+        assertNull(workerTurn("other", listOf(prompt, reply)))
+    }
+
+    @Test fun completedToolReplacesRunningCopyAndFinishedThoughtIsNotLive() {
+        val turn = requireNotNull(workerTurn("child", listOf(prompt,
+            reply.copy(isStreaming = false, toolCalls = listOf(read)),
+            reply.copy(content = "<!-- thought -->private<!-- /thought -->",
+                toolCalls = listOf(read.copy(status = "SUCCESS"))))))
+        assertEquals(1, turn.tools)
+        assertEquals(3, turn.thoughts)
+        assertFalse(turn.thinking)
+        assertNull(workerAction(turn, null))
+        assertEquals(ToolType.VIEW_FILE, turn.recent)
+        assertEquals(ToolType.GREP_SEARCH, workerAction(turn, "search"))
+    }
+
+    @Test fun pendingRequestsHaveSpecificReasonsAndDoNotCountAsRunning() {
+        for ((status, kind) in listOf("PENDING_APPROVAL" to AttentionHub.APPROVAL,
+            "AWAITING_CHOICE" to AttentionHub.QUESTION)) {
+            val turn = requireNotNull(workerTurn("child", listOf(prompt,
+                reply.copy(toolCalls = listOf(edit.copy(status = status))))))
+            assertEquals(kind, turn.waiting)
+            assertNull(turn.running)
+            assertNull(turn.recent)
+        }
+    }
+}

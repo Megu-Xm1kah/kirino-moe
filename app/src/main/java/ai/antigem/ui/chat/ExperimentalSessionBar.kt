@@ -78,7 +78,8 @@ internal class WorkerSession(
     private val online: Boolean,
     private val active: Set<String?>,
     val open: ((String, Conversation) -> Unit)?,
-    val waiting: Set<String> = emptySet()
+    val waiting: Set<String> = emptySet(),
+    val activity: Map<String, AttentionHub.ChatState> = emptyMap()
 ) {
     val byId = workers.associateBy { it.id }
     val activeWorkers = workers.filter { it.id in waiting || busy(it) }
@@ -88,7 +89,7 @@ internal class WorkerSession(
             (online && (worker.notFullyIdle || worker.hasActivity || worker.id in active)))
 
     fun readOnly(): WorkerSession =
-        if (open == null) this else WorkerSession(parentId, workers, online, active, null, waiting)
+        if (open == null) this else WorkerSession(parentId, workers, online, active, null, waiting, activity)
 }
 
 internal val LocalWorkerSession = compositionLocalOf<WorkerSession?> { null }
@@ -114,8 +115,15 @@ internal fun workerSession(vm: ChatViewModel, chat: Conversation, open: ((String
             attention[worker.id]?.let { it.agent == worker.agent && it.isWaiting } == true
         }.mapTo(hashSetOf()) { it.id }
     }
-    return remember(chat.id, workers, online, active, open, waiting) {
-        WorkerSession(chat.id, workers, online, active, open, waiting)
+    val activity = remember(workers, attention) {
+        workers.mapNotNull { worker ->
+            attention[worker.id]?.takeIf {
+                it.agent == worker.agent && (it.state == AttentionHub.WORKING || it.isWaiting)
+            }?.let { worker.id to it }
+        }.toMap()
+    }
+    return remember(chat.id, workers, online, active, open, waiting, activity) {
+        WorkerSession(chat.id, workers, online, active, open, waiting, activity)
     }
 }
 
@@ -193,14 +201,7 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    WorkerMark(session, worker, 32.dp)
-                                    Text(
-                                        worker.title.ifBlank { worker.id }, Modifier.weight(1f),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium, maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    WorkerStatus(worker.id in session.waiting)
+                                    WorkerActivityRow(session, worker, inline = false)
                                 }
                             }
                         }

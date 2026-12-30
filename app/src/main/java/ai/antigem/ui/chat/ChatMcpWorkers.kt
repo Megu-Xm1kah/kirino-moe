@@ -120,11 +120,15 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    WorkerMark(session, worker, 18.dp)
-                    Column {
-                        Text(worker.title.ifBlank { worker.id }, style = label,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        WorkerStatus(session, worker)
+                    if (session.busy(worker) || worker.id in session.waiting) {
+                        key(worker.id) { WorkerActivityRow(session, worker, inline = true) }
+                    } else {
+                        WorkerMark(session, worker, 18.dp)
+                        Column {
+                            Text(worker.title.ifBlank { worker.id }, style = label,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            WorkerStatus(session, worker)
+                        }
                     }
                 }
                 TextButton(onClick = { peek = worker.id }) { Text(L.common.details, style = label) }

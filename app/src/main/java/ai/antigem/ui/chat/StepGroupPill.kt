@@ -293,7 +293,7 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
 }
 
 @Composable
-private fun LiveCount(
+internal fun LiveCount(
     groupKey: String, count: Int, tools: Boolean, enabled: Boolean, style: TextStyle, highlight: Color
 ) {
     // Leaving the live row or pausing discards the baseline and cancels the timeout.
@@ -322,7 +322,7 @@ private fun LiveCount(
                 append(if (delta > 0) "+$delta" else "+0")
             }
         }
-        Text(digits, style = style)
+        Text(digits, style = style, maxLines = 1)
     }
 }
 
@@ -419,11 +419,12 @@ internal fun DrawScope.stepRailX(outerPadding: androidx.compose.ui.unit.Dp = 0.d
 
 /** "Working 12s": the only text that changes every second, so a tick redraws just this (once, right on the second). */
 @Composable
-private fun WorkingClock(startedAt: Long, style: TextStyle) {
+internal fun WorkingClock(startedAt: Long, style: TextStyle, paused: Boolean = false) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     // the ticker pauses with the screen (a composed list keeps running after onStop otherwise)
-    LaunchedEffect(startedAt, lifecycleOwner) {
+    LaunchedEffect(startedAt, lifecycleOwner, paused) {
+        if (paused) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 now = System.currentTimeMillis()
@@ -431,7 +432,7 @@ private fun WorkingClock(startedAt: Long, style: TextStyle) {
             }
         }
     }
-    Text(elapsed(now - startedAt), Modifier.layoutId(Slot.Time).clearAndSetSemantics {}, style = style)
+    Text(elapsed((now - startedAt).coerceAtLeast(0)), Modifier.layoutId(Slot.Time).clearAndSetSemantics {}, style = style, maxLines = 1)
 }
 
 /** What the pill says about its steps. */

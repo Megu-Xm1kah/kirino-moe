@@ -13,6 +13,10 @@ import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolCall
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
@@ -23,6 +27,19 @@ import java.util.concurrent.ConcurrentHashMap
  * screen or the attachments the user is adding there.
  */
 object JarvisDriver {
+    private val attachments = MutableStateFlow(0L)
+
+    /** Observe only existing offscreen bindings, including late attachment and detach. */
+    fun workerMessages(id: String, agent: AgentKind) = attachments.map {
+        when (agent) {
+            AgentKind.CODEX -> codex[id]?.messages
+            AgentKind.OPENCODE -> openCode[id]?.messages
+            AgentKind.CLAUDE -> claude[id]?.messages
+            AgentKind.DSH -> dsh[id]?.messages
+            else -> null
+        }
+    }.distinctUntilChanged()
+
     private val claude = ConcurrentHashMap<String, ClaudeChatBackend>()
     private val openCode = ConcurrentHashMap<String, OpenCodeChatBackend>()
     private val codex = ConcurrentHashMap<String, ai.antigem.data.agent.codex.CodexChatBackend>()
@@ -74,6 +91,7 @@ object JarvisDriver {
             AgentKind.CODEX -> codex.getOrPut(id) { newCodex(vm.isBoxChatId(id, AgentKind.CODEX)).also { it.selectConversation(id) } }
             AgentKind.AGY -> Unit
         }
+        attachments.update { it + 1 }
     }
 
     /** The chat's own Claude backend (only while it is not on screen and something is going on). */
@@ -106,6 +124,7 @@ object JarvisDriver {
         openCode.remove(id)?.let { runCatching { it.stop() } }
         codex.remove(id)?.let { runCatching { it.stop() } }
         dsh.remove(id)?.let { runCatching { it.stop() } }
+        attachments.update { it + 1 }
     }
 
     private fun newClaude() = ClaudeChatBackend(JarvisController.app, JarvisController.scopeForDrivers, ChatSessionStore(), vm.claudePrefs, ClaudeBridgeClient())
@@ -128,6 +147,7 @@ object JarvisDriver {
                 vm.dshPrefs.removeBoxCodexId(oldId)
                 // the background driver follows the replacement id, so follow-up calls to newId find it live
                 synchronized(codex) { codex.remove(oldId)?.let { codex[newId] = it } }
+                attachments.update { it + 1 }
             }
         }) else null,
         onRemoteChatDeleted = if (remote) ({ id -> vm.dshPrefs.removeBoxCodexId(id) }) else null
@@ -296,6 +316,7 @@ object JarvisDriver {
                     if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 }
                 claude[chatId] = b
+                attachments.update { it + 1 }
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
                     runCatching { vm.claudeBackend.refreshSessions() }
@@ -330,6 +351,7 @@ object JarvisDriver {
                     }
                 }
                 openCode[chatId] = b
+                attachments.update { it + 1 }
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
                     runCatching { if (remote) vm.remoteOpenCodeBackend.refreshSessions() else vm.openCodeBackend.refreshSessions() }
@@ -358,6 +380,7 @@ object JarvisDriver {
                     if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 }
                 codex[chatId] = b
+                attachments.update { it + 1 }
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
                     runCatching { if (remote) vm.remoteCodexBackend.refreshThreads() else vm.codexBackend.refreshThreads() }
@@ -378,6 +401,7 @@ object JarvisDriver {
                     if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 }
                 dsh[chatId] = b
+                attachments.update { it + 1 }
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
                     runCatching { vm.dshBackend.refreshSessions() }
