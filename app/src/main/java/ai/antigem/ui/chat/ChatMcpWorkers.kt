@@ -46,9 +46,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ai.antigem.ui.teams.readableAccentOn
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
 @Composable
 internal fun reduceWorkerMotion(): Boolean =
@@ -108,16 +105,6 @@ private val expandedWorkerGroups = object : LinkedHashMap<String, Boolean>(32, 0
         size > MAX_EXPANDED_WORKER_GROUPS
 }
 
-private fun sumCounts(snap: Map<String, WorkerTurn>, workerIds: List<String>): Pair<Int, Int> {
-    var totalTools = 0
-    var totalThoughts = 0
-    for (id in workerIds) {
-        val t = snap[id] ?: continue
-        totalTools += t.tools
-        totalThoughts += t.thoughts
-    }
-    return totalTools to totalThoughts
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -139,17 +126,15 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
     Column {
         if (workers.size > 1) {
             val paused = LocalWorkspacePaused.current || LocalStudioReadOnly.current
+            var totalTools = 0
+            var totalThoughts = 0
             if (!expanded) {
                 workers.forEach { worker ->
-                    key(worker.id) { observeWorkerTurn(session, worker, paused) }
+                    val turn = key(worker.id) { observeWorkerTurn(session, worker, paused) }
+                    totalTools += turn?.tools ?: 0
+                    totalThoughts += turn?.thoughts ?: 0
                 }
             }
-            val workerIds = remember(workers) { workers.map { it.id } }
-            val aggregateCounts = if (!expanded) {
-                remember(workerIds) {
-                    workerTurnSnapshots.map { snap -> sumCounts(snap, workerIds) }.distinctUntilChanged()
-                }.collectAsStateWithLifecycle(initialValue = sumCounts(workerTurnSnapshots.replayCache.firstOrNull().orEmpty(), workerIds)).value
-            } else 0 to 0
             val countStyle = MaterialTheme.typography.labelSmall.copy(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.readableAccentOn(background)
             )
@@ -159,7 +144,6 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                 running > 0 -> MaterialTheme.colorScheme.primary.readableAccentOn(background)
                 else -> countStyle.color
             }
-            val (totalTools, totalThoughts) = aggregateCounts
             Column(
                 Modifier
                     .fillMaxWidth()

@@ -43,7 +43,7 @@ internal data class WorkerTurn(
 private const val WORKER_CACHE_LIMIT = 256
 private const val AGY_POLL_INTERVAL_MS = 2_500L
 private const val AGY_DEDUP_WINDOW_MS = 2_000L
-private val thoughtMarker = Regex("<!-- thought(:streaming)? -->")
+private val thoughtMarker = Regex("<!-- thought(:streaming)?(?::[0-9]+)? -->")
 private val cacheLock = Any()
 private val workerTurnCache = object : LinkedHashMap<String, WorkerTurn>(64, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WorkerTurn>): Boolean =
@@ -181,7 +181,9 @@ internal fun workerTurn(
     messages: List<ChatMessage>,
     includeCompleted: Boolean = false
 ): WorkerTurn? {
-    val start = messages.indexOfLast { it.role == MessageRole.USER }
+    val start = messages.indexOfLast {
+        it.role == MessageRole.USER && !ai.antigem.data.jarvis.JarvisEvents.isEventMessage(it.content)
+    }
     if (start < 0 || messages[start].conversationId != id) return null
     val user = messages[start]
     var thoughts = 0
@@ -193,21 +195,21 @@ internal fun workerTurn(
     for (i in start + 1 until messages.size) {
         val message = messages[i]
         if (message.conversationId != id) return null
-        if (message.createdAt > lastTimestamp) lastTimestamp = message.createdAt
         if (message.role != MessageRole.ASSISTANT && message.role != MessageRole.TOOL) continue
-        for (call in message.toolCalls) calls[call.id] = call
+        if (message.createdAt > lastTimestamp) lastTimestamp = message.createdAt
+        for (call in message.toolCalls) {
+            if (call.toolType != ToolType.SYSTEM_NOTIFICATION && call.name != "system_notice") calls[call.id] = call
+        }
         if (message.role != MessageRole.ASSISTANT) continue
         streaming = message.isStreaming
         thinking = false
         message.tokenUsage?.durationMs?.takeIf { it > 0L }?.let { usageDurationMs += it }
-        if (!message.thoughtText.isNullOrBlank()) {
-            var blocks = 0
-            for (marker in thoughtMarker.findAll(message.content)) {
-                blocks++
-                thinking = streaming && marker.groups[1] != null
-            }
-            thoughts += blocks.coerceAtLeast(1)
+        var blocks = 0
+        for (marker in thoughtMarker.findAll(message.content)) {
+            blocks++
+            thinking = streaming && marker.groups[1] != null
         }
+        thoughts += if (blocks == 0 && !message.thoughtText.isNullOrBlank()) 1 else blocks
     }
     val waiting = when (calls.values.lastOrNull {
         it.status == "PENDING_APPROVAL" || it.status == "AWAITING_CHOICE"
@@ -221,7 +223,7 @@ internal fun workerTurn(
     val settled = !streaming && waiting == null
     val durationMs = when {
         usageDurationMs > 0L -> usageDurationMs
-        lastTimestamp > user.createdAt -> (lastTimestamp - user.createdAt).coerceAtMost(24L * 60 * 60 * 1000)
+        user.createdAt > 0 && lastTimestamp > user.createdAt -> lastTimestamp - user.createdAt
         else -> 0L
     }
     return WorkerTurn(
@@ -279,10 +281,31 @@ internal fun observeWorkerTurn(
     val inWaiting = worker.id in session.waiting || state?.isWaiting == true
     val includeCompleted = !busy && !inWaiting
 
-    val source = remember(worker.id, worker.agent, paused, includeCompleted) {
+    val historyAgent = worker.agent == AgentKind.CODEX || worker.agent == AgentKind.OPENCODE
+    val revision = if (includeCompleted && historyAgent) worker.updatedAt else 0L
+    val source = remember(worker.id, worker.agent, paused, includeCompleted, revision) {
         if (paused || worker.agent == AgentKind.AGY) flowOf<WorkerTurn?>(null)
         else JarvisDriver.workerMessages(worker.id, worker.agent).flatMapLatest { messages ->
-            messages?.map { workerTurn(worker.id, it, includeCompleted = includeCompleted) } ?: flowOf(null)
+            (messages ?: flowOf(emptyList<ChatMessage>())).flatMapLatest { snapshot ->
+                if (snapshot.isNotEmpty() || !historyAgent) {
+                    flowOf(workerTurn(worker.id, snapshot, includeCompleted))
+                } else flow {
+                    // Detached chats have no backend flow after a restart.
+                    do {
+                        val history = withContext(Dispatchers.IO) {
+                            try {
+                                ai.antigem.data.jarvis.JarvisController.readChat(worker.id)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                        }
+                        emit(workerTurn(worker.id, history, includeCompleted))
+                        if (!includeCompleted) delay(AGY_POLL_INTERVAL_MS)
+                    } while (!includeCompleted)
+                }
+            }
         }.distinctUntilChanged().flowOn(Dispatchers.Default)
     }
     val liveTurn = key(source) { source.collectAsStateWithLifecycle(initialValue = null).value }
@@ -320,7 +343,7 @@ internal fun observeWorkerTurn(
     return when {
         worker.agent == AgentKind.AGY -> cachedTurn
         liveTurn != null -> liveTurn
-        includeCompleted -> cachedTurn
+        includeCompleted && !historyAgent -> cachedTurn
         else -> null
     }
 }
@@ -408,7 +431,7 @@ internal fun WorkerActivityRow(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (turn != null && (turn.tools > 0 || turn.thoughts > 0)) {
-                    val motion = active && !paused && !panelOptions().eco && !rememberReducedMotion() &&
+                    val motion = active && !waiting && !paused && !panelOptions().eco && !rememberReducedMotion() &&
                         LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value == Lifecycle.State.RESUMED
                     val green = Color(0xFF16A34A).readableAccentOn(surface)
                     val run = "${worker.id}:${turn.id}"

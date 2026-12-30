@@ -94,6 +94,18 @@ class WorkerActivityTest {
         assertEquals(4_500L, completed.durationMs)
     }
 
+    @Test fun timedMarkersWithoutThoughtTextAndSystemNotices() {
+        val message = reply.copy(
+            content = "<!-- thought:42 -->one<!-- /thought --><!-- thought:streaming:78 -->two<!-- /thought -->",
+            thoughtText = null,
+            toolCalls = listOf(read, edit.copy(name = "system_notice"))
+        )
+        val turn = requireNotNull(workerTurn("child", listOf(prompt, message)))
+        assertEquals(1, turn.tools)
+        assertEquals(2, turn.thoughts)
+        assertTrue(turn.thinking)
+    }
+
     @Test fun zeroCountActiveTurnAndAgyStepPollingGate() {
         val emptyStreaming = ChatMessage(
             conversationId = "child",
