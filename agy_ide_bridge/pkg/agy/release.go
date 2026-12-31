@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -42,10 +43,41 @@ func fileDigest(path string) (string, error) {
 
 // Binary gates all consumers including plugin and conversation commands.
 func (m *Manager) Binary() (string, error) { return m.binary() }
+
+// isDefaultLegacyBin reports whether BinPath is just the legacy default
+// location (~/.local/bin/agy), as older launch commands pass it via --bin,
+// rather than a deliberately chosen operator path.
+func (m *Manager) isDefaultLegacyBin() bool {
+	if m.BinPath == "" || m.HomeDir == "" {
+		return false
+	}
+	p := m.BinPath
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		p = filepath.Join(m.HomeDir, strings.TrimPrefix(p, "~"))
+	}
+	for _, name := range []string{"agy", "agy.exe"} {
+		if filepath.Clean(p) == filepath.Clean(filepath.Join(m.HomeDir, ".local", "bin", name)) {
+			return true
+		}
+	}
+	return false
+}
+
+// explicitBin reports whether the operator deliberately configured a
+// non-default executable (--agy-bin / AGY_BIN). Such a path is the trust
+// root: it is used as configured (still hash-pinned when AGY_SHA512 is set),
+// while auto-discovered binaries stay behind the fail-closed gate below.
+func (m *Manager) explicitBin() bool {
+	return m.BinPath != "" && !m.isDefaultLegacyBin()
+}
+
 func (m *Manager) binary() (string, error) {
 	bin, err := m.discover()
 	want := strings.TrimSpace(os.Getenv("AGY_SHA512"))
-	if want == "" && m.HomeDir != "" {
+	// A managed receipt wins over auto-discovery and over the legacy default
+	// --bin path (so the phone's managed install keeps working), but it must
+	// not silently override a deliberately configured operator binary.
+	if !m.explicitBin() && want == "" && m.HomeDir != "" {
 		receipt, e := os.ReadFile(filepath.Join(m.storeDir(), "current"))
 		if e == nil {
 			want = strings.TrimSpace(string(receipt))
@@ -58,20 +90,31 @@ func (m *Manager) binary() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if want != "" {
-		path, e := filepath.Abs(bin)
-		if e != nil {
-			return "", e
-		}
-		got, e := fileDigest(path)
-		if e != nil {
-			return "", e
-		}
-		if strings.EqualFold(got, want) {
+	path, e := filepath.Abs(bin)
+	if e != nil {
+		return "", e
+	}
+	got, e := fileDigest(path)
+	if e != nil {
+		return "", e
+	}
+	if m.explicitBin() {
+		if want == "" || strings.EqualFold(got, want) {
 			return path, nil
 		}
+		return "", errors.New("agy: unverified or modified executable left untouched. Install a verified release or set AGY_SHA512 from a trusted official executable")
+	}
+	if want != "" && strings.EqualFold(got, want) {
+		return path, nil
 	}
 	return "", errors.New("agy: unverified or modified executable left untouched. Install a verified release or set AGY_SHA512 from a trusted official executable")
+}
+
+// installSupported reports whether the in-bridge verified install can run on
+// this configuration. Windows, externally pinned (AGY_SHA512) and
+// operator-configured binaries are managed outside the bridge instead.
+func (m *Manager) installSupported() bool {
+	return m.HomeDir != "" && runtime.GOOS != "windows" && os.Getenv("AGY_SHA512") == "" && !m.explicitBin()
 }
 
 const manifestBase = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/"
@@ -84,8 +127,11 @@ func releaseGET(ctx context.Context, url string) (io.ReadCloser, error) {
 	if req.URL.Scheme != "https" {
 		return nil, errors.New("agy: expected HTTPS release URL")
 	}
+	// Redirects must stay on the original HTTPS host: the manifest's own
+	// host is the only publisher identity an unsigned manifest has.
+	initialHost := req.URL.Host
 	client := http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if r.URL.Scheme != "https" || len(via) > 5 {
+		if r.URL.Scheme != "https" || r.URL.User != nil || !strings.EqualFold(r.URL.Host, initialHost) || len(via) > 5 {
 			return errors.New("agy: invalid release redirect")
 		}
 		return nil
@@ -101,8 +147,20 @@ func releaseGET(ctx context.Context, url string) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
+// archiveOnManifestHost reports whether rawurl is an HTTPS URL on the
+// manifest host. The archive URL and its SHA512 both come from the manifest,
+// so without this check integrity would be self-referential.
+func archiveOnManifestHost(rawurl string) bool {
+	u, err := url.Parse(rawurl)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" {
+		return false
+	}
+	base, err := url.Parse(manifestBase)
+	return err == nil && strings.EqualFold(u.Host, base.Host)
+}
+
 func (m *Manager) install(ctx context.Context) error {
-	if m.HomeDir == "" || runtime.GOOS == "windows" || os.Getenv("AGY_SHA512") != "" {
+	if !m.installSupported() {
 		return errors.New("agy: use an externally installed release with a trusted AGY_SHA512 on this configuration")
 	}
 	body, err := releaseGET(ctx, manifestBase+releasePlatform()+".json")
@@ -112,8 +170,11 @@ func (m *Manager) install(ctx context.Context) error {
 	var manifest struct{ URL, SHA512 string }
 	err = json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&manifest)
 	body.Close()
-	if err != nil || len(manifest.SHA512) != 128 {
+	if _, e := hex.DecodeString(manifest.SHA512); err != nil || e != nil || len(manifest.SHA512) != 128 {
 		return errors.New("agy: invalid release manifest")
+	}
+	if !archiveOnManifestHost(manifest.URL) {
+		return errors.New("agy: release archive is not on the manifest host")
 	}
 	archive, err := releaseGET(ctx, manifest.URL)
 	if err != nil {

@@ -135,12 +135,14 @@ func (p *process) loadedIDs() []string {
 // Manager owns the agy process, its ACP sessions and the bridge's agy state.
 // It is safe for concurrent use.
 type Manager struct {
-	cliMu        sync.Mutex
-	job          cliJob
-	cancelLogin  context.CancelFunc
-	loginInput   io.WriteCloser
-	HomeDir      string
-	WorkspaceDir string
+	cliMu       sync.Mutex
+	job         cliJob
+	cancelLogin context.CancelFunc
+	loginInput  io.WriteCloser
+	// loginSubmitting guards one in-flight code write (guarded by cliMu).
+	loginSubmitting bool
+	HomeDir         string
+	WorkspaceDir    string
 	// BinPath is the --agy-bin flag: an existing agy executable instead of
 	// auto-discovery (PATH, then ~/.local/bin/agy).
 	BinPath string

@@ -8,6 +8,17 @@ import (
 	"strings"
 )
 
+// mcpFingerprint is the canonical form of one mcpServers() answer, stored
+// per loaded session so a later config change (a server added or revoked)
+// can be detected and applied by closing and resuming the session.
+func mcpFingerprint(servers []any) string {
+	raw, err := json.Marshal(servers)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
 func pairs(values map[string]string) []map[string]string {
 	keys := make([]string, 0, len(values))
 	for k := range values {

@@ -26,8 +26,9 @@ func TestReleaseIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := NewManager(home, home, legacy)
-	if _, err := m.Binary(); err == nil {
-		t.Fatal("accepted unverified legacy executable")
+	// An explicitly configured operator binary is the trust root.
+	if bin, err := m.Binary(); err != nil || bin != legacy {
+		t.Fatalf("explicit operator binary rejected: %q %v", bin, err)
 	}
 	var data bytes.Buffer
 	gz := gzip.NewWriter(&data)
@@ -50,18 +51,56 @@ func TestReleaseIsolation(t *testing.T) {
 	if err := publishRelease(m.storeDir(), &data); err != nil {
 		t.Fatal(err)
 	}
-	bin, err := NewManager(home, home, legacy).Binary()
-	if err != nil || bin == legacy {
+	// A managed receipt must not silently override an explicit operator path.
+	if bin, err := NewManager(home, home, legacy).Binary(); err != nil || bin != legacy {
+		t.Fatalf("explicit binary after install: %q %v", bin, err)
+	}
+	// But the legacy default --bin path yields to the managed receipt, so an
+	// Android managed install keeps working when it passes that path.
+	defaultBin := filepath.Join(home, ".local", "bin", "agy")
+	if err := os.MkdirAll(filepath.Dir(defaultBin), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(defaultBin, []byte("legacy default"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	bin, err := NewManager(home, home, defaultBin).Binary()
+	if err != nil || bin == defaultBin || bin == legacy {
 		t.Fatalf("restart: %q %v", bin, err)
 	}
 	if err := os.WriteFile(bin, []byte("dirty"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Binary(); err == nil {
+	if _, err := NewManager(home, home, "").Binary(); err == nil {
 		t.Fatal("accepted modified release")
+	}
+	if _, err := NewManager(home, home, defaultBin).Binary(); err == nil {
+		t.Fatal("accepted modified release via legacy default")
 	}
 	if got, err := os.ReadFile(legacy); err != nil || !bytes.Equal(got, old) {
 		t.Fatal("changed legacy executable")
+	}
+}
+
+func TestArchiveMustStayOnManifestHost(t *testing.T) {
+	base := strings.SplitN(strings.TrimPrefix(manifestBase, "https://"), "/", 2)[0]
+	if base == "" {
+		t.Fatal("empty manifest host")
+	}
+	if !archiveOnManifestHost("https://" + base + "/release.tar.gz") {
+		t.Fatal("same-host archive rejected")
+	}
+	for _, bad := range []string{
+		"https://example.com/release.tar.gz",
+		"http://" + base + "/release.tar.gz",
+		"https://user@" + base + "/release.tar.gz",
+		"https://" + base + ".example.com/release.tar.gz",
+		"",
+		"not a url",
+	} {
+		if archiveOnManifestHost(bad) {
+			t.Fatalf("off-host archive accepted: %q", bad)
+		}
 	}
 }
 
@@ -150,11 +189,17 @@ func TestLiveEventAndCursorReset(t *testing.T) {
 func TestUnverifiedCLIStatus(t *testing.T) {
 	t.Setenv("AGY_SHA512", "")
 	dir := t.TempDir()
-	path := filepath.Join(dir, "old")
+	// Auto-discovered at the default location with no receipt or pin: the
+	// fail-closed gate must still refuse it. (An explicitly configured
+	// non-default path is the operator's trust root instead.)
+	path := filepath.Join(dir, ".local", "bin", "agy")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte("old"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager(dir, dir, path)
+	m := NewManager(dir, dir, "")
 	for _, route := range []string{"/cli", "/status"} {
 		w := httptest.NewRecorder()
 		m.ServeHTTP(w, httptest.NewRequest("GET", "/api/agy"+route, nil))

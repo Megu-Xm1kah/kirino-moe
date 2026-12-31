@@ -106,6 +106,12 @@ type session struct {
 	loaded   bool   // its transcript is known (live turn or load replay)
 	loading  bool
 	loadDone chan struct{}
+	// mcpFP is the mcpServers() fingerprint this session was loaded with;
+	// a mismatch means the process still holds stale MCP servers.
+	mcpFP string
+	// forkedUnreplayed marks a fork whose server-side history has not been
+	// replayed here yet (fork may not stream it live).
+	forkedUnreplayed bool
 
 	contextUsed  int64
 	contextLimit int64
@@ -173,6 +179,9 @@ func (s *session) appendChunkLocked(role, text string) {
 	}
 	s.messages = append(s.messages, cloudmcp.Message{Role: role, Text: text, Time: time.Now().UnixMilli()})
 	s.openRole = role
+	// A live chunk proves a replay (or a prompt, which only appends after
+	// ensureHistory ran) reached this transcript.
+	s.forkedUnreplayed = false
 }
 
 // applyOptionsLocked reads the model and thinking level out of a session answer.
@@ -379,7 +388,8 @@ func (m *Manager) resumeModels(ctx context.Context, p *process, id string) ([]mo
 // exists; it stays and later calls reuse it.
 func (m *Manager) newProbeSession(ctx context.Context, p *process) ([]modelInfo, string, error) {
 	cwd := m.sessionDir()
-	raw, err := m.call(ctx, p, "session/new", map[string]interface{}{"cwd": cwd, "mcpServers": m.mcpServers()})
+	servers := m.mcpServers()
+	raw, err := m.call(ctx, p, "session/new", map[string]interface{}{"cwd": cwd, "mcpServers": servers})
 	if err != nil {
 		return nil, "", err
 	}
@@ -393,6 +403,7 @@ func (m *Manager) newProbeSession(ctx context.Context, p *process) ([]modelInfo,
 	p.markLoaded(res.SessionID)
 	s := m.sessionFor(res.SessionID)
 	s.mu.Lock()
+	s.mcpFP = mcpFingerprint(servers)
 	s.gen = p.gen
 	s.info = cloudmcp.Session{ID: res.SessionID, Agent: agentName, Directory: cwd, UpdatedAt: time.Now().UnixMilli()}
 	s.applyOptionsLocked(res)
@@ -582,7 +593,8 @@ func (m *Manager) Fork(ctx context.Context, sessionID string) (string, error) {
 	if cwd == "" {
 		cwd = m.HomeDir
 	}
-	raw, err := m.call(ctx, proc, "session/fork", map[string]any{"sessionId": sessionID, "cwd": cwd, "mcpServers": m.mcpServers()})
+	servers := m.mcpServers()
+	raw, err := m.call(ctx, proc, "session/fork", map[string]any{"sessionId": sessionID, "cwd": cwd, "mcpServers": servers})
 	if err != nil {
 		return "", err
 	}
@@ -596,6 +608,10 @@ func (m *Manager) Fork(ctx context.Context, sessionID string) (string, error) {
 	s := m.sessionFor(res.SessionID)
 	s.mu.Lock()
 	s.gen = proc.gen
+	s.mcpFP = mcpFingerprint(servers)
+	// The fork carries the source history server-side. Unless agy already
+	// replayed it live into this transcript, ensureHistory must load it.
+	s.forkedUnreplayed = len(s.messages) == 0
 	s.info = cloudmcp.Session{ID: res.SessionID, Agent: agentName, Directory: cwd, UpdatedAt: time.Now().UnixMilli()}
 	s.applyOptionsLocked(res)
 	s.mu.Unlock()
@@ -617,7 +633,8 @@ func (m *Manager) New(ctx context.Context, p cloudmcp.NewParams) (cloudmcp.Sessi
 	if cwd == "" {
 		cwd = m.HomeDir
 	}
-	raw, err := m.call(ctx, proc, "session/new", map[string]interface{}{"cwd": cwd, "mcpServers": m.mcpServers()})
+	servers := m.mcpServers()
+	raw, err := m.call(ctx, proc, "session/new", map[string]interface{}{"cwd": cwd, "mcpServers": servers})
 	if err != nil {
 		return cloudmcp.Session{}, err
 	}
@@ -630,6 +647,7 @@ func (m *Manager) New(ctx context.Context, p cloudmcp.NewParams) (cloudmcp.Sessi
 	}
 	s := m.sessionFor(res.SessionID)
 	s.mu.Lock()
+	s.mcpFP = mcpFingerprint(servers)
 	s.gen = proc.gen
 	s.info = cloudmcp.Session{ID: res.SessionID, Agent: agentName, Directory: cwd, UpdatedAt: time.Now().UnixMilli()}
 	if title := strings.TrimSpace(p.Title); title != "" {
@@ -762,8 +780,26 @@ func (m *Manager) ensureActive(ctx context.Context, p *process, id string) (*ses
 	if err := m.ensureHistory(ctx, id, s); err != nil {
 		return nil, err
 	}
+	servers := m.mcpServers()
+	fp := mcpFingerprint(servers)
 	if p.isLoaded(id) {
-		return s, nil
+		// MCP servers are read only when a session is loaded: if the
+		// configuration changed since (a server added or revoked), close
+		// and resume so the process drops the stale set. A running turn
+		// keeps its servers until it ends; the next prompt rotates it.
+		s.mu.Lock()
+		stale := s.mcpFP != "" && s.mcpFP != fp
+		busy := s.busy
+		s.mu.Unlock()
+		if !stale || busy {
+			return s, nil
+		}
+		if _, err := m.call(ctx, p, "session/close", map[string]string{"sessionId": id}); err != nil {
+			return nil, fmt.Errorf("agy: closing session to apply MCP changes: %w", err)
+		}
+		p.mu.Lock()
+		delete(p.loaded, id)
+		p.mu.Unlock()
 	}
 	s.mu.Lock()
 	dir := s.info.Directory
@@ -774,7 +810,7 @@ func (m *Manager) ensureActive(ctx context.Context, p *process, id string) (*ses
 	if dir == "" {
 		dir = m.HomeDir
 	}
-	raw, err := m.call(ctx, p, "session/resume", map[string]interface{}{"sessionId": id, "cwd": dir, "mcpServers": m.mcpServers()})
+	raw, err := m.call(ctx, p, "session/resume", map[string]interface{}{"sessionId": id, "cwd": dir, "mcpServers": servers})
 	if err != nil {
 		return nil, err
 	}
@@ -782,6 +818,7 @@ func (m *Manager) ensureActive(ctx context.Context, p *process, id string) (*ses
 	var res sessionResult
 	_ = json.Unmarshal(raw, &res)
 	s.mu.Lock()
+	s.mcpFP = fp
 	s.gen = p.gen
 	s.applyOptionsLocked(res)
 	s.info.Agent = agentName
@@ -883,10 +920,17 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	if p.isLoaded(id) {
 		// Active, but the transcript was lost with an earlier process: nothing
 		// replays a live session, so report what is known instead of hanging.
+		// A fork is different: its history exists server-side and was never
+		// replayed here, so fall through to session/load below.
 		s.mu.Lock()
-		s.loaded = true
+		replayFork := s.forkedUnreplayed && len(s.messages) == 0
 		s.mu.Unlock()
-		return nil
+		if !replayFork {
+			s.mu.Lock()
+			s.loaded = true
+			s.mu.Unlock()
+			return nil
+		}
 	}
 	s.mu.Lock()
 	if s.busy {
@@ -905,7 +949,9 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	if dir == "" {
 		dir = m.HomeDir
 	}
-	raw, err := m.call(ctx, p, "session/load", map[string]interface{}{"sessionId": id, "cwd": dir, "mcpServers": m.mcpServers()})
+	servers := m.mcpServers()
+	serversFP := mcpFingerprint(servers)
+	raw, err := m.call(ctx, p, "session/load", map[string]interface{}{"sessionId": id, "cwd": dir, "mcpServers": servers})
 	s.mu.Lock()
 	defer func() {
 		s.mu.Lock()
@@ -917,6 +963,10 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 		s.openRole = ""
 	}()
 	s.loaded = err == nil
+	if err == nil {
+		s.forkedUnreplayed = false
+		s.mcpFP = serversFP
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -1090,13 +1140,12 @@ func (m *Manager) PendingPermissions(id string) []Permission {
 	return out
 }
 
-// Close ends a session in the running process (it stays on disk).
+// Close ends a session in the running process (it stays on disk) and drops
+// the bridge's local state for it, so a long-lived bridge does not keep
+// every closed transcript in memory. A later use reloads it from agy.
 func (m *Manager) Close(ctx context.Context, id string) error {
-	p := m.liveProc()
-	if p == nil {
-		return nil
-	}
-	if s := m.session(id); s != nil {
+	s := m.session(id)
+	if s != nil {
 		s.mu.Lock()
 		busy := s.busy
 		s.mu.Unlock()
@@ -1104,12 +1153,41 @@ func (m *Manager) Close(ctx context.Context, id string) error {
 			return errors.New("agy: the session is running a turn")
 		}
 	}
-	if _, err := m.call(ctx, p, "session/close", map[string]string{"sessionId": id}); err != nil {
-		return err
+	if p := m.liveProc(); p != nil {
+		if _, err := m.call(ctx, p, "session/close", map[string]string{"sessionId": id}); err != nil {
+			return err
+		}
+		p.mu.Lock()
+		delete(p.loaded, id)
+		p.mu.Unlock()
 	}
-	p.mu.Lock()
-	delete(p.loaded, id)
-	p.mu.Unlock()
+	m.sessionsMu.Lock()
+	if m.sessions[id] == s {
+		delete(m.sessions, id)
+	}
+	m.sessionsMu.Unlock()
+	if s != nil {
+		s.mu.Lock()
+		s.messages = nil
+		s.events = nil
+		s.eventBytes = 0
+		s.truncated = false
+		s.perms = map[string]*Permission{}
+		s.permOrder = nil
+		s.loaded = false
+		s.forkedUnreplayed = false
+		s.mcpFP = ""
+		s.openRole = ""
+		if s.loadDone != nil {
+			close(s.loadDone)
+			s.loadDone = nil
+		}
+		if s.changed != nil {
+			close(s.changed)
+			s.changed = nil
+		}
+		s.mu.Unlock()
+	}
 	return nil
 }
 

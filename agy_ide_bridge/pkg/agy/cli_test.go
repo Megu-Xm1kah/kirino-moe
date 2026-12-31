@@ -2,6 +2,7 @@ package agy
 
 import (
 	"bytes"
+	"errors"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,11 @@ type codeInput struct{ bytes.Buffer }
 
 func (*codeInput) Close() error { return nil }
 
+type failingCodeInput struct{ closed bool }
+
+func (*failingCodeInput) Write([]byte) (int, error) { return 0, errors.New("pipe closed") }
+func (f *failingCodeInput) Close() error            { f.closed = true; return nil }
+
 func TestLoginCodeIsSingleUseAndJobBound(t *testing.T) {
 	m := NewManager("", "", "")
 	input := &codeInput{}
@@ -56,6 +62,30 @@ func TestLoginCodeIsSingleUseAndJobBound(t *testing.T) {
 	submit(`{"id":"one","code":"4/demo"}`, 409)
 	if input.String() != "4/demo\n" || m.job.URL != "" {
 		t.Fatal("expected one line and cleared authorization URL")
+	}
+}
+
+func TestFailedLoginCodeWriteStaysRetryable(t *testing.T) {
+	m := NewManager("", "", "")
+	input := &failingCodeInput{}
+	const url = "https://accounts.google.com/o/oauth2/auth"
+	m.job = cliJob{Kind: "login", ID: "one", Running: true, URL: url}
+	m.loginInput = input
+	w := httptest.NewRecorder()
+	m.ServeHTTP(w, httptest.NewRequest("POST", "/api/agy/cli/login/code", strings.NewReader(`{"id":"one","code":"4/demo"}`)))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"success":false`) {
+		t.Fatalf("unexpected failed-write response %d %s", w.Code, w.Body.String())
+	}
+	if input.closed || m.loginInput != input || m.job.URL != url || m.loginSubmitting {
+		t.Fatal("failed write consumed the sign-in or closed its input")
+	}
+	// With a working pipe the same job and code can be submitted again.
+	good := &codeInput{}
+	m.loginInput = good
+	w = httptest.NewRecorder()
+	m.ServeHTTP(w, httptest.NewRequest("POST", "/api/agy/cli/login/code", strings.NewReader(`{"id":"one","code":"4/demo"}`)))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"success":true`) || good.String() != "4/demo\n" || m.job.URL != "" || m.loginInput != nil {
+		t.Fatalf("retry after failure did not deliver: %d %s", w.Code, w.Body.String())
 	}
 }
 

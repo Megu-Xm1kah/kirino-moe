@@ -33,17 +33,29 @@ func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
 		}
 		m.cliMu.Lock()
 		input := m.loginInput
-		if input == nil || m.job.ID != body.ID || m.job.URL == "" {
+		if input == nil || m.loginSubmitting || m.job.ID != body.ID || m.job.URL == "" {
 			m.cliMu.Unlock()
 			writeJSON(w, 409, map[string]any{"success": false, "error": "no matching sign-in"})
 			return
 		}
-		m.loginInput = nil
-		m.job.URL = ""
+		// Consume the sign-in only after the write succeeds: a failed or
+		// lost submit must stay retryable against the still-waiting CLI.
+		m.loginSubmitting = true
 		m.cliMu.Unlock()
 		_, err := io.WriteString(input, body.Code+"\n")
-		input.Close()
-		writeJSON(w, 200, map[string]any{"success": err == nil})
+		m.cliMu.Lock()
+		m.loginSubmitting = false
+		if err == nil && m.loginInput == input && m.job.ID == body.ID {
+			m.loginInput = nil
+			m.job.URL = ""
+		}
+		m.cliMu.Unlock()
+		if err == nil {
+			input.Close()
+			writeJSON(w, 200, map[string]any{"success": true})
+		} else {
+			writeJSON(w, 200, map[string]any{"success": false, "error": "could not deliver the authorization code"})
+		}
 		return
 	}
 	if path == "/cli/login/cancel" && r.Method == "POST" {
@@ -68,7 +80,7 @@ func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
 			return
 		}
 		bin, err := m.binary()
-		result := map[string]any{"success": true, "installed": err == nil, "verified": err == nil, "path": bin, "job": job, "version": ""}
+		result := map[string]any{"success": true, "installed": err == nil, "verified": err == nil, "installSupported": m.installSupported(), "path": bin, "job": job, "version": ""}
 		if err != nil {
 			result["error"] = err.Error()
 		} else {
@@ -156,13 +168,17 @@ func (m *Manager) runJob(ctx context.Context, cancel context.CancelFunc, kind st
 		m.usageMu.Lock()
 		m.usageAt = time.Time{}
 		m.usageMu.Unlock()
-		if !m.busy() {
+		// An install/update must stop the process even when busy (Stop
+		// cancels running turns first): otherwise the old binary keeps
+		// serving while the app is told the new release is running.
+		if !m.busy() || kind == "install" || kind == "update" {
 			m.Stop()
 		}
 	}
 	m.cliMu.Lock()
 	defer m.cliMu.Unlock()
 	m.cancelLogin = nil
+	m.loginSubmitting = false
 	m.loginInput = nil
 	m.job.Running = false
 	m.job.URL = ""
