@@ -92,7 +92,8 @@ class OpenCodeTranscript(var sessionId: String = "") {
         val innerCalls: List<String>,
         val diff: String?,
         /** A subagent call's child session (metadata.sessionID). */
-        val childSession: String? = null
+        val childSession: String? = null,
+        val patchPath: String? = null
     )
 
     class Msg(val id: String, val role: String, var created: Long) {
@@ -1155,7 +1156,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
             // a subagent call (and a subagent's result notice) opens the child chat
             linkedConversationId = p.linkedSession
                 ?: meta?.childSession?.takeIf { p.toolName.lowercase() in SUBAGENT_TOOLS },
-            filePath = toolPath(p.toolName, p.toolInput),
+            filePath = toolPath(p.toolName, p.toolInput) ?: meta?.patchPath,
             // line numbers only when the text starts the output (no note lines before it)
             firstLine = readFirst?.takeIf { notes.isEmpty() },
             detailPending = p.detailPending
@@ -1400,10 +1401,12 @@ class OpenCodeTranscript(var sessionId: String = "") {
             val inner = md.a("toolCalls").orEmpty().mapNotNull { it.obj() }.map { c ->
                 "↳ ${c.str("tool") ?: c.str("name") ?: "?"} (${c.str("status") ?: "?"})"
             }
-            val diff = diffOfFiles(md.a("files"))
+            val files = md.a("files")
+            val diff = diffOfFiles(files)
+            val patchPath = files?.singleOrNull()?.obj()?.str("file")?.takeIf { diff != null && it.isNotBlank() }
             val child = md.str("sessionID")?.takeIf { it.isNotBlank() }
             if (signal == null && background == null && !failed && !truncated && inner.isEmpty() && diff == null && child == null) return null
-            return ToolMeta(signal, background, failed, truncated, md.str("outputPath")?.takeIf { truncated }, inner, diff, child)
+            return ToolMeta(signal, background, failed, truncated, md.str("outputPath")?.takeIf { truncated }, inner, diff, child, patchPath)
         }
 
         /**
@@ -1442,7 +1445,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
         internal fun toolPath(name: String, input: JsonObject): String? {
             fun s(vararg keys: String) = keys.firstNotNullOfOrNull { input.str(it)?.takeIf { v -> v.isNotBlank() } }
             return when (name.lowercase()) {
-                "read", "view", "edit", "write", "patch", "multiedit" -> s("filePath", "path", "file_path")
+                "read", "view", "edit", "write", "patch", "apply_patch", "multiedit" -> s("filePath", "path", "file_path")
                 "glob", "find", "grep", "search", "list", "ls" -> s("path")
                 else -> null
             }

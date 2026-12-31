@@ -30,6 +30,22 @@ import org.junit.Test
 class OpenCodeTranscriptTest {
 
     @Test
+    fun singleApplyPatchKeepsMetadataPathThroughHistoryAndDiffRendering() {
+        val transcript = OpenCodeTranscript("s")
+        val history = obj("""{"id":"a","type":"assistant","model":{"id":"m","providerID":"p"},
+            "time":{"created":1},"content":[{"type":"tool","id":"patch1","name":"apply_patch",
+            "state":{"status":"completed","input":{"patchText":"*** Begin Patch\n*** Update File: src/A.kt\n@@\n-old\n+new\n*** End Patch"},
+            "content":[],"metadata":{"files":[{"file":"src/A.kt","type":"update",
+            "patch":"Index: src/A.kt\n===\n--- src/A.kt\n+++ src/A.kt\n@@ -1 +1 @@\n-old\n+new\n"}]}}}]}""")
+        transcript.loadHistory(listOf(history), active = false)
+        val call = transcript.toChatMessages("s").flatMap { it.toolCalls }.single { it.name == "apply_patch" }
+        assertEquals("src/A.kt", call.filePath)
+        val file = ai.antigem.ui.chat.toolRowMetadata(call).files.single()
+        assertEquals("src/A.kt", file.path)
+        assertEquals("@@ -1 +1 @@\n-old\n+new", file.patch(call.output))
+    }
+
+    @Test
     fun reasoningResumesOnlyInItsSessionAndSurvivesLaggingHistory() {
         val t = OpenCodeTranscript("s")
         t.apply("session.execution.started", obj("{}"))
