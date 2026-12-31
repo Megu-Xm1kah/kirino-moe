@@ -58,7 +58,7 @@ private fun MatchResult.validRange(): IntRange? {
     return (first..last).takeIf { last >= first }
 }
 
-private fun outcomeOf(call: ToolCall) = when {
+internal fun outcomeOf(call: ToolCall) = when {
     call.status == "RUNNING" -> ToolRowOutcome.RUNNING
     call.status in listOf("PENDING_APPROVAL", "AWAITING_CHOICE", "PENDING", "WAITING") -> ToolRowOutcome.WAITING
     call.status in listOf("TERMINATED", "REJECTED", "STOPPED", "CANCELLED", "CANCELED", "INTERRUPTED", "ABORTED") -> ToolRowOutcome.STOPPED

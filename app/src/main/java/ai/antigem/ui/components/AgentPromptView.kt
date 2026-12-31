@@ -275,7 +275,11 @@ internal fun Modifier.callbackRowSurface(agent: AgentKind?, outcome: CallbackOut
         .clip(RoundedCornerShape(10.dp))
         .drawBehind {
             val isLtr = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr
-            drawRect(tint.copy(alpha = if (outcome == CallbackOutcome.FINISHED) 0.09f else 0.12f))
+            drawRect(tint.copy(alpha = when (outcome) {
+                CallbackOutcome.FINISHED, CallbackOutcome.UNKNOWN -> 0.09f
+                CallbackOutcome.WAITING -> 0.13f
+                else -> 0.12f
+            }))
             val stroke = 2.5.dp.toPx()
             val inset = 4.dp.toPx().coerceAtMost(size.height / 4f)
             val x = if (isLtr) stroke / 2f else size.width - stroke / 2f

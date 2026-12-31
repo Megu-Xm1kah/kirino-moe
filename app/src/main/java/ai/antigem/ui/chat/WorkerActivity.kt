@@ -223,7 +223,7 @@ internal fun workerAction(turn: WorkerTurn?, step: String?): ToolType? =
     }
 
 @Composable
-internal fun actionLabel(type: ToolType, live: Boolean): String {
+private fun actionLabel(type: ToolType, live: Boolean): String {
     val card = L.components.agentToolCallCard
     val pill = L.chat.stepGroupPill
     return when (type) {
@@ -352,6 +352,7 @@ internal fun WorkerActivityRow(
     turn: WorkerTurn?,
     summoned: Boolean = false,
     configurations: List<ai.antigem.data.chat.WorkerConfig> = emptyList(),
+    cardSurface: Color? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     val state = session.activity[worker.id]
@@ -363,7 +364,7 @@ internal fun WorkerActivityRow(
         ?: state?.let { if (it.ended > it.started && it.started > 0L) it.ended - it.started else 0L }
         ?: 0L
     val colors = MaterialTheme.colorScheme
-    val surface = if (inline) colors.background else colors.onSurface.copy(alpha = 0.04f).compositeOver(colors.background)
+    val surface = cardSurface ?: if (inline) colors.background else colors.onSurface.copy(alpha = 0.04f).compositeOver(colors.background)
     val style = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant.readableAccentOn(surface))
     Row(
         Modifier.fillMaxWidth(),
@@ -391,11 +392,12 @@ internal fun WorkerActivityRow(
                     Text(formatDuration(finalDurationMs), style = style, maxLines = 1)
                 }
             }
-            val identities = configurations.ifEmpty {
+            val identities = configurations.filter { !inline || it.hasCompactIdentity(worker.title) }.ifEmpty {
                 if (inline && worker.modelId.isNotBlank()) listOf(ai.antigem.data.chat.WorkerConfig(model = worker.modelId))
                 else emptyList()
-            }
-            if (identities.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            }.filter { !inline || it.hasCompactIdentity(worker.title) }
+            if (identities.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 identities.forEach { config ->
                     WorkerIdentity(config, worker.title, surface, compact = inline)
                 }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import ai.antigem.ui.chat.hasCompactIdentity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -926,7 +927,7 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
         CallbackOutcome.ERROR -> window.danger.copy(alpha = 0.12f)
         CallbackOutcome.WAITING -> window.warning.copy(alpha = 0.13f)
         CallbackOutcome.BUSY -> accent.copy(alpha = 0.12f)
-        else -> accent.copy(alpha = 0.055f)
+        else -> accent.copy(alpha = 0.09f)
     }.compositeOver(colors.background)
     Row(
         modifier.fillMaxWidth().callbackRowSurface(view.agent, outcome.surface)
@@ -955,16 +956,18 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
                     style = MaterialTheme.typography.labelMedium, color = colors.onSurface.readableAccentOn(surface), maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
                 match?.turn?.durationMs?.takeIf { it > 0 }?.let {
-                    Text(formatDuration(it), style = MaterialTheme.typography.labelSmall)
+                    Text(formatDuration(it), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                        color = colors.onSurfaceVariant.readableAccentOn(surface))
                 }
               }
-              FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val config = view.dispatch?.config ?: ai.antigem.data.chat.WorkerConfig(
-                        model = view.workerModel ?: match?.model
-                    )
+              val config = view.dispatch?.config ?: ai.antigem.data.chat.WorkerConfig(
+                  model = view.workerModel ?: match?.model
+              )
+              if (config.hasCompactIdentity(view.title)) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ai.antigem.ui.chat.WorkerIdentity(config, view.title, surface, compact = true)
               }
-              Row(verticalAlignment = Alignment.CenterVertically) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FlowRow(
                     Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -33,6 +33,9 @@ private val separators = Regex("[ _-]+")
 private val gptVersion = Regex("""^gpt (\d+\.\d+)$""")
 private val priority = Regex("""^\s*(?:priority|risk|impact|level|quality|performance)\b""")
 
+internal fun WorkerConfig.hasCompactIdentity(title: String): Boolean =
+    compactWorkerIdentity(this, title).let { it.model.isNotBlank() || !it.effort.isNullOrBlank() }
+
 internal fun compactWorkerIdentity(config: WorkerConfig, title: String): CallbackModel {
     val short = config.display?.takeIf { it.isNotBlank() } ?: config.model?.substringAfterLast('/')
     val info = formatCallbackModel(short, config.effort)
@@ -41,7 +44,9 @@ internal fun compactWorkerIdentity(config: WorkerConfig, title: String): Callbac
     val model = normalize(info.model)
     val effort = info.effort?.let(::normalize)
     fun token(value: String) = """(?<![\p{L}\p{N}.])${Regex.escape(value)}(?![\p{L}\p{N}.])"""
-    val modelMatch = if (model.length >= 3 && model.any(Char::isLetter)) Regex(token(model)).find(heading) else null
+    val modelMatch = if (model.length >= 3 && model.any(Char::isLetter)) Regex(token(model)).find(heading)
+        ?: (if (model == "gpt 6.3 astra") Regex(token("astra 6.3")).find(heading) else null)
+        else null
     val version = gptVersion.matchEntire(model)?.groupValues?.get(1)
     // A version alone could be a release number. Only accept the paired version + effort shorthand.
     val versionMatch = if (version != null && effort != null) Regex(token(version)).find(heading) else null

@@ -6734,9 +6734,12 @@ private fun ChatFeedSection(
                 listState = listState,
                 modifier = Modifier.fillMaxSize()
             ) {
-            val workersAfter = remember(feedItems) {
-                feedItems.filterIsInstance<ChatFeedItem.StepGroup>().filter { it.expanded }
-                    .associateBy { it.steps.last().key }
+            val expandedOwners = remember(feedItems) {
+                buildMap {
+                    for (group in feedItems) if (group is ChatFeedItem.StepGroup && group.expanded) {
+                        for (step in group.steps) put(step.key, group)
+                    }
+                }
             }
             LazyColumn(
                 state = listState,
@@ -6844,18 +6847,21 @@ private fun ChatFeedSection(
                         }
                     }
                     is ChatFeedItem.AssistantBlock -> {
-                        val joined = feedItem.isActivityDetail()
+                        val group = expandedOwners[feedItem.key]
+                        val joined = group != null && feedItem.isActivityDetail()
                         val previous = feedItems.getOrNull(index - 1)
-                        val first = joined && previous?.isActivityDetail() != true &&
-                            !(previous is ChatFeedItem.StepGroup && previous.expanded)
-                        val last = joined && feedItems.getOrNull(index + 1)?.isActivityDetail() != true
-                        val owner = workersAfter[feedItem.key]
+                        val next = feedItems.getOrNull(index + 1)
+                        val first = joined && previous !== group &&
+                            !(previous != null && expandedOwners[previous.key] === group && previous.isActivityDetail())
+                        val last = joined && !(next != null && expandedOwners[next.key] === group && next.isActivityDetail())
+                        val owner = group?.takeIf { it.steps.last().key == feedItem.key }
                         val hasWorkers = owner != null && owner.hasInlineWorkers()
                         Box(
                             modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null)
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
                                 .stepTimeline(feedItem, joined, hasWorkers)
+                                .padding(bottom = if (last) 6.dp else 0.dp)
                                 .then(if (joined) Modifier.activitySegment(first, last) else Modifier.padding(vertical = 2.dp))
                         ) {
                             val isTool = viewModel != null && feedItem.block is MarkdownBlock.AgentTool
@@ -6894,7 +6900,9 @@ private fun ChatFeedSection(
                     is ChatFeedItem.StepGroup -> DispatchTimeline(feedItem) {
                         StepGroupPill(
                             group = feedItem,
-                            joinBelow = feedItem.expanded && feedItems.getOrNull(index + 1)?.isActivityDetail() == true,
+                            joinBelow = feedItem.expanded && feedItems.getOrNull(index + 1)?.let {
+                                expandedOwners[it.key] === feedItem && it.isActivityDetail()
+                            } == true,
                             onToggle = { if (openStepGroups.remove(feedItem.key) == null) openStepGroups[feedItem.key] = true },
                             modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null).padding(horizontal = 16.dp)
                         )

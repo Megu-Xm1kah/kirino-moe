@@ -372,6 +372,8 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                             else -> agentAccent.copy(alpha = 0.72f)
                         }
                         val barWidthDp = 2.5.dp
+                        val tint = fill.copy(alpha = if (isRunning || isWaiting) 0.13f else 0.09f)
+                        val surface = tint.compositeOver(background)
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -379,7 +381,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                                 .clip(RoundedCornerShape(10.dp))
                                 .drawBehind {
                                     val isRtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
-                                    drawRect(fill.copy(alpha = if (isRunning || isWaiting) 0.13f else 0.09f))
+                                    drawRect(tint)
                                     val barW = barWidthDp.toPx()
                                     val barX = if (isRtl) size.width - barW else 0f
                                     drawRect(
@@ -395,11 +397,12 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                                 session = session,
                                 worker = worker,
                                 inline = true,
+                                cardSurface = surface,
                                 turn = snapshots[worker.id],
                                 summoned = worker.id in targets,
                                 configurations = events[worker.id].orEmpty().map { it.config },
                                 trailing = {
-                                    WorkerDetailsPill(background) { peek = worker.id }
+                                    WorkerDetailsPill(surface) { peek = worker.id }
                                 }
                             )
                         }

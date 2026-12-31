@@ -111,13 +111,16 @@ internal fun diffCounts(totals: ToolDiffTotals): androidx.compose.ui.text.Annota
 }
 
 
-internal fun ChatFeedItem.isActivityDetail() =
-    this is ChatFeedItem.AssistantBlock && timelineEnd != null && StepGroups.isStep(this)
+internal fun ChatFeedItem.isActivityDetail(): Boolean {
+    if (this !is ChatFeedItem.AssistantBlock || timelineEnd == null || !StepGroups.isStep(this)) return false
+    val call = (block as? MarkdownBlock.AgentTool)?.toolCall ?: return true
+    return call.linkedConversationId == null && outcomeOf(call) != ToolRowOutcome.WAITING
+}
 
 // Extend the outline past shared edges so lazy rows form one card without double borders.
 @Composable
-internal fun Modifier.activitySegment(first: Boolean, last: Boolean, header: Boolean = false): Modifier {
-    val tint = MaterialTheme.colorScheme.onSurface
+internal fun Modifier.activitySegment(first: Boolean, last: Boolean, header: Boolean = false,
+    tint: Color = MaterialTheme.colorScheme.onSurface): Modifier {
     val top = if (first) 12.dp else 0.dp
     val bottom = if (last) 12.dp else 0.dp
     return clip(RoundedCornerShape(top, top, bottom, bottom))
@@ -129,7 +132,8 @@ internal fun Modifier.activitySegment(first: Boolean, last: Boolean, header: Boo
             drawRoundRect(tint.copy(alpha = 0.12f), Offset(0f, y),
                 androidx.compose.ui.geometry.Size(size.width, size.height - y + extra),
                 androidx.compose.ui.geometry.CornerRadius(r), style = Stroke(2.dp.toPx()))
-            if (!first) drawLine(tint.copy(alpha = 0.13f), Offset(r, 0f), Offset(size.width - r, 0f), 1.dp.toPx())
+            val divider = 0.5.dp.toPx()
+            if (!first) drawLine(tint.copy(alpha = 0.13f), Offset(r, divider), Offset(size.width - r, divider), 1.dp.toPx())
         }
 }
 
@@ -226,12 +230,23 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
     val calls = rows.filterNot { it.isTurnDiff }
     val successes = calls.filter { it.outcome == ToolRowOutcome.SUCCESS }
     val files = rows.filter { !it.isTurnDiff || rows.size == 1 }.flatMap { it.files }.mapNotNull { it.path }.distinct()
+    val labels = L.chat.stepGroupPill
+    val categories = buildList {
+        if (metrics.totals != null && files.isNotEmpty()) add(plural(files.size, labels.fileChanged, labels.filesChanged))
+        val reads = successes.count { it.type == ToolType.VIEW_FILE || it.type == ToolType.READ_URL }
+        val searches = successes.count { it.type in setOf(ToolType.GREP_SEARCH, ToolType.FIND, ToolType.SEARCH_WEB) }
+        val commands = successes.count { it.type == ToolType.BASH }
+        if (reads > 0) add(plural(reads, labels.readCount, labels.reads))
+        if (searches > 0) add(plural(searches, labels.searchCount, labels.searches))
+        if (commands > 0) add(plural(commands, labels.command, labels.commands))
+    }
     val detail = when {
+        summary.failed > 0 -> calls.lastOrNull { it.outcome == ToolRowOutcome.FAILED }?.summary.orEmpty()
         group.live -> liveText.orEmpty()
-        metrics.totals != null && files.isNotEmpty() -> "${files.size} ${L.components.agentToolCallCard.filesChanged}"
-        successes.isNotEmpty() -> successes.groupingBy { it.type }.eachCount().entries
-            .map { (type, count) -> "$count ${actionLabel(type, false)}" }.joinToString("  ·  ")
-        rows.isEmpty() -> L.chat.stepGroupPill.thinking
+        group.id.startsWith("tools_") -> rows.lastOrNull()?.summary.orEmpty()
+        categories.isNotEmpty() -> categories.joinToString("  ·  ")
+        rows.isEmpty() || metrics.toolCount == 0 -> ""
+        successes.isNotEmpty() -> successes.last().summary
         metrics.outcomes.keys.all { it == ToolRowOutcome.UNKNOWN } -> summary.latest
         else -> ""
     }
@@ -299,7 +314,8 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
             .padding(start = 30.dp, top = 6.dp, bottom = if (joinBelow) 0.dp else 6.dp)
             .a11yMinTouchTarget(LocalTalkBackOn.current)
             .heightIn(min = 56.dp)
-            .then(if (joinBelow) Modifier.activitySegment(true, false, header = true)
+            .then(if (joinBelow) Modifier.activitySegment(true, false, header = true,
+                tint = if (node == StepNode.Done) textColor else accent)
                 else Modifier.activitySurface(if (node == StepNode.Done) textColor else accent))
             .clickable(
                 onClickLabel = if (group.expanded) L.chat.stepGroupPill.hideSteps else L.chat.stepGroupPill.showSteps,
@@ -353,7 +369,7 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         val arrow = slots.getValue(Slot.Arrow).measure(loose)
         val header = (body - arrow.width - 4.dp.roundToPx()).coerceAtLeast(0)
         val time = slots[Slot.Time]?.measure(loose.copy(maxWidth = if (group.live) header else header / 2))
-        val gap = if (metrics.toolCount == 0) 0 else 10.dp.roundToPx()
+        val gap = 10.dp.roundToPx()
         val padding = 9.dp.roundToPx()
         val titleSlot = slots[Slot.Title]
         val tools = slots.getValue(Slot.Tools).measure(loose.copy(maxWidth = header))
@@ -363,8 +379,9 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         val actionHeight = maxOf(action?.height ?: 0, diff?.height ?: 0)
         val spacing = if (actionHeight > 0) 5.dp.roundToPx() else 0
         // Keep the arrow on line one. Flow whole counters and the clock only when necessary.
-        val split = thoughts.width > 0 && tools.width + gap + thoughts.width > header
-        val used = if (split) thoughts.width else tools.width + (if (thoughts.width > 0) gap + thoughts.width else 0)
+        val counterGap = if (tools.width > 0 && thoughts.width > 0) gap else 0
+        val split = thoughts.width > 0 && tools.width + counterGap + thoughts.width > header
+        val used = if (split) thoughts.width else tools.width + counterGap + thoughts.width
         val wrapTime = time != null && used + gap + time.width > header
         val first = maxOf(arrow.height, tools.height, if (split) 0 else thoughts.height,
             if (split || wrapTime) 0 else time?.height ?: 0)
@@ -378,7 +395,7 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
             arrow.placeRelative(width - arrow.width, top + (first - arrow.height) / 2)
             val lineTop = if (split) top + first else top
             val lineHeight = if (split) second else first
-            thoughts.placeRelative(if (split) start else start + tools.width + gap,
+            thoughts.placeRelative(if (split) start else start + tools.width + counterGap,
                 lineTop + (lineHeight - thoughts.height) / 2)
             time?.placeRelative(start + header - time.width,
                 if (wrapTime) lineTop + lineHeight else lineTop + (lineHeight - time.height) / 2)
@@ -437,8 +454,8 @@ internal fun LiveCount(
     } else baseFillAlpha
     val scale = if (enabled) popScale.value else 1f
 
-    val label = if (tools) plural(count, L.chat.stepGroupPill.toolCall, L.chat.stepGroupPill.toolCalls)
-        else "${L.chat.stepGroupPill.thinking} $count"
+    val label = if (tools) plural(count, L.chat.stepGroupPill.tool, L.chat.stepGroupPill.tools)
+        else plural(count, L.chat.stepGroupPill.thought, L.chat.stepGroupPill.thoughts)
     Row(
         Modifier
             .layoutId(if (tools) Slot.Tools else Slot.Thoughts)
@@ -659,11 +676,13 @@ internal fun Modifier.stepTimeline(item: ChatFeedItem, joined: Boolean = false, 
         }
         val bottom = when {
             !end || hasWorkers -> size.height
+            joined -> (size.height - 6.dp.toPx()).coerceAtLeast(0f)
             thought -> maxOf(y, size.height - 12.dp.toPx())
             else -> y
         }
         val stroke = 1.5.dp.toPx()
         timelineLine(accent, x, 0f, bottom, phase?.floatValue)
+        if (joined && end && !hasWorkers) drawCircle(accent, 2.dp.toPx(), Offset(x, bottom))
         if (branch && !joined) {
             val dx = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) -10.dp.toPx() else 10.dp.toPx()
             drawLine(lineColor, Offset(x, y), Offset(x + dx, y), stroke)
