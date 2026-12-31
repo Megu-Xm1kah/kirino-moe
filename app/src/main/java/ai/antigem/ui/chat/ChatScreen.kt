@@ -6734,6 +6734,10 @@ private fun ChatFeedSection(
                 listState = listState,
                 modifier = Modifier.fillMaxSize()
             ) {
+            val workersAfter = remember(feedItems) {
+                feedItems.filterIsInstance<ChatFeedItem.StepGroup>().filter { it.expanded }
+                    .associateBy { it.steps.last().key }
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().then(chatBounce.modifier).nestedScroll(scrollAwayLatch),
@@ -6843,13 +6847,15 @@ private fun ChatFeedSection(
                         val joined = feedItem.isActivityDetail()
                         val previous = feedItems.getOrNull(index - 1)
                         val first = joined && previous?.isActivityDetail() != true &&
-                            !(previous is ChatFeedItem.StepGroup && previous.expanded && !previous.hasInlineWorkers())
+                            !(previous is ChatFeedItem.StepGroup && previous.expanded)
                         val last = joined && feedItems.getOrNull(index + 1)?.isActivityDetail() != true
+                        val owner = workersAfter[feedItem.key]
+                        val hasWorkers = owner != null && owner.hasInlineWorkers()
                         Box(
                             modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null)
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
-                                .stepTimeline(feedItem, joined)
+                                .stepTimeline(feedItem, joined, hasWorkers)
                                 .then(if (joined) Modifier.activitySegment(first, last) else Modifier.padding(vertical = 2.dp))
                         ) {
                             val isTool = viewModel != null && feedItem.block is MarkdownBlock.AgentTool
@@ -6877,6 +6883,9 @@ private fun ChatFeedSection(
                             ) {
                                 blockView()
                             }
+                        }
+                        if (owner != null && hasWorkers) DispatchTimeline(owner) {
+                            StepWorkers(owner, Modifier.padding(horizontal = 16.dp))
                         }
                     }
                     // with the working animation on, the working row below replaces these dots

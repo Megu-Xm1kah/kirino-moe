@@ -143,6 +143,16 @@ internal fun ChatFeedItem.StepGroup.hasInlineWorkers(): Boolean {
 
 @Composable
 fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier = Modifier, joinBelow: Boolean = false) {
+    if (!group.expanded && group.hasInlineWorkers()) {
+        androidx.compose.foundation.layout.Column(modifier) {
+            StepGroupRow(group, onToggle, Modifier, hasWorkers = true)
+            StepWorkers(group)
+        }
+    } else StepGroupRow(group, onToggle, modifier, joinBelow = joinBelow)
+}
+
+@Composable
+internal fun StepWorkers(group: ChatFeedItem.StepGroup, modifier: Modifier = Modifier) {
     val session = if (!LocalStudioReadOnly.current) LocalWorkerSession.current else null
     if (session != null && session.workers.isNotEmpty()) {
         val aliases = LocalWorkerAliases.current
@@ -150,22 +160,19 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
         val workers = remember(ids, session.workers) { ids.mapNotNull(session.byId::get) }
         if (workers.isNotEmpty()) {
             androidx.compose.foundation.layout.Column(modifier) {
-                val continues = group.expanded || group.connectedBelow
-                StepGroupRow(group, onToggle, Modifier, hasWorkers = true)
                 val targets = LocalDispatchTargets.current
                 val dispatch = workers.any { it.id in targets }
                 val rail = if (dispatch) summonBlue.readableAccentOn(MaterialTheme.colorScheme.background)
                     else timelineAccent(stepState(group.steps.last().block))
                 androidx.compose.foundation.layout.Column(
-                    Modifier.timelineBranch(rail.copy(alpha = 0.5f), above = true, below = continues, dispatch = dispatch)
+                    Modifier.timelineBranch(rail.copy(alpha = 0.5f), above = true, below = group.connectedBelow, dispatch = dispatch)
+                        .padding(top = if (group.expanded) 8.dp else 2.dp, bottom = 6.dp)
                 ) {
                     ChatMcpWorkers(group.key, session, workers)
                 }
             }
-            return
         }
     }
-    StepGroupRow(group, onToggle, modifier, joinBelow = joinBelow)
 }
 
 @Composable
@@ -627,7 +634,7 @@ private fun Modifier.timelineBranch(rail: Color, above: Boolean, below: Boolean,
     }.padding(start = 30.dp)
 
 @Composable
-internal fun Modifier.stepTimeline(item: ChatFeedItem, joined: Boolean = false): Modifier {
+internal fun Modifier.stepTimeline(item: ChatFeedItem, joined: Boolean = false, hasWorkers: Boolean = false): Modifier {
     val footer = item is ChatFeedItem.AssistantFooter
     val end = when (item) {
         is ChatFeedItem.AssistantBlock -> item.timelineEnd ?: return this
@@ -651,7 +658,7 @@ internal fun Modifier.stepTimeline(item: ChatFeedItem, joined: Boolean = false):
             else -> center.y
         }
         val bottom = when {
-            !end -> size.height
+            !end || hasWorkers -> size.height
             thought -> maxOf(y, size.height - 12.dp.toPx())
             else -> y
         }
