@@ -4,7 +4,7 @@ import ai.antigem.data.agent.claude.ClaudeChatBackend
 import ai.antigem.data.agent.codex.CodexChatBackend
 import ai.antigem.data.agent.dsh.DshChatBackend
 import ai.antigem.data.agent.opencode.OpenCodeChatBackend
-import ai.antigem.data.remote.AgyHubClient
+import ai.antigem.data.agent.agy.WorkerStatus
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
@@ -28,6 +28,7 @@ abstract class EngineSession(val agent: AgentKind, val nativeId: String) {
     )
 
     abstract fun snapshot(): Snapshot
+    open suspend fun poll(): Snapshot = snapshot()
 
     /** The chat's messages (may read them from the agent). */
     abstract suspend fun messages(): List<ChatMessage>
@@ -114,25 +115,24 @@ class DshSession(val b: DshChatBackend, id: String) : EngineSession(AgentKind.DS
     }
 }
 
-/** Antigravity: chats live in the hub; the app's AGY backend lists them, the hub holds their steps. */
-class AgySession(private val vm: ChatViewModel, private val hub: AgyHubClient, id: String, private val modelEnum: String) :
-    EngineSession(AgentKind.AGY, id) {
-    override fun snapshot(): Snapshot {
-        val hubOnline = vm.systemConnectionState.value.isHubOnline
-        val c = vm.agyBackend.conversations.value.find { it.id == nativeId }
-        val running = hubOnline && c != null && (c.isRunning || c.notFullyIdle)
-        return Snapshot(running, false, null, "${c?.stepCount}:${c?.updatedAt}", c?.stepCount ?: 0)
+internal fun teamAgySnapshot(status: WorkerStatus, count: Int, revision: Long) =
+    EngineSession.Snapshot(
+        status.busy, status.state == "waiting" || status.pending.isNotEmpty(),
+        if (status.state == "error") "AGY worker failed" else null,
+        "${status.state}:$revision:$count", count
+    )
+
+class AgySession(private val vm: ChatViewModel, id: String) : EngineSession(AgentKind.AGY, id) {
+    private val workers get() = vm.agyWorkers
+    private var latest = Snapshot(false, false, null, "", 0)
+    override fun snapshot() = latest
+    override suspend fun poll(): Snapshot {
+        val state = workers.status(nativeId)
+        val row = vm.agyBackend.conversations.value.find { it.id == nativeId }
+        return teamAgySnapshot(state, row?.stepCount ?: 0, state.updatedAt).also { latest = it }
     }
-    override suspend fun messages(): List<ChatMessage> {
-        val steps = hub.getCascadeTrajectorySteps(nativeId).getOrNull().orEmpty()
-        return ai.antigem.domain.chat.TrajectoryEngine().ingestStepsDirect(steps, nativeId)
-    }
-    override suspend fun send(text: String) {
-        hub.sendUserPrompt(nativeId, text, modelEnum).getOrThrow()
-        vm.agyBackend.syncAgyConversations(force = true)
-    }
-    override suspend fun stop() {
-        hub.cancelCascadeInvocation(nativeId)
-    }
+    override suspend fun messages() = workers.history(nativeId)
+    override suspend fun send(text: String) = workers.send(nativeId, text, emptyList())
+    override suspend fun stop() = workers.cancel(nativeId)
     override fun release() {}
 }

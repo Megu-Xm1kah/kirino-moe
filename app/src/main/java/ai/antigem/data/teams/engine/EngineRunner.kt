@@ -13,7 +13,7 @@ import ai.antigem.data.agent.dsh.DshChatBackend
 import ai.antigem.data.agent.dsh.DshMcpServer
 import ai.antigem.data.agent.opencode.OpenCodeBridgeClient
 import ai.antigem.data.agent.opencode.OpenCodeChatBackend
-import ai.antigem.data.remote.AgyHubClient
+import kotlinx.coroutines.sync.withLock
 import ai.antigem.data.remote.AndroidLocalBridgeServer
 import ai.antigem.data.remote.LocalServerAuth
 import ai.antigem.data.teams.Access
@@ -53,7 +53,7 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
         val title: String
     )
 
-    private val hub by lazy { AgyHubClient() }
+    private val agyConfigLock = kotlinx.coroutines.sync.Mutex()
 
     private val baseUrl get() = "http://127.0.0.1:${AndroidLocalBridgeServer.DEFAULT_PORT}"
     private val deviceHeaders: Map<String, String>
@@ -109,13 +109,10 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
         }
         AgentKind.AGY -> {
             syncGlobalTools(AgentKind.AGY, install = allowGlobal)
-            val id = java.util.UUID.randomUUID().toString()
             val chosen = s.model.ifBlank { vm.agyBackend.selectedModelId.value }
-            val enum = AgyHubClient.resolveModelEnum(chosen)
             val ws = s.folder ?: ai.antigem.data.local.LocalEnvironmentManager.getHomeDir(app).absolutePath
-            hub.startCascade(id, enum, if (ws.startsWith("file://")) ws else "file://$ws").getOrThrow()
-            vm.agyBackend.rememberChatModel(id, chosen)
-            AgySession(vm, hub, id, enum)
+            val id = vm.agyWorkers.create(false, ws.removePrefix("file://"), s.title, chosen, s.effort, "")
+            AgySession(vm, id)
         }
         AgentKind.LOCAL -> error("On-device chats can't be team members")
     }
@@ -126,7 +123,7 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
         AgentKind.CODEX -> newCodex().also { it.teamSetup = codexSetup(s); it.selectConversation(nativeId) }.let { CodexSession(it, nativeId) }
         AgentKind.OPENCODE -> newOpenCode().also { it.teamAgent = openCodeAgentId(s.sessionId); it.selectConversation(nativeId) }.let { OpenCodeSession(it, nativeId) }
         AgentKind.DSH -> newDsh().also { it.selectConversation(nativeId) }.let { DshSession(it, nativeId) }
-        AgentKind.AGY -> AgySession(vm, hub, nativeId, AgyHubClient.resolveModelEnum(s.model.ifBlank { vm.agyBackend.selectedModelId.value }))
+        AgentKind.AGY -> AgySession(vm, nativeId)
         AgentKind.LOCAL -> error("On-device chats can't be team members")
     }
 
@@ -248,24 +245,39 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
      */
     internal suspend fun syncGlobalTools(agent: AgentKind, install: Boolean = true) {
         when (agent) {
-            AgentKind.AGY -> if (!TeamCore.teamMcpEnabled(agent)) removeAgyTools() else if (install) ensureAgyTools()
+            AgentKind.AGY -> if (!TeamCore.teamMcpEnabled(agent)) configureAgyTools(false) else if (install) configureAgyTools(true)
             AgentKind.DSH -> if (!TeamCore.teamMcpEnabled(agent)) removeDshTools() else if (install) ensureDshTools()
             else -> {}
         }
     }
 
     /** Antigravity's global `antigem_team` MCP entry (only while the Teams MCP grant is on). */
-    private fun ensureAgyTools() {
+    private suspend fun configureAgyTools(install: Boolean) = agyConfigLock.withLock {
+        val raw = ai.antigem.data.daemon.IdeApiClient.getMcpConfig()
+            ?: error("Cannot read AGY MCP configuration")
+        val config = org.json.JSONObject(raw.ifBlank { "{}" })
+        val servers = if (config.has("mcpServers")) config.getJSONObject("mcpServers")
+            else org.json.JSONObject().also { config.put("mcpServers", it) }
         val url = "$baseUrl/team"
-        if (vm.mcpServers.value.any { it.name == GLOBAL_NAME && it.spec?.serverUrl == url }) return
-        val spec = ai.antigem.domain.model.McpServerSpec(serverName = GLOBAL_NAME, serverUrl = url, headers = deviceHeaders)
-        runCatching { vm.saveMcpServer(spec) }.onFailure { Log.w(TAG, "AGY team tools: ${it.message}") }
-    }
-
-    /** Removes only the entry this runner made (same name and URL), never another server the user named antigem_team. */
-    private fun removeAgyTools() {
-        val ours = vm.mcpServers.value.firstOrNull { it.name == GLOBAL_NAME && it.spec?.serverUrl == "$baseUrl/team" } ?: return
-        runCatching { vm.deleteMcpServer(ours.name) }.onFailure { Log.w(TAG, "AGY team tools removal: ${it.message}") }
+        val entry = if (servers.has(GLOBAL_NAME)) servers.getJSONObject(GLOBAL_NAME) else null
+        if (entry != null && entry.optString("serverUrl") != url) {
+            check(!install) { "AGY MCP name $GLOBAL_NAME is already in use" }
+            return@withLock
+        }
+        if (install) {
+            val headers = deviceHeaders
+            check(headers.isNotEmpty()) { "Teams device authentication unavailable" }
+            val server = entry ?: org.json.JSONObject().put("serverUrl", url)
+            server.put("headers", org.json.JSONObject(headers)).put("disabled", false)
+            if (server.has("enabled")) server.put("enabled", true)
+            servers.put(GLOBAL_NAME, server)
+        } else {
+            if (entry == null) return@withLock
+            servers.remove(GLOBAL_NAME)
+        }
+        check(ai.antigem.data.daemon.IdeApiClient.saveMcpConfig(config.toString(2))) {
+            "Could not save AGY Teams MCP configuration"
+        }
     }
 
     /** DeepSeek Harness' global `antigem_team` MCP entry (only while the Teams MCP grant is on). */

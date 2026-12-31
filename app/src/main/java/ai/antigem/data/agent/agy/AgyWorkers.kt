@@ -8,7 +8,7 @@ import ai.antigem.ui.chat.ChatViewModel
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
 
-internal data class WorkerStatus(val state: String, val pending: List<AgyRemotePermission>) {
+internal data class WorkerStatus(val state: String, val pending: List<AgyRemotePermission>, val updatedAt: Long = 0) {
     val busy get() = state == "running" || state == "waiting"
 }
 
@@ -17,7 +17,7 @@ internal fun workerStatus(id: String, status: AgyRemoteSessionStatus?, permissio
         "Missing or invalid AGY session status"
     }
     check(permissions.all { it.session_id == id && it.key.isNotBlank() }) { "Invalid AGY permission identity" }
-    return WorkerStatus(if (permissions.isEmpty()) status.state else "waiting", permissions)
+    return WorkerStatus(if (permissions.isEmpty()) status.state else "waiting", permissions, status.updated_at)
 }
 
 internal fun AgyRemotePermission.once(approve: Boolean): String {

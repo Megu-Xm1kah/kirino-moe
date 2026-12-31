@@ -42,7 +42,7 @@ object MemberHealth {
             AgentKind.CODEX -> vm.codexBackend.state.value.let { if (it.isBlocking) return Status(false, "Codex: ${it.label}", fixOf(it.label)) }
             AgentKind.OPENCODE -> vm.openCodeBackend.state.value.let { if (it.isBlocking) return Status(false, "OpenCode: ${it.label}", fixOf(it.label)) }
             AgentKind.DSH -> vm.dshBackend.state.value.let { if (it.isBlocking) return Status(false, "DeepSeek Harness: ${it.label}", fixOf(it.label)) }
-            AgentKind.AGY -> if (!vm.systemConnectionState.value.isHubOnline) return Status(false, "Antigravity is not reachable", Fix.OPEN_TROUBLESHOOT)
+            AgentKind.AGY -> if (vm.agyBackend.isServerOnline.value != true || !vm.agyBackend.agyAuthInfo.value.isLoggedIn) return Status(false, "Start AGY and sign in", Fix.OPEN_TROUBLESHOOT)
             AgentKind.LOCAL -> {}
         }
         val choice = if (work) m.workChoice else m.talk

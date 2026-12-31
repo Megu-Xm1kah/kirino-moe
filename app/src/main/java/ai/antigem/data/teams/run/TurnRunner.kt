@@ -57,7 +57,7 @@ object TurnRunner {
         while (true) {
             delay(timing.pollMs)
             val now = System.currentTimeMillis()
-            val snap = s.snapshot()
+            val snap = s.poll()
             onProgress(snap)
             if (snap.sig != lastSig) {
                 lastSig = snap.sig; progressAt = now
