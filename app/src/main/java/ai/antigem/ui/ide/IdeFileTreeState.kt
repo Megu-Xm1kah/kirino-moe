@@ -10,8 +10,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import ai.antigem.i18n.L
-import kotlinx.coroutines.flow.first
-import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.CompletableDeferred
 
 /** Return bridge paths from the project root through the requested directory. */
 internal fun projectFolders(root: String, directory: String): List<String> {
@@ -48,7 +47,9 @@ sealed class TreeRow(val key: String, val depth: Int) {
  * Used from the main thread only.
  */
 @Stable
-class IdeFileTreeState {
+class IdeFileTreeState(
+    private val readLevel: suspend (String, String?) -> TreeLevelResult = IdeApiClient::listTreeLevel
+) {
     private class Listing(val entries: List<FileNode>, val truncated: Boolean, val error: String? = null)
 
     var root by mutableStateOf<String?>(null)
@@ -56,13 +57,13 @@ class IdeFileTreeState {
     private var expanded by mutableStateOf<Set<String>>(emptySet())
     private val listings = mutableStateMapOf<String, Listing>()
     private val etags = HashMap<String, String?>()
-    private val inFlight = HashSet<String>()
+    private val inFlight = mutableMapOf<String, CompletableDeferred<Unit>>()
 
     /** Folders asked to be read again while a read was already running (a file just created in them). */
     private val rerun = HashSet<String>()
 
     /** Bumped when the project changes, so an answer for the old project is dropped. */
-    private var generation by mutableStateOf(0)
+    private var generation = 0
 
     /** An older bridge sends whole trees: then only the project folder is checked, and its answer fills every folder. */
     private var legacy = false
@@ -123,6 +124,9 @@ class IdeFileTreeState {
     suspend fun setRoot(path: String?) {
         if (path != root) {
             generation++
+            val pending = inFlight.values.toList()
+            inFlight.clear()
+            pending.forEach { it.complete(Unit) }
             root = path
             worktreeParents = emptyMap()
             collapsedGroups = emptySet()
@@ -151,18 +155,31 @@ class IdeFileTreeState {
         if (root != project) return
         val gen = generation
         val chain = projectFolders(project, directory)
+        if (chain.isEmpty()) return
+        ensureListing(project, gen)
         for (index in 1 until chain.size) {
             val parent = chain[index - 1]
             val child = chain[index]
-            // A refresh or the initial project read may already be in flight.
-            if (parent in inFlight) snapshotFlow { generation != gen || listings[parent] != null }.first { it }
-            if (generation != gen || listings[parent]?.entries?.none { it.isDir && it.path == child } != false) return
+            if (generation != gen || listings[parent]?.entries?.any { it.isDir && it.path == child } != true) return
             expand(child)
         }
     }
 
     suspend fun expand(path: String) {
-        if (path != root && path !in expanded) toggle(path)
+        if (path != root && path !in expanded) expanded = expanded + path
+        ensureListing(path, generation)
+    }
+
+    private suspend fun ensureListing(path: String, gen: Int) {
+        while (gen == generation && listings[path]?.let { it.error == null } != true) {
+            val pending = inFlight[path]
+            if (pending == null) {
+                load(path, force = true)
+                return
+            }
+            // Await completion, not a listing mutation: the owner may be cancelled before publishing.
+            pending.await()
+        }
     }
 
     /** Re-checks the folders on screen: the project folder and the open folders inside it. [force] reads them all again. */
@@ -212,15 +229,17 @@ class IdeFileTreeState {
     }
 
     private suspend fun load(dir: String, force: Boolean) {
-        if (!inFlight.add(dir)) {
+        if (dir in inFlight) {
             if (force) rerun.add(dir)
             return
         }
+        val completion = CompletableDeferred<Unit>()
+        inFlight[dir] = completion
         val gen = generation
         try {
             val old = listings[dir]
             val etag = if (force || old == null || old.error != null) null else etags[dir]
-            val res = IdeApiClient.listTreeLevel(dir, etag)
+            val res = readLevel(dir, etag)
             if (gen != generation) return
             when (res) {
                 is TreeLevelResult.NotModified -> Unit
@@ -239,9 +258,10 @@ class IdeFileTreeState {
                 }
             }
         } finally {
-            inFlight.remove(dir)
+            if (inFlight[dir] === completion) inFlight.remove(dir)
+            completion.complete(Unit)
         }
-        if (rerun.remove(dir) && gen == generation) load(dir, force = true)
+        if (gen == generation && rerun.remove(dir)) load(dir, force = true)
     }
 
     /** An older bridge's whole tree: every folder it filled in is known without asking again. */

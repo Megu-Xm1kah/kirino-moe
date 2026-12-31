@@ -129,7 +129,10 @@ fun ProjectSidebar(
         selectedTab = SidebarTab.EXPLORER
         searching = false
         query = ""
-        if (!scanned) return@LaunchedEffect
+        if (!scanned) {
+            if (entries == null) fileTree.expand(root)
+            return@LaunchedEffect
+        }
         val first = projectFolders(root, target).getOrNull(1)
         first?.let { fileTree.worktreeParents[it] }?.let { fileTree.collapsedGroups -= it }
         fileTree.revealFolder(root, target)
