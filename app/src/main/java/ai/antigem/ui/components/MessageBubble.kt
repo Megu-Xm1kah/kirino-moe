@@ -958,6 +958,7 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    ai.antigem.ui.chat.WorkerTimelineBadge(true, surface)
                     match?.turn?.let { turn ->
                         val style = MaterialTheme.typography.labelSmall.copy(
                             color = colors.onSurfaceVariant.readableAccentOn(surface))
@@ -967,10 +968,7 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
                         if (turn.durationMs > 0) Text(formatDuration(turn.durationMs), style = style)
                     }
                     CallbackStatus(outcome, surface)
-                    if (interactive) Text(
-                        L.common.details, style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold, color = window.primary.readableAccentOn(surface)
-                    )
+                    if (interactive) ai.antigem.ui.chat.WorkerDetailsPill(surface)
                 }
             }
         }

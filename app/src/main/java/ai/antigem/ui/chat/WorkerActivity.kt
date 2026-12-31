@@ -349,6 +349,7 @@ internal fun WorkerActivityRow(
     worker: Conversation,
     inline: Boolean,
     turn: WorkerTurn?,
+    summoned: Boolean = false,
     trailing: (@Composable () -> Unit)? = null
 ) {
     val state = session.activity[worker.id]
@@ -376,7 +377,7 @@ internal fun WorkerActivityRow(
                 Text(
                     worker.title.ifBlank { worker.id },
                     Modifier.weight(1f),
-                    maxLines = 1,
+                    maxLines = if (inline) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                     style = if (inline) MaterialTheme.typography.labelMedium
                     else MaterialTheme.typography.bodyMedium
@@ -386,7 +387,6 @@ internal fun WorkerActivityRow(
                 } else if (finalDurationMs > 0L) {
                     Text(formatDuration(finalDurationMs), style = style, maxLines = 1)
                 }
-                trailing?.invoke()
             }
             // Measure the label at its natural width so it can move below both counters.
             FlowRow(
@@ -394,6 +394,7 @@ internal fun WorkerActivityRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                if (summoned) WorkerTimelineBadge(false, surface)
                 if (turn != null && (turn.tools > 0 || turn.thoughts > 0)) {
                     val motion = active && !waiting && !paused && !panelOptions().eco && !rememberReducedMotion() &&
                         LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value == Lifecycle.State.RESUMED
@@ -410,6 +411,7 @@ internal fun WorkerActivityRow(
                     overflow = TextOverflow.Ellipsis,
                     color = if (waiting) LocalWindowColors.current.warning.readableAccentOn(surface) else style.color
                 )
+                trailing?.invoke()
             }
         }
     }

@@ -46,6 +46,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
@@ -106,6 +107,37 @@ internal fun WorkerMark(session: WorkerSession, worker: Conversation, diameter: 
             style = Stroke(width, cap = StrokeCap.Round)
         )
     })
+}
+
+@Composable
+internal fun WorkerTimelineBadge(callback: Boolean, surface: Color) {
+    val accent = if (callback) Color(0xFF9774BE) else Color(0xFF548BC4)
+    val fill = accent.copy(alpha = 0.16f).compositeOver(surface)
+    Text(
+        if (callback) L.components.messageBubble.callback else L.components.messageBubble.summon,
+        Modifier.background(fill, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+        style = MaterialTheme.typography.labelSmall,
+        color = accent.readableAccentOn(fill)
+    )
+}
+
+// Callback cards already expose Details on the whole row.
+@Composable
+internal fun WorkerDetailsPill(surface: Color, onClick: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    val fill = colors.onSurface.copy(alpha = 0.06f).compositeOver(surface)
+    Box(
+        Modifier.a11yMinTouchTarget(onClick != null && LocalTalkBackOn.current)
+            .heightIn(min = 24.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(fill)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(L.common.details, style = MaterialTheme.typography.labelSmall,
+            color = colors.onSurfaceVariant.readableAccentOn(fill))
+    }
 }
 
 private val LocalDispatchTargets = compositionLocalOf<Set<String>> { emptySet() }
@@ -219,8 +251,6 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
     val talkBack = LocalTalkBackOn.current
     val background = MaterialTheme.colorScheme.background
     val guideRail = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-    val pillSurface = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-    val pillText = MaterialTheme.colorScheme.onSurfaceVariant
     val targets = LocalDispatchTargets.current
     val dispatch = workers.firstOrNull { it.id in targets }
     Column(if (dispatch != null) Modifier.workerTimelineNode(dispatch.agent) else Modifier) {
@@ -272,6 +302,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        if (workers.all { it.id in targets }) WorkerTimelineBadge(false, background)
                         Row(
                             Modifier.widthIn(max = 148.dp).horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -371,24 +402,9 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                                 worker = worker,
                                 inline = true,
                                 turn = snapshots[worker.id],
+                                summoned = worker.id in targets,
                                 trailing = {
-                                    Box(
-                                        modifier = Modifier
-                                            .a11yMinTouchTarget(talkBack)
-                                            .heightIn(min = 24.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(pillSurface)
-                                            .clickable(role = Role.Button) { peek = worker.id }
-                                            .padding(horizontal = 7.dp, vertical = 3.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            L.common.details,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = pillText,
-                                            maxLines = 1
-                                        )
-                                    }
+                                    WorkerDetailsPill(background) { peek = worker.id }
                                 }
                             )
                         }
