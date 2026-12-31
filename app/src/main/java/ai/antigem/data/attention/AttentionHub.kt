@@ -177,6 +177,26 @@ object AttentionHub {
 
     // ------------------------------------------------------------------ Antigravity (its own chat-list stream)
 
+    internal fun onAcpPermissions(id: String, requests: List<ai.antigem.data.agent.agy.AgyRemotePermission>) {
+        scope.launch {
+            val current = _chats.value[id]
+            if (current != null && current.agent != AgentKind.AGY) return@launch
+            if (requests.isEmpty()) {
+                if (current != null) _chats.value = _chats.value - id
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val items = requests.map { request ->
+                val since = current?.waiting?.find { it.id == request.key }?.since ?: now
+                Item(request.key, APPROVAL, request.tool, request.title, "", emptyList(), since)
+            }
+            if (current?.waiting == items) return@launch
+            val state = ChatState(AgentKind.AGY, id, WORKING, null, items, current?.started ?: now,
+                0L, "", "", ++agySeq)
+            _chats.value = _chats.value + (id to state)
+        }
+    }
+
     private val agyEnd = HashMap<String, Job>()
     private var agySeq = 0L
 
@@ -250,7 +270,7 @@ object AttentionHub {
      * DeepSeek Harness plan review: approve, or deny = keep planning).
      */
     fun canAnswerOutside(c: ChatState, item: Item): Boolean = when (item.kind) {
-        APPROVAL -> true
+        APPROVAL -> c.agent != AgentKind.AGY
         QUESTION -> (c.agent == AgentKind.CLAUDE || c.agent == AgentKind.DSH) && item.options.isNotEmpty()
         PLAN -> c.agent == AgentKind.DSH
         else -> false

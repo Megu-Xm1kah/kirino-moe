@@ -1,7 +1,6 @@
 package ai.antigem.data.remote
 
 import android.content.Context
-import android.util.Base64
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -391,15 +390,13 @@ object HubMediaResolver {
     }
 
     /**
-     * Makes [rawUri] drawable: a bridge attachment or a file on the agent's machine (read through the AGY hub, or the
-     * bridge) is fetched once into the app cache and returned as a `file://` uri. Links, data uris and phone files come
+     * Fetches bridge attachments and host files through the bridge into the app cache.
+     * Links, data uris and phone files come
      * back as they are; on failure [rawUri] itself ("" for a bridge attachment).
      */
     suspend fun resolveMediaUri(
         context: Context,
         rawUri: String,
-        agyHubClient: AgyHubClient = AgyHubClient(),
-        hubUrl: String = ai.antigem.data.preferences.AuthPreferences.currentHubUrl,
         isBoxChat: Boolean = false
     ): String = withContext(Dispatchers.IO) {
         if (rawUri.isBlank()) return@withContext ""
@@ -438,37 +435,7 @@ object HubMediaResolver {
         downloadMutex.withLock {
             liveUri(key)?.let { return@withContext it }
 
-            // a file on the server / PC (Server mode, Connect to PC): the bridge reads it for every agent, while the AGY
-            // hub may not run there at all (only Antigravity uses it)
-            if (ai.antigem.data.preferences.AuthPreferences.currentRemoteMode) {
-                viaBridge(context, key)?.let { return@withContext it }
-            }
-
-            try {
-                val formattedUri = "file://$key"
-                Log.d("ANTI_MEDIA", "HubMediaResolver: Fetching $formattedUri from AGY Hub ($hubUrl)")
-                val res = agyHubClient.readFileAsBase64(formattedUri, hubUrl)
-                res.onSuccess { base64Data ->
-                    if (base64Data.isNotBlank()) {
-                        val ext = key.substringAfterLast('.', "jpg").lowercase()
-                        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "image/jpeg"
-                        val bytes = try { Base64.decode(base64Data, Base64.DEFAULT) } catch (_: Exception) { null }
-                        val stored = bytes?.let { storeBytes(context, key, it, mime) }
-                        if (stored != null) {
-                            Log.d("ANTI_MEDIA", "HubMediaResolver: cached $rawUri (${bytes?.size} bytes)")
-                            return@withContext stored
-                        }
-                    }
-                }.onFailure { err ->
-                    Log.w("ANTI_MEDIA", "HubMediaResolver: Failed to read file from hub: $rawUri: ${err.message}")
-                }
-            } catch (e: Exception) {
-                Log.e("ANTI_MEDIA", "HubMediaResolver: Error resolving media $rawUri: ${e.message}")
-            }
-            // the hub could not read it (not running, or not Antigravity's file): the bridge may
-            if (!ai.antigem.data.preferences.AuthPreferences.currentRemoteMode) {
-                viaBridge(context, key)?.let { return@withContext it }
-            }
+            viaBridge(context, key)?.let { return@withContext it }
         }
 
         return@withContext rawUri

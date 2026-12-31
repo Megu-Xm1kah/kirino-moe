@@ -3306,7 +3306,6 @@ internal fun chatActionGroups(
     val snackbarHostState = ai.antigem.ui.components.LocalSnackbarHostState.current
     val isClaudeConv = conv.agent == ai.antigem.domain.model.AgentKind.CLAUDE
     // Claude Code and OpenCode chats: renamed, exported and shared through claudeActions (routed by agent)
-    val isAgentConv = conv.agent != ai.antigem.domain.model.AgentKind.AGY
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     fun action(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color = muted, danger: Boolean = false, run: () -> Unit) =
         ChatAction(icon, label, tint, danger) {
@@ -3337,7 +3336,8 @@ internal fun chatActionGroups(
                     context = context,
                     conversationId = conv.id,
                     title = conv.title,
-                    loadAgentMessages = claudeActions?.takeIf { isAgentConv }?.let { a -> suspend { a.loadMessages(conv.id) } },
+                    loadAgentMessages = { requireNotNull(claudeActions).loadMessages(conv) },
+                    useBridgeArchive = conv.agent != ai.antigem.domain.model.AgentKind.AGY,
                     snackbarHostState = snackbarHostState
                 )
             }
@@ -3349,7 +3349,7 @@ internal fun chatActionGroups(
                     context = context,
                     conversationId = conv.id,
                     title = conv.title,
-                    loadAgentMessages = claudeActions?.takeIf { isAgentConv }?.let { a -> suspend { a.loadMessages(conv.id) } },
+                    loadAgentMessages = { requireNotNull(claudeActions).loadMessages(conv) },
                     format = ConversationExportHelper.ExportFormat.MARKDOWN,
                     snackbarHostState = snackbarHostState
                 )
@@ -3362,7 +3362,7 @@ internal fun chatActionGroups(
                     context = context,
                     conversationId = conv.id,
                     title = conv.title,
-                    loadAgentMessages = claudeActions?.takeIf { isAgentConv }?.let { a -> suspend { a.loadMessages(conv.id) } },
+                    loadAgentMessages = { requireNotNull(claudeActions).loadMessages(conv) },
                     format = ConversationExportHelper.ExportFormat.HTML,
                     snackbarHostState = snackbarHostState
                 )
@@ -4100,7 +4100,7 @@ fun SearchChatsDialog(
 
 /** Claude-specific chat actions for the sidebar (Claude chats are loaded and renamed through the bridge). */
 class ClaudeDrawerActions(
-    val loadMessages: suspend (String) -> List<ai.antigem.domain.model.ChatMessage>,
+    val loadMessages: suspend (ai.antigem.domain.model.Conversation) -> List<ai.antigem.domain.model.ChatMessage>,
     val rename: (String, String) -> Unit,
     /** Stops the chat's process (when idle) so its next message starts one with the current provider settings; the callback gets a message. */
     val restart: (String, (String) -> Unit) -> Unit,

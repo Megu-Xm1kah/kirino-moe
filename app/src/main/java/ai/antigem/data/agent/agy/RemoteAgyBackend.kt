@@ -1021,6 +1021,7 @@ class RemoteAgyBackend(
     private fun publishMessages(id: String, scope: CloudBoxScope, list: List<ChatMessage>) {
         if (attachedId != id || !boxScope.isCurrent(scope)) return
         val prev = _messages.value
+        if (list.isEmpty() && prev.any { it.conversationId == id }) return
         val prevSummaryId = prev.lastOrNull { it.conversationId == id && it.role == MessageRole.SUMMARY }?.id
         val nextSummaryId = list.lastOrNull { it.conversationId == id && it.role == MessageRole.SUMMARY }?.id
         if (prev.isNotEmpty() && nextSummaryId != null && nextSummaryId != prevSummaryId) {
@@ -1049,6 +1050,9 @@ class RemoteAgyBackend(
         val scope = boxScope.attach()
         attachedScope = scope
         _messages.value = CloudSnapshotCache.get(snapshotKey(scope.boxKey, id))?.messages.orEmpty()
+        if (_messages.value.isNotEmpty()) store.currentConversation.update {
+            if (it?.id == id) it.copy(readOnly = true) else it
+        }
         pendingIds.clear()
         attachedId = id
         pollJob?.cancel(); pollJob = null
@@ -1083,6 +1087,7 @@ class RemoteAgyBackend(
     }
 
     override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean {
+        if (store.currentConversation.value?.readOnly == true) return false
         if (content.isBlank() && attachments.isEmpty()) return false
         sendNow(content, attachments)
         return true
@@ -1090,7 +1095,7 @@ class RemoteAgyBackend(
 
     private fun sendNow(content: String, atts: List<ChatAttachment>) {
         val conv = store.currentConversation.value ?: return
-        if (conv.agent != AgentKind.AGY) return
+        if (conv.readOnly || conv.agent != AgentKind.AGY) return
         val text = content
         if (_isStreaming.value) {
             _conversationError.value = "AGY is still running this chat's turn."
@@ -1165,6 +1170,7 @@ class RemoteAgyBackend(
         pollJob?.cancel()
         pollJob = backendScope.launch {
             val transcript = AcpTranscript(id)
+            var history: List<AgyRemoteMessage>? = null
             var permissionSince = 0L
             var failures = 0
             var more = false
@@ -1177,11 +1183,19 @@ class RemoteAgyBackend(
                         runCatching { client.events(id, transcript.next, 0) }.onSuccess { page ->
                             if (attachedId != id || !boxScope.isCurrent(scope)) return@launch
                             transcript.applyPage(page)
+                            if (page.reset) history = null
+                            if (page.truncated && history == null) history = client.messages(id).getOrNull()
+                            if (attachedId != id || !boxScope.isCurrent(scope)) return@launch
                             more = page.more
                             if (!page.more) {
-                                publishMessages(id, scope, transcript.messages(page.busy))
+                                val tail = transcript.messages(page.busy)
+                                if (tail.isNotEmpty()) store.currentConversation.update {
+                                    if (it?.id == id && it.readOnly) it.copy(readOnly = false) else it
+                                }
+                                publishMessages(id, scope, history?.let { restoreAcpHistory(id, it, tail) } ?: tail)
                                 _permissions.value = page.permissions
                                 _pendingApprovals.value = approvalsOf(page.permissions)
+                                ai.antigem.data.attention.AttentionHub.onAcpPermissions(id, page.permissions)
                                 if (page.lastError.isNotBlank()) _conversationError.value = page.lastError
                             }
                         }.onFailure { more = false; _conversationError.value = it.message }

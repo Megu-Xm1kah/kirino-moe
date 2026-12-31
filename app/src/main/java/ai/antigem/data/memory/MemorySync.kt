@@ -5,7 +5,6 @@ import ai.antigem.data.agent.ChatCompletionMonitor
 import ai.antigem.data.checkpoint.ProjectCheckpoints
 import ai.antigem.data.files.AttachedFiles
 import ai.antigem.data.jarvis.JarvisPreferences
-import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.PromptExpansion
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ChatMessage
@@ -37,7 +36,6 @@ object MemorySync {
     private val lock = Mutex()
     private var started = false
     private lateinit var vm: ChatViewModel
-    private val hub by lazy { AgyHubClient() }
 
     /** chat id → what was sent last time (the same again: nothing to send). */
     private val lastSent = ConcurrentHashMap<String, Int>()
@@ -74,6 +72,7 @@ object MemorySync {
 
     /** Sends [c] to the bridge (no-op when memory is off for its agent or nothing changed). */
     suspend fun sync(c: Conversation) {
+        if (c.agent == AgentKind.AGY && (c.readOnly || (!vm.remoteAgyBackend.isBoxChat(c.id) && vm.agyBackend.isSavedHistory(c.id)))) return
         if (!AgentMemory.isOnFor(c.agent) || c.id.isBlank() || JarvisPreferences.isJarvisChat(c.id)) return
         val turns = turnsOf(messagesOf(c)).let { list ->
             // the chat's start date names its history file
@@ -117,7 +116,7 @@ object MemorySync {
 
     private suspend fun messagesOf(c: Conversation): List<ChatMessage> {
         // the chat on screen, when all of it is loaded (a long chat opens on its newest part: then read whole below)
-        if (vm.currentConversation.value?.id == c.id && !vm.hasOlderMessages(c.id)) vm.messages.value.takeIf { it.isNotEmpty() }?.let { return it }
+        if (c.agent != AgentKind.AGY && vm.currentConversation.value?.id == c.id && !vm.hasOlderMessages(c.id)) vm.messages.value.takeIf { it.isNotEmpty() }?.let { return it }
         return runCatching {
             when (c.agent) {
                 AgentKind.CLAUDE -> vm.loadClaudeMessages(c.id)
@@ -126,10 +125,7 @@ object MemorySync {
                 // on-device chats stay on the phone: never copied to the agents' shared history
                 AgentKind.LOCAL -> emptyList()
                 AgentKind.DSH -> vm.loadDshMessages(c.id)
-                AgentKind.AGY -> {
-                    val steps = hub.getCascadeTrajectorySteps(c.id).getOrNull().orEmpty()
-                    ai.antigem.domain.chat.TrajectoryEngine().ingestStepsDirect(steps, c.id)
-                }
+                AgentKind.AGY -> vm.agyWorkers.history(c.id)
             }
         }.getOrDefault(emptyList())
     }

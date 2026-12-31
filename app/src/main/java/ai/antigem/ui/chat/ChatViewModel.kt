@@ -247,6 +247,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     remoteCodexBackend, localBackend, dshBackend
                 ).flatMapTo(HashSet()) { backend -> backend.conversations.value.map { it.id } }
             },
+            boxIds = { remoteAgyBackend.boxChatIds.value },
             pin = { chat ->
                 when (chat.agent) {
                     AgentKind.OPENCODE -> dshPrefs.addBoxOpenCodeId(chat.id)
@@ -1173,6 +1174,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         else agyBackend.startPersistentStream(conversationId)
     }
     fun deleteConversation(id: String) {
+        if (!remoteAgyBackend.isBoxChat(id) && agyBackend.isSavedHistory(id)) return
         when (agentOf(id)) {
             AgentKind.CLAUDE -> claudeBackend.deleteConversation(id)
             // the Box pin is dropped by the remote backend only after the remote delete succeeds
@@ -2531,11 +2533,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // a running copy is removed once it has stopped (the bridge drops the partial file itself)
             if (job != null) job.invokeOnCompletion { delete() } else delete()
             return
-        }
-        if (target.path.isNotBlank() && !target.path.startsWith("content://") && !target.path.startsWith("/data/")) {
-            viewModelScope.launch(Dispatchers.IO) {
-                agyHubClient.deleteMediaArtifact(target.path)
-            }
         }
     }
 

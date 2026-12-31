@@ -32,6 +32,10 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
     private fun target(id: String, box: Boolean = vm.remoteAgyBackend.isBoxChat(id)) =
         Target(box, if (box) vm.dshPrefs.remoteUrl.value else AuthPreferences.currentBridgeHttpUrl, id)
 
+    private fun writableTarget(id: String) = target(id).also {
+        check(it.box || !vm.agyBackend.isSavedHistory(id)) { "Saved AGY history is read-only" }
+    }
+
     private fun Target.client(): RemoteAgyClient {
         check(this == target(id, box)) { "AGY host changed" }
         return if (box) vm.remoteAgyBackend.client else vm.agyBackend.client
@@ -44,6 +48,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
 
     // Reattach only previously active sessions listed by the same host. Never replay a prompt.
     fun recover(id: String) {
+        if (!vm.remoteAgyBackend.isBoxChat(id) && vm.agyBackend.isSavedHistory(id)) return
         val t = target(id)
         if (t !in watching && active.getBoolean(t.toString(), false)) watch(t)
     }
@@ -54,6 +59,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
 
     private fun publish(t: Target, state: WorkerStatus) {
         check(t == target(t.id)) { "AGY session target changed" }
+        ai.antigem.data.attention.AttentionHub.onAcpPermissions(t.id, state.pending)
         if (states.put(t, state)?.busy != state.busy) {
             val edit = active.edit()
             if (state.busy) edit.putBoolean(t.toString(), true) else edit.remove(t.toString())
@@ -94,6 +100,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
 
     suspend fun history(id: String): List<ChatMessage> = withContext(Dispatchers.Default) {
         val t = target(id)
+        if (!t.box && vm.agyBackend.isSavedHistory(id)) return@withContext vm.agyBackend.savedHistory(id)
         val transcript = AcpTranscript(id)
         var truncated = false
         var page: AcpPage
@@ -132,7 +139,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
     }
 
     suspend fun fork(id: String): String {
-        val t = target(id)
+        val t = writableTarget(id)
         val child = t.client().forkSession(id).getOrThrow()
         t.client()
         register(AgyRemoteSession(id = child, model = model(id)), t.box, id)
@@ -141,7 +148,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
     }
 
     suspend fun send(id: String, prompt: String, files: List<ChatAttachment>) {
-        val t = target(id)
+        val t = writableTarget(id)
         check(!refresh(t).busy) { "AGY is busy. Wait for the turn to finish." }
         t.client().prompt(id, prompt, files).getOrThrow()
         publish(t, WorkerStatus("running", emptyList()))
@@ -149,14 +156,14 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
     }
 
     suspend fun cancel(id: String) {
-        val t = target(id)
+        val t = writableTarget(id)
         if (!t.box) vm.agyBackend.clearQueue(id)
         t.client().cancel(id).getOrThrow()
         watch(t)
     }
 
     suspend fun switch(id: String, model: String, effort: String = "") {
-        val t = target(id)
+        val t = writableTarget(id)
         val result = t.client().setModel(id, model, effort).getOrThrow()
         check(t == target(id)) { "AGY session target changed" }
         val chosen = result.model.ifBlank { model }
@@ -164,7 +171,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
     }
 
     suspend fun respond(id: String, tool: String, key: String, approve: Boolean): Int {
-        val t = target(id)
+        val t = writableTarget(id)
         val requests = refresh(t).pending.filter {
             (tool.isBlank() || it.tool == tool) && (key.isBlank() || it.key == key)
         }

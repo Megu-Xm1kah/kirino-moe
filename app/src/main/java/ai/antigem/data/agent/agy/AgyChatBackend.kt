@@ -5,6 +5,7 @@ import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.agent.str
 import ai.antigem.data.preferences.*
+import ai.antigem.data.memory.MemoryBridgeClient
 import ai.antigem.data.remote.*
 import ai.antigem.domain.model.*
 import ai.antigem.ui.chat.PendingToolApproval
@@ -21,6 +22,9 @@ internal fun googleLoginUrl(raw: String?): String? = raw?.takeIf {
 }
 
 private const val CLOUD_ORCH_FORGOTTEN_KEY = "forgotten"
+
+internal fun MemoryBridgeClient.HistoryChat.isSavedAgyCandidate(excluded: Set<String>) =
+    agent == "agy" && chatId.isNotBlank() && chatId !in excluded
 
 class AgyChatBackend(
     private val application: Application,
@@ -206,6 +210,7 @@ class AgyChatBackend(
     }.stateIn(backendScope, SharingStarted.Eagerly, SystemConnectionState.Offline)
 
     private val registryIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private var otherOwners: () -> Set<String> = { emptySet() }
     private val summariesLock = Any()
     /** The daemon's cloud-orchestration registry client (started by [startCloudOrchSync]) and its pull loop. */
     private var cloudOrch: ai.antigem.data.remote.CloudOrchRegistryClient? = null
@@ -221,10 +226,12 @@ class AgyChatBackend(
     fun startCloudOrchSync(
         prefs: ai.antigem.data.agent.dsh.DshPreferences,
         otherChatIds: () -> Set<String>,
+        boxIds: () -> Set<String> = { emptySet() },
         pin: (Conversation) -> Unit = {},
         unpin: (String) -> Unit = {}
     ) {
         if (cloudOrchJob?.isActive == true) return
+        otherOwners = { otherChatIds() + boxIds() }
         cloudOrchForgotten.clear()
         cloudOrchForgotten += cloudOrchPrefs.getStringSet(CLOUD_ORCH_FORGOTTEN_KEY, emptySet()).orEmpty()
         val client = cloudOrch ?: ai.antigem.data.remote.CloudOrchRegistryClient(
@@ -490,13 +497,14 @@ class AgyChatBackend(
         ?: conversations.value.find { it.id == chatId }?.modelId?.takeIf { it.isNotBlank() }
 
     override suspend fun switchModelOf(id: String, modelId: String): Result<Unit> =
-        client.setModel(id, modelId).map { rememberChatModel(id, it.model.ifBlank { modelId }) }
+        if (isSavedHistory(id)) Result.failure(IllegalStateException("Saved AGY history is read-only"))
+        else client.setModel(id, modelId).map { rememberChatModel(id, it.model.ifBlank { modelId }) }
 
     override fun selectModel(modelId: String) {
         _selectedModelId.value = modelId
         pickedModelId = modelId
         val id = attached
-        if (id != null) {
+        if (id != null && !isSavedHistory(id)) {
             rememberChatModel(id, modelId)
             launchOperation { mutations.withLock { switchModelOf(id, modelId).getOrThrow() } }
         }
@@ -574,18 +582,51 @@ class AgyChatBackend(
             workspaceUri = HostFileUri.of(session.directory), isRunning = activeInstances.value.any { it.conversationId == session.id })
     }
 
+    internal fun isSavedHistory(id: String): Boolean {
+        fun saved(row: Conversation) = row.id == id && row.agent == AgentKind.AGY && row.readOnly
+        return id !in registryIds && (currentConversation.value?.let(::saved) == true || conversations.value.any(::saved))
+    }
+
+    internal suspend fun savedHistory(id: String): List<ChatMessage> {
+        val host = AuthPreferences.currentBridgeHttpUrl
+        val (chat, text) = MemoryBridgeClient.historyGet(id).getOrThrow()
+        check(host == AuthPreferences.currentBridgeHttpUrl && chat.chatId == id && chat.agent == "agy" &&
+            id !in otherOwners() && id !in registryIds) { "Saved AGY history target changed" }
+        return listOf(ChatMessage(id = "saved-$id", conversationId = id, role = MessageRole.ASSISTANT,
+            content = text, createdAt = chat.updated))
+    }
+
     override suspend fun refreshThreads() {
         val host = AuthPreferences.currentBridgeHttpUrl
-        val rows = client.sessions().getOrThrow()
+        val result = client.sessions()
+        currentCoroutineContext().ensureActive()
+        val rows = result.getOrNull().orEmpty()
+        val saved = if (rememberChoices && host == AuthPreferences.currentBridgeHttpUrl)
+            MemoryBridgeClient.historyList().getOrNull() else null
+        val excluded = (otherOwners() + registryIds + rows.map { it.id }).toMutableSet()
+        if (result.isFailure) {
+            if (saved == null) result.getOrThrow()
+            excluded.addAll(conversations.value.filterNot { it.readOnly }.map { it.id })
+        }
         if (host != AuthPreferences.currentBridgeHttpUrl) return
         synchronized(summariesLock) {
             val visible = rows.filterNot { local.getBoolean("hidden:${key(it.id)}", false) }.map(::conversationOf)
+            val archivedRows = saved?.mapNotNull { chat ->
+                val id = chat.chatId
+                if (!chat.isSavedAgyCandidate(excluded) || key(id) in unlisted ||
+                    local.getBoolean("hidden:${key(id)}", false)) return@mapNotNull null
+                Conversation(id = id, sessionId = id, title = local.getString("title:${key(id)}", null)
+                    ?: chat.title, createdAt = chat.started, updatedAt = chat.updated,
+                    archived = local.getBoolean("archive:${key(id)}", false), readOnly = true,
+                    workspaceUri = HostFileUri.of(chat.project))
+            }.orEmpty()
             visible.forEach { unlisted.remove(key(it.id)) }
             _conversations.update { old ->
-                (visible + old.filter { it.id in registryIds || it.id == attached || key(it.id) in unlisted })
+                (visible + archivedRows + old.filter { result.isFailure || (saved == null && it.readOnly) || it.id in registryIds || it.id == attached || key(it.id) in unlisted })
                     .distinctBy { it.id }.sortedByDescending { it.updatedAt }
             }
         }
+        result.getOrThrow()
         _hasReceivedInitialSync.value = true
     }
 
@@ -665,6 +706,7 @@ class AgyChatBackend(
     }
 
     fun terminateInstance(conversationId: String) {
+        if (isSavedHistory(conversationId)) return
         launchOperation { client.cancel(conversationId).getOrThrow() }
     }
 
@@ -691,6 +733,19 @@ class AgyChatBackend(
         val host = AuthPreferences.currentBridgeHttpUrl
         _isLoadingConversation.value = messages.value.isEmpty()
         reader = backendScope.launch {
+            if (currentConversation.value?.readOnly == true) {
+                try {
+                    val rows = savedHistory(id)
+                    ensureActive()
+                    if (attached == id && host == AuthPreferences.currentBridgeHttpUrl) publishHistory(rows)
+                } catch (e: Exception) {
+                    ensureActive()
+                    _conversationError.value = e.message
+                } finally {
+                    if (isActive && attached == id) _isLoadingConversation.value = false
+                }
+                return@launch
+            }
             val transcript = AcpTranscript(id)
             var history: List<AgyRemoteMessage>? = null
             var wait = 0
@@ -712,7 +767,9 @@ class AgyChatBackend(
                     wait = if (page.more) 0 else 25
                     if (page.more) continue
                     val finished = isStreaming.value && !page.busy
+                    if (attached != id || host != AuthPreferences.currentBridgeHttpUrl) break
                     publishHistory(rows)
+                    if (rememberChoices) ai.antigem.data.attention.AttentionHub.onAcpPermissions(id, page.permissions)
                     pendingApprovals.value = approvalsOf(page.permissions)
                     if (page.lastError.isNotBlank()) _conversationError.value = page.lastError
                     else if (page.truncated) _conversationError.value = "AGY truncated its event history. Older tool details may be missing."
@@ -730,6 +787,18 @@ class AgyChatBackend(
                     throw e
                 } catch (e: Exception) {
                     ensureActive()
+                    if (first && rememberChoices && messages.value.isEmpty() && host == AuthPreferences.currentBridgeHttpUrl) {
+                        val cached = runCatching { savedHistory(id) }.getOrNull()
+                        ensureActive()
+                        if (attached != id || host != AuthPreferences.currentBridgeHttpUrl) break
+                        if (!cached.isNullOrEmpty()) {
+                            _currentConversation.update { if (it?.id == id) it.copy(readOnly = true) else it }
+                            publishHistory(cached)
+                            _conversationError.value = "ACP could not open this chat. Showing saved history read-only."
+                            _isLoadingConversation.value = false
+                            return@launch
+                        }
+                    }
                     _conversationError.value = e.message
                     _isLoadingConversation.value = false
                     delay(3000)
@@ -766,6 +835,7 @@ class AgyChatBackend(
         if (content.isBlank() && attachments.isEmpty()) return false
         if (currentConversation.value == null) startNewChat()
         val row = currentConversation.value ?: return false
+        if (row.readOnly) return false
         if (row.agent != AgentKind.AGY || row.isCloud || unsupportedCloud) {
             unsupported("Google Remote Agents")
             return false
@@ -861,6 +931,7 @@ class AgyChatBackend(
     }
 
     override fun deleteConversation(id: String) {
+        if (isSavedHistory(id)) return
         launchOperation {
             if (!id.startsWith("draft-")) client.close(id).getOrThrow()
             // ACP close releases the live session. The CLI retains its transcript on disk.
@@ -871,6 +942,7 @@ class AgyChatBackend(
     }
 
     override fun forkConversation(id: String) {
+        if (isSavedHistory(id)) return
         launchOperation {
             val fork = client.forkSession(id).getOrThrow()
             refreshThreads()
