@@ -333,7 +333,7 @@ fun AgentToolCallCard(
             val compact = flat && metadata.outcome == ToolRowOutcome.SUCCESS && target.isNotBlank() &&
                 (isBash || isEditFile || isViewFile || isListDir) && range == null
             if (compact) {
-                Text(target, Modifier.weight(1f).semantics { contentDescription = actionPrefix },
+                Text(target, Modifier.weight(1f).semantics { contentDescription = "$actionPrefix $target" },
                     fontSize = 12.sp, fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (stats != null) Text(stats, Modifier.padding(start = 6.dp), fontSize = 11.sp, maxLines = 1)

@@ -169,8 +169,8 @@ internal fun StepWorkers(group: ChatFeedItem.StepGroup, modifier: Modifier = Mod
                 val rail = if (dispatch) summonBlue.readableAccentOn(MaterialTheme.colorScheme.background)
                     else timelineAccent(stepState(group.steps.last().block))
                 androidx.compose.foundation.layout.Column(
-                    Modifier.timelineBranch(rail.copy(alpha = 0.5f), above = true, below = group.connectedBelow, dispatch = dispatch)
-                        .padding(top = if (group.expanded) 8.dp else 2.dp, bottom = 6.dp)
+                    Modifier.timelineBranch(rail.copy(alpha = 0.5f), above = true, below = group.connectedBelow,
+                        dispatch = dispatch, expanded = group.expanded)
                 ) {
                     ChatMcpWorkers(group.key, session, workers)
                 }
@@ -241,8 +241,8 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         if (commands > 0) add(plural(commands, labels.command, labels.commands))
     }
     val detail = when {
-        summary.failed > 0 -> calls.lastOrNull { it.outcome == ToolRowOutcome.FAILED }?.summary.orEmpty()
         group.live -> liveText.orEmpty()
+        summary.failed > 0 -> calls.lastOrNull { it.outcome == ToolRowOutcome.FAILED }?.summary.orEmpty()
         group.id.startsWith("tools_") -> rows.lastOrNull()?.summary.orEmpty()
         categories.isNotEmpty() -> categories.joinToString("  ·  ")
         rows.isEmpty() || metrics.toolCount == 0 -> ""
@@ -636,10 +636,14 @@ internal fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>, project: St
     return null
 }
 
-private fun Modifier.timelineBranch(rail: Color, above: Boolean, below: Boolean, dispatch: Boolean) =
-    drawBehind {
+private fun Modifier.timelineBranch(rail: Color, above: Boolean, below: Boolean, dispatch: Boolean, expanded: Boolean): Modifier {
+    val top = if (expanded) 8.dp else 2.dp
+    val bottom = 6.dp
+    return drawBehind {
         val x = stepRailX()
-        val y = minOf(center.y, 24.dp.toPx())
+        // Match workerTimelineNode's anchor in the padded child's coordinates.
+        val childHeight = (size.height - top.roundToPx() - bottom.roundToPx()).coerceAtLeast(0f)
+        val y = top.roundToPx() + minOf(childHeight / 2f, 24.dp.toPx())
         val point = Offset(x, y)
         val stroke = 1.5.dp.toPx()
         if (above) drawLine(rail, Offset(x, 0f), point, stroke)
@@ -648,7 +652,8 @@ private fun Modifier.timelineBranch(rail: Color, above: Boolean, below: Boolean,
         val dx = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) -length else length
         drawLine(rail, point, Offset(x + dx.toPx(), y), stroke)
         if (!dispatch) drawCircle(rail.copy(alpha = 0.95f), 3.dp.toPx(), point)
-    }.padding(start = 30.dp)
+    }.padding(start = 30.dp, top = top, bottom = bottom)
+}
 
 @Composable
 internal fun Modifier.stepTimeline(item: ChatFeedItem, joined: Boolean = false, hasWorkers: Boolean = false): Modifier {
