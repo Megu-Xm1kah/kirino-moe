@@ -26,6 +26,20 @@ class ToolRowGroupingTest {
         assertFalse(groupToolRows(listOf(item(1), item(2), item(4))).any { it.grouped })
     }
 
+    @Test fun feedTogglePreservesOriginalKeysAndRailOnExpansion() {
+        val feed = (0..2).map { item(it).copy(timelineEnd = it == 2) }
+        assertSame(feed, feed.foldToolRuns(false, emptySet()))
+        val header = feed.foldToolRuns(true, emptySet()).single() as ChatFeedItem.StepGroup
+        assertTrue(header.connectedAbove)
+        assertFalse(header.connectedBelow)
+        assertFalse(header.expanded)
+        val opened = feed.foldToolRuns(true, setOf(header.key))
+        assertEquals(header.copy(expanded = true), opened.first())
+        assertEquals(feed, opened.drop(1))
+        val standalone = (0..2).map { item(it) }.foldToolRuns(true, emptySet())
+        assertFalse((standalone.single() as ChatFeedItem.StepGroup).connectedAbove)
+    }
+
     @Test fun failuresApprovalsAndInteractiveCardsBreakRuns() {
         val middle = call(2)
         val boundaries = listOf("RUNNING", "PENDING_APPROVAL", "AWAITING_CHOICE", "FAILED", "REJECTED",
@@ -33,6 +47,7 @@ class ToolRowGroupingTest {
             listOf(ToolType.MCP, ToolType.ASK_CHOICE, ToolType.GENERATE_IMAGE, ToolType.SYSTEM_NOTIFICATION,
                 ToolType.UNKNOWN).map { middle.copy(toolType = it) } +
             listOf(middle.copy(exitCode = 2), middle.copy(linkedConversationId = "child"),
+                middle.copy(toolType = ToolType.VIEW_FILE, detailPending = true, filePath = "/repo/photo.PNG"),
                 middle.copy(output = "file:///preview.png"))
         for (barrier in boundaries) {
             val feed = listOf(item(0), item(1), item(2, barrier), item(3), item(4))

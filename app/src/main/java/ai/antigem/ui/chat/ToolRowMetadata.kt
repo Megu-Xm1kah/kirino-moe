@@ -9,8 +9,15 @@ import ai.antigem.ui.components.toolCallHeadline
 
 internal enum class ToolRowOutcome { SUCCESS, NO_MATCHES, FAILED, STOPPED, WAITING, RUNNING, UNKNOWN }
 
+internal val deferredImageExtensions = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
+
 internal data class ToolDiffTotals(val additions: Int, val deletions: Int)
-internal data class ToolFileDiff(val path: String?, val totals: ToolDiffTotals)
+internal data class ToolFileDiff(
+    val path: String?, val totals: ToolDiffTotals, val firstLine: Int, val endExclusive: Int
+) {
+    fun patch(output: String): String = output.lineSequence().drop(firstLine)
+        .take(endExclusive - firstLine).joinToString("\n")
+}
 
 /** Null totals mean that the producer did not supply a complete, recognizable patch. */
 internal data class ToolRowMetadata(
@@ -89,17 +96,24 @@ internal fun toolRowMetadata(call: ToolCall, project: String? = null): ToolRowMe
     val headline = if (path != null && call.filePath == null && type == ToolType.VIEW_FILE)
         call.copy(filePath = path, command = path + (range?.let { " (lines " + it.first + "-" + it.last + ")" } ?: ""))
     else call
-    val ordinary = when (type) {
+    return ToolRowMetadata(call, target, toolCallHeadline(headline, project), first, last, outcome,
+        words == null, aggregate, files, canGroupTool(call, outcome))
+}
+
+// Feed folding needs only eligibility. Defer path, shell and patch parsing until a row is shown.
+internal fun canGroupTool(call: ToolCall, outcome: ToolRowOutcome = outcomeOf(call)): Boolean {
+    val ordinary = when (call.toolType) {
         ToolType.VIEW_FILE, ToolType.EDIT_FILE, ToolType.BASH, ToolType.FIND, ToolType.GREP_SEARCH,
         ToolType.LIST_DIR, ToolType.READ_URL, ToolType.SEARCH_WEB, ToolType.MATH -> true
         else -> false
     }
-    val groupable = ordinary && outcome == ToolRowOutcome.SUCCESS && !aggregate && call.id.isNotBlank() &&
+    return ordinary && outcome == ToolRowOutcome.SUCCESS && call.id.isNotBlank() &&
+        call.name != "files_changed" && !(call.id.startsWith("turn_diff_") && call.interactionType == "codex") &&
         call.questionnaire == null && call.linkedConversationId == null && call.images.isEmpty() &&
+        !(call.detailPending && call.toolType == ToolType.VIEW_FILE &&
+            call.filePath?.substringAfterLast('.', "")?.lowercase() in deferredImageExtensions) &&
         call.name != "system_notice" && !isPreviewImageUri(call.output, call.name) &&
         !(call.output.startsWith("file://") && imagePath.matches(call.output))
-    return ToolRowMetadata(call, target, toolCallHeadline(headline, project), first, last, outcome,
-        words == null, aggregate, files, groupable)
 }
 
 private val hunkHeader = Regex("""@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@.*""")
@@ -121,11 +135,14 @@ private fun parseToolPatch(call: ToolCall, fallback: String?): List<ToolFileDiff
     var context = false
     val codex = call.interactionType == "codex"
     val hub = call.interactionType == "permission" || call.trajectoryId != null
+    var start = 0
+    var lineIndex = 0
     fun finish(): Boolean {
         if (oldLeft != 0 || newLeft != 0 || oldPath != null || added + removed == 0) return false
         if (!hunk && (git || headers || !(hub || call.createdFile && removed == 0 ||
                 codex && !context && (added == 0 || removed == 0)))) return false
-        files += ToolFileDiff(path, ToolDiffTotals(added, removed))
+        files += ToolFileDiff(path, ToolDiffTotals(added, removed), start, lineIndex)
+        start = lineIndex
         added = 0
         removed = 0
         hunk = false
@@ -136,7 +153,7 @@ private fun parseToolPatch(call: ToolCall, fallback: String?): List<ToolFileDiff
     for (line in call.output.removeSuffix("\n").removeSuffix("\r").lineSequence()) {
         val inside = oldLeft > 0 || newLeft > 0
         when {
-            line == "\\ No newline at end of file" -> continue
+            line == "\\ No newline at end of file" -> Unit
             line.startsWith("▸ ") || line.startsWith("diff --git ") -> {
                 if ((section || hunk || added + removed > 0 || headers || oldPath != null) && !finish()) return emptyList()
                 git = line.startsWith("diff --git ")
@@ -165,7 +182,7 @@ private fun parseToolPatch(call: ToolCall, fallback: String?): List<ToolFileDiff
             }
             git && !headers && (line.startsWith("index ") || line.startsWith("new file mode ") ||
                 line.startsWith("deleted file mode ") || line.startsWith("old mode ") || line.startsWith("new mode ") ||
-                line.startsWith("similarity index ") || line.startsWith("rename from ") || line.startsWith("rename to ")) -> continue
+                line.startsWith("similarity index ") || line.startsWith("rename from ") || line.startsWith("rename to ")) -> Unit
             else -> {
                 if (oldPath != null || hunk && !inside || headers && !hunk) return emptyList()
                 when (line.firstOrNull()) {
@@ -177,6 +194,7 @@ private fun parseToolPatch(call: ToolCall, fallback: String?): List<ToolFileDiff
                 if (oldLeft < 0 || newLeft < 0) return emptyList()
             }
         }
+        lineIndex++
     }
     return if (finish()) files else emptyList()
 }

@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -89,6 +90,27 @@ import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
 import ai.antigem.ui.components.toolCallHeadline
 
+internal val LocalFlatToolRow = androidx.compose.runtime.compositionLocalOf { false }
+
+@Composable
+internal fun Modifier.activitySurface(tint: Color = MaterialTheme.colorScheme.onSurface): Modifier {
+    val shape = RoundedCornerShape(12.dp)
+    return clip(shape).background(tint.copy(alpha = 0.045f))
+        .border(1.dp, tint.copy(alpha = 0.12f), shape)
+}
+
+@Composable
+internal fun diffCounts(totals: ToolDiffTotals): androidx.compose.ui.text.AnnotatedString {
+    val surface = MaterialTheme.colorScheme.surface
+    val green = Color(0xFF168044).readableAccentOn(surface)
+    val red = Color(0xFFCC3434).readableAccentOn(surface)
+    return buildAnnotatedString {
+        withStyle(SpanStyle(color = green)) { append("+${totals.additions}") }
+        withStyle(SpanStyle(color = red)) { append(" −${totals.deletions}") }
+    }
+}
+
+
 /**
  * The live clock ticks separately. Frame updates affect drawing only.
  */
@@ -123,6 +145,12 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
 private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier, hasWorkers: Boolean = false) {
     val project = LocalChatWorkspace.current
     val summary = remember(group.steps, project) { summarize(group.steps, project) }
+    // A streaming tail changes the group without changing earlier (possibly large) patches.
+    val rows = group.steps.mapNotNull { step ->
+        val call = (step.block as? MarkdownBlock.AgentTool)?.toolCall ?: return@mapNotNull null
+        remember(call, project) { toolRowMetadata(call, project) }
+    }
+    val metrics = remember(rows, summary.thoughts) { summarizeToolRows(rows, summary.thoughts) }
     val liveText = remember(group.live, group.steps, project) {
         if (group.live) liveStepLabel(group.steps, project) else null
     }
@@ -161,10 +189,28 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         StepNode.Failed -> L.common.failed
         StepNode.Done -> L.common.done
     }
-    val detail = if (group.expanded) "" else liveText ?: summary.latest
+    val detail = when {
+        group.id.startsWith("tools_") -> rows.lastOrNull()?.summary.orEmpty()
+        group.expanded -> ""
+        else -> liveText ?: summary.latest
+    }
+    val totals = metrics.totals?.let { diffCounts(it) }
     val title = buildAnnotatedString {
-        if (summary.failed > 0) withStyle(SpanStyle(color = errorColor)) {
-            append("${summary.failed} ${L.common.failed}")
+        if (totals != null) append(totals)
+        for ((outcome, count) in metrics.outcomes.entries.sortedBy { if (it.key == ToolRowOutcome.FAILED) 0 else 1 }) {
+            val label = when (outcome) {
+                ToolRowOutcome.SUCCESS -> L.common.done
+                ToolRowOutcome.FAILED -> L.common.failed
+                ToolRowOutcome.NO_MATCHES -> L.files.fileExplorer.noMatches
+                ToolRowOutcome.STOPPED -> L.common.stopped
+                ToolRowOutcome.WAITING -> L.drawer.chatHistoryDrawer.needsYou
+                ToolRowOutcome.RUNNING -> L.common.running
+                ToolRowOutcome.UNKNOWN -> continue
+            }
+            if (length > 0) append("  ·  ")
+            withStyle(SpanStyle(color = if (outcome == ToolRowOutcome.FAILED) errorColor else mutedColor)) {
+                append("$count $label")
+            }
         }
         if (detail.isNotBlank()) withStyle(SpanStyle(color = androidx.compose.ui.graphics.lerp(mutedColor, textColor, 0.22f))) {
             if (length > 0) append("  ·  ")
@@ -200,15 +246,19 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
                 val y = nodeY.floatValue
                 if (group.connectedAbove) timelineLine(accent, x, 0f, y - radius, phase?.floatValue)
                 if (hasWorkers || group.expanded || group.connectedBelow) timelineLine(accent, x, y + radius, size.height, phase?.floatValue)
+                val dx = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) 1f else -1f
+                drawLine(accent.copy(alpha = 0.5f), Offset(x + dx * radius, y),
+                    Offset(x + dx * 12.dp.toPx(), y), 1.5.dp.toPx())
                 val at = Offset(x, y)
                 if (strength > 0f) {
                     drawCircle(liveColor.copy(alpha = strength * (0.08f + 0.08f * pulse)), radius + (1.8f + 1.4f * pulse).dp.toPx(), at)
                 }
                 drawStepNode(node, at, radius, accent, tealColor, turn)
             }
+            .padding(start = 24.dp, top = 2.dp, bottom = 2.dp)
             .a11yMinTouchTarget(LocalTalkBackOn.current)
-            .heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .heightIn(min = 40.dp)
+            .activitySurface(if (node == StepNode.Done) textColor else accent)
             .clickable(
                 onClickLabel = if (group.expanded) L.chat.stepGroupPill.hideSteps else L.chat.stepGroupPill.showSteps,
                 role = Role.Button,
@@ -225,14 +275,21 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
             val highlight = Color(0xFF16A34A).readableAccentOn(background)
             val enabled = spin && LocalLifecycleOwner.current.lifecycle.currentStateFlow
                 .collectAsState().value == Lifecycle.State.RESUMED
-            LiveCount(group.key, summary.tools, true, enabled, textStyle, highlight, background)
-            LiveCount(group.key, summary.thoughts, false, enabled, textStyle, highlight, background)
+            if (metrics.toolCount == 0 && summary.tools > 0) {
+                Text(L.components.agentToolCallCard.filesChanged, Modifier.layoutId(Slot.Tools),
+                    style = textStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else LiveCount(group.key, metrics.toolCount, true, enabled, textStyle, highlight, background)
+            if (summary.thoughts > 0) LiveCount(group.key, summary.thoughts, false, enabled, textStyle, highlight, background)
+            else Spacer(Modifier.layoutId(Slot.Thoughts).size(0.dp))
             if (group.startedAt > 0) {
                 if (group.live) WorkingClock(group.startedAt, mutedStyle)
                 else if (group.endedAt > group.startedAt) {
                     Text(formatDuration(group.endedAt - group.startedAt), Modifier.layoutId(Slot.Time),
                         style = mutedStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            } else metrics.summedDurationMs?.takeIf { it > 0 }?.let {
+                Text("Σ " + formatDuration(it), Modifier.layoutId(Slot.Time),
+                    style = mutedStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Icon(Icons.Default.KeyboardArrowDown, null, tint = mutedColor,
                 modifier = Modifier.layoutId(Slot.Arrow).size(14.dp).graphicsLayer {
@@ -246,22 +303,22 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
     ) { children, constraints ->
         val slots = children.associateBy { it.layoutId }
         val width = constraints.maxWidth
-        val start = 30.dp.roundToPx()
+        val start = 8.dp.roundToPx()
         val body = (width - start).coerceAtLeast(0)
         val loose = constraints.copy(minWidth = 0, minHeight = 0, maxWidth = body)
         val arrow = slots.getValue(Slot.Arrow).measure(loose)
         val header = (body - arrow.width - 4.dp.roundToPx()).coerceAtLeast(0)
         val time = slots[Slot.Time]?.measure(loose.copy(maxWidth = if (group.live) header else header / 2))
         val gap = 8.dp.roundToPx()
-        val padding = 4.dp.roundToPx()
+        val padding = 6.dp.roundToPx()
         val titleSlot = slots[Slot.Title]
         val tools = slots.getValue(Slot.Tools).measure(loose.copy(maxWidth = header))
         val thoughts = slots.getValue(Slot.Thoughts).measure(loose.copy(maxWidth = header))
         val action = titleSlot?.measure(loose)
         val actionHeight = action?.height ?: 0
         // Keep the arrow on line one. Flow whole counters and the clock only when necessary.
-        val split = tools.width + gap + thoughts.width > header
-        val used = if (split) thoughts.width else tools.width + gap + thoughts.width
+        val split = thoughts.width > 0 && tools.width + gap + thoughts.width > header
+        val used = if (split) thoughts.width else tools.width + (if (thoughts.width > 0) gap + thoughts.width else 0)
         val wrapTime = time != null && used + gap + time.width > header
         val first = maxOf(arrow.height, tools.height, if (split) 0 else thoughts.height,
             if (split || wrapTime) 0 else time?.height ?: 0)
@@ -269,7 +326,7 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         val rows = first + second + if (wrapTime) time?.height ?: 0 else 0
         val height = maxOf(constraints.minHeight, rows + actionHeight + padding * 2)
         val top = (height - rows - actionHeight) / 2
-        nodeY.floatValue = top + first / 2f
+        nodeY.floatValue = 2.dp.toPx() + top + first / 2f
         layout(width, height) {
             tools.placeRelative(start, top + (first - tools.height) / 2)
             arrow.placeRelative(width - arrow.width, top + (first - arrow.height) / 2)
@@ -547,7 +604,11 @@ internal fun Modifier.stepTimeline(item: ChatFeedItem): Modifier {
     return drawBehind {
         val x = stepRailX(if (footer) 16.dp else 0.dp)
         // Row, MarkdownBlockView, accordion and header insets, then half the disclosure icon.
-        val y = if (thought) minOf(center.y, (2 + 4 + 2 + 3 + 7.5f).dp.toPx()) else center.y
+        val y = when {
+            thought -> minOf(center.y, (2 + 4 + 2 + 3 + 7.5f).dp.toPx())
+            branch -> minOf(center.y, 22.dp.toPx())
+            else -> center.y
+        }
         val bottom = when {
             !end -> size.height
             thought -> maxOf(y, size.height - 12.dp.toPx())

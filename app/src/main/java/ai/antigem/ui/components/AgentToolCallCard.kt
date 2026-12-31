@@ -59,16 +59,17 @@ import ai.antigem.domain.model.ToolCall
 import ai.antigem.domain.model.ToolType
 import ai.antigem.theme.*
 import ai.antigem.i18n.L
+import ai.antigem.ui.chat.LocalFlatToolRow
+import ai.antigem.ui.chat.activitySurface
+import ai.antigem.ui.chat.diffCounts
+import ai.antigem.ui.chat.deferredImageExtensions
+import ai.antigem.ui.chat.toolRowMetadata
+import ai.antigem.ui.chat.ToolFileDiff
+import ai.antigem.ui.chat.ToolRowOutcome
 
 private val IMAGE_FILE_REGEX = Regex(".*\\.(png|jpe?g|webp|gif)(\\?.*)?$", RegexOption.IGNORE_CASE)
-// image files whose read counts toward the header's picture badge before the step's detail is loaded
-private val BADGE_IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
 
-/**
- * Clean, professional inline tool call component matching Cursor & Claude developer UI.
- * Rendered without heavy bordered boxes — features an animated frontend chevron (->), status icon,
- * concise action description, and smoothly expandable terminal stdout output.
- */
+/** Shared disclosure row. Raw output and interactive controls stay with the original call. */
 @Composable
 fun AgentToolCallCard(
     toolCall: ToolCall,
@@ -126,6 +127,10 @@ fun AgentToolCallCard(
     }
     // the file or folder of a file card, shortened (relative to the chat's project, "~/…" in the home folder)
     val project = LocalChatWorkspace.current
+    val metadata = remember(toolCall, project) { toolRowMetadata(toolCall, project) }
+    var selectedDiff by remember(toolCall) { mutableStateOf<ToolFileDiff?>(null) }
+    val flat = LocalFlatToolRow.current && toolCall.linkedConversationId == null && !isSystemNotice &&
+        metadata.outcome != ToolRowOutcome.WAITING
     val shownPath = remember(toolCall.filePath, project) {
         toolCall.filePath?.takeIf { isViewFile || isEditFile || isListDir || isGrep || isFind }?.let { splitPath(shortPath(it, project)) }
     }
@@ -179,7 +184,7 @@ fun AgentToolCallCard(
         when {
             shownImages.isNotEmpty() -> shownImages.size
             isViewFile && toolCall.detailPending && isSuccess &&
-                toolCall.filePath?.substringAfterLast('/')?.substringAfterLast('.', "")?.lowercase() in BADGE_IMAGE_EXTS -> 1
+                toolCall.filePath?.substringAfterLast('/')?.substringAfterLast('.', "")?.lowercase() in deferredImageExtensions -> 1
             else -> 0
         }
     }
@@ -226,44 +231,31 @@ fun AgentToolCallCard(
         label = "tool_chevron_rotation"
     )
 
+    val tint = when (metadata.outcome) {
+        ToolRowOutcome.FAILED, ToolRowOutcome.STOPPED -> windowColors.danger
+        ToolRowOutcome.WAITING -> windowColors.warning
+        ToolRowOutcome.RUNNING -> windowColors.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .then(
-                if (hasComponentStyle) Modifier.componentMaterial("tools", RoundedCornerShape(8.dp), windowColors.terminalBg)
-                else Modifier
-            )
+        modifier = modifier.fillMaxWidth().then(when {
+            flat -> Modifier.background(tint.copy(alpha = 0.045f))
+            hasComponentStyle -> Modifier.componentMaterial("tools", RoundedCornerShape(12.dp), windowColors.terminalBg)
+            else -> Modifier.activitySurface(tint)
+        })
     ) {
-        // Flat, borderless single-line Header Row
+        if (flat) HorizontalDivider(thickness = 0.5.dp, color = tint.copy(alpha = 0.14f))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .a11yMinTouchTarget(LocalTalkBackOn.current)
                 .heightIn(min = 40.dp)
-                .clip(RoundedCornerShape(8.dp))
-                // a quiet hairline, so a stack of tool rows reads as one calm column
-                .then(
-                    if (hasComponentStyle) Modifier
-                    else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-                )
                 // TalkBack: "Expanded" / "Collapsed", and "double-tap to expand / collapse"
                 .semantics { stateDescription = if (isExpanded) L.components.a11y.expanded else L.components.a11y.collapsed }
                 .clickable(onClickLabel = if (isExpanded) L.common.collapse else L.common.expand) { ToolCallExpansionCache.setExpanded(toolCall, !isExpanded) }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Frontend Expand Chevron (-> / rotating arrow)
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                // the row says Expanded / Collapsed
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                modifier = Modifier
-                    .size(16.dp)
-                    .rotate(rotation)
-            )
-
-            Spacer(modifier = Modifier.width(4.dp))
 
             val isTimer = toolCall.command.contains("timer", ignoreCase = true) || toolCall.command.contains("schedule", ignoreCase = true)
             val toolIcon = when {
@@ -329,31 +321,33 @@ fun AgentToolCallCard(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            // Action Verb
-            Text(
-                text = actionPrefix,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = actionColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // Command / Target argument
-            Text(
-                text = chatDetail,
-                fontFamily = if (isBash || (isMcp && chatAction == null) || isViewFile || isEditFile) FontFamily.Monospace else FontFamily.Default,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Normal,
-                color = androidx.compose.ui.graphics.lerp(
-                    MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.onSurface, 0.22f
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            val path = metadata.target?.takeIf { isViewFile || isEditFile || isListDir }
+            val target = remember(path, project, chatDetail) {
+                path?.let { splitPath(shortPath(it, project)).second.ifBlank { it } }
+                    ?: chatDetail.lineSequence().firstOrNull().orEmpty()
+            }
+            val range = metadata.lineRange
+            val stats = metadata.totals?.let { diffCounts(it) }
+            val rich = stats != null || range != null || isFailed || isPendingApproval || noMatches
+            Column(Modifier.weight(1f)) {
+                val primary = buildAnnotatedString {
+                    append(target.ifBlank { actionPrefix })
+                    if (!rich && target.isNotBlank()) {
+                        withStyle(SpanStyle(color = actionColor, fontWeight = FontWeight.Normal)) {
+                            append("  ·  $actionPrefix")
+                        }
+                    }
+                }
+                Text(primary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (rich) {
+                    Text(buildAnnotatedString {
+                        if (stats != null) { append(stats); append("  ") }
+                        if (range != null) append("${range.first}–${range.last}  ")
+                        append(actionPrefix)
+                    }, color = actionColor, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
 
             // Pristine Circular Terminate (Stop) Button while Running
             if (isRunning && onTerminate != null && isBash) {
@@ -438,6 +432,9 @@ fun AgentToolCallCard(
                     )
                 }
             }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp).rotate(rotation))
         }
 
         // Always-visible Image Preview for Generate Image tool (once generated)
@@ -608,6 +605,23 @@ fun AgentToolCallCard(
                     fontWeight = FontWeight.SemiBold,
                     color = windowColors.primary
                 )
+            }
+        }
+
+        if (isExpanded && metadata.files.isNotEmpty()) {
+            metadata.files.forEach { file ->
+                val label = file.path?.let { shortPath(it, project) } ?: toolCall.command
+                Row(
+                    Modifier.fillMaxWidth().a11yMinTouchTarget(LocalTalkBackOn.current)
+                        .clickable(role = Role.Button) { selectedDiff = file }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(label, Modifier.weight(1f), fontSize = 12.sp, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(diffCounts(file.totals), fontSize = 11.sp, maxLines = 1)
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.padding(start = 6.dp).size(14.dp))
+                }
             }
         }
 
@@ -825,6 +839,15 @@ fun AgentToolCallCard(
         }
     }
 
+    selectedDiff?.let { file ->
+        CompositionLocalProvider(ai.antigem.ui.components.feedselect.LocalFeedItem provides null) {
+            ToolOutputDialog(
+                title = file.path ?: toolCall.command,
+                output = remember(toolCall.output, file) { file.patch(toolCall.output) },
+                onDismiss = { selectedDiff = null }
+            )
+        }
+    }
     if (showFullOutput) {
         // a window of its own: never part of the chat's text selection (it has its own)
         androidx.compose.runtime.CompositionLocalProvider(ai.antigem.ui.components.feedselect.LocalFeedItem provides null) {

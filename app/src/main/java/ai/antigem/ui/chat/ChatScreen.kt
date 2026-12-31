@@ -753,6 +753,7 @@ fun ChatScreen(
     val groupChatsByWorkspace by viewModel.groupChatsByWorkspace.collectAsStateWithLifecycle()
     val groupAgentSteps by viewModel.groupAgentSteps.collectAsStateWithLifecycle()
     val groupStepsMin by viewModel.groupStepsMin.collectAsStateWithLifecycle()
+    val consecutiveTools by viewModel.groupConsecutiveTools.collectAsStateWithLifecycle()
     val showMessageStats by viewModel.showMessageStats.collectAsStateWithLifecycle()
     val showArchivedChats by viewModel.showArchivedChats.collectAsStateWithLifecycle()
     val chatHeaderItems by viewModel.chatHeaderItems.collectAsStateWithLifecycle()
@@ -1870,8 +1871,9 @@ fun ChatScreen(
     val rowMessages = feedSnapshot?.messages ?: emptyList()
     val feedNotReady = feedSnapshot == null && messages.isNotEmpty()
     // folding steps into pills parses nothing: done here, so opening or closing a pill is instant
-    val feedItems = remember(feedSnapshot, groupAgentSteps, groupStepsMin, expandedStepGroups) {
+    val feedItems = remember(feedSnapshot, groupAgentSteps, groupStepsMin, expandedStepGroups, consecutiveTools) {
         StepGroups.apply(feedSnapshot?.rows ?: emptyList(), groupAgentSteps, groupStepsMin, expandedStepGroups, rowMessages)
+            .foldToolRuns(consecutiveTools, expandedStepGroups)
     }
     // debug timing (CHAT_PERF): the first frame with rows of a chat just opened
     if (ChatPerf.on && feedItems.isNotEmpty()) SideEffect { ChatPerf.frame(convKey, feedItems.size) }
@@ -6513,6 +6515,7 @@ private fun StudioChatPreview(vm: ChatViewModel, interactive: Boolean) {
     val hideHeader by vm.chatHeaderHidden.collectAsStateWithLifecycle()
     val grouped by vm.groupAgentSteps.collectAsStateWithLifecycle()
     val minimum by vm.groupStepsMin.collectAsStateWithLifecycle()
+    val consecutive by vm.groupConsecutiveTools.collectAsStateWithLifecycle()
     val stats by vm.showMessageStats.collectAsStateWithLifecycle()
     val fontScale by vm.chatFontScale.collectAsStateWithLifecycle(initialValue = 1f)
     val remote by vm.activeRemoteTarget.collectAsStateWithLifecycle()
@@ -6556,8 +6559,10 @@ private fun StudioChatPreview(vm: ChatViewModel, interactive: Boolean) {
                 snapshot = withContext(Dispatchers.Default) { FeedSnapshot.build(request) }
             }
         }
-        val rows = remember(snapshot, grouped, minimum) {
-            StepGroups.apply(snapshot?.rows.orEmpty(), grouped, minimum, emptySet(), snapshot?.messages.orEmpty())
+        val expanded = groups.keys.toSet()
+        val rows = remember(snapshot, grouped, minimum, consecutive, expanded) {
+            StepGroups.apply(snapshot?.rows.orEmpty(), grouped, minimum, expanded, snapshot?.messages.orEmpty())
+                .foldToolRuns(consecutive, expanded)
         }
         val list = remember(rows.isEmpty()) { LazyListState(rows.size) }
         val latch = remember { object : NestedScrollConnection {} }
@@ -6860,6 +6865,7 @@ private fun ChatFeedSection(
                             // media and the rest take no part.
                             val island = feedItem.block is MarkdownBlock.AgentTool
                             CompositionLocalProvider(
+                                LocalFlatToolRow provides (island && feedItem.timelineEnd != null),
                                 ai.antigem.ui.components.LocalWebViewSlot provides feedItem.key,
                                 LocalFeedItem provides if (island || feedItem.block.isFeedText) feedItem.key else null,
                                 LocalFeedIsland provides if (island) feedItem.key else null

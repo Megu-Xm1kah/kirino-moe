@@ -45,6 +45,8 @@ class ToolRowMetadataTest {
         val call = edit(patch, "opencode").copy(filePath = null)
         val row = toolRowMetadata(call)
         assertEquals(listOf("src/a.kt", "dir/b.kt"), row.files.map { it.path })
+        assertEquals(patch.substringBefore("\n▸ dir"), row.files.first().patch(patch))
+        assertEquals("▸ dir" + patch.substringAfter("\n▸ dir"), row.files.last().patch(patch))
         assertEquals(ToolDiffTotals(2, 1), row.files.first().totals)
         assertEquals(ToolDiffTotals(3, 2), row.totals)
         for (partial in listOf(patch.substringBeforeLast("\n"), patch + "\n▸ empty", patch + "\n+extra",
@@ -71,6 +73,8 @@ class ToolRowMetadataTest {
         assertTrue(aggregate.isTurnDiff)
         assertFalse(aggregate.canGroup)
         assertEquals(listOf("a.kt", "b.kt"), aggregate.files.map { it.path })
+        assertEquals(git.substringBefore("\ndiff --git"), aggregate.files.first().patch(git))
+        assertEquals("diff --git" + git.substringAfter("\ndiff --git").trimEnd(), aggregate.files.last().patch(git))
         assertEquals(ToolDiffTotals(2, 1), aggregate.totals)
         val individual = toolRowMetadata(edit("▸ a.kt\n@@ -1 +1 @@\n-a\n+b\n▸ b.kt\n+c").copy(filePath = null))
         assertEquals(aggregate.totals, individual.totals)
