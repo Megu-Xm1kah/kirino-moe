@@ -40,6 +40,16 @@ class ToolRowGroupingTest {
         assertFalse((standalone.single() as ChatFeedItem.StepGroup).connectedAbove)
     }
 
+    @Test fun expandedActivityKeepsItsRowsVisibleAlongsideStandaloneRuns() {
+        val steps = (0..4).map { item(it) }
+        val header = ChatFeedItem.StepGroup("activity", steps, true, false, 0L, 0L)
+        val activity = listOf(header) + steps.map { it.copy(timelineEnd = it == steps.last()) }
+        val standalone = (8..10).map { item(it) }
+        val result = (activity + standalone).foldToolRuns(true, emptySet())
+        assertEquals(activity, result.dropLast(1))
+        assertEquals(standalone, (result.last() as ChatFeedItem.StepGroup).steps)
+    }
+
     @Test fun failuresApprovalsAndInteractiveCardsBreakRuns() {
         val middle = call(2)
         val boundaries = listOf("RUNNING", "PENDING_APPROVAL", "AWAITING_CHOICE", "FAILED", "REJECTED",

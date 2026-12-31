@@ -95,9 +95,12 @@ internal fun groupToolRows(items: List<ChatFeedItem>, project: String? = null): 
 
 internal fun List<ChatFeedItem>.foldToolRuns(enabled: Boolean, open: Set<String>): List<ChatFeedItem> {
     if (!enabled || size < 3) return this
+    // An expanded activity already owns its disclosure, totals and individual rows.
+    val visibleSteps = asSequence().filterIsInstance<ChatFeedItem.StepGroup>()
+        .filter { it.expanded }.flatMap { it.steps.asSequence() }.map { it.key }.toHashSet()
     return buildList {
         for (run in groupToolRows(this@foldToolRuns)) {
-            if (!run.grouped) {
+            if (!run.grouped || run.items.any { it.key in visibleSteps }) {
                 addAll(run.items)
                 continue
             }
