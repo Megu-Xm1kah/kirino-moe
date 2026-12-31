@@ -46,6 +46,8 @@ class AppearanceTabsTest {
                 onSetChatHeaderHidden: (Boolean) -> Unit,
                 chatHeaderLabels: Map<String, String>,
                 onSetChatHeaderLabels: (Map<String, String>) -> Unit,
+                groupConsecutiveTools: Boolean,
+                onToggleGroupConsecutiveTools: (Boolean) -> Unit,
                 groupAgentSteps: Boolean,
                 onToggleGroupAgentSteps: (Boolean) -> Unit,
                 groupStepsMin: Int,
