@@ -2224,6 +2224,7 @@
     "components.agentToolCallCard.evaluatingMath": "Evaluating math...",
     "components.agentToolCallCard.readingFile": "Reading file...",
     "components.agentToolCallCard.editingFile": "Editing file...",
+    "components.agentToolCallCard.editingFiles": "Editing files...",
     "components.agentToolCallCard.listingDirectory": "Listing directory...",
     "components.agentToolCallCard.searchingCode": "Searching code...",
     "components.agentToolCallCard.generatingImage": "Generating image...",

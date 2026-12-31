@@ -39,6 +39,10 @@ class StepGroupsTest {
         val edit = ToolCall(name = "files_changed", command = "Files changed",
             toolType = ToolType.EDIT_FILE, status = "SUCCESS")
         assertEquals(L.components.agentToolCallCard.filesChanged, toolCallHeadline(edit))
+        val running = edit.copy(status = "RUNNING")
+        assertEquals(L.components.agentToolCallCard.editingFiles, toolCallHeadline(running))
+        assertEquals("${L.components.agentToolCallCard.editingFile} Main.kt",
+            toolCallHeadline(running.copy(filePath = "/repo/Main.kt"), "/repo"))
         assertEquals("${L.components.agentToolCallCard.editedFile} Main.kt",
             toolCallHeadline(edit.copy(filePath = "/repo/Main.kt"), "/repo"))
         assertEquals("${L.components.agentToolCallCard.editedFile} Files changed",

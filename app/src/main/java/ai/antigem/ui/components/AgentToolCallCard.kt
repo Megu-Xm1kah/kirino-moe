@@ -908,6 +908,8 @@ private fun toolCallActionPrefix(
         isPendingApproval && chatAction != null -> L.components.agentToolCallCard.approveMcp
         isPendingApproval && isMcp -> L.components.agentToolCallCard.approveMcp
         isPendingApproval -> L.components.agentToolCallCard.approveCommand
+        isRunning && toolCall.isChangeSummary() && toolCall.filePath.isNullOrBlank() ->
+            L.components.agentToolCallCard.editingFiles
         isSuccess && toolCall.isChangeSummary() && toolCall.filePath.isNullOrBlank() ->
             L.components.agentToolCallCard.filesChanged
         noMatches -> L.files.fileExplorer.noMatches
