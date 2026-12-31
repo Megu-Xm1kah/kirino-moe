@@ -818,15 +818,7 @@ object IdeApiClient {
         } catch (e: Exception) {
             Log.w(TAG, "getMcpConfig via /api/mcp/config failed: ${e.message}")
         }
-        // Fallback to relative file read via IDE daemon
-        try {
-            val content = readFile("~/.gemini/config/mcp_config.json")
-            if (!content.isNullOrBlank()) return@withContext content
-            val legacyContent = readFile("~/.gemini/antigravity/mcp_config.json")
-            if (!legacyContent.isNullOrBlank()) return@withContext legacyContent
-        } catch (e: Exception) {
-            Log.w(TAG, "getMcpConfig file fallback failed: ${e.message}")
-        }
+        // Only the bridge knows which AGY configuration belongs to this host.
         null
     }
 
@@ -845,14 +837,7 @@ object IdeApiClient {
         } catch (e: Exception) {
             Log.w(TAG, "saveMcpConfig via /api/mcp/config failed: ${e.message}")
         }
-        // Fallback to relative file save via IDE daemon
-        try {
-            val savedPrimary = saveFile("~/.gemini/config/mcp_config.json", content)
-            val savedLegacy = saveFile("~/.gemini/antigravity/mcp_config.json", content)
-            return@withContext savedPrimary || savedLegacy
-        } catch (e: Exception) {
-            Log.w(TAG, "saveMcpConfig file fallback failed: ${e.message}")
-        }
+        // Never mirror a failed write into a legacy profile.
         false
     }
 }

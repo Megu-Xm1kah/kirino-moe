@@ -419,38 +419,33 @@ object McpManagerMcp {
             ?: error("AGY's mcp_config.json has a malformed \"mcpServers\" field (not an object); nothing was changed.")
     }
 
+    private val AGY_RELOAD = "AGY reads MCP configuration when starting or resuming a session. Live refresh is unavailable."
+
     private suspend fun agyList(): JSONArray {
-        val live: List<ai.antigem.domain.model.McpServerState> =
-            AgyHubClient().getMcpServerStates().getOrElse { emptyList<ai.antigem.domain.model.McpServerState>() }
         val raw = IdeApiClient.getMcpConfig()
         val servers = agyServers(raw?.let { parseAgyConfig(it) } ?: JSONObject())
-        if (raw == null && live.isEmpty()) error("AGY's mcp_config.json could not be read (is the IDE daemon running?)")
+        if (raw == null) error("AGY's mcp_config.json could not be read (is the IDE daemon running?)")
         val names = LinkedHashSet<String>()
         val keys = servers.keys()
         while (keys.hasNext()) names += keys.next()
-        live.map { it.name }.filter { it.isNotBlank() }.forEach { names += it }
         return JSONArray().apply {
             for (name in names.sortedBy { it.lowercase() }) {
                 val entry = servers.optJSONObject(name)
-                val state = live.firstOrNull { it.name.equals(name, ignoreCase = true) }
-                val spec = state?.spec
-                val command = spec?.command?.takeIf { it.isNotBlank() } ?: entry?.optString("command").orEmpty()
-                val args = spec?.args?.takeIf { it.isNotEmpty() } ?: stringList(entry?.optJSONArray("args"))
-                val env = spec?.env?.takeIf { it.isNotEmpty() } ?: stringMap(entry?.optJSONObject("env"))
-                val url = spec?.serverUrl?.takeIf { it.isNotBlank() }
-                    ?: entry?.optString("serverUrl")?.takeIf { it.isNotBlank() }
+                val command = entry?.optString("command").orEmpty()
+                val args = stringList(entry?.optJSONArray("args"))
+                val env = stringMap(entry?.optJSONObject("env"))
+                val url = entry?.optString("serverUrl")?.takeIf { it.isNotBlank() }
                     ?: entry?.optString("url").orEmpty()
-                val headers = spec?.headers?.takeIf { it.isNotEmpty() } ?: stringMap(entry?.optJSONObject("headers"))
-                val disabled = entry?.optBoolean("disabled", false) ?: false
-                val enabled = state?.isEnabled ?: !disabled
+                val headers = stringMap(entry?.optJSONObject("headers"))
+                val enabled = entry?.optBoolean("disabled") != true && entry?.optBoolean("enabled", true) != false
                 put(server(
                     name = name,
                     transport = if (url.isNotBlank()) "sse" else "stdio",
                     enabled = enabled,
-                    status = if (!enabled) "disabled" else shortStatus(state?.status),
+                    status = if (!enabled) "disabled" else "configured",
                     command = command, args = args, env = env, url = url, headers = headers,
-                    toolsCount = state?.tools?.size,
-                    error = state?.error
+                    toolsCount = null,
+                    error = null
                 ))
             }
         }
@@ -608,8 +603,7 @@ object McpManagerMcp {
         if (!spec.enabled) entry.put("disabled", true)
         servers.put(spec.name, entry)
         if (!IdeApiClient.saveMcpConfig(config.toString(2))) error("AGY did not save mcp_config.json")
-        val refresh = runCatching { AgyHubClient().refreshMcpServers() }
-        return mutation("agy", spec, if (existed) "updated" else "created", warning = refresh.exceptionOrNull()?.message)
+        return mutation("agy", spec, if (existed) "updated" else "created", warning = AGY_RELOAD)
     }
 
     /**
@@ -717,11 +711,11 @@ object McpManagerMcp {
         val config = readAgyConfigForWrite()
         val servers = agyServersForWrite(config)
         val entry = servers.optJSONObject(name) ?: error("No AGY MCP server named '$name'")
+        if (entry.has("enabled")) entry.put("enabled", enabled)
         if (enabled) entry.remove("disabled") else entry.put("disabled", true)
         if (!IdeApiClient.saveMcpConfig(config.toString(2))) error("AGY did not save mcp_config.json")
-        val live = runCatching { AgyHubClient().toggleMcpServer(name, enabled) }
         val result = simple("agy", name, "enabled" to enabled)
-        live.exceptionOrNull()?.message?.let { result.put("warning", "The config was saved, but the AGY daemon did not apply it: $it") }
+        result.put("warning", AGY_RELOAD)
         return json(result)
     }
 
@@ -762,9 +756,8 @@ object McpManagerMcp {
         if (!servers.has(name)) error("No AGY MCP server named '$name'")
         servers.remove(name)
         if (!IdeApiClient.saveMcpConfig(config.toString(2))) error("AGY did not save mcp_config.json")
-        val refresh = runCatching { AgyHubClient().refreshMcpServers() }
         val result = simple("agy", name, "deleted" to true)
-        refresh.exceptionOrNull()?.message?.let { result.put("warning", "Deleted from the config, but the AGY daemon did not refresh: $it") }
+        result.put("warning", AGY_RELOAD)
         return json(result)
     }
 
@@ -797,10 +790,8 @@ object McpManagerMcp {
         invalidateCache(agent)
         val result = when (agent) {
             Agent.AGY -> {
-                AgyHubClient().refreshMcpServers().getOrThrow()
-                delay(600)
                 val servers = agyList()
-                json(JSONObject().put("agent", "agy").put("refreshed", true).put("servers", servers).apply {
+                json(JSONObject().put("agent", "agy").put("refreshed", false).put("note", AGY_RELOAD).put("servers", servers).apply {
                     if (name.isNotBlank()) {
                         val found = servers.objects().firstOrNull { it.optString("name").equals(name, ignoreCase = true) }
                         if (found != null) put("server", found) else put("warning", "No AGY MCP server named '$name'")
