@@ -11,6 +11,23 @@ class ToolRowMetadataTest {
         status = "SUCCESS", output = output, filePath = "/repo/a.kt", interactionType = harness
     )
 
+    @Test fun patchMetricsStartEmptyAndLateResultsStayWithTheirOwnRevision() = kotlinx.coroutines.runBlocking {
+        val large = edit("@@ -0,0 +1,50000 @@\n" + "+a line of source text\n".repeat(50000))
+        val old = ToolRowSnapshot(large, null)
+        val replacement = ToolRowSnapshot(large.copy(output = "+new"), null)
+        val deferred = ToolRowSnapshot(large.copy(detailPending = true), null)
+        assertTrue(old.needsPatch)
+        assertNull(old.row.totals)
+        assertFalse(deferred.needsPatch)
+        deferred.resolve()
+        assertNull(deferred.row.totals)
+        replacement.resolve()
+        old.resolve()
+        assertEquals(ToolDiffTotals(50000, 0), old.row.totals)
+        assertEquals(ToolDiffTotals(1, 0), replacement.row.totals)
+        assertNull(summarizeToolRows(listOf(deferred.row)).totals)
+    }
+
     @Test fun renderedAggregateHeaderShowsTheActionOnceAndPreservesStats() {
         val stats = androidx.compose.ui.text.AnnotatedString("+2 −1")
         fun header(target: String) = ai.antigem.ui.components.toolHeaderLines(

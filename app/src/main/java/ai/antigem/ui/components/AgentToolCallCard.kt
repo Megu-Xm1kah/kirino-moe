@@ -64,7 +64,7 @@ import ai.antigem.ui.chat.LocalFlatToolRow
 import ai.antigem.ui.chat.activitySurface
 import ai.antigem.ui.chat.diffCounts
 import ai.antigem.ui.chat.deferredImageExtensions
-import ai.antigem.ui.chat.toolRowMetadata
+import ai.antigem.ui.chat.rememberToolRow
 import ai.antigem.ui.chat.ToolFileDiff
 import ai.antigem.ui.chat.ToolRowOutcome
 
@@ -128,7 +128,7 @@ fun AgentToolCallCard(
     }
     // the file or folder of a file card, shortened (relative to the chat's project, "~/…" in the home folder)
     val project = LocalChatWorkspace.current
-    val metadata = remember(toolCall, project) { toolRowMetadata(toolCall, project) }
+    val metadata = rememberToolRow(toolCall, project)
     var selectedDiff by remember(toolCall) { mutableStateOf<ToolFileDiff?>(null) }
     val flat = LocalFlatToolRow.current && toolCall.linkedConversationId == null && !isSystemNotice &&
         metadata.outcome != ToolRowOutcome.WAITING

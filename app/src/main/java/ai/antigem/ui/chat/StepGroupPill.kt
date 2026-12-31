@@ -148,7 +148,7 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
     // A streaming tail changes the group without changing earlier (possibly large) patches.
     val rows = group.steps.mapNotNull { step ->
         val call = (step.block as? MarkdownBlock.AgentTool)?.toolCall ?: return@mapNotNull null
-        remember(call, project) { toolRowMetadata(call, project) }
+        rememberToolRow(call, project)
     }
     val metrics = remember(rows, summary.thoughts) { summarizeToolRows(rows, summary.thoughts) }
     val liveText = remember(group.live, group.steps, project) {

@@ -1,5 +1,11 @@
 package ai.antigem.ui.chat
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.domain.model.ToolType
 import ai.antigem.ui.components.isGrepNoMatch
@@ -65,7 +71,30 @@ private fun outcomeOf(call: ToolCall) = when {
 internal fun ToolCall.isTurnDiffSummary(): Boolean = toolType == ToolType.EDIT_FILE &&
     (name == "files_changed" || id.startsWith("turn_diff_") && interactionType == "codex")
 
-internal fun toolRowMetadata(call: ToolCall, project: String? = null): ToolRowMetadata {
+/** Each call revision owns its result. A replaced effect can only publish to its old state. */
+internal class ToolRowSnapshot(private val call: ToolCall, private val project: String?) {
+    private val state = mutableStateOf(deriveMetadata(call, project, parsePatch = false))
+    val row get() = state.value
+    val needsPatch = call.toolType == ToolType.EDIT_FILE && row.outcome == ToolRowOutcome.SUCCESS &&
+        !call.detailPending && call.output.length in 1..2_000_000
+
+    suspend fun resolve() {
+        if (!needsPatch) return
+        state.value = withContext(Dispatchers.Default) { toolRowMetadata(call, project) }
+    }
+}
+
+@Composable
+internal fun rememberToolRow(call: ToolCall, project: String?): ToolRowMetadata {
+    val snapshot = remember(call, project) { ToolRowSnapshot(call, project) }
+    if (snapshot.needsPatch) LaunchedEffect(snapshot) { snapshot.resolve() }
+    return snapshot.row
+}
+
+internal fun toolRowMetadata(call: ToolCall, project: String? = null): ToolRowMetadata =
+    deriveMetadata(call, project, parsePatch = true)
+
+private fun deriveMetadata(call: ToolCall, project: String?, parsePatch: Boolean): ToolRowMetadata {
     val type = call.toolType
     val outcome = outcomeOf(call)
     val edit = type == ToolType.EDIT_FILE
@@ -89,7 +118,7 @@ internal fun toolRowMetadata(call: ToolCall, project: String? = null): ToolRowMe
             !words.last().startsWith('-') -> words.last()
         else -> null
     }
-    val files = if (edit && outcome == ToolRowOutcome.SUCCESS && !call.detailPending)
+    val files = if (parsePatch && edit && outcome == ToolRowOutcome.SUCCESS && !call.detailPending)
         parseToolPatch(call, path) else emptyList()
     val target = path ?: files.singleOrNull()?.path ?: when {
         aggregate || files.size > 1 || type == ToolType.MCP -> null
