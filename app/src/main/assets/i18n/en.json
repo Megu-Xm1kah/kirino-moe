@@ -6514,6 +6514,8 @@
     "settings.dialog.howDoesAntigemConnectToAgy": "How does Kirino connect to AGY Hub?",
     "settings.dialog.antigemConnectsViaGrpcWebTo": "Kirino connects via gRPC-Web to stream live agent steps and tool executions.",
     "settings.dialog.groupAgentSteps": "Group Agent Steps",
+    "settings.dialog.groupConsecutiveTools": "Group consecutive tool calls",
+    "settings.dialog.consecutiveToolsHint": "Collapse three or more successful calls of the same type in a row.",
     "settings.dialog.foldAfterStepsInARow": "Fold after (steps in a row)",
     "settings.dialog.showMessageStats": "Show Message Stats",
     "settings.dialog.tokenCountsCachePercentageAndTime": "Token counts, cache percentage and time under each reply (tap them for the details)",

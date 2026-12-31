@@ -28,6 +28,8 @@ class AppearanceFacade(private val prefs: AuthPreferences, private val scope: Co
         .stateIn(scope, SharingStarted.WhileSubscribed(5000), false)
 
     /** Fold runs of agent steps into pills: see [ai.antigem.ui.chat.StepGroups]. */
+    val groupConsecutiveTools: StateFlow<Boolean> = prefs.groupConsecutiveTools
+        .stateIn(scope, SharingStarted.WhileSubscribed(5000), prefs.getGroupConsecutiveToolsSync())
     val groupAgentSteps: StateFlow<Boolean> = prefs.groupAgentSteps
         .stateIn(scope, SharingStarted.WhileSubscribed(5000), prefs.getGroupAgentStepsSync())
 
@@ -52,6 +54,9 @@ class AppearanceFacade(private val prefs: AuthPreferences, private val scope: Co
         scope.launch { prefs.saveDrawerFilterWrap(enabled) }
     }
 
+    fun setGroupConsecutiveTools(enabled: Boolean) {
+        scope.launch { prefs.saveGroupConsecutiveTools(enabled) }
+    }
     fun setGroupAgentSteps(enabled: Boolean) {
         scope.launch { prefs.saveGroupAgentSteps(enabled) }
     }

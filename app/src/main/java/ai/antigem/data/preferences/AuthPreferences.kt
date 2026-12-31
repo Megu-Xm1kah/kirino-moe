@@ -104,6 +104,7 @@ class AuthPreferences(private val context: Context) {
         val REQUIRE_APPROVAL_FOR_FILE_EDITS = androidx.datastore.preferences.core.booleanPreferencesKey("require_approval_for_file_edits")
         val DEFAULT_APPROVAL_SCOPE = stringPreferencesKey("default_approval_scope")
         val GROUP_CHATS_BY_WORKSPACE = androidx.datastore.preferences.core.booleanPreferencesKey("group_chats_by_workspace")
+        val GROUP_CONSECUTIVE_TOOLS = androidx.datastore.preferences.core.booleanPreferencesKey("group_consecutive_tools")
         val GROUP_AGENT_STEPS = androidx.datastore.preferences.core.booleanPreferencesKey("group_agent_steps")
         val DRAWER_FILTER_ORDER = stringPreferencesKey("drawer_filter_order")
         val DRAWER_FILTER_WRAP = androidx.datastore.preferences.core.booleanPreferencesKey("drawer_filter_wrap")
@@ -404,7 +405,7 @@ class AuthPreferences(private val context: Context) {
             TERMINAL_DRAWER_SWIPE_AREA, TERMINAL_EXTRA_KEYS, TERMINAL_SESSION_SHORTCUTS, TERMINAL_THEME,
         )
         private val MIRRORED_BOOLEANS = listOf(
-            AUTO_SHOW_FLOATING_BUBBLE_ON_MINIMIZE, CHAT_HEADER_HIDDEN, GROUP_AGENT_STEPS, IS_FLOATING_BUBBLE_ENABLED, IS_FLOATING_DIAGNOSTICS_ENABLED,
+            AUTO_SHOW_FLOATING_BUBBLE_ON_MINIMIZE, CHAT_HEADER_HIDDEN, GROUP_CONSECUTIVE_TOOLS, GROUP_AGENT_STEPS, IS_FLOATING_BUBBLE_ENABLED, IS_FLOATING_DIAGNOSTICS_ENABLED,
             IS_FLOATING_NETWORK_INSPECTOR_ENABLED, IS_FLOATING_SWITCHER_ENABLED, SWITCHER_DOCKED, IS_NETWORK_INSPECTOR_ENABLED, FLOATING_SWITCHER_KEEP_ABOVE_INPUT,
             FLOATING_SWITCHER_LOCKED,
             COMPOSER_LOCKED, PAGE_OVERVIEW_KEEP_SCROLL, PAGE_OVERVIEW_TWO_FINGER_TAP, SHOW_MESSAGE_STATS, TERMINAL_CHAR_BASED_INPUT,
@@ -1146,6 +1147,14 @@ class AuthPreferences(private val context: Context) {
     }
 
     /** Runs of a reply's thinking and tool steps fold into one pill (on by default); off: every step is its own tile. */
+    val groupConsecutiveTools: Flow<Boolean> = context.dataStore.data.map { it[GROUP_CONSECUTIVE_TOOLS] ?: true }
+
+    fun getGroupConsecutiveToolsSync(): Boolean = syncPrefs.getBoolean("group_consecutive_tools", true)
+
+    suspend fun saveGroupConsecutiveTools(enabled: Boolean) {
+        syncPrefs.edit().putBoolean("group_consecutive_tools", enabled).apply()
+        context.dataStore.edit { it[GROUP_CONSECUTIVE_TOOLS] = enabled }
+    }
     val groupAgentSteps: Flow<Boolean> = context.dataStore.data.map { it[GROUP_AGENT_STEPS] ?: true }
 
     fun getGroupAgentStepsSync(): Boolean = syncPrefs.getBoolean("group_agent_steps", true)

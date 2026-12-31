@@ -115,6 +115,8 @@ data class SettingsDeps(
     val commandSandboxEnabled: Boolean = false,
     val requireApprovalForFileEdits: Boolean = false,
     val defaultApprovalScope: String = "PERMISSION_SCOPE_ONCE",
+    val groupConsecutiveTools: Boolean = true,
+    val onToggleGroupConsecutiveTools: (Boolean) -> Unit = {},
     val groupAgentSteps: Boolean = true,
     val onToggleGroupAgentSteps: (Boolean) -> Unit = {},
     val groupStepsMin: Int = 2,

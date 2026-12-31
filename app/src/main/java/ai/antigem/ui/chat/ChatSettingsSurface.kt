@@ -57,6 +57,7 @@ internal fun ChatSettingsSurface(
     val globalSecuritySettings by vm.globalSecuritySettings.collectAsState()
     val globalSettingsError by vm.globalSettingsError.collectAsState()
     val googlePluginsCatalog by vm.googlePluginsCatalog.collectAsState()
+    val groupConsecutiveTools by vm.groupConsecutiveTools.collectAsState()
     val groupAgentSteps by vm.groupAgentSteps.collectAsState()
     val groupStepsMin by vm.groupStepsMin.collectAsState()
     val installedPlugins by vm.installedPlugins.collectAsState()
@@ -247,6 +248,8 @@ internal fun ChatSettingsSurface(
                     onAddPermissionRule = { action, pattern, decision -> vm.addGlobalPermissionGrant(action, pattern, decision) },
                     onRemovePermissionRule = { rawRule -> vm.removeGlobalPermissionGrant(rawRule) },
                     onChangePermissionRuleDecision = { rawRule, newDecision -> vm.changeGlobalPermissionGrantDecision(rawRule, newDecision) },
+                    groupConsecutiveTools = groupConsecutiveTools,
+                    onToggleGroupConsecutiveTools = { vm.setGroupConsecutiveTools(it) },
                     groupAgentSteps = groupAgentSteps,
                     onToggleGroupAgentSteps = { vm.setGroupAgentSteps(it) },
                     groupStepsMin = groupStepsMin,

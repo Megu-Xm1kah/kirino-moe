@@ -80,6 +80,7 @@ internal fun appearanceTabForSearchTitle(title: String?): AppearanceTab? = when 
     L.workspacePanel.restoreFocus -> AppearanceTab.OVERLAYS
     L.settings.dialog.appTextSize,
     L.settings.dialog.chatTextSize,
+    L.settings.dialog.groupConsecutiveTools,
     L.settings.dialog.groupAgentSteps,
     L.settings.dialog.foldAfterStepsInARow,
     L.settings.dialog.showMessageStats,
@@ -134,6 +135,8 @@ internal fun AppearanceSubScreen(
     onSetChatHeaderHidden: (Boolean) -> Unit,
     chatHeaderLabels: Map<String, String>,
     onSetChatHeaderLabels: (Map<String, String>) -> Unit,
+    groupConsecutiveTools: Boolean,
+    onToggleGroupConsecutiveTools: (Boolean) -> Unit,
     groupAgentSteps: Boolean,
     onToggleGroupAgentSteps: (Boolean) -> Unit,
     groupStepsMin: Int,
@@ -173,7 +176,8 @@ internal fun AppearanceSubScreen(
             when (selectedTab) {
                 AppearanceTab.OVERLAYS -> WorkspaceOverlaysSection(cardBg, cardBorder)
                 AppearanceTab.TYPOGRAPHY -> TypographySettings(chatFontScale, onSetChatFontScale,
-                    onApplyAppFontScale, groupAgentSteps, onToggleGroupAgentSteps, groupStepsMin,
+                    onApplyAppFontScale, groupConsecutiveTools, onToggleGroupConsecutiveTools,
+                    groupAgentSteps, onToggleGroupAgentSteps, groupStepsMin,
                     onSetGroupStepsMin, showMessageStats, onToggleShowMessageStats, cardBg, cardBorder)
                 AppearanceTab.BARS -> {
                     // Floating App Switcher Card
@@ -853,6 +857,7 @@ internal fun AppearanceSubScreen(
 @Composable
 internal fun TypographySettings(
     chatFontScale: Float, onSetChatFontScale: (Float) -> Unit, onApplyAppFontScale: (Float) -> Unit,
+    groupConsecutiveTools: Boolean, onToggleGroupConsecutiveTools: (Boolean) -> Unit,
     groupAgentSteps: Boolean, onToggleGroupAgentSteps: (Boolean) -> Unit, groupStepsMin: Int,
     onSetGroupStepsMin: (Int) -> Unit, showMessageStats: Boolean, onToggleShowMessageStats: (Boolean) -> Unit,
     cardBg: Color, cardBorder: BorderStroke
@@ -1033,6 +1038,20 @@ internal fun TypographySettings(
     }
     AppearanceCard(cardBg, cardBorder) {
         Text(L.settings.studio.chatFeedTitle, style = MaterialTheme.typography.titleMedium)
+        Row(
+            Modifier.fillMaxWidth().searchableSetting(
+                SettingsSection.APPEARANCE, L.settings.dialog.groupConsecutiveTools,
+                hint = L.settings.dialog.consecutiveToolsHint, keywords = "batch repeated tool calls"
+            ).toggleRowSemantics(groupConsecutiveTools, onToggleGroupConsecutiveTools),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(L.settings.dialog.groupConsecutiveTools)
+                Text(L.settings.dialog.consecutiveToolsHint, style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = groupConsecutiveTools, onCheckedChange = onToggleGroupConsecutiveTools,
+                modifier = Modifier.mergedIntoRow())
+        }
         Column(
             modifier = Modifier.searchableSetting(
                 SettingsSection.APPEARANCE, L.settings.dialog.groupAgentSteps, hint = L.settings.dialog.runsOfThinkingAndToolCalls,

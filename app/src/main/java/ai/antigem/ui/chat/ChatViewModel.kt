@@ -2646,8 +2646,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun setDrawerFilterWrap(enabled: Boolean) = appearanceFacade.setDrawerFilterWrap(enabled)
 
     /** Fold runs of agent steps into pills: see [ai.antigem.ui.chat.StepGroups]. */
+    val groupConsecutiveTools get() = appearanceFacade.groupConsecutiveTools
     val groupAgentSteps get() = appearanceFacade.groupAgentSteps
 
+    fun setGroupConsecutiveTools(enabled: Boolean) = appearanceFacade.setGroupConsecutiveTools(enabled)
     fun setGroupAgentSteps(enabled: Boolean) = appearanceFacade.setGroupAgentSteps(enabled)
 
     /** How many steps in a row fold into a pill (Group Agent Steps → Fold after). */
