@@ -930,8 +930,8 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
     }.compositeOver(colors.background)
     Row(
         modifier.fillMaxWidth().callbackRowSurface(view.agent, outcome.surface)
-            .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.Top
     ) {
         Row(
             Modifier.weight(1f)
@@ -945,35 +945,43 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Top
         ) {
-            view.agent?.let {
-                AgentMark(it, modifier = Modifier.semantics { contentDescription = view.agentName }, size = 18.dp)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                view.agent?.let {
+                    AgentMark(it, modifier = Modifier.semantics { contentDescription = view.agentName }, size = 12.dp)
+                }
                 Text(
-                    view.title.ifBlank { view.agentName }, Modifier.fillMaxWidth(),
+                    view.title.ifBlank { view.agentName }, Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium, color = colors.onSurface.readableAccentOn(surface), maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    ai.antigem.ui.chat.WorkerTimelineBadge(true, surface)
+                match?.turn?.durationMs?.takeIf { it > 0 }?.let {
+                    Text(formatDuration(it), style = MaterialTheme.typography.labelSmall)
+                }
+              }
+              FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val config = view.dispatch?.config ?: ai.antigem.data.chat.WorkerConfig(
                         model = view.workerModel ?: match?.model
                     )
                     ai.antigem.ui.chat.WorkerIdentity(config, view.title, surface, compact = true)
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ai.antigem.ui.chat.WorkerTimelineBadge(true, surface)
                     match?.turn?.let { turn ->
                         val style = MaterialTheme.typography.labelSmall.copy(
                             color = colors.onSurfaceVariant.readableAccentOn(surface))
                         val highlight = Color(0xFF16A34A).readableAccentOn(surface)
                         if (turn.tools > 0) ai.antigem.ui.chat.LiveCount(turn.id, turn.tools, true, false, style, highlight, surface)
                         if (turn.thoughts > 0) ai.antigem.ui.chat.LiveCount(turn.id, turn.thoughts, false, false, style, highlight, surface)
-                        if (turn.durationMs > 0) Text(formatDuration(turn.durationMs), style = style)
                     }
                     CallbackStatus(outcome, surface)
-                    if (interactive) ai.antigem.ui.chat.WorkerDetailsPill(surface)
                 }
+                if (interactive) ai.antigem.ui.chat.WorkerDetailsPill(surface)
+              }
             }
         }
         if (interactive) {

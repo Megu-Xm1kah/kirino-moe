@@ -6742,11 +6742,11 @@ private fun ChatFeedSection(
                 overscrollEffect = chatBounce.overscrollEffect
             ) {
                 items(
-                    items = feedItems,
-                    key = { it.key },
-                    contentType = { it.contentType }
-                ) { feedItem ->
-                    when (feedItem) {
+                    count = feedItems.size,
+                    key = { feedItems[it].key },
+                    contentType = { feedItems[it].contentType }
+                ) { index ->
+                    when (val feedItem = feedItems[index]) {
                     is ChatFeedItem.Summary -> {
                         Box(
                             modifier = Modifier
@@ -6840,12 +6840,17 @@ private fun ChatFeedSection(
                         }
                     }
                     is ChatFeedItem.AssistantBlock -> {
+                        val joined = feedItem.isActivityDetail()
+                        val previous = feedItems.getOrNull(index - 1)
+                        val first = joined && previous?.isActivityDetail() != true &&
+                            !(previous is ChatFeedItem.StepGroup && previous.expanded && !previous.hasInlineWorkers())
+                        val last = joined && feedItems.getOrNull(index + 1)?.isActivityDetail() != true
                         Box(
                             modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null)
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
-                                .stepTimeline(feedItem)
-                                .padding(vertical = 2.dp)
+                                .stepTimeline(feedItem, joined)
+                                .then(if (joined) Modifier.activitySegment(first, last) else Modifier.padding(vertical = 2.dp))
                         ) {
                             val isTool = viewModel != null && feedItem.block is MarkdownBlock.AgentTool
                             val blockView: @Composable () -> Unit = {
@@ -6865,7 +6870,7 @@ private fun ChatFeedSection(
                             // media and the rest take no part.
                             val island = feedItem.block is MarkdownBlock.AgentTool
                             CompositionLocalProvider(
-                                LocalFlatToolRow provides (island && feedItem.timelineEnd != null),
+                                LocalFlatToolRow provides (island && joined),
                                 ai.antigem.ui.components.LocalWebViewSlot provides feedItem.key,
                                 LocalFeedItem provides if (island || feedItem.block.isFeedText) feedItem.key else null,
                                 LocalFeedIsland provides if (island) feedItem.key else null
@@ -6880,6 +6885,7 @@ private fun ChatFeedSection(
                     is ChatFeedItem.StepGroup -> DispatchTimeline(feedItem) {
                         StepGroupPill(
                             group = feedItem,
+                            joinBelow = feedItem.expanded && feedItems.getOrNull(index + 1)?.isActivityDetail() == true,
                             onToggle = { if (openStepGroups.remove(feedItem.key) == null) openStepGroups[feedItem.key] = true },
                             modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null).padding(horizontal = 16.dp)
                         )

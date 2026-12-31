@@ -73,7 +73,8 @@ internal fun WorkerIdentity(config: WorkerConfig, title: String, surface: Color,
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.readableAccentOn(surface)
     if (!compact) location(config.target)?.let { Text(it, style = style, color = muted) }
     if (!compact) config.mode?.let { Text(it, style = style, color = muted) }
-    if (info.model.isNotBlank()) Text(info.model, style = style, color = muted)
+    val displayModel = if (compact && info.model.equals("gpt-6.3-astra", ignoreCase = true)) "Astra 6.3" else info.model
+    if (displayModel.isNotBlank()) Text(displayModel, style = style, color = muted)
     info.effort?.let { effort ->
         val tint = MaterialTheme.colorScheme.primary
         val fill = tint.copy(alpha = 0.13f).compositeOver(surface)

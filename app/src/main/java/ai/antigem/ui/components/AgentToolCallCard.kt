@@ -240,12 +240,11 @@ fun AgentToolCallCard(
     }
     Column(
         modifier = modifier.fillMaxWidth().then(when {
-            flat -> Modifier.background(tint.copy(alpha = 0.045f))
+            flat -> Modifier
             hasComponentStyle -> Modifier.componentMaterial("tools", RoundedCornerShape(12.dp), windowColors.terminalBg)
             else -> Modifier.activitySurface(tint)
         })
     ) {
-        if (flat) HorizontalDivider(thickness = 0.5.dp, color = tint.copy(alpha = 0.14f))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -331,7 +330,13 @@ fun AgentToolCallCard(
             val stats = metadata.totals?.let { diffCounts(it) }
             val rich = stats != null || range != null || isFailed || isPendingApproval || noMatches
             val (primary, secondary) = toolHeaderLines(target, actionPrefix, actionColor, rich, stats, range)
-            Column(Modifier.weight(1f)) {
+            val compact = flat && metadata.outcome == ToolRowOutcome.SUCCESS && target.isNotBlank() &&
+                (isBash || isEditFile || isViewFile || isListDir) && range == null
+            if (compact) {
+                Text(target, Modifier.weight(1f), fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (stats != null) Text(stats, Modifier.padding(start = 6.dp), fontSize = 11.sp, maxLines = 1)
+            } else Column(Modifier.weight(1f)) {
                 Text(primary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (secondary != null) {

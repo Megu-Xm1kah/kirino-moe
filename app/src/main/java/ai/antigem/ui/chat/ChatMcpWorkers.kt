@@ -46,7 +46,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.StrokeCap
@@ -130,18 +129,17 @@ internal fun WorkerTimelineBadge(callback: Boolean, surface: Color) {
 @Composable
 internal fun WorkerDetailsPill(surface: Color, onClick: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
-    val fill = colors.onSurface.copy(alpha = 0.06f).compositeOver(surface)
+    val fill = surface
     Box(
         Modifier.a11yMinTouchTarget(onClick != null && LocalTalkBackOn.current)
             .heightIn(min = 24.dp)
             .clip(RoundedCornerShape(6.dp))
-            .background(fill)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(L.common.details, style = MaterialTheme.typography.labelSmall,
-            color = colors.onSurfaceVariant.readableAccentOn(fill))
+            color = colors.primary.readableAccentOn(fill))
     }
 }
 
@@ -367,29 +365,13 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                         val isWaiting = session.waitingFor(worker, snapshots[worker.id])
                         val isRunning = !isWaiting && session.busy(worker)
                         val agentAccent = worker.agent.accent()
-                        val gradientColors = when {
-                            isWaiting -> listOf(
-                                windowColors.warning.copy(alpha = 0.14f),
-                                windowColors.warning.copy(alpha = 0.03f),
-                                Color.Transparent
-                            )
-                            isRunning -> listOf(
-                                agentAccent.copy(alpha = 0.13f),
-                                agentAccent.copy(alpha = 0.03f),
-                                Color.Transparent
-                            )
-                            else -> listOf(
-                                agentAccent.copy(alpha = 0.055f),
-                                agentAccent.copy(alpha = 0.01f),
-                                Color.Transparent
-                            )
-                        }
+                        val fill = if (isWaiting) windowColors.warning else agentAccent
                         val barColor = when {
                             isWaiting -> windowColors.warning.copy(alpha = 0.85f)
                             isRunning -> agentAccent.copy(alpha = 0.85f)
-                            else -> agentAccent.copy(alpha = 0.40f)
+                            else -> agentAccent.copy(alpha = 0.72f)
                         }
-                        val barWidthDp = if (isWaiting || isRunning) 2.5.dp else 1.5.dp
+                        val barWidthDp = 2.5.dp
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -397,12 +379,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                                 .clip(RoundedCornerShape(10.dp))
                                 .drawBehind {
                                     val isRtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
-                                    val gradient = Brush.horizontalGradient(
-                                        colors = gradientColors,
-                                        startX = if (isRtl) size.width else 0f,
-                                        endX = if (isRtl) 0f else size.width
-                                    )
-                                    drawRect(brush = gradient)
+                                    drawRect(fill.copy(alpha = if (isRunning || isWaiting) 0.13f else 0.09f))
                                     val barW = barWidthDp.toPx()
                                     val barX = if (isRtl) size.width - barW else 0f
                                     drawRect(
@@ -412,7 +389,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                                     )
                                 }
                                 .clickable(role = Role.Button) { open(session.parentId, worker) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
                         ) {
                             WorkerActivityRow(
                                 session = session,

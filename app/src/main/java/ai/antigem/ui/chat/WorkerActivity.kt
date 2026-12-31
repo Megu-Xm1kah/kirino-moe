@@ -223,7 +223,7 @@ internal fun workerAction(turn: WorkerTurn?, step: String?): ToolType? =
     }
 
 @Composable
-private fun actionLabel(type: ToolType, live: Boolean): String {
+internal fun actionLabel(type: ToolType, live: Boolean): String {
     val card = L.components.agentToolCallCard
     val pill = L.chat.stepGroupPill
     return when (type) {
@@ -370,12 +370,13 @@ internal fun WorkerActivityRow(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        WorkerMark(session, worker, if (inline) 16.dp else 18.dp, waiting)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!inline) WorkerMark(session, worker, 18.dp, waiting)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (inline) 7.dp else 4.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (inline) WorkerMark(session, worker, 12.dp, waiting)
                 Text(
                     worker.title.ifBlank { worker.id },
                     Modifier.weight(1f),
@@ -390,16 +391,22 @@ internal fun WorkerActivityRow(
                     Text(formatDuration(finalDurationMs), style = style, maxLines = 1)
                 }
             }
-            // Measure the label at its natural width so it can move below both counters.
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (summoned) WorkerTimelineBadge(false, surface)
-                configurations.forEach { config ->
+            val identities = configurations.ifEmpty {
+                if (inline && worker.modelId.isNotBlank()) listOf(ai.antigem.data.chat.WorkerConfig(model = worker.modelId))
+                else emptyList()
+            }
+            if (identities.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                identities.forEach { config ->
                     WorkerIdentity(config, worker.title, surface, compact = inline)
                 }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              FlowRow(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+              ) {
+                if (summoned) WorkerTimelineBadge(false, surface)
                 if (turn != null && (turn.tools > 0 || turn.thoughts > 0)) {
                     val motion = active && !waiting && !paused && !panelOptions().eco && !rememberReducedMotion() &&
                         LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value == Lifecycle.State.RESUMED
@@ -416,7 +423,8 @@ internal fun WorkerActivityRow(
                     overflow = TextOverflow.Ellipsis,
                     color = if (waiting) LocalWindowColors.current.warning.readableAccentOn(surface) else style.color
                 )
-                trailing?.invoke()
+              }
+              trailing?.invoke()
             }
         }
     }
