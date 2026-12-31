@@ -163,7 +163,7 @@ fun AgyControlsStrip(
     // the presets are the hub's settings: read here once the hub answers (the Settings page reads them again when it
     // opens). A hub that just started can miss the first read, so it is tried a few times.
     val studio = LocalStudioReadOnly.current
-    if (!studio) LaunchedEffect(hubOnline) {
+    if (!studio && ai.antigem.data.agent.agy.AgyHubFeatures.available) LaunchedEffect(hubOnline) {
         if (!hubOnline) return@LaunchedEffect
         repeat(3) {
             if (viewModel.globalSecuritySettings.value != null) return@LaunchedEffect

@@ -91,6 +91,10 @@ class AgyPluginsManager(
     }
 
     fun loadAllSkills(scope: String = _skillsFilterScope.value) {
+        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
+            _pluginActionErrorMessage.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Plugin and skill management")
+            return
+        }
         backendScope.launch {
             _isSkillsLoading.value = true
             try {
@@ -126,6 +130,10 @@ class AgyPluginsManager(
     }
 
     fun loadAllInstalledPlugins() {
+        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
+            _pluginActionErrorMessage.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Plugin and skill management")
+            return
+        }
         backendScope.launch {
             _isInstalledPluginsLoading.value = true
             try {
@@ -144,6 +152,10 @@ class AgyPluginsManager(
     }
 
     fun loadGooglePluginsCatalog() {
+        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
+            _pluginActionErrorMessage.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Plugin and skill management")
+            return
+        }
         backendScope.launch {
             _isGooglePluginsLoading.value = true
             try {
@@ -162,6 +174,10 @@ class AgyPluginsManager(
     }
 
     fun installGooglePlugin(pluginId: String, pluginName: String = pluginId) {
+        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
+            _pluginActionErrorMessage.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Plugin and skill management")
+            return
+        }
         backendScope.launch {
             _installingGooglePluginId.value = pluginId
             _pluginActionErrorMessage.value = null
@@ -188,6 +204,10 @@ class AgyPluginsManager(
     }
 
     fun deleteInstalledPlugin(pluginId: String, pluginName: String = pluginId) {
+        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
+            _pluginActionErrorMessage.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Plugin and skill management")
+            return
+        }
         backendScope.launch {
             _deletingPluginId.value = pluginId
             _pluginActionErrorMessage.value = null

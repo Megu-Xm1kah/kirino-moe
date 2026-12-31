@@ -302,6 +302,10 @@ class AgyMcpManager(
     }
 
     fun loadAvailableCascadePlugins(query: String = "") {
+        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
+            _mcpErrorMessage.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Cascade marketplace")
+            return
+        }
         backendScope.launch {
             _isCascadePluginsLoading.value = true
             try {
@@ -320,6 +324,10 @@ class AgyMcpManager(
     }
 
     fun installCascadeMcpPlugin(plugin: ai.antigem.data.remote.dto.AvailableCascadePluginDto) {
+        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
+            _mcpErrorMessage.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Cascade marketplace")
+            return
+        }
         backendScope.launch {
             _installingCascadePluginId.value = plugin.id
             _mcpErrorMessage.value = null

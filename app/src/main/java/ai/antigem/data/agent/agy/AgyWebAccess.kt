@@ -52,6 +52,7 @@ object AgyWebAccess {
 
     /** A login link opening chat [cascadeId] (null: the web UI's home). "Off" and "hub not running" are answers, not failures. */
     suspend fun link(cascadeId: String?): Result<AgyWebLink> = runCatching {
+        check(AgyHubFeatures.available) { AgyHubFeatures.reason("AGY web access") }
         val q = cascadeId?.takeIf { it.isNotBlank() }?.let { "?cascade=" + URLEncoder.encode(it, "UTF-8") }.orEmpty()
         val o = execute(Request.Builder().url(base() + "/api/agy/web" + q).get().build())
         val link = AgyWebLink(
@@ -67,6 +68,7 @@ object AgyWebAccess {
 
     /** Reads the setting. */
     suspend fun refresh(): Result<Boolean> = runCatching {
+        check(AgyHubFeatures.available) { AgyHubFeatures.reason("AGY web access") }
         val o = execute(Request.Builder().url(base() + "/api/agy/web/settings").get().build())
         if (!o.optBoolean("success")) error(o.optString("error").ifBlank { "the server did not answer" })
         o.optBoolean("enabled").also { _enabled.value = it }
@@ -74,6 +76,7 @@ object AgyWebAccess {
 
     /** Turns browser access on or off (off signs every browser out). */
     suspend fun setEnabled(on: Boolean): Result<Boolean> = runCatching {
+        check(AgyHubFeatures.available) { AgyHubFeatures.reason("AGY web access") }
         val body = JSONObject().put("enabled", on).toString().toRequestBody(jsonType)
         val o = execute(Request.Builder().url(base() + "/api/agy/web/settings").post(body).build())
         _enabled.value = o.optBoolean("enabled")

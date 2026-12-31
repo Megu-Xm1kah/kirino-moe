@@ -62,6 +62,10 @@ class AgyAudioTranscriptionManager(
         onFinalText: (String) -> Unit,
         onError: (String) -> Unit
     ) {
+        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
+            onError(ai.antigem.data.agent.agy.AgyHubFeatures.reason("AGY voice transcription"))
+            return
+        }
         if (isRecording.get()) {
             stopTranscriptionSession()
         }

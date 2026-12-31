@@ -180,6 +180,11 @@ object AgyCloud {
     @Volatile var onAvailable: (() -> Unit)? = null
 
     suspend fun refreshProjects(): Result<List<CloudProject>> = withContext(Dispatchers.IO) {
+        if (!AgyHubFeatures.available) {
+            val reason = AgyHubFeatures.reason("Google cloud agents")
+            _error.value = reason
+            return@withContext Result.failure(UnsupportedOperationException(reason))
+        }
         if (!_enabled.value) return@withContext Result.success(emptyList())
         _loading.value = true
         try {
@@ -246,6 +251,11 @@ object AgyCloud {
      * ("project id "" is not a canonical lowercase UUID").
      */
     suspend fun createProject(name: String, repos: List<RemoteResource>): Result<String> = withContext(Dispatchers.IO) {
+        if (!AgyHubFeatures.available) {
+            val reason = AgyHubFeatures.reason("Google cloud agents")
+            _error.value = reason
+            return@withContext Result.failure(UnsupportedOperationException(reason))
+        }
         val project = Project(
             id = java.util.UUID.randomUUID().toString().lowercase(),
             name = name.trim().ifBlank { "Cloud project" },
@@ -267,6 +277,11 @@ object AgyCloud {
     suspend fun rename(projectId: String, name: String): Result<Unit> = updateProject(projectId, rename = true) { it.copy(name = name.trim()) }
 
     private suspend fun updateProject(projectId: String, rename: Boolean = false, change: (Project) -> Project): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!AgyHubFeatures.available) {
+            val reason = AgyHubFeatures.reason("Google cloud agents")
+            _error.value = reason
+            return@withContext Result.failure(UnsupportedOperationException(reason))
+        }
         val current = AgyLanguageService.ReadProject().executeSafely(ReadProjectRequest(id = projectId)).getOrNull()?.project
             ?: return@withContext Result.failure(Exception("The project was not found."))
         AgyLanguageService.UpdateProject().executeSafely(UpdateProjectRequest(project = change(current), rename = rename))
@@ -277,6 +292,11 @@ object AgyCloud {
 
     /** Deletes the project with its cloud chats (in Google's cloud). */
     suspend fun deleteProject(projectId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!AgyHubFeatures.available) {
+            val reason = AgyHubFeatures.reason("Google cloud agents")
+            _error.value = reason
+            return@withContext Result.failure(UnsupportedOperationException(reason))
+        }
         AgyLanguageService.DeleteProject().executeSafely(DeleteProjectRequest(id = projectId))
             .getOrElse { return@withContext Result.failure(Exception(friendlyError(it.message))) }
         if (_selectedProjectId.value == projectId) select(null)
@@ -288,6 +308,11 @@ object AgyCloud {
 
     /** The GitHub repos the account connected (on antigravity.google.com); [GitHubNotConnected] before that. */
     suspend fun githubRepos(): Result<List<RemoteResource>> = withContext(Dispatchers.IO) {
+        if (!AgyHubFeatures.available) {
+            val reason = AgyHubFeatures.reason("Google cloud agents")
+            _error.value = reason
+            return@withContext Result.failure(UnsupportedOperationException(reason))
+        }
         whenCloudReady { AgyLanguageService.ListAvailableResources().executeSafely(ListAvailableResourcesRequest(backend = BACKEND, type = "github")) }
             .map { r -> r.resources.sortedBy { it.display_name.lowercase() } }
             .recoverCatching { e ->
@@ -299,6 +324,11 @@ object AgyCloud {
     }
 
     suspend fun plugins(): Result<List<CloudPlugin>> = withContext(Dispatchers.IO) {
+        if (!AgyHubFeatures.available) {
+            val reason = AgyHubFeatures.reason("Google cloud agents")
+            _error.value = reason
+            return@withContext Result.failure(UnsupportedOperationException(reason))
+        }
         whenCloudReady { AgyLanguageService.ListRemotePlugins().executeSafely(ListRemotePluginsRequest(backend = BACKEND)) }
             .map { r ->
                 r.plugins.map { p ->
@@ -324,6 +354,11 @@ object AgyCloud {
      * instead). Without a page, the service's own sign-in (`authorize_uri`), as the app falls back to.
      */
     suspend fun connectUrl(pluginId: String): Result<String> = withContext(Dispatchers.IO) {
+        if (!AgyHubFeatures.available) {
+            val reason = AgyHubFeatures.reason("Google cloud agents")
+            _error.value = reason
+            return@withContext Result.failure(UnsupportedOperationException(reason))
+        }
         AgyLanguageService.ListRemotePlugins().executeSafely(ListRemotePluginsRequest(backend = BACKEND))
             .map { r ->
                 val p = r.plugins.firstOrNull { it.plugin_id == pluginId } ?: error("The hub doesn't list $pluginId for cloud agents.")
@@ -351,6 +386,11 @@ object AgyCloud {
     fun webAccountUrl(): String = accountChooserUrl(WEB_URL, currentEmail)
 
     suspend fun disconnectPlugin(plugin: CloudPlugin): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!AgyHubFeatures.available) {
+            val reason = AgyHubFeatures.reason("Google cloud agents")
+            _error.value = reason
+            return@withContext Result.failure(UnsupportedOperationException(reason))
+        }
         AgyLanguageService.DisconnectRemotePlugin()
             .executeSafely(DisconnectRemotePluginRequest(backend = BACKEND, plugin_id = plugin.id, account = plugin.account))
             .map { }
@@ -368,6 +408,11 @@ object AgyCloud {
         headers: Map<String, String> = emptyMap(),
         body: ByteArray? = null
     ): Result<FetchSandboxPortResponse> = withContext(Dispatchers.IO) {
+        if (!AgyHubFeatures.available) {
+            val reason = AgyHubFeatures.reason("Google cloud agents")
+            _error.value = reason
+            return@withContext Result.failure(UnsupportedOperationException(reason))
+        }
         AgyLanguageService.FetchSandboxPort().executeSafely(
             FetchSandboxPortRequest(
                 conversation_id = conversationId,

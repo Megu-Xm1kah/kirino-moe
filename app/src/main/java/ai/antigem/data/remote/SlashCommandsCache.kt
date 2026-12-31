@@ -69,6 +69,8 @@ object SlashCommandsCache {
         hubUrl: String = AuthPreferences.currentHubUrl,
         forceRefresh: Boolean = false
     ): List<SlashCommandItem> {
+        // Only the app handles /context. ACP does not expose Cascade command discovery.
+        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) return appItems
         val request = requestProvider?.invoke()
         if (!forceRefresh && loaded && request == loadedFor) return _commands.value
         return mutex.withLock {

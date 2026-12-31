@@ -269,15 +269,7 @@ object AttentionHub {
         val c = _chats.value[chatId]
         val agent = c?.agent ?: agentHint ?: return gone
         val result = if (agent == AgentKind.AGY) {
-            val item = c?.waiting?.find { it.id == itemId } ?: return gone
-            if (item.kind != APPROVAL) return Result.failure(IllegalStateException("Open the chat to answer this question."))
-            val allow = action == "approve"
-            ai.antigem.data.remote.AgyHubClient().handleCascadeUserInteraction(
-                cascadeId = chatId, stepIndex = item.id.toIntOrNull() ?: return Result.failure(IllegalStateException("no step")),
-                trajectoryId = c?.trajectoryId.orEmpty(), allow = allow, scope = "PERMISSION_SCOPE_ONCE",
-                userDenyInstruction = if (allow) "" else (message ?: "The user rejected this."),
-                interactionType = if (item.tool == "mcp") "mcp" else "permission"
-            )
+            Result.failure<Unit>(UnsupportedOperationException("Open the AGY chat to answer this ACP permission."))
         } else withContext(Dispatchers.IO) {
             runCatching {
                 val body = JSONObject()
