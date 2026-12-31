@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HourglassEmpty
 import ai.antigem.data.attention.AttentionHub
+import ai.antigem.data.chat.ChatMcp
+import ai.antigem.data.chat.WorkerConfig
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -79,8 +81,20 @@ internal fun sessionWorkers(
     parentId: String,
     chats: List<Conversation>,
     summoned: Map<String, String>,
-    trashed: Set<String>
+    trashed: Set<String>,
+    aliases: Map<String, String> = emptyMap()
 ): List<Conversation> {
+    if (aliases.isNotEmpty()) {
+        // Prefer a confirmed row over the draft during the list handoff.
+        val canonical = chats.sortedBy { it.id !in aliases }.map { chat ->
+            chat.copy(id = aliases.workerId(chat.id),
+                parentConversationId = chat.parentConversationId?.let(aliases::workerId))
+        }
+        val links = summoned.entries.sortedBy { it.key !in aliases }.associate {
+            aliases.workerId(it.key) to aliases.workerId(it.value)
+        }
+        return sessionWorkers(aliases.workerId(parentId), canonical, links, trashed.mapTo(hashSetOf(), aliases::workerId))
+    }
     val byId = chats.associateBy { it.id }
     if (parentId !in byId || parentId in trashed) return emptyList()
     return byId.values.filter { chat ->
@@ -153,13 +167,14 @@ internal fun workerSession(vm: ChatViewModel, chat: Conversation, open: ((String
     val jarvis by vm.jarvisConversations.collectAsStateWithLifecycle()
     val links by SummonedChatLinks.links.collectAsStateWithLifecycle()
     val trash by TrashedChats.entries.collectAsStateWithLifecycle()
-    val workers = remember(chat.id, chats, jarvis, links, trash) {
-        sessionWorkers(chat.id, chats + jarvis, links, trash.mapTo(mutableSetOf()) { it.id })
+    val aliases by ChatMcp.workerAliases.collectAsStateWithLifecycle()
+    val workers = remember(chat.id, chats, jarvis, links, trash, aliases) {
+        sessionWorkers(chat.id, chats + jarvis, links, trash.mapTo(mutableSetOf()) { it.id }, aliases)
     }
     val online = vm.systemConnectionState.collectAsStateWithLifecycle().value.isHubOnline
     val instances by vm.activeInstances.collectAsStateWithLifecycle()
-    val active = remember(instances) {
-        instances.filter { it.isBusy }.mapTo(hashSetOf()) { it.conversationId }
+    val active = remember(instances, aliases) {
+        instances.filter { it.isBusy }.mapTo(hashSetOf()) { it.conversationId?.let(aliases::workerId) }
     }
     val attention by AttentionHub.chats.collectAsStateWithLifecycle()
     val activity = remember(workers, attention) {
@@ -173,6 +188,17 @@ internal fun workerSession(vm: ChatViewModel, chat: Conversation, open: ((String
     val sources = remember(chat.id, scope) { WorkerSources(scope) }
     return remember(chat.id, workers, online, active, open, activity, sources) {
         WorkerSession(chat.id, workers, online, active, open, activity = activity, sources = sources)
+    }
+}
+
+@Composable
+private fun observedWorkerConfig(vm: ChatViewModel, worker: Conversation): WorkerConfig {
+    val backend = ChatMcp.workerBackend(vm, worker)
+    val config = remember(vm, worker.id, worker.agent, worker.modelId, backend) {
+        ChatMcp.liveWorkerConfig(vm, worker, backend)
+    }
+    return key(config) {
+        config.collectAsStateWithLifecycle(initialValue = WorkerConfig(model = worker.modelId)).value
     }
 }
 
@@ -351,7 +377,7 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                WorkerIdentity(ai.antigem.data.chat.ChatMcp.liveWorkerConfig(vm, single),
+                                WorkerIdentity(observedWorkerConfig(vm, single),
                                     single.title, stripSurface, compact = false)
                                 if (singleTurn != null && (singleTurn.tools > 0 || singleTurn.thoughts > 0)) {
                                     val run = "${single.id}:${singleTurn.id}"
@@ -498,7 +524,7 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     WorkerActivityRow(session, worker, inline = false, turn = snapshots[worker.id],
-                                        configurations = listOf(ai.antigem.data.chat.ChatMcp.liveWorkerConfig(vm, worker)))
+                                        configurations = listOf(observedWorkerConfig(vm, worker)))
                                 }
                             }
                         }

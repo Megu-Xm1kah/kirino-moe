@@ -146,25 +146,30 @@ internal fun WorkerDetailsPill(surface: Color, onClick: (() -> Unit)? = null) {
 }
 
 internal val LocalDispatchTargets = compositionLocalOf<Set<String>> { emptySet() }
+internal val LocalWorkerAliases = compositionLocalOf<Map<String, String>> { emptyMap() }
+// ChatMcp compresses every alias chain before publishing this snapshot.
+internal fun Map<String, String>.workerId(id: String): String = this[id] ?: id
 private val LocalWorkerDispatches = compositionLocalOf<Map<String, List<WorkerDispatch>>> { emptyMap() }
 
-internal fun dispatchTargets(steps: List<ChatFeedItem.AssistantBlock>): Set<String> =
+internal fun dispatchTargets(steps: List<ChatFeedItem.AssistantBlock>, aliases: Map<String, String> = emptyMap()): Set<String> =
     steps.mapNotNullTo(mutableSetOf()) { step ->
         val call = (step.block as? MarkdownBlock.AgentTool)?.toolCall ?: return@mapNotNullTo null
         when (chatMcpOperation(call)) {
-            "chat_new", "chat_prompt" -> chatMcpTargetId(call)
+            "chat_new", "chat_prompt" -> chatMcpTargetId(call)?.let(aliases::workerId)
             else -> null
         }
     }
 
+internal fun workerDispatchGroups(steps: List<ChatFeedItem.AssistantBlock>, aliases: Map<String, String>) =
+    steps.mapNotNull { step ->
+        (step.block as? MarkdownBlock.AgentTool)?.toolCall?.let(::workerDispatchOf)
+    }.distinctBy { it.second.event }.groupBy({ aliases.workerId(it.first) }, { it.second })
+
 @Composable
 internal fun DispatchTimeline(group: ChatFeedItem.StepGroup, content: @Composable () -> Unit) {
-    val targets = remember(group.steps) { dispatchTargets(group.steps) }
-    val events = remember(group.steps) {
-        group.steps.mapNotNull { step ->
-            (step.block as? MarkdownBlock.AgentTool)?.toolCall?.let(::workerDispatchOf)
-        }.distinctBy { it.second.event }.groupBy({ it.first }, { it.second })
-    }
+    val aliases = LocalWorkerAliases.current
+    val targets = remember(group.steps, aliases) { dispatchTargets(group.steps, aliases) }
+    val events = remember(group.steps, aliases) { workerDispatchGroups(group.steps, aliases) }
     CompositionLocalProvider(LocalDispatchTargets provides targets, LocalWorkerDispatches provides events, content = content)
 }
 
@@ -220,10 +225,10 @@ internal fun Modifier.workerTimelineNode(agent: AgentKind, callback: ChatFeedIte
 internal fun distinctWorkerIds(targets: Sequence<String?>): List<String> =
     targets.filterNotNull().filter { it.isNotBlank() }.distinct().toList()
 
-internal fun chatMcpWorkerIds(steps: List<ChatFeedItem.AssistantBlock>): List<String> =
+internal fun chatMcpWorkerIds(steps: List<ChatFeedItem.AssistantBlock>, aliases: Map<String, String> = emptyMap()): List<String> =
     distinctWorkerIds(steps.asSequence().map { step ->
         val call = (step.block as? MarkdownBlock.AgentTool)?.toolCall ?: return@map null
-        if (chatMcpOperation(call) != null) chatMcpTargetId(call) else null
+        if (chatMcpOperation(call) != null) chatMcpTargetId(call)?.let(aliases::workerId) else null
     })
 
 @Composable
@@ -426,7 +431,9 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
             }
         }
     }
-    val child = workers.firstOrNull { it.id == peek } ?: return
+    val aliases = LocalWorkerAliases.current
+    val selected = peek?.let(aliases::workerId) ?: return
+    val child = workers.firstOrNull { it.id == selected } ?: return
     AlertDialog(
         onDismissRequest = { peek = null },
         title = { Text(child.title.ifBlank { child.id }, maxLines = 2, overflow = TextOverflow.Ellipsis) },

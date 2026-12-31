@@ -72,6 +72,7 @@ internal fun WorkerIdentity(config: WorkerConfig, title: String, surface: Color,
     val style = MaterialTheme.typography.labelSmall
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.readableAccentOn(surface)
     if (!compact) location(config.target)?.let { Text(it, style = style, color = muted) }
+    if (!compact) config.mode?.let { Text(it, style = style, color = muted) }
     if (info.model.isNotBlank()) Text(info.model, style = style, color = muted)
     info.effort?.let { effort ->
         val tint = MaterialTheme.colorScheme.primary
@@ -124,7 +125,8 @@ internal fun workerExecutions(messages: List<ChatMessage>, worker: String): List
 @Composable
 internal fun WorkerExecutionHistory(worker: String) {
     val messages = LocalWorkerMessages.current?.value ?: return
-    val rows by produceState(emptyList<WorkerExecution>(), worker, messages) {
+    val aliases = LocalWorkerAliases.current
+    val rows by produceState(emptyList<WorkerExecution>(), worker, messages, aliases) {
         value = withContext(Dispatchers.Default) { workerExecutions(messages, worker) }
     }
     if (rows.isEmpty()) return

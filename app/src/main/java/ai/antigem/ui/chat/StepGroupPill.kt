@@ -96,7 +96,8 @@ import ai.antigem.ui.components.toolCallHeadline
 fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     val session = if (!LocalStudioReadOnly.current) LocalWorkerSession.current else null
     if (session != null && session.workers.isNotEmpty()) {
-        val ids = remember(group.steps) { chatMcpWorkerIds(group.steps) }
+        val aliases = LocalWorkerAliases.current
+        val ids = remember(group.steps, aliases) { chatMcpWorkerIds(group.steps, aliases) }
         val workers = remember(ids, session.workers) { ids.mapNotNull(session.byId::get) }
         if (workers.isNotEmpty()) {
             androidx.compose.foundation.layout.Column(modifier) {

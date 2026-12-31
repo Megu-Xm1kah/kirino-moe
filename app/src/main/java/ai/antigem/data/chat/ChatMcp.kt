@@ -35,6 +35,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -786,6 +792,8 @@ object ChatMcp {
      * turn). Callers keep using the id they were given, so every tool argument is resolved through this map.
      */
     private val idAliases = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val aliasSnapshot = MutableStateFlow<Map<String, String>>(emptyMap())
+    internal val workerAliases = aliasSnapshot.asStateFlow()
 
     /** Serializes remaps, so two of them cannot compress a chain into a cycle or lose one's rewrite. */
     private val aliasLock = Any()
@@ -813,6 +821,7 @@ object ChatMcp {
                 val victim = idAliases.keys.firstOrNull { it != old } ?: break
                 idAliases.remove(victim)
             }
+            aliasSnapshot.value = idAliases.toMap()
             // a running watch follows its chat: keys move under the same lock that registers and checks them
             watches.entries.toList().forEach { (key, token) ->
                 val moved = resolvePairKeyLocked(key) ?: return@forEach
@@ -1367,17 +1376,42 @@ object ChatMcp {
         )
     }
 
-    internal fun liveWorkerConfig(vm: ChatViewModel, worker: Conversation): WorkerConfig {
-        val id = worker.id
-        val backend = when (worker.agent) {
+    internal fun workerBackend(vm: ChatViewModel, worker: Conversation): ai.antigem.data.agent.AgentChatBackend? {
+        val id = resolveId(worker.id)
+        return when (worker.agent) {
             AgentKind.CODEX -> codexOf(vm, id)
             AgentKind.CLAUDE -> claudeOf(vm, id)
             AgentKind.OPENCODE -> openCodeOf(vm, id)
             AgentKind.DSH -> dshOf(vm, id)
             else -> null
         }
-        return workerConfig(vm, id, worker.agent, backend, worker.modelId,
+    }
+
+    internal fun liveWorkerConfig(
+        vm: ChatViewModel, worker: Conversation, backend: ai.antigem.data.agent.AgentChatBackend?
+    ): Flow<WorkerConfig> {
+        val id = resolveId(worker.id)
+        fun current() = workerConfig(vm, id, worker.agent, backend, worker.modelId,
             if (worker.agent == AgentKind.CODEX && backend == null) vm.codexPrefs.effortOf(id) else null)
+        if (backend == null) return if (worker.agent == AgentKind.AGY)
+            vm.agyBackend.enabledModels.map { current() } else flowOf(current())
+        val effort = when (backend) {
+            is ai.antigem.data.agent.claude.ClaudeChatBackend -> backend.effort
+            is ai.antigem.data.agent.codex.CodexChatBackend -> backend.effort
+            is ai.antigem.data.agent.dsh.DshChatBackend -> backend.effort
+            is ai.antigem.data.agent.opencode.OpenCodeChatBackend -> backend.variant
+            else -> flowOf(null)
+        }
+        val mode = when (backend) {
+            is ai.antigem.data.agent.opencode.OpenCodeChatBackend -> backend.agent
+            is ai.antigem.data.agent.claude.ClaudeChatBackend -> backend.permissionMode
+            else -> backend.planMode
+        }
+        return combine(backend.selectedModelId, backend.availableModels, effort, mode, backend.currentConversation) {
+                _, _, _, _, conversation ->
+            if (conversation?.id?.let(::resolveId) == id) current()
+            else WorkerConfig(model = worker.modelId.takeIf { it.isNotBlank() })
+        }
     }
 
     private suspend fun prompt(vm: ChatViewModel, args: JSONObject): JSONObject {
@@ -1410,8 +1444,19 @@ object ChatMcp {
         if (conv.agent != AgentKind.OPENCODE) vm.restoreDraftConfig(conv.id, conv.agent)
         var config: WorkerConfig? = if (conv.agent == AgentKind.AGY)
             workerConfig(vm, conv.id, conv.agent, null, vm.agyBackend.modelOfChat(conv.id)) else null
+        val outgoing = "${senderTag(from.agent, fromId)}\n$text"
+        val draft = isUnstartedDraft(conv.id)
+        fun boundaryOf(history: List<ChatMessage>) = DispatchBoundary.capture(outgoing,
+            history.filter { resolveId(it.conversationId) == conv.id }, draft)
+        var boundary = if (replyTo == null) null else boundaryOf(
+            liveMessages(vm, conv.id)?.takeIf { it.isNotEmpty() }
+                ?: runCatching { chatMessagesFor(vm, conv) }.getOrElse {
+                    currentCoroutineContext().ensureActive()
+                    emptyList()
+                }
+        )
         val sent = JarvisDriver.send(
-            conv.id, "${senderTag(from.agent, fromId)}\n$text", attachments,
+            conv.id, outgoing, attachments,
             beforeSend = { backend ->
                 // Restore the actual sending backend, which may be independent of the visible chat.
                 if (backend is ai.antigem.data.agent.opencode.OpenCodeChatBackend && isUnstartedDraft(conv.id)) {
@@ -1421,6 +1466,7 @@ object ChatMcp {
                     vm.restoreDraftConfig(conv.id, conv.agent, backend as? ai.antigem.data.agent.claude.ClaudeChatBackend)
                 }
                 config = workerConfig(vm, conv.id, conv.agent, backend)
+                if (replyTo != null) backend.messages.value.takeIf { it.isNotEmpty() }?.let { boundary = boundaryOf(it) }
             }
         )
         val failure = sent.exceptionOrNull()
@@ -1435,7 +1481,7 @@ object ChatMcp {
         // the agent answers in that chat, whether or not the user is looking at it
         await(1_500) { JarvisDriver.isBusy(conv.id) }
         val dispatch = (config ?: WorkerConfig()).asDispatch("chat_prompt")
-        if (replyTo != null) watchCallback(vm, conv.id, replyTo, dispatch)
+        if (replyTo != null) watchCallback(vm, conv.id, replyTo, WatchedDispatch(dispatch, checkNotNull(boundary)))
         return json(row(vm, conv).apply {
             put("dispatch", dispatch)
             put("sent", true)
@@ -1540,6 +1586,7 @@ object ChatMcp {
             if (replyTo != null && knownChat(vm, replyTo) == null) {
                 return error("No chat with id \"$replyTo\": reply_to must be a chat that exists.")
             }
+            val boundary = DispatchBoundary.capture(args.optString("text").trim(), emptyList(), newChat = true)
             val chatId = runCatching {
                 JarvisDriver.create(
                     agent,
@@ -1577,7 +1624,7 @@ object ChatMcp {
             val dispatch = workerConfig(vm, chatId, agent, backend,
                 if (agent == AgentKind.AGY) vm.agyBackend.modelOfChat(chatId) else args.optString("model"),
                 effort).asDispatch("chat_new")
-            if (sendsText && replyTo != null) watchCallback(vm, chatId, replyTo, dispatch)
+            if (sendsText && replyTo != null) watchCallback(vm, chatId, replyTo, WatchedDispatch(dispatch, boundary))
             val listed = vm.listedConversations.value.firstOrNull { it.id == chatId }
             // the cached row keeps what was asked for (workspace, model), so chat_list shows it before the list syncs
             val conv = listed
@@ -2041,7 +2088,7 @@ object ChatMcp {
     }
 
     /** Watches [target] and, when it settles, prompts [replyTo] with what happened. One callback per watch. */
-    private fun watchCallback(vm: ChatViewModel, target: String, replyTo: String, dispatch: JSONObject) {
+    private fun watchCallback(vm: ChatViewModel, target: String, replyTo: String, dispatch: WatchedDispatch) {
         val token = watchSeq.incrementAndGet()
         // registration, ownership and the guard all use the canonical key under one lock: a remap cannot split them
         synchronized(aliasLock) {
@@ -2076,7 +2123,7 @@ object ChatMcp {
     }
 
     private suspend fun watchLoop(
-        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, token: Long, guard: CallbackGuard, dispatch: JSONObject
+        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, token: Long, guard: CallbackGuard, dispatch: WatchedDispatch
     ) {
         val start = System.currentTimeMillis()
         var sawTurn = false
@@ -2130,7 +2177,7 @@ object ChatMcp {
 
     /** Sends one compact callback prompt into [replyTo], unless that would answer a callback with a callback. */
     private suspend fun deliverCallback(
-        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard, dispatch: JSONObject
+        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard, dispatch: WatchedDispatch
     ) {
         var retries = 0
         var waitedForIdle = false
@@ -2192,15 +2239,16 @@ object ChatMcp {
         return match?.displayName?.takeIf { it.isNotBlank() } ?: trimmed
     }
 
-    private suspend fun callbackPrompt(vm: ChatViewModel, rawTarget: String, replyTo: String, timedOut: Boolean, dispatch: JSONObject): CallbackPrompt {
+    private suspend fun callbackPrompt(vm: ChatViewModel, rawTarget: String, replyTo: String, timedOut: Boolean, dispatch: WatchedDispatch): CallbackPrompt {
         val target = resolveId(rawTarget)
         val state = stateOf(vm, target)
         val conv = vm.allConversations.value.firstOrNull { it.id == target } ?: created[target]
         val agent = conv?.agent ?: JarvisDriver.agentOf(target)
         val title = conv?.title?.takeIf { it.isNotBlank() } ?: target
-        // the transcript lastReply reads: live messages, else the stored chat; it also names the turn
-        val messages = liveMessages(vm, target)?.takeIf { it.isNotEmpty() }
-            ?: runCatching { JarvisController.readChat(target) }.getOrDefault(emptyList())
+        val history = liveMessages(vm, target)?.takeIf { it.isNotEmpty() }
+            ?: runCatching { if (conv != null) chatMessagesFor(vm, conv) else JarvisController.readChat(target) }
+                .getOrDefault(emptyList())
+        val messages = dispatch.boundary.execution(history.filter { resolveId(it.conversationId) == target })
         val replyMessage = messages.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }
         val raw = replyMessage?.content.orEmpty()
         val reply = JarvisText.reply(raw).text.trim()
@@ -2216,8 +2264,7 @@ object ChatMcp {
             append('|').append(state.optInt("waiting_question"))
             append('|').append(waiting)
             append('|').append(reply)
-            append('|').append(conv?.updatedAt ?: 0L)
-            append('|').append(conv?.stepCount ?: 0)
+            append('|').append(dispatch.metadata.optString("event"))
             append('|').append(messages.size)
             append('|').append(lastAssistant?.id.orEmpty())
         }
@@ -2231,8 +2278,8 @@ object ChatMcp {
             if (state.optBoolean("busy")) append(" (busy)")
             val metadata = JSONObject().apply {
                 if (!model.isNullOrBlank()) put("model", model)
-                put("dispatch", dispatch)
-                dispatch.optString("effort").takeIf { it.isNotBlank() }?.let { put("configured_effort", it) }
+                put("dispatch", dispatch.metadata)
+                dispatch.metadata.optString("effort").takeIf { it.isNotBlank() }?.let { put("configured_effort", it) }
                 replyMessage?.id?.let { put("reply_id", it) }
             }
             if (metadata.length() > 0) append("\nworker: ").append(metadata)

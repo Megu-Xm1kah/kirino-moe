@@ -9,6 +9,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatMcpWorkersTest {
+    @Test fun remapRekeysUnchangedStepsLinksBadgesAndConfigurationsTogether() {
+        fun step(id: String, event: String, model: String): ChatFeedItem.AssistantBlock {
+            val call = ToolCall(command = "", name = "mcp__kirino__chat_prompt", toolType = ToolType.MCP,
+                status = "SUCCESS", output = """{"id":"$id","dispatch":{"version":1,"event":"$event","action":"chat_prompt","model":"$model"}}""")
+            return ChatFeedItem.AssistantBlock("reply", 0, MarkdownBlock.AgentTool(call), true, true)
+        }
+        val steps = listOf(step("temporary1", "dispatch1", "first"), step("canonical1", "dispatch2", "second"))
+        val aliases = mapOf("temporary1" to "canonical1", "parentTmp" to "parentId")
+        assertEquals(listOf("temporary1", "canonical1"), chatMcpWorkerIds(steps))
+        assertEquals(listOf("canonical1"), chatMcpWorkerIds(steps, aliases))
+        assertEquals(setOf("canonical1"), dispatchTargets(steps, aliases))
+        val grouped = workerDispatchGroups(steps, aliases)
+        assertEquals(setOf("canonical1"), grouped.keys)
+        assertEquals(listOf("first", "second"), grouped.getValue("canonical1").map { it.config.model })
+        val real = Conversation(id = "canonical1", title = "Confirmed")
+        val workers = sessionWorkers("parentId", listOf(Conversation(id = "parentId"), real,
+            Conversation(id = "temporary1")), mapOf("temporary1" to "parentTmp"), emptySet(), aliases)
+        assertEquals(listOf(real), workers)
+    }
+
     @Test fun onlySuccessfulDispatchOperationsReceiveSplitNodes() {
         fun step(action: String, status: String = "SUCCESS"): ChatFeedItem.AssistantBlock {
             val call = ToolCall(command = "", name = "mcp__kirino__chat_$action", toolType = ToolType.MCP,
