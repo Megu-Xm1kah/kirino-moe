@@ -13,6 +13,12 @@ internal class DispatchBoundary private constructor(
     private val knownStart: Boolean
 ) {
     companion object {
+        fun fromTranscript(prompt: String, transcript: List<ChatMessage>?, draft: Boolean,
+                           belongs: (ChatMessage) -> Boolean): DispatchBoundary {
+            val matching = transcript?.filter(belongs).orEmpty()
+            return capture(prompt, matching, newChat = draft || transcript?.isEmpty() == true)
+        }
+
         fun capture(prompt: String, before: List<ChatMessage>, newChat: Boolean = false): DispatchBoundary {
             val anchor = before.lastOrNull()?.id?.takeIf { it.isNotBlank() }
             return DispatchBoundary(PromptExpansion.collapse(prompt).trim(), anchor, newChat && before.isEmpty())

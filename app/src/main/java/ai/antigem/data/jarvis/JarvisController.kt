@@ -2037,6 +2037,18 @@ object JarvisController {
         return emptyList()
     }
 
+    /** A best-effort empty UI snapshot cannot establish the beginning of a dispatch. */
+    internal suspend fun dispatchHistory(id: String, agent: AgentKind): List<ChatMessage>? = when (agent) {
+        AgentKind.CLAUDE -> vm.claudeBackend.loadMessagesOrNull(id)
+        AgentKind.OPENCODE -> vm.openCodeBackendFor(id).loadMessagesOrNull(id)
+        AgentKind.CODEX -> vm.codexBackendFor(id).loadMessagesOrNull(id)
+        AgentKind.LOCAL -> vm.localBackend.loadMessagesOrNull(id)
+        AgentKind.DSH -> vm.dshBackend.loadMessagesOrNull(id)
+        AgentKind.AGY -> hub.getCascadeTrajectorySteps(id).getOrNull()?.let { steps ->
+            ai.antigem.domain.chat.TrajectoryEngine().ingestStepsDirect(steps, id)
+        }
+    }
+
     /** Messages a live connection in the app already holds for chat [id] (a task's, a Jarvis chat's), if any. No agent load. */
     fun liveMessagesOf(id: String): List<ChatMessage>? =
         sequenceOf(

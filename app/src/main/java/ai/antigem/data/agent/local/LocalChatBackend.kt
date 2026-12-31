@@ -314,7 +314,9 @@ class LocalChatBackend(
     }
 
     /** Messages of a chat that is not open (sidebar export / share). */
-    suspend fun loadMessages(id: String): List<ChatMessage> = chats.load(id)?.messages?.map { it.toChatMessage(id) }.orEmpty()
+    suspend fun loadMessages(id: String): List<ChatMessage> = loadMessagesOrNull(id).orEmpty()
+
+    internal suspend fun loadMessagesOrNull(id: String): List<ChatMessage>? = chats.load(id)?.messages?.map { it.toChatMessage(id) }
 
     @Synchronized override fun selectModel(modelId: String) {
         _selectedModelId.value = modelId

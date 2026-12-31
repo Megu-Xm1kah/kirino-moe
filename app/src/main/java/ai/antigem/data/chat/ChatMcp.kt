@@ -1446,13 +1446,14 @@ object ChatMcp {
             workerConfig(vm, conv.id, conv.agent, null, vm.agyBackend.modelOfChat(conv.id)) else null
         val outgoing = "${senderTag(from.agent, fromId)}\n$text"
         val draft = isUnstartedDraft(conv.id)
-        fun boundaryOf(history: List<ChatMessage>) = DispatchBoundary.capture(outgoing,
-            history.filter { resolveId(it.conversationId) == conv.id }, draft)
+        fun boundaryOf(history: List<ChatMessage>?) = DispatchBoundary.fromTranscript(outgoing, history, draft) {
+            resolveId(it.conversationId) == conv.id
+        }
         var boundary = if (replyTo == null) null else boundaryOf(
             liveMessages(vm, conv.id)?.takeIf { it.isNotEmpty() }
-                ?: runCatching { chatMessagesFor(vm, conv) }.getOrElse {
+                ?: runCatching { JarvisController.dispatchHistory(conv.id, conv.agent) }.getOrElse {
                     currentCoroutineContext().ensureActive()
-                    emptyList()
+                    null
                 }
         )
         val sent = JarvisDriver.send(
@@ -1466,7 +1467,9 @@ object ChatMcp {
                     vm.restoreDraftConfig(conv.id, conv.agent, backend as? ai.antigem.data.agent.claude.ClaudeChatBackend)
                 }
                 config = workerConfig(vm, conv.id, conv.agent, backend)
-                if (replyTo != null) backend.messages.value.takeIf { it.isNotEmpty() }?.let { boundary = boundaryOf(it) }
+                if (replyTo != null) backend.messages.value.takeIf { messages ->
+                    messages.any { resolveId(it.conversationId) == conv.id }
+                }?.let { boundary = boundaryOf(it) }
             }
         )
         val failure = sent.exceptionOrNull()

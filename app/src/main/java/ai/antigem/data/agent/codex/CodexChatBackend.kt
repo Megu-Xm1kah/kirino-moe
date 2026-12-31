@@ -1666,12 +1666,15 @@ class CodexChatBackend(
     }
 
     /** Messages of a chat that is not open (export / share from the sidebar). */
-    suspend fun loadMessages(id: String): List<ChatMessage> {
+    suspend fun loadMessages(id: String): List<ChatMessage> = loadMessagesOrNull(id).orEmpty()
+
+    internal suspend fun loadMessagesOrNull(id: String): List<ChatMessage>? {
         val res = client.rpc("thread/turns/list", buildJsonObject {
             put("threadId", id); put("limit", 100); put("itemsView", "full"); put("sortDirection", "desc")
-        }).getOrNull() ?: return emptyList()
+        }).getOrNull() ?: return null
+        val turns = res.obj().a("data") ?: return null
         val t = CodexTranscript(id)
-        t.loadHistory(res.obj().a("data").orEmpty().mapNotNull { it.obj() }.asReversed(), active = false)
+        t.loadHistory(turns.map { it.obj() ?: return null }.asReversed(), active = false)
         client.turnsMeta(id).getOrNull()?.let { t.applyMeta(it) }
         return t.toChatMessages(id, emptySet(), null)
     }

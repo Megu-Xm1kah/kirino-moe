@@ -1664,12 +1664,15 @@ class OpenCodeChatBackend(
      * Messages of a chat that is not open (export / share from the sidebar). Paged like [reload]: OpenCode rejects a
      * `limit` above 200. Throws when OpenCode can not be reached or refuses, so callers show the real error.
      */
-    suspend fun loadMessages(id: String): List<ChatMessage> {
+    suspend fun loadMessages(id: String): List<ChatMessage> = loadMessagesOrNull(id).orEmpty()
+
+    internal suspend fun loadMessagesOrNull(id: String): List<ChatMessage>? {
         val items = mutableListOf<JsonObject>()
         var body = client.get("/session/$id/message?limit=200&order=desc").getOrThrow().obj()
         var pages = 0
         while (true) {
-            val page = body.a("data").orEmpty().mapNotNull { it.obj() }
+            val data = body.a("data") ?: return null
+            val page = data.map { it.obj() ?: return null }
             items.addAll(page)
             val next = body.o("cursor").str("next")
             if (page.isEmpty() || next.isNullOrBlank() || ++pages >= 10) break

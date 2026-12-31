@@ -1010,8 +1010,10 @@ class ClaudeChatBackend(
      * for the whole transcript: a chat whose process is still running (it stays up after a reply) otherwise came back
      * without the part written since that process started — for a chat started in it, empty.
      */
-    suspend fun loadMessages(conversationId: String): List<ChatMessage> {
-        val h = client.history(conversationId, full = true).getOrNull() ?: return emptyList()
+    suspend fun loadMessages(conversationId: String): List<ChatMessage> = loadMessagesOrNull(conversationId).orEmpty()
+
+    internal suspend fun loadMessagesOrNull(conversationId: String): List<ChatMessage>? {
+        val h = client.history(conversationId, full = true).getOrNull()?.takeIf { it.success } ?: return null
         val t = ClaudeTranscript().apply { reset(conversationId) }
         h.entries.forEach { t.applyHistory(it) }
         t.finishHistory()

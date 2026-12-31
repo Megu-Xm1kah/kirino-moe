@@ -14,6 +14,15 @@ class DispatchBoundaryTest {
         id = id, conversationId = "worker", role = MessageRole.ASSISTANT, content = text, modelId = "model-$id"
     )
 
+    @Test fun confirmedEmptyListedSessionAcceptsFirstReplyOnlyAfterVerifiedRead() {
+        fun boundary(before: List<ChatMessage>?) =
+            DispatchBoundary.fromTranscript("first", before, draft = false) { it.conversationId == "worker" }
+        val turn = listOf(user("u1", "first"), assistant("a1", "reply"))
+        assertEquals(turn, boundary(emptyList()).execution(turn))
+        assertTrue(boundary(null).execution(turn).isEmpty())
+        assertTrue(boundary(listOf(user("other").copy(conversationId = "elsewhere"))).execution(turn).isEmpty())
+    }
+
     private val first = listOf(user("u1"), assistant("a1", "older answer"))
 
     @Test fun textlessSecondExecutionNeverInheritsFirstReplyOrMetadata() {

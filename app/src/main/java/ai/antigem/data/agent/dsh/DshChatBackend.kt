@@ -1236,8 +1236,10 @@ class DshChatBackend(
     }
 
     /** Messages of a chat that is not open (export / share from the sidebar, Jarvis, memory). */
-    suspend fun loadMessages(id: String): List<ChatMessage> {
-        val page = client.transcript(id).getOrNull() ?: return emptyList()
+    suspend fun loadMessages(id: String): List<ChatMessage> = loadMessagesOrNull(id).orEmpty()
+
+    internal suspend fun loadMessagesOrNull(id: String): List<ChatMessage>? {
+        val page = client.transcript(id).getOrNull() ?: return null
         val t = DshTranscript(id)
         t.loadHistory(page, active = false)
         return t.toChatMessages(id, emptySet(), null)
