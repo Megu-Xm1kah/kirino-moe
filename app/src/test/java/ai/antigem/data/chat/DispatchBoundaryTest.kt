@@ -61,4 +61,26 @@ class DispatchBoundaryTest {
             assistant("a1", "first answer"), user("u2"), assistant("a2", "second answer"))
         assertEquals(history.take(2), watch.execution(history))
     }
+
+    @Test fun foreignLiveMessagesFallBackToDispatchHistoryInsteadOfFailingClosed() {
+        val foreign = listOf(user("other").copy(conversationId = "elsewhere"))
+        var fallbackCalls = 0
+        val transcript = dispatchTranscript(foreign, { it.conversationId == "worker" }) {
+            fallbackCalls++
+            first
+        }
+        assertEquals(1, fallbackCalls)
+        assertEquals(first, transcript)
+        val boundary = DispatchBoundary.fromTranscript("repeat", transcript, draft = false) { it.conversationId == "worker" }
+        val second = listOf(user("u2"), assistant("a2", "second"))
+        assertEquals(second, boundary.execution(first + second))
+
+        val live = foreign + first
+        val kept = dispatchTranscript(live, { it.conversationId == "worker" }) {
+            fallbackCalls++
+            emptyList()
+        }
+        assertEquals(1, fallbackCalls)
+        assertEquals(live, kept)
+    }
 }

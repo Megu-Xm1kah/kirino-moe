@@ -525,5 +525,28 @@ class OpenCodeTranscriptTest {
         assertTrue(msgs.single().content.contains("Unavailable OpenCode agent: notools"))
     }
 
+    @Test
+    fun mixedPatchedAndPatchlessMetadataFilesKeepSinglePatchPathInSyncWithDiff() {
+        val mixed = obj("""{"files":[
+            {"file":"assets/icon.png","type":"update","patch":""},
+            {"file":"src/A.kt","type":"update","patch":"Index: src/A.kt\n===\n--- src/A.kt\n+++ src/A.kt\n@@ -1 +1 @@\n-old\n+new\n"},
+            {"file":"assets/banner.bin","type":"add"}
+        ]}""")
+        val meta = OpenCodeTranscript.toolMetaOf(mixed)
+        assertNotNull(meta)
+        assertEquals("src/A.kt", meta!!.patchPath)
+        assertEquals("@@ -1 +1 @@\n-old\n+new", meta.diff)
+
+        val multiPatched = obj("""{"files":[
+            {"file":"assets/icon.png","type":"update","patch":"   "},
+            {"file":"src/A.kt","type":"update","patch":"@@ -1 +1 @@\n-old\n+new\n"},
+            {"file":"src/B.kt","type":"update","patch":"@@ -2 +2 @@\n-x\n+y\n"}
+        ]}""")
+        val multiMeta = OpenCodeTranscript.toolMetaOf(multiPatched)
+        assertNotNull(multiMeta)
+        assertNull(multiMeta!!.patchPath)
+        assertEquals("▸ src/A.kt\n@@ -1 +1 @@\n-old\n+new\n▸ src/B.kt\n@@ -2 +2 @@\n-x\n+y", multiMeta.diff)
+    }
+
     private fun obj(json: String) = OpenCodeJson.parseToJsonElement(json).jsonObject
 }

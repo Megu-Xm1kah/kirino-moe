@@ -1401,20 +1401,24 @@ class OpenCodeTranscript(var sessionId: String = "") {
             val inner = md.a("toolCalls").orEmpty().mapNotNull { it.obj() }.map { c ->
                 "↳ ${c.str("tool") ?: c.str("name") ?: "?"} (${c.str("status") ?: "?"})"
             }
-            val files = md.a("files")
-            val diff = diffOfFiles(files)
-            val patchPath = files?.singleOrNull()?.obj()?.str("file")?.takeIf { diff != null && it.isNotBlank() }
+            val patched = patchedFiles(md.a("files"))
+            val diff = diffOfPatched(patched)
+            val patchPath = patched.singleOrNull()?.str("file")?.takeIf { diff != null && it.isNotBlank() }
             val child = md.str("sessionID")?.takeIf { it.isNotBlank() }
             if (signal == null && background == null && !failed && !truncated && inner.isEmpty() && diff == null && child == null) return null
             return ToolMeta(signal, background, failed, truncated, md.str("outputPath")?.takeIf { truncated }, inner, diff, child, patchPath)
         }
 
+        private fun patchedFiles(files: JsonArray?): List<JsonObject> =
+            files.orEmpty().mapNotNull { it.obj() }.filter { !it.str("patch").isNullOrBlank() }
+
         /**
          * An edit's diff from metadata.files[]: each file's patch from its first hunk on (the "Index:", "====", "---" and
          * "+++" header lines dropped), with the file's name above it when several files changed.
          */
-        fun diffOfFiles(files: JsonArray?): String? {
-            val list = files.orEmpty().mapNotNull { it.obj() }.filter { !it.str("patch").isNullOrBlank() }
+        fun diffOfFiles(files: JsonArray?): String? = diffOfPatched(patchedFiles(files))
+
+        private fun diffOfPatched(list: List<JsonObject>): String? {
             if (list.isEmpty()) return null
             val parts = list.mapNotNull { f ->
                 val lines = f.str("patch").orEmpty().trimEnd('\n').lines()

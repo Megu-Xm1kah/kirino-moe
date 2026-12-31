@@ -1446,15 +1446,15 @@ object ChatMcp {
             workerConfig(vm, conv.id, conv.agent, null, vm.agyBackend.modelOfChat(conv.id)) else null
         val outgoing = "${senderTag(from.agent, fromId)}\n$text"
         val draft = isUnstartedDraft(conv.id)
-        fun boundaryOf(history: List<ChatMessage>?) = DispatchBoundary.fromTranscript(outgoing, history, draft) {
-            resolveId(it.conversationId) == conv.id
-        }
+        val belongs: (ChatMessage) -> Boolean = { resolveId(it.conversationId) == conv.id }
+        fun boundaryOf(history: List<ChatMessage>?) = DispatchBoundary.fromTranscript(outgoing, history, draft, belongs)
         var boundary = if (replyTo == null) null else boundaryOf(
-            liveMessages(vm, conv.id)?.takeIf { it.isNotEmpty() }
-                ?: runCatching { JarvisController.dispatchHistory(conv.id, conv.agent) }.getOrElse {
+            dispatchTranscript(liveMessages(vm, conv.id), belongs) {
+                runCatching { JarvisController.dispatchHistory(conv.id, conv.agent) }.getOrElse {
                     currentCoroutineContext().ensureActive()
                     null
                 }
+            }
         )
         val sent = JarvisDriver.send(
             conv.id, outgoing, attachments,
@@ -1467,9 +1467,8 @@ object ChatMcp {
                     vm.restoreDraftConfig(conv.id, conv.agent, backend as? ai.antigem.data.agent.claude.ClaudeChatBackend)
                 }
                 config = workerConfig(vm, conv.id, conv.agent, backend)
-                if (replyTo != null) backend.messages.value.takeIf { messages ->
-                    messages.any { resolveId(it.conversationId) == conv.id }
-                }?.let { boundary = boundaryOf(it) }
+                if (replyTo != null) backend.messages.value.takeIf { it.any(belongs) }
+                    ?.let { boundary = boundaryOf(it) }
             }
         )
         val failure = sent.exceptionOrNull()
@@ -3154,3 +3153,9 @@ object ChatMcp {
     private fun text(message: String) = JSONObject().put("content", JSONArray().put(JSONObject().put("type", "text").put("text", message)))
     private fun error(message: String) = text(message).put("isError", true)
 }
+
+internal inline fun dispatchTranscript(
+    live: List<ChatMessage>?,
+    belongs: (ChatMessage) -> Boolean,
+    fallback: () -> List<ChatMessage>?
+): List<ChatMessage>? = live?.takeIf { it.any(belongs) } ?: fallback()
