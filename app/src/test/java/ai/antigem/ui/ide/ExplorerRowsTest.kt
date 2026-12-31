@@ -29,6 +29,40 @@ class ExplorerRowsTest {
         assertTrue(verifiedWorktrees(paths).isEmpty())
     }
 
+    @Test fun symlinkBeforeParentSegmentCannotForgeARegistration() {
+        val main = temp.newFolder("main").canonicalFile
+        val linked = temp.newFolder("linked").canonicalFile
+        val outside = temp.newFolder("outside").canonicalFile
+        val nested = outside.resolve("nested")
+        assertTrue(nested.mkdir())
+        val admin = main.resolve(".git/worktrees/topic")
+        assertTrue(admin.mkdirs())
+        main.resolve(".git/HEAD").writeText("ref: refs/heads/main\n")
+        val pointer = linked.resolve(".git")
+        val back = admin.resolve("gitdir")
+        val common = admin.resolve("commondir")
+        pointer.writeText("gitdir: ${admin.path}\n")
+        back.writeText("${pointer.path}\n")
+        common.writeText("../..\n")
+        val paths = listOf(main.path, linked.path)
+        assertEquals(mapOf(linked.path to main.path), verifiedWorktrees(paths))
+        java.nio.file.Files.createSymbolicLink(linked.resolve("jump").toPath(), nested.toPath())
+        java.nio.file.Files.createSymbolicLink(admin.resolve("jump").toPath(), nested.toPath())
+        assertTrue(outside.resolve("topic").mkdir())
+        outside.resolve(".git").writeText("unrelated")
+        back.writeText("${linked.path}/jump/../.git\n")
+        assertTrue(verifiedWorktrees(paths).isEmpty())
+        back.writeText("${pointer.path}\n")
+        common.writeText("jump/../../..\n")
+        assertTrue(verifiedWorktrees(paths).isEmpty())
+        common.writeText("../..\n")
+        pointer.writeText("gitdir: ${admin.path}/jump/../../topic\n")
+        assertTrue(verifiedWorktrees(paths).isEmpty())
+        pointer.writeText("gitdir: ${admin.path}\n")
+        back.writeText("${linked.path}/missing/../.git\n")
+        assertTrue(verifiedWorktrees(paths).isEmpty())
+    }
+
     @Test fun filteringKeepsOnlyMatchesAndTheirAncestorsInDisplayOrder() {
         val main = TreeRow.Item(FileNode("repo", "/repo", true), 0, false)
         val group = TreeRow.Worktrees("/repo", 1, true)

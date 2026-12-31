@@ -5,8 +5,17 @@ import java.io.IOException
 
 // Only read small, regular Git metadata files. Never follow a gitdir to an unknown project.
 private fun File.gitLine(): String? {
-    if (!isFile || length() !in 1L..8192L || canonicalFile != absoluteFile) return null
+    if (!isFile || length() !in 1L..8192L || oneDataForm(canonicalPath) != oneDataForm(absolutePath)) return null
     return bufferedReader().use { it.readLine() }
+}
+
+// Resolve the original path first. In particular, link/.. can leave the apparent parent.
+private fun checkedGitPath(base: File, value: String, directory: Boolean): File? {
+    val original = if (value.startsWith('/')) File(value) else File(base, value)
+    if (if (directory) !original.isDirectory else !original.isFile) return null
+    val actual = oneDataForm(original.canonicalPath)
+    if (actual != oneDataForm(original.normalize().absolutePath)) return null
+    return File(actual)
 }
 
 internal fun verifiedWorktrees(paths: Collection<String>): Map<String, String> {
@@ -16,16 +25,14 @@ internal fun verifiedWorktrees(paths: Collection<String>): Map<String, String> {
         try {
             val git = File(path, ".git")
             val line = git.gitLine()?.takeIf { it.startsWith("gitdir: ") } ?: continue
-            fun resolve(base: File, value: String): File =
-                (if (value.startsWith('/')) File(value) else File(base, value)).normalize()
-            val admin = resolve(git.parentFile ?: continue, line.removePrefix("gitdir: "))
+            val admin = checkedGitPath(git.parentFile ?: continue, line.removePrefix("gitdir: "), true) ?: continue
             val registry = admin.parentFile?.takeIf { it.name == "worktrees" } ?: continue
             val common = registry.parentFile?.takeIf { it.name == ".git" } ?: continue
             val main = candidates[oneDataForm(common.parent ?: continue)] ?: continue
-            if (main == original || !File(common, "HEAD").isFile) continue
-            if (resolve(admin, File(admin, "commondir").gitLine() ?: continue) != common) continue
-            val back = resolve(admin, File(admin, "gitdir").gitLine() ?: continue)
-            if (oneDataForm(back.path) == git.path) links[original] = main
+            if (main == original || checkedGitPath(common, "HEAD", false) == null) continue
+            if (checkedGitPath(admin, File(admin, "commondir").gitLine() ?: continue, true) != common) continue
+            val back = checkedGitPath(admin, File(admin, "gitdir").gitLine() ?: continue, false) ?: continue
+            if (back.path == path + "/.git" && back.path == oneDataForm(git.canonicalPath)) links[original] = main
         } catch (_: IOException) {
             // Missing, moved or unreadable checkouts stay independent.
         } catch (_: SecurityException) {
