@@ -273,6 +273,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** True when [conv] is a Box (remote host) chat. */
     fun isBoxConversation(conv: Conversation): Boolean = isBoxChatId(conv.id, conv.agent)
 
+    internal val agyWorkers by lazy { ai.antigem.data.agent.agy.AgyWorkers(this, viewModelScope) }
+
     /** A just-started chat nothing was sent in yet (its id is still the fresh one). */
     private fun isFreshChat(conv: Conversation?): Boolean =
         conv != null && (conv.title == "New Chat" || conv.id.startsWith("codex-new-"))
@@ -1816,6 +1818,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             listedConversations.collect { listed ->
                 // Claude lists a temporary local row for an empty chat: only a session on disk evicts its draft
                 val confirmed = listed.filter(::isConfirmedListed)
+                confirmed.forEach { if (it.agent == AgentKind.AGY) agyWorkers.recover(it.id) }
                 ai.antigem.data.chat.PendingChatDrafts.prune(confirmed.mapTo(HashSet()) { it.id })
             }
         }

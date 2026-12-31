@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -673,11 +674,10 @@ class RemoteAgyBackend(
         }
     }
 
-    /** Leaves the chat on screen: stops polling it, and cancels a pending permission so no turn waits forever. */
+    /** Stop observing. Permission requests belong to the session, including while offscreen. */
     override fun detach() {
         contextFeed.detach()
         pollJob?.cancel(); pollJob = null
-        cancelPendingPermissions()
         boxScope.detach()
         attachedScope = null
         attachedId = null
@@ -890,6 +890,24 @@ class RemoteAgyBackend(
     }
 
     /** `GET /api/agy/sessions`: the host's AGY chats as sidebar rows. */
+    internal suspend fun registerWorker(session: AgyRemoteSession) = kotlinx.coroutines.withContext(worker) {
+        localConversations[session.id] = conversationOf(session)
+        publishConversations()
+    }
+
+    internal fun workerState(id: String, busy: Boolean) {
+        _conversations.update { rows -> rows.map { if (it.id == id) it.copy(isRunning = busy) else it } }
+        if (attachedId == id) _isStreaming.value = busy
+    }
+
+    internal fun workerModel(id: String, model: String) {
+        _conversations.update { rows -> rows.map { if (it.id == id) it.copy(modelId = model) else it } }
+        if (attachedId == id) {
+            _selectedModelId.value = model
+            store.currentConversation.update { if (it?.id == id) it.copy(modelId = model) else it }
+        }
+    }
+
     suspend fun refreshSessions() {
         client.sessions()
             .onSuccess { sessions ->
@@ -941,7 +959,6 @@ class RemoteAgyBackend(
     override fun startNewChat() {
         syncHostUsage()
         pollJob?.cancel(); pollJob = null
-        cancelPendingPermissions()
         // drop the previous unsent draft: only the new chat is pinned and listed
         localConversations.keys.filter { isDraft(it) }.forEach { unpin(it); localConversations.remove(it) }
         val id = DRAFT_PREFIX + UUID.randomUUID()
@@ -1006,8 +1023,6 @@ class RemoteAgyBackend(
         syncHostUsage()
         if (attachedId != id) {
             pollJob?.cancel(); pollJob = null
-            // leaving the previous chat: its pending request is safely denied, never left hanging
-            cancelPendingPermissions()
         }
         val conv = _conversations.value.find { it.id == id }
             ?: Conversation(id = id, title = "New Chat", sessionId = id, agent = AgentKind.AGY)
@@ -1373,14 +1388,17 @@ class RemoteAgyBackend(
     fun approve(toolCall: ToolCall, scope: String? = null) {
         val perm = _permissions.value.firstOrNull { it.key == toolCall.id } ?: return
         val always = scope != null && scope != "PERMISSION_SCOPE_ONCE"
-        val option = (if (always) perm.options.firstOrNull { it.kind == "allow_always" } else null)
-            ?: perm.allowOption()
-        answerPermission(perm, option?.optionId ?: "cancelled")
+        val option = perm.options.firstOrNull { it.kind == if (always) "allow_always" else "allow_once" }
+        if (option == null || option.optionId.isBlank()) {
+            store.conversationError.value = "AGY did not offer this approval scope."
+            return
+        }
+        answerPermission(perm, option.optionId)
     }
 
     fun reject(toolCall: ToolCall, reason: String? = null) {
         val perm = _permissions.value.firstOrNull { it.key == toolCall.id } ?: return
-        answerPermission(perm, perm.rejectOption()?.optionId ?: "cancelled")
+        answerPermission(perm, perm.once(false))
     }
 
     private fun answerPermission(perm: AgyRemotePermission, optionId: String) {
@@ -1392,7 +1410,7 @@ class RemoteAgyBackend(
         }
     }
 
-    /** Denies every pending request (leaving the chat, or no answer in time). */
+    /** Deny unanswered requests at the on-screen timeout. */
     private fun denyAllPermissions(note: String? = null) {
         val id = attachedId ?: return
         val pending = _permissions.value
@@ -1400,12 +1418,10 @@ class RemoteAgyBackend(
         _permissions.value = emptyList()
         _pendingApprovals.value = emptyList()
         backendScope.launch {
-            for (p in pending) client.permission(id, p.key, p.rejectOption()?.optionId ?: "cancelled")
+            for (p in pending) client.permission(id, p.key, p.once(false))
         }
         if (note != null) _conversationError.value = note
     }
-
-    private fun cancelPendingPermissions() = denyAllPermissions()
 
     /** One read of a session's state and transcript (Refresh / re-open). */
     private suspend fun refreshSessionNow(id: String) {

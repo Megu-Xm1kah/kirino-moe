@@ -447,6 +447,23 @@ class AgyChatBackend(
     }
 
     fun rememberChatModel(chatId: String, modelId: String) { chatModels[chatId] = modelId }
+
+    internal fun ownsLocal(id: String) = id !in registryIds && conversations.value.any { it.id == id }
+
+    private val unlisted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    internal fun registerWorker(session: AgyRemoteSession) {
+        val row = conversationOf(session)
+        unlisted.add(key(row.id))
+        if (row.modelId.isNotBlank()) rememberChatModel(row.id, row.modelId)
+        _conversations.update { list -> listOf(row) + list.filterNot { it.id == row.id } }
+    }
+
+    internal fun workerModel(id: String, model: String) {
+        rememberChatModel(id, model)
+        if (attached == id) _selectedModelId.value = model
+        updateRow(id) { it.copy(modelId = model) }
+    }
     fun modelOfChat(chatId: String) = recordedModelOfChat(chatId) ?: selectedModelId.value
     fun recordedModelOfChat(chatId: String): String? = chatModels[chatId]
         ?: conversations.value.find { it.id == chatId }?.modelId?.takeIf { it.isNotBlank() }
@@ -538,8 +555,11 @@ class AgyChatBackend(
         if (host != AuthPreferences.currentBridgeHttpUrl) return
         synchronized(summariesLock) {
             val visible = rows.filterNot { local.getBoolean("hidden:${key(it.id)}", false) }.map(::conversationOf)
-            _conversations.value = (visible + _conversations.value.filter { it.id in registryIds || it.id == attached })
-                .distinctBy { it.id }.sortedByDescending { it.updatedAt }
+            visible.forEach { unlisted.remove(key(it.id)) }
+            _conversations.update { old ->
+                (visible + old.filter { it.id in registryIds || it.id == attached || key(it.id) in unlisted })
+                    .distinctBy { it.id }.sortedByDescending { it.updatedAt }
+            }
         }
         _hasReceivedInitialSync.value = true
     }
@@ -599,10 +619,10 @@ class AgyChatBackend(
         if (!id.startsWith("draft-")) startPersistentStream(id)
     }
 
-    private fun recordBusy(id: String, busy: Boolean) {
+    internal fun recordBusy(id: String, busy: Boolean) {
         activeInstances.update { old ->
             val rest = old.filterNot { it.conversationId == id }
-            if (busy) rest + AgyActiveInstance(id, modelOfChat(id), currentConversation.value?.workspaceUri.orEmpty(), isBusy = true)
+            if (busy) rest + AgyActiveInstance(id, modelOfChat(id), conversations.value.find { it.id == id }?.workspaceUri.orEmpty(), isBusy = true)
             else rest
         }
         _conversations.update { list -> list.map { if (it.id == id) it.copy(isRunning = busy) else it } }
@@ -726,8 +746,25 @@ class AgyChatBackend(
             return false
         }
         if (!_isStreaming.compareAndSet(false, true)) {
-            _conversationError.value = "AGY is busy. Cancel this turn before sending another prompt."
-            return false
+            if (row.id.startsWith("draft-") || attached != row.id) return false
+            val entry = QueuedMessage(UUID.randomUUID().toString(), content, attachments.size, canSendNow = false)
+            val item = DeferredPrompt(key(row.id), entry, attachments.toList())
+            queue.update { it + item }
+            launchOperation {
+                while (item in queue.value && item.target == key(row.id)) {
+                    delay(1000)
+                    if (queue.value.firstOrNull { it.target == item.target } != item || sending?.id == row.id) continue
+                    val (status, permissions) = client.session(row.id).getOrThrow()
+                    val state = workerStatus(row.id, status, permissions)
+                    if (state.busy) continue
+                    check(state.state == "idle") { "AGY turn failed. Queued message held." }
+                    if (item !in queue.value || item.target != key(row.id)) break
+                    client.prompt(row.id, content, item.files).getOrThrow()
+                    deleteQueued(entry.id)
+                    recordBusy(row.id, true)
+                }
+            }
+            return true
         }
         val model = selectedModelId.value
         _conversationError.value = null
@@ -768,6 +805,7 @@ class AgyChatBackend(
     private var sending: Send? = null
 
     override fun stopStreaming() {
+        attached?.let(::clearQueue)
         val request = sending
         if (request != null) request.cancelled = true else attached?.let(::terminateInstance)
     }
@@ -869,7 +907,7 @@ class AgyChatBackend(
             val pending = client.session(chatId).getOrThrow().second.firstOrNull { it.key == toolCall.id }
                 ?: error("AGY permission is no longer pending.")
             val option = when {
-                !allow -> pending.rejectOption()?.optionId ?: "cancelled"
+                !allow -> pending.once(false)
                 scope != null && scope != "PERMISSION_SCOPE_ONCE" ->
                     pending.options.firstOrNull { it.kind == "allow_always" }?.optionId
                         ?: error("AGY did not offer persistent approval.")
@@ -922,8 +960,14 @@ class AgyChatBackend(
     fun proceedAfterTermination(toolCall: ToolCall, messageId: String, userInstructions: String?) = unsupported("Tool continuation")
     override fun compact() = unsupported("Manual compaction")
     override fun compactNow() = compact()
-    override fun sendQueuedNow(id: String) = unsupported("Prompt queue")
-    override fun deleteQueued(id: String) = unsupported("Prompt queue")
+    private data class DeferredPrompt(val target: String, val entry: QueuedMessage, val files: List<ChatAttachment>)
+    private val queue = MutableStateFlow<List<DeferredPrompt>>(emptyList())
+    override val queuedMessages = combine(queue, currentConversation) { items, chat ->
+        items.filter { chat != null && it.target == key(chat.id) }.map { it.entry }
+    }.stateIn(backendScope, SharingStarted.Eagerly, emptyList())
+    internal fun clearQueue(id: String) { queue.update { list -> list.filterNot { it.target == key(id) } } }
+    override fun sendQueuedNow(id: String) = unsupported("Mid-turn steering")
+    override fun deleteQueued(id: String) { queue.update { list -> list.filterNot { it.entry.id == id } } }
     override fun setPlanMode(on: Boolean) = unsupported("Plan mode")
     override fun setPermissionMode(mode: String) = unsupported("Permission mode")
     fun setNewChatCloudProject(projectId: String?) {

@@ -6,7 +6,6 @@ import android.util.Log
 import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.agent.claude.ClaudeBridgeClient
 import ai.antigem.data.agent.claude.ClaudeChatBackend
-import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.PromptExpansion
 import ai.antigem.data.teams.run.TurnPhase
 import ai.antigem.data.teams.run.TurnRunner
@@ -25,13 +24,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Jarvis as a manager: work the user hands over ("build the release and tell me when it's done") runs as a task in its
  * own chat. Every Claude task gets its own backend that stays attached to that chat, so its approvals, questions and
- * end are seen live even while other chats are on screen; Antigravity tasks are watched through the hub. Changes of a
+ * end are seen live even while other chats are on screen; Antigravity tasks are watched through ACP. Changes of a
  * task (finished, failed, stuck) are sent to [JarvisController.onTaskEvent], which tells the user or the Jarvis model.
  */
 object JarvisTasks {
@@ -104,10 +102,9 @@ object JarvisTasks {
     private val dshBackends = ConcurrentHashMap<String, ai.antigem.data.agent.dsh.DshChatBackend>()
     private val attachedAt = ConcurrentHashMap<String, Long>()
     private val progressSig = ConcurrentHashMap<String, String>()
-    /** Approvals waiting in Antigravity chats that are not on screen (tasks and the Jarvis chat), from the hub. */
+    /** Pending ACP requests for background tasks and the Jarvis chat. */
     private val agyPending = ConcurrentHashMap<String, List<Pair<ToolCall, String>>>()
     private val agyCheckedAt = ConcurrentHashMap<String, Long>()
-    private val hub by lazy { AgyHubClient() }
     private lateinit var scope: CoroutineScope
 
     private val vm get() = JarvisController.vm
@@ -282,18 +279,9 @@ object JarvisTasks {
                 }
                 id
             }
-            AgentKind.AGY -> {
-                val id = UUID.randomUUID().toString()
-                val chosen = modelId?.takeIf { it.isNotBlank() } ?: vm.agyBackend.selectedModelId.value
-                val enum = AgyHubClient.resolveModelEnum(chosen)
-                val ws = projectPath ?: (ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path
-                    ?: ai.antigem.data.local.LocalEnvironmentManager.getHomeDir(app).absolutePath)
-                hub.startCascade(id, enum, if (ws.startsWith("file://")) ws else "file://$ws").getOrThrow()
-                vm.agyBackend.rememberChatModel(id, chosen)
-                hub.sendUserPrompt(id, prompt, enum).getOrThrow()
-                scope.launch { delay(2500); runCatching { vm.agyBackend.syncAgyConversations(force = true) } }
-                id
-            }
+            AgentKind.AGY -> JarvisDriver.create(agent, prompt = prompt, project = projectPath,
+                model = modelId, effort = effort, title = title, remote = remote,
+                parent = if (owner == JarvisManagers.VOICE) JarvisPreferences.currentChatId.value else owner)
         }
         val task = Task(
             id = id, agent = agent,
@@ -356,10 +344,7 @@ object JarvisTasks {
                     b.sendMessage(outgoing)
                 }
             }
-            AgentKind.AGY -> {
-                val enum = AgyHubClient.resolveModelEnum(vm.agyBackend.modelOfChat(t.id))
-                hub.sendUserPrompt(t.id, outgoing, enum).getOrElse { return "Could not send: ${it.message}" }
-            }
+            AgentKind.AGY -> JarvisDriver.send(t.id, outgoing).getOrElse { return "Could not send: ${it.message}" }
             AgentKind.OPENCODE -> {
                 if (vm.currentConversation.value?.id == t.id) {
                     vm.openCodeBackendFor(t.id).sendMessage(outgoing)
@@ -395,7 +380,7 @@ object JarvisTasks {
                 if (vm.currentConversation.value?.id == t.id) vm.claudeBackend.stopStreaming()
                 else ensureBackend(t.id).stopStreaming()
             }
-            AgentKind.AGY -> hub.cancelCascadeInvocation(t.id).onFailure { return "Could not stop: ${it.message}" }
+            AgentKind.AGY -> runCatching { vm.agyWorkers.cancel(t.id) }.onFailure { return "Could not stop: ${it.message}" }
             AgentKind.OPENCODE -> (openCodeBackends[t.id] ?: vm.openCodeBackendFor(t.id)).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.CODEX -> (codexBackends[t.id] ?: vm.codexBackendFor(t.id)).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
         }
@@ -454,10 +439,10 @@ object JarvisTasks {
         val now = System.currentTimeMillis()
         if (now - (agyCheckedAt[id] ?: 0L) < minGapMs) return
         agyCheckedAt[id] = now
-        val msgs = runCatching { JarvisController.readChat(id) }.getOrNull() ?: return
-        val waiting = msgs.filter { it.role == MessageRole.ASSISTANT }.flatMap { m ->
-            m.toolCalls.filter { it.status == "PENDING_APPROVAL" && it.toolType != ToolType.ASK_CHOICE && it.stepIndex != null }
-                .distinctBy { it.stepIndex }.map { it to m.id }
+        val requests = runCatching { vm.agyWorkers.status(id).pending }.getOrNull() ?: return
+        val waiting = requests.map { p ->
+            ToolCall(id = p.key, name = p.tool.ifBlank { "permission" }, command = p.title,
+                toolType = ToolType.UNKNOWN, status = "PENDING_APPROVAL", interactionType = "permission") to ""
         }
         if (waiting.isEmpty()) agyPending.remove(id) else agyPending[id] = waiting
     }
@@ -469,15 +454,10 @@ object JarvisTasks {
 
     /** Answers an Antigravity approval of a chat that is not on screen. */
     suspend fun resolveAgy(chatId: String, call: ToolCall, allow: Boolean, reason: String?): Result<Unit> {
-        val type = call.interactionType
-            ?: if (call.name.startsWith("mcp_") || call.name == "call_mcp_tool" || call.name == "read_resource" || call.name == "list_resources") "mcp" else "permission"
-        val r = hub.handleCascadeUserInteraction(
-            cascadeId = chatId, stepIndex = call.stepIndex ?: return Result.failure(IllegalStateException("no step")),
-            trajectoryId = call.trajectoryId.orEmpty(), allow = allow, scope = "PERMISSION_SCOPE_ONCE",
-            userDenyInstruction = if (allow) "" else (reason ?: "The user rejected this."), interactionType = type
-        )
-        agyPending[chatId] = agyPending[chatId].orEmpty().filter { it.first.stepIndex != call.stepIndex }
-        return r
+        return runCatching {
+            vm.agyWorkers.respond(chatId, "", call.id, allow)
+            agyPending[chatId] = agyPending[chatId].orEmpty().filter { it.first.id != call.id }
+        }
     }
 
     // ------------------------------------------------------------------ watching
@@ -566,11 +546,7 @@ object JarvisTasks {
             vm.codexBackendFor(t.id).conversations.value.any { it.id == t.id && it.isRunning }
     }
 
-    private fun agyBusy(id: String): Boolean {
-        val hubOnline = vm.systemConnectionState.value.isHubOnline
-        val c = vm.agyBackend.conversations.value.find { it.id == id } ?: return false
-        return hubOnline && (c.isRunning || c.notFullyIdle)
-    }
+    private fun agyBusy(id: String) = JarvisDriver.isBusy(id)
 
     private suspend fun loop() {
         var tick = 0
@@ -619,12 +595,11 @@ object JarvisTasks {
                 sig = "${msgs.size}:${last?.content?.length}:${last?.toolCalls?.size}:${last?.toolCalls?.lastOrNull()?.status}"
             }
             AgentKind.AGY -> {
+                refreshAgyPending(t.id, 4000)
                 running = agyBusy(t.id)
-                val c = vm.agyBackend.conversations.value.find { it.id == t.id }
+                val c = vm.allConversations.value.find { it.id == t.id }
                 sig = "${c?.stepCount}:${c?.updatedAt}"
-                // a step waiting for approval also stops the progress: only then read the steps from the hub
-                if (running && tick % 3 == 0 && now - t.progressAt > 3000) refreshAgyPending(t.id, 4000)
-                else if (!running) clearAgyPending(t.id)
+                if (!running) clearAgyPending(t.id)
                 needsApproval = running && agyPendingOf(t.id).isNotEmpty() ||
                     (vm.currentConversation.value?.id == t.id && vm.pendingApprovals.value.isNotEmpty())
             }

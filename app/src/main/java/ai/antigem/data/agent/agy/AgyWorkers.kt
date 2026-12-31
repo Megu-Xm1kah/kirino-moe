@@ -1,0 +1,177 @@
+package ai.antigem.data.agent.agy
+
+import ai.antigem.data.preferences.AuthPreferences
+import ai.antigem.data.preferences.SummonedChatLinks
+import ai.antigem.domain.model.ChatAttachment
+import ai.antigem.domain.model.ChatMessage
+import ai.antigem.ui.chat.ChatViewModel
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.*
+
+internal data class WorkerStatus(val state: String, val pending: List<AgyRemotePermission>) {
+    val busy get() = state == "running" || state == "waiting"
+}
+
+internal fun workerStatus(id: String, status: AgyRemoteSessionStatus?, permissions: List<AgyRemotePermission>): WorkerStatus {
+    check(status != null && status.id == id && status.state in setOf("running", "waiting", "idle", "error")) {
+        "Missing or invalid AGY session status"
+    }
+    check(permissions.all { it.session_id == id && it.key.isNotBlank() }) { "Invalid AGY permission identity" }
+    return WorkerStatus(if (permissions.isEmpty()) status.state else "waiting", permissions)
+}
+
+internal fun AgyRemotePermission.once(approve: Boolean): String {
+    val kind = if (approve) "allow_once" else "reject_once"
+    return options.firstOrNull { it.kind == kind && it.optionId.isNotBlank() }?.optionId
+        ?: if (approve) error("AGY did not offer one-time approval") else "cancelled"
+}
+
+/** Independent of the shared screen store. A host switch invalidates in-flight observations. */
+internal class AgyWorkers(private val vm: ChatViewModel, private val scope: CoroutineScope) {
+    private data class Target(val box: Boolean, val host: String, val id: String)
+    private fun target(id: String, box: Boolean = vm.remoteAgyBackend.isBoxChat(id)) =
+        Target(box, if (box) vm.dshPrefs.remoteUrl.value else AuthPreferences.currentBridgeHttpUrl, id)
+
+    private fun Target.client(): RemoteAgyClient {
+        check(this == target(id, box)) { "AGY host changed" }
+        return if (box) vm.remoteAgyBackend.client else vm.agyBackend.client
+    }
+
+    private val states = ConcurrentHashMap<Target, WorkerStatus>()
+    private val watching = ConcurrentHashMap.newKeySet<Target>()
+    private val active = vm.getApplication<android.app.Application>()
+        .getSharedPreferences("agy_active_workers", android.content.Context.MODE_PRIVATE)
+
+    // Reattach only previously active sessions listed by the same host. Never replay a prompt.
+    fun recover(id: String) {
+        val t = target(id)
+        if (t !in watching && active.getBoolean(t.toString(), false)) watch(t)
+    }
+    fun cached(id: String) = states[target(id)]
+    fun model(id: String) = if (vm.remoteAgyBackend.isBoxChat(id))
+        vm.remoteAgyBackend.conversations.value.find { it.id == id }?.modelId.orEmpty()
+    else vm.agyBackend.modelOfChat(id)
+
+    private fun publish(t: Target, state: WorkerStatus) {
+        check(t == target(t.id)) { "AGY session target changed" }
+        if (states.put(t, state)?.busy != state.busy) {
+            val edit = active.edit()
+            if (state.busy) edit.putBoolean(t.toString(), true) else edit.remove(t.toString())
+            edit.apply()
+        }
+        if (t.box) vm.remoteAgyBackend.workerState(t.id, state.busy)
+        else vm.agyBackend.recordBusy(t.id, state.busy)
+    }
+
+    private suspend fun refresh(t: Target): WorkerStatus {
+        val (status, pending) = t.client().session(t.id).getOrThrow()
+        return workerStatus(t.id, status, pending).also { publish(t, it) }
+    }
+
+    suspend fun status(id: String) = refresh(target(id)).also { if (it.busy) watch(target(id)) }
+
+    private fun watch(t: Target) {
+        if (!watching.add(t)) return
+        scope.launch {
+            try {
+                while (isActive && t == target(t.id)) {
+                    delay(2000)
+                    val state = try {
+                        refresh(t)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        delay(10000)
+                        continue
+                    }
+                    if (!state.busy) break
+                }
+            } finally {
+                watching.remove(t)
+            }
+        }
+    }
+
+    suspend fun history(id: String): List<ChatMessage> = withContext(Dispatchers.Default) {
+        val t = target(id)
+        val transcript = AcpTranscript(id)
+        var truncated = false
+        var page: AcpPage
+        do {
+            ensureActive()
+            val after = transcript.next
+            page = t.client().events(id, after, 0)
+            transcript.applyPage(page)
+            check(!page.more || page.reset || transcript.next > after) { "AGY replay stalled" }
+            truncated = page.truncated || (!page.reset && truncated)
+        } while (page.more)
+        val tail = transcript.messages(page.busy)
+        val rows = if (truncated || tail.isEmpty()) restoreAcpHistory(id, t.client().messages(id).getOrThrow(), tail) else tail
+        check(t == target(id)) { "AGY session target changed" }
+        rows
+    }
+
+    suspend fun create(box: Boolean, path: String, title: String, model: String, effort: String, parent: String): String {
+        val t = target("", box)
+        val session = t.client().newSession(path, title, model, effort, parent).getOrThrow()
+        t.client()
+        register(session, box, parent)
+        return session.id
+    }
+
+    private suspend fun register(session: AgyRemoteSession, box: Boolean, parent: String) {
+        val id = session.id
+        check(id != parent && (if (box) !vm.agyBackend.ownsLocal(id) else !vm.remoteAgyBackend.isBoxChat(id))) {
+            "Conflicting AGY session ID $id"
+        }
+        if (box) vm.remoteAgyBackend.registerWorker(session) else vm.agyBackend.registerWorker(session)
+        if (parent.isNotBlank()) {
+            SummonedChatLinks.init(vm.getApplication())
+            SummonedChatLinks.link(parent, id)
+        }
+    }
+
+    suspend fun fork(id: String): String {
+        val t = target(id)
+        val child = t.client().forkSession(id).getOrThrow()
+        t.client()
+        register(AgyRemoteSession(id = child, model = model(id)), t.box, id)
+        if (t.box) vm.remoteAgyBackend.refreshSessions() else vm.agyBackend.syncAgyConversations()
+        return child
+    }
+
+    suspend fun send(id: String, prompt: String, files: List<ChatAttachment>) {
+        val t = target(id)
+        check(!refresh(t).busy) { "AGY is busy. Wait for the turn to finish." }
+        t.client().prompt(id, prompt, files).getOrThrow()
+        publish(t, WorkerStatus("running", emptyList()))
+        watch(t)
+    }
+
+    suspend fun cancel(id: String) {
+        val t = target(id)
+        if (!t.box) vm.agyBackend.clearQueue(id)
+        t.client().cancel(id).getOrThrow()
+        watch(t)
+    }
+
+    suspend fun switch(id: String, model: String, effort: String = "") {
+        val t = target(id)
+        val result = t.client().setModel(id, model, effort).getOrThrow()
+        check(t == target(id)) { "AGY session target changed" }
+        val chosen = result.model.ifBlank { model }
+        if (t.box) vm.remoteAgyBackend.workerModel(id, chosen) else vm.agyBackend.workerModel(id, chosen)
+    }
+
+    suspend fun respond(id: String, tool: String, key: String, approve: Boolean): Int {
+        val t = target(id)
+        val requests = refresh(t).pending.filter {
+            (tool.isBlank() || it.tool == tool) && (key.isBlank() || it.key == key)
+        }
+        check(requests.isNotEmpty()) { "No matching AGY permission is pending" }
+        val answers = requests.map { it.key to it.once(approve) }
+        for ((request, option) in answers) t.client().permission(id, request, option).getOrThrow()
+        watch(t)
+        return answers.size
+    }
+}

@@ -177,8 +177,9 @@ object ChatMcp {
             "read_only" to prop("boolean", "Mark the chat read-only (true: the user sees a compact viewer bar instead of the input, with a Take over button) or clear it (false); omitted leaves it unchanged. A read-only chat still takes prompts from you")))
         put(tool("chat_model",
             "Change one chat's model, by id (never the chat on screen by default: naming the chat is required). " +
-                "OpenCode, Codex and DSH chats switch without the screen moving; the open chat's chip updates too.",
+                "AGY, OpenCode, Codex and DSH chats switch without the screen moving; the open chat's chip updates too.",
             listOf("id", "model"),
+            "effort" to prop("string", "Optional AGY thought_level"),
             "id" to prop("string", "Chat id (required: no default, so another chat is never switched by accident)"),
             "mode" to prop("string", "OpenCode agent override (build, plan, notools or custom). Otherwise uses the model profile."),
             "model" to prop("string", "The model's id, e.g. provider/model")))
@@ -196,7 +197,7 @@ object ChatMcp {
             listOf("id"), "id" to prop("string", "Chat id (required)")))
         put(tool("chat_delete",
             "Delete one chat for good, by id. Naming the chat is required, so nothing is deleted by default; " +
-                "deleting the chat on screen opens a new one. The user sees it leave the list.",
+                "deleting the chat on screen opens a new one. AGY ACP cannot permanently delete chats.",
             listOf("id"), "id" to prop("string", "Chat id (required)")))
         put(tool("chat_rename",
             "Rename one chat, by id. The user sees the new title in the list.",
@@ -228,17 +229,19 @@ object ChatMcp {
                 "what is waiting. Without an id, the chat on screen.",
             emptyList(),
             "id" to prop("string", "Chat id (default: the chat on screen)"),
+            "key" to prop("string", "One AGY permission key from chat_pending (optional)"),
             "tool" to prop("string", "Only this waiting tool's name (default: everything waiting)")))
         put(tool("chat_reject",
             "Reject the tool calls a chat is waiting on, optionally only one tool by name. " +
                 "Without an id, the chat on screen.",
             emptyList(),
             "id" to prop("string", "Chat id (default: the chat on screen)"),
+            "key" to prop("string", "One AGY permission key from chat_pending (optional)"),
             "tool" to prop("string", "Only this waiting tool's name (default: everything waiting)"),
             "reason" to prop("string", "What to tell the agent (optional)")))
         put(tool("chat_answer",
             "Answer the question a chat is waiting on: one string per question (an option's text or id, or a written " +
-                "answer). AGY questions can be answered on screen or off. Another agent's chat that is not on screen " +
+                "answer). AGY ACP cannot answer questions. Another agent's chat that is not on screen " +
                 "needs a live backend, so prompt it first.",
             listOf("answers"),
             "id" to prop("string", "Chat id (default: the chat on screen)"),
@@ -265,10 +268,10 @@ object ChatMcp {
             "title" to prop("string", "A name for the chat, set at once instead of renaming it later (optional)"),
             "project" to prop("string", "The project folder (optional)"),
             "model" to prop("string", "The model for that chat (optional)"),
-            "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, opencode (its thinking variants), or an Antigravity thinking level (agy picks that level's model) (optional)"),
+            "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, opencode (its thinking variants), or an Antigravity thinking level (ACP thought_level) (optional)"),
             "mode" to prop("string", "Chat mode for the new chat: OpenCode agent (build, plan…), Codex plan or default, Claude plan or default (DeepSeek Harness: use chat_mode after creating it) (optional)"),
             "reply_to" to prop("string", "Chat id to call back once the new chat settles; needs text, since a chat with no turn has nothing to watch (optional)"),
-            "target" to prop("string", "Where to run opencode or codex: phone or cloud (optional; defaults to cloud when parent is a cloud chat and the remote host is configured, otherwise phone; dsh always runs on cloud)"),
+            "target" to prop("string", "Where to run agy, opencode or codex: phone or cloud (optional; defaults to cloud when parent is a cloud chat and the remote host is configured, otherwise phone; dsh always runs on cloud)"),
             "read_only" to prop("boolean", "Start it read-only: the user sees a compact viewer bar instead of the input until they take it over; you can still prompt it (optional)")))
         put(tool("chat_reparent",
             "Move an existing chat under another chat in the sidebar tree, or detach it back to a root. " +
@@ -306,7 +309,7 @@ object ChatMcp {
                 "selected model marked, so a model id can be passed to chat_new or chat_model without guessing.",
             emptyList(),
             "agent" to prop("string", "Only this harness: agy, claude, opencode, codex, dsh"),
-            "target" to prop("string", "Where to read opencode/codex models from: phone or cloud (optional; default phone, cloud reads the remote host's opencode/codex models)"),
+            "target" to prop("string", "Where to read agy/opencode/codex models from: phone or cloud (optional; default phone, cloud reads the remote host's agy/opencode/codex models)"),
             "limit" to prop("number", "How many models per harness (default 40, at most 200)")))
         put(tool("chat_kv",
             "A small key-value blackboard shared by a whole chat tree: get, set, list or delete one entry. " +
@@ -341,7 +344,16 @@ object ChatMcp {
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
         val vm = ChatViewModelHolder.get(context.applicationContext as Application)
-        return when (name) {
+        return try {
+            dispatch(vm, context, name, args)
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            error(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    private suspend fun dispatch(vm: ChatViewModel, context: Context, name: String, args: JSONObject): JSONObject =
+        when (name) {
             "chat_list" -> list(vm, args)
             "chat_status" -> status(vm, args)
             "chat_messages" -> messages(vm, args)
@@ -374,7 +386,6 @@ object ChatMcp {
             "cloud_sleep" -> cloudSleep(context, args)
             else -> error("Unknown chat tool \"$name\".")
         }
-    }
 
     private fun list(vm: ChatViewModel, args: JSONObject): JSONObject =
         try {
@@ -429,6 +440,7 @@ object ChatMcp {
         // cloud OpenCode/Codex chats list from the remote host even when the local phone server is stopped:
         // starting their backends on demand is a no-op unless a remote host is configured and harnesses enabled
         if (vm.isRemoteBoxConfigured()) {
+            vm.ensureRemoteHarnessStarted(AgentKind.AGY)
             vm.ensureRemoteHarnessStarted(AgentKind.OPENCODE)
             vm.ensureRemoteHarnessStarted(AgentKind.CODEX)
         }
@@ -439,6 +451,7 @@ object ChatMcp {
         // what a chat waits on, read once per chat and shared by the waiting filter, the running sort and the row
         val waitingMemo = HashMap<String, Pair<Int, Int>>()
         fun countsOf(id: String): Pair<Int, Int> = waitingMemo.getOrPut(id) {
+            vm.agyWorkers.cached(id)?.let { return@getOrPut it.pending.size to 0 }
             val questionKeys = waitingQuestions(liveMessages(vm, id).orEmpty())
                 .mapTo(HashSet()) { waitingKey(id, it.stepIndex, it.id) }
             waitingFrom(id, pendingKeysByChat[id].orEmpty(), questionKeys)
@@ -456,9 +469,12 @@ object ChatMcp {
         val enabled = vm.enabledAgents.value
         // the same visibility allConversations applies: a disabled agent's cached chat is not listed
         val unstarted = created.values.filter {
-            it.id !in listedIds && it.id !in hidden && it.agent in enabled && ai.antigem.data.chat.PendingChatDrafts.has(it.id)
+            it.id !in listedIds && it.id !in hidden && it.agent in enabled && (it.agent == AgentKind.AGY || PendingChatDrafts.has(it.id))
         }
-        val base = (vm.conversations.value + unstarted).distinctBy { it.id }
+        val base = (vm.conversations.value + unstarted).distinctBy { it.id }.map { c ->
+            val state = if (c.agent == AgentKind.AGY) vm.agyWorkers.cached(c.id) else null
+            if (state == null) c else c.copy(isRunning = state.busy)
+        }
 
         // with recursive: every descendant of parent, breadth first, with its depth (cycle-safe, parent excluded)
         val depthOf = HashMap<String, Int>()
@@ -514,8 +530,8 @@ object ChatMcp {
                 waitingCounts = countsOf(conv.id),
                 pinnedIds = pinnedIds,
                 // a prompted chat has a session already; it is only waiting for the sidebar to sync
-                unstarted = (conv.id !in prompted && ai.antigem.data.chat.PendingChatDrafts.has(conv.id)) ||
-                    (conv.id !in listedIds && conv.id !in prompted)
+                unstarted = conv.agent != AgentKind.AGY && ((conv.id !in prompted && ai.antigem.data.chat.PendingChatDrafts.has(conv.id)) ||
+                    (conv.id !in listedIds && conv.id !in prompted))
             ).apply { depthOf[conv.id]?.let { put("depth", it) } }
         }
         return json(paged("chats", rows, args))
@@ -523,9 +539,9 @@ object ChatMcp {
 
     private suspend fun status(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
-        // a chat chat_new started has no session yet: nothing to ask its agent, and the reply says so
-        val listed = vm.listedConversations.value.any { it.id == conv.id }
-        val pending = JarvisController.allPending().filter { it.chatId == conv.id }
+        val acp = if (conv.agent == AgentKind.AGY) vm.agyWorkers.status(conv.id) else null
+        val listed = acp != null || vm.listedConversations.value.any { it.id == conv.id }
+        val pending = if (acp != null) emptyList() else JarvisController.allPending().filter { it.chatId == conv.id }
         // choice questions are not approvals: they wait in the messages, so they are read from there
         val msgs = if (listed) chatMessagesFor(vm, conv) else emptyList()
         val questions = waitingQuestions(msgs)
@@ -551,7 +567,11 @@ object ChatMcp {
                 put("error_kind", errorKind)
                 errorCandidate?.takeIf { it.isNotBlank() }?.let { put("error", it.trim().take(300)) }
             }
-            put("busy", listed && JarvisDriver.isBusy(conv.id))
+            put("busy", acp?.busy ?: (listed && JarvisDriver.isBusy(conv.id)))
+            if (acp != null) {
+                put("state", acp.state)
+                put("running", acp.busy)
+            }
             put("older_loaded", listed && !vm.hasOlderMessages(conv.id))
             if (!listed) put("note", "That chat has no session yet: it joins the list after its first turn.")
             if (conv.id == vm.currentConversation.value?.id) {
@@ -563,7 +583,7 @@ object ChatMcp {
                 if (used > 0) put("context_used", used)
                 if (limit > 0) put("context_limit", limit)
             }
-            put("waiting", JSONArray().apply {
+            put("waiting", if (acp != null) waitingJson(vm, conv.id) else JSONArray().apply {
                 pending.forEach { put(JSONObject().put("tool", it.tool).put("risk", it.risk.name.lowercase()).put("summary", it.summary)) }
                 questions.forEach { t ->
                     questionsJson(t.questionnaire, QUESTION_CHARS)?.let { qs ->
@@ -576,7 +596,7 @@ object ChatMcp {
 
     private suspend fun messages(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
-        if (vm.allConversations.value.none { it.id == conv.id }) {
+        if (conv.agent != AgentKind.AGY && vm.allConversations.value.none { it.id == conv.id }) {
             return error("That chat has no session yet, so it has no messages. Send it a prompt first.")
         }
         val onScreen = conv.id == vm.currentConversation.value?.id && !vm.hasOlderMessages(conv.id)
@@ -618,8 +638,10 @@ object ChatMcp {
     private suspend fun stop(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
         // a chat that is not working is left alone: the agent is told, instead of a stop that did nothing
-        val wasRunning = JarvisDriver.isBusy(conv.id) || conv.isRunning || conv.notFullyIdle
+        val wasRunning = if (conv.agent == AgentKind.AGY) vm.agyWorkers.status(conv.id).busy
+            else JarvisDriver.isBusy(conv.id) || conv.isRunning || conv.notFullyIdle
         val result = if (!wasRunning) "was not running" else when {
+            conv.agent == AgentKind.AGY -> { vm.agyWorkers.cancel(conv.id); "Cancellation requested." }
             // a task stops through its own backend (JarvisTasks.stop, remote-aware); a cloud chat stops
             // through the routed remote backend, never the local phone one
             ai.antigem.data.jarvis.JarvisTasks.isTask(conv.id) -> JarvisController.stopChat(conv.id)
@@ -644,6 +666,7 @@ object ChatMcp {
         if (model.isBlank()) return error("Pass model: the model's id, e.g. provider/model.")
         // whether the switch stopped a running turn is observed after it, not assumed before it
         if (args.has("mode") && conv.agent != AgentKind.OPENCODE) return error("Only OpenCode accepts mode here. Use chat_mode.")
+        if (args.has("effort") && conv.agent != AgentKind.AGY) return error("Only AGY accepts effort here.")
         val busyBefore = JarvisDriver.isBusy(conv.id)
         val onScreen = conv.id == vm.currentConversation.value?.id
         val profile = ai.antigem.data.agent.ModelProfile.read(vm.getApplication<Application>(), conv.agent, model)
@@ -651,6 +674,7 @@ object ChatMcp {
         if (conv.agent == AgentKind.DSH && profile.mode != null && dsh == null)
             return error("Open this DSH chat to apply its saved mode.")
         val applied: Result<Unit>? = when (conv.agent) {
+            AgentKind.AGY -> runCatching { vm.agyWorkers.switch(conv.id, model, args.optString("effort").trim()) }
             AgentKind.OPENCODE -> {
                 val backend = if (onScreen) vm.openCodeBackendFor(conv.id) else
                     JarvisDriver.openCodeOf(conv.id) ?: JarvisTasks.openCodeBackendOf(conv.id) ?: vm.openCodeBackendFor(conv.id)
@@ -709,8 +733,8 @@ object ChatMcp {
         if (cloud && !vm.isRemoteBoxConfigured()) {
             return error("Remote cloud host is not configured. Set the Remote URL and Bridge token in DSH settings first.")
         }
-        if (cloud && only != null && only !in setOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)) {
-            return error("target=\"cloud\" is only supported for dsh, opencode, codex; ${only.name.lowercase()} chats always run on this phone.")
+        if (cloud && only != null && only !in setOf(AgentKind.AGY, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)) {
+            return error("target=\"cloud\" is only supported for agy, dsh, opencode, codex; ${only.name.lowercase()} chats always run on this phone.")
         }
         val limit = args.optInt("limit", 40).coerceIn(1, 200)
         val order = listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)
@@ -721,7 +745,7 @@ object ChatMcp {
                     val selected = selectedModelOf(vm, kind, cloud)
                     put(JSONObject().apply {
                         put("agent", kind.name.lowercase())
-                        put("target", if (kind == AgentKind.DSH || (cloud && kind in setOf(AgentKind.OPENCODE, AgentKind.CODEX))) "cloud" else "phone")
+                        put("target", if (kind == AgentKind.DSH || (cloud && kind in setOf(AgentKind.AGY, AgentKind.OPENCODE, AgentKind.CODEX))) "cloud" else "phone")
                         put("enabled", kind in vm.enabledAgents.value)
                         if (selected.isNotBlank()) put("selected", selected)
                         put("count", all.size)
@@ -745,7 +769,10 @@ object ChatMcp {
     }
 
     private suspend fun modelsOf(vm: ChatViewModel, agent: AgentKind, cloud: Boolean = false): List<AiModel> = when (agent) {
-        AgentKind.AGY -> vm.agyBackend.enabledModels.value.ifEmpty { vm.agyBackend.availableModels.value }
+        AgentKind.AGY -> if (cloud) {
+            vm.remoteAgyBackend.refreshModels()
+            vm.remoteAgyBackend.availableModels.value
+        } else vm.agyBackend.enabledModels.value.ifEmpty { vm.agyBackend.availableModels.value }
         AgentKind.CLAUDE -> vm.claudeBackend.availableModels.value
         AgentKind.OPENCODE -> if (cloud) {
             vm.ensureRemoteHarnessStarted(AgentKind.OPENCODE)
@@ -772,7 +799,7 @@ object ChatMcp {
     }
 
     private fun selectedModelOf(vm: ChatViewModel, agent: AgentKind, cloud: Boolean = false): String = when (agent) {
-        AgentKind.AGY -> vm.agyBackend.selectedModelId.value
+        AgentKind.AGY -> if (cloud) vm.remoteAgyBackend.selectedModelId.value else vm.agyBackend.selectedModelId.value
         AgentKind.CLAUDE -> vm.claudeBackend.selectedModelId.value
         AgentKind.OPENCODE -> if (cloud) vm.remoteOpenCodeBackend.selectedModelId.value else vm.openCodeBackend.selectedModelId.value
         AgentKind.CODEX -> if (cloud) vm.remoteCodexBackend.selectedModelId.value else vm.codexBackend.selectedModelId.value
@@ -1021,6 +1048,19 @@ object ChatMcp {
 
     private suspend fun fork(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        if (conv.agent == AgentKind.AGY) {
+            val (root, refusal) = reserveSpawn(vm, conv.id)
+            if (refusal != null) return refusal
+            try {
+                val child = vm.agyWorkers.fork(conv.id)
+                vm.selectConversation(child, AgentKind.AGY)
+                val shown = await(2500) { vm.currentConversation.value?.id == child }
+                return json(screen(vm).put("from", conv.id).put("copied", true)
+                    .put("chat_id", child).put("on_screen", shown))
+            } finally {
+                releaseSpawn(root)
+            }
+        }
         if (vm.listedConversations.value.none { it.id == conv.id } && conv.id !in prompted) {
             return error("That chat has no session yet, so there is nothing to copy. Send it a prompt first.")
         }
@@ -1042,6 +1082,7 @@ object ChatMcp {
         val id = args.optString("id").trim()
         if (id.isBlank()) return error("Pass id: the chat to delete. Nothing is deleted by default.")
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        if (conv.agent == AgentKind.AGY) return error("AGY ACP can close a session but cannot permanently delete it.")
         val onScreen = conv.id == vm.currentConversation.value?.id
         vm.deleteConversation(conv.id)
         val gone = await(2_000) { vm.allConversations.value.none { it.id == conv.id } }
@@ -1123,6 +1164,7 @@ object ChatMcp {
             wanted != null -> screen?.takeIf { it.agent == wanted }
             else -> screen
         }
+        if ((chat?.agent ?: wanted) == AgentKind.AGY) return error("AGY ACP exposes no chat modes.")
         if (chat == null) {
             if (wanted == null) return error("No chat on screen. Pass id, or agent to read a harness.")
             if (rawMode != null) return error("Pass id (or open a chat of that harness): a harness alone is read only.")
@@ -1234,35 +1276,13 @@ object ChatMcp {
     private suspend fun respond(vm: ChatViewModel, args: JSONObject, approve: Boolean): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
         val only = args.optString("tool").trim()
-        val waiting = JarvisController.allPending().filter { it.chatId == conv.id && (only.isBlank() || it.tool == only) }
-        // AGY approvals of a chat the pending list does not scan: the message itself carries the step and trajectory
-        if (waiting.isEmpty() && conv.agent == AgentKind.AGY) {
-            val onScreen = conv.id == vm.currentConversation.value?.id
-            val msgs = if (onScreen) vm.messages.value else JarvisController.readChat(conv.id)
-            val call = msgs.asReversed().asSequence()
-                .flatMap { it.toolCalls.asReversed().asSequence() }
-                .firstOrNull {
-                    it.status == "PENDING_APPROVAL" &&
-                        it.toolType != ai.antigem.domain.model.ToolType.ASK_CHOICE &&
-                        (only.isBlank() || it.name == only)
-                }
-            if (call != null) {
-                val res = vm.agyBackend.resolvePermissionOf(
-                    conv.id, call, allow = approve,
-                    reason = args.optString("reason").trim().takeIf { it.isNotBlank() }
-                )
-                res.exceptionOrNull()?.let {
-                    return error("Could not ${if (approve) "approve" else "reject"}: ${it.message ?: it.javaClass.simpleName}")
-                }
-                return json(screen(vm).apply {
-                    put("chat_id", conv.id)
-                    put("approved", approve)
-                    put("tool", call.name)
-                    put("answered", true)
-                    put("on_screen", onScreen)
-                })
-            }
+        if (conv.agent == AgentKind.AGY) {
+            if (!approve && args.optString("reason").isNotBlank()) return error("AGY ACP cannot transmit a rejection reason.")
+            val count = vm.agyWorkers.respond(conv.id, only, args.optString("key").trim(), approve)
+            return json(JSONObject().put("chat_id", conv.id).put("approved", approve)
+                .put("answered", true).put("count", count))
         }
+        val waiting = JarvisController.allPending().filter { it.chatId == conv.id && (only.isBlank() || it.tool == only) }
         if (waiting.isEmpty()) {
             val any = JarvisController.allPending().count { it.chatId == conv.id }
             return error(if (any == 0) "Nothing is waiting in that chat." else "No \"$only\" is waiting there; it says the chat is waiting on something else.")
@@ -1283,6 +1303,7 @@ object ChatMcp {
 
     private suspend fun answer(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        if (conv.agent == AgentKind.AGY) return error("AGY ACP cannot answer choice questions.")
         val list = args.optJSONArray("answers") ?: return error("Pass answers: one string per question.")
         val answers = (0 until list.length()).map { list.optString(it) }
         if (answers.isEmpty()) return error("Pass answers: one string per question.")
@@ -1309,9 +1330,6 @@ object ChatMcp {
             r.selectedOptionIds?.joinToString().orEmpty().ifBlank { r.writeInResponse.orEmpty() }
         }
         when {
-            // AGY waits for the hub's answer (and rolls its card back when it fails), on screen or not
-            conv.agent == AgentKind.AGY -> vm.agyBackend.answerChoicesOf(conv.id, pending.toolCall, pending.messageId, responses, summary)
-                .exceptionOrNull()?.let { return error("Could not answer: ${it.message ?: it.javaClass.simpleName}") }
             onScreen -> vm.submitUserChoices(pending.toolCall, pending.messageId, responses, summary)
             conv.agent == AgentKind.OPENCODE -> (JarvisDriver.openCodeOf(conv.id) ?: JarvisTasks.openCodeBackendOf(conv.id)
                 ?: vm.openCodeBackendFor(conv.id).takeIf { vm.isBoxChatId(conv.id, AgentKind.OPENCODE) })?.submitChoices(pending.toolCall, responses)
@@ -1352,7 +1370,7 @@ object ChatMcp {
         val model = if (kind == AgentKind.AGY) modelFallback else
             backend?.selectedModelId?.value?.takeIf { it.isNotBlank() } ?: modelFallback
         val agy = if (kind == AgentKind.AGY && !model.isNullOrBlank())
-            vm.agyBackend.enabledModels.value.firstOrNull { it.id == model || it.key == model } else null
+            (if (vm.remoteAgyBackend.isBoxChat(id)) vm.remoteAgyBackend.availableModels.value else vm.agyBackend.enabledModels.value).firstOrNull { it.id == model || it.key == model } else null
         val effort = when (backend) {
             is ai.antigem.data.agent.claude.ClaudeChatBackend -> backend.effort.value
             is ai.antigem.data.agent.codex.CodexChatBackend -> backend.effort.value
@@ -1369,7 +1387,7 @@ object ChatMcp {
         }
         return WorkerConfig(
             model = model?.takeIf { it.isNotBlank() },
-            effort = effort?.takeIf { it.isNotBlank() } ?: effortFallback,
+            effort = if (kind == AgentKind.AGY && effortFallback != null) effortFallback else effort?.takeIf { it.isNotBlank() } ?: effortFallback,
             display = agy?.displayName ?: backend?.availableModels?.value?.firstOrNull { it.id == model }?.displayName,
             mode = mode?.takeIf { it.isNotBlank() },
             target = if (kind == AgentKind.DSH || vm.isBoxChatId(id, kind)) "cloud" else "phone"
@@ -1394,7 +1412,7 @@ object ChatMcp {
         fun current() = workerConfig(vm, id, worker.agent, backend, worker.modelId,
             if (worker.agent == AgentKind.CODEX && backend == null) vm.codexPrefs.effortOf(id) else null)
         if (backend == null) return if (worker.agent == AgentKind.AGY)
-            vm.agyBackend.enabledModels.map { current() } else flowOf(current())
+            (if (vm.remoteAgyBackend.isBoxChat(id)) vm.remoteAgyBackend.availableModels else vm.agyBackend.enabledModels).map { current() } else flowOf(current())
         val effort = when (backend) {
             is ai.antigem.data.agent.claude.ClaudeChatBackend -> backend.effort
             is ai.antigem.data.agent.codex.CodexChatBackend -> backend.effort
@@ -1437,19 +1455,19 @@ object ChatMcp {
             if (replyTo == conv.id) return error("reply_to must be another chat: a chat cannot call itself back.")
             if (knownChat(vm, replyTo) == null) return error("No chat with id \"$replyTo\": reply_to must be a chat that exists.")
         }
-        if (JarvisDriver.isBusy(conv.id)) {
+        if (conv.agent != AgentKind.AGY && JarvisDriver.isBusy(conv.id)) {
             return error("The chat is working on a turn. Wait for it, or call chat_stop first.")
         }
         // an empty chat keeps its model/effort/mode/workspace: re-apply what it was started with
-        if (conv.agent != AgentKind.OPENCODE) vm.restoreDraftConfig(conv.id, conv.agent)
+        if (conv.agent != AgentKind.OPENCODE && conv.agent != AgentKind.AGY) vm.restoreDraftConfig(conv.id, conv.agent)
         var config: WorkerConfig? = if (conv.agent == AgentKind.AGY)
-            workerConfig(vm, conv.id, conv.agent, null, vm.agyBackend.modelOfChat(conv.id)) else null
+            workerConfig(vm, conv.id, conv.agent, null, vm.agyWorkers.model(conv.id)) else null
         val outgoing = "${senderTag(from.agent, fromId)}\n$text"
         val draft = isUnstartedDraft(conv.id)
         val belongs: (ChatMessage) -> Boolean = { resolveId(it.conversationId) == conv.id }
         fun boundaryOf(history: List<ChatMessage>?) = DispatchBoundary.fromTranscript(outgoing, history, draft, belongs)
         var boundary = if (replyTo == null) null else boundaryOf(
-            dispatchTranscript(liveMessages(vm, conv.id), belongs) {
+            dispatchTranscript(if (conv.agent == AgentKind.AGY) null else liveMessages(vm, conv.id), belongs) {
                 runCatching { JarvisController.dispatchHistory(conv.id, conv.agent) }.getOrElse {
                     currentCoroutineContext().ensureActive()
                     null
@@ -1559,8 +1577,8 @@ object ChatMcp {
                 vm.isRemoteBoxConfigured() -> true
             else -> false
         }
-        if (explicitCloud && agent !in setOf(AgentKind.DSH, AgentKind.OPENCODE, AgentKind.CODEX)) {
-            return error("target=\"cloud\" is only supported for dsh, opencode, codex; ${agent.name.lowercase()} chats always run on this phone.")
+        if (explicitCloud && agent !in setOf(AgentKind.AGY, AgentKind.DSH, AgentKind.OPENCODE, AgentKind.CODEX)) {
+            return error("target=\"cloud\" is only supported for agy, dsh, opencode, codex; ${agent.name.lowercase()} chats always run on this phone.")
         }
         if (explicitCloud && agent != AgentKind.DSH && !vm.isRemoteBoxConfigured()) {
             return error("Remote cloud host is not configured. Set the Remote URL and Bridge token in DSH settings first.")
@@ -1577,7 +1595,7 @@ object ChatMcp {
                 return error("The active box changed while the Cloud box was waking. Retry the chat on the box that is active now.")
             }
         }
-        if (remote && agent in setOf(AgentKind.OPENCODE, AgentKind.CODEX)) vm.ensureRemoteHarnessStarted(agent)
+        if (remote && agent in setOf(AgentKind.AGY, AgentKind.OPENCODE, AgentKind.CODEX)) vm.ensureRemoteHarnessStarted(agent)
         // spawn caps: a chat tree stays shallow and small, so an agent cannot fork chats without end.
         // The place is reserved before the chat starts, so two calls at once cannot both pass the count.
         val (reservedRoot, refusal) = reserveSpawn(vm, parentId)
@@ -1598,7 +1616,8 @@ object ChatMcp {
                     effort = effort,
                     title = title,
                     mode = mode,
-                    remote = remote
+                    remote = remote,
+                    parent = parentId
                 )
             }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
             if (agent == AgentKind.CODEX && effort != null) vm.codexPrefs.setEffortOf(resolveId(chatId), effort)
@@ -1624,7 +1643,7 @@ object ChatMcp {
                 else -> null
             }
             val dispatch = workerConfig(vm, chatId, agent, backend,
-                if (agent == AgentKind.AGY) vm.agyBackend.modelOfChat(chatId) else args.optString("model"),
+                if (agent == AgentKind.AGY) vm.agyWorkers.model(chatId) else args.optString("model"),
                 effort).asDispatch("chat_new")
             if (sendsText && replyTo != null) watchCallback(vm, chatId, replyTo, WatchedDispatch(dispatch, boundary))
             val listed = vm.listedConversations.value.firstOrNull { it.id == chatId }
@@ -1633,7 +1652,7 @@ object ChatMcp {
                 ?: Conversation(
                     id = chatId,
                     title = title.orEmpty(),
-                    modelId = args.optString("model").trim(),
+                    modelId = if (agent == AgentKind.AGY) vm.agyWorkers.model(chatId) else args.optString("model").trim(),
                     sessionId = chatId,
                     agent = agent,
                     workspaceUri = args.optString("project").trim().takeIf { it.isNotBlank() }
@@ -1643,7 +1662,7 @@ object ChatMcp {
                     if (vm.allConversations.value.any { live -> live.id == chatId }) created.remove(chatId)
                 }
             ai.antigem.data.chat.PendingChatDrafts.init(vm.getApplication())
-            if (listed == null || !vm.isConfirmedListed(listed)) {
+            if (agent != AgentKind.AGY && (listed == null || !vm.isConfirmedListed(listed))) {
                 // an empty chat its agent does not list yet (or only as a temporary local row): kept with what it was
                 // started with so the sidebar still has it after a restart, until the real session is confirmed or deleted
                 val parent = parentId.takeIf { it != chatId }
@@ -1739,6 +1758,18 @@ object ChatMcp {
         val idle = JSONArray()
         for (chatId in ids) {
             val c = vm.allConversations.value.firstOrNull { it.id == chatId } ?: created[chatId]
+            if (c?.agent == AgentKind.AGY) {
+                runCatching {
+                    if (vm.agyWorkers.status(chatId).busy) {
+                        vm.agyWorkers.cancel(chatId)
+                        results.put(chatId, "Cancellation requested.")
+                    } else idle.put(chatId)
+                }.onFailure {
+                    currentCoroutineContext().ensureActive()
+                    results.put(chatId, "Could not stop: ${it.message}")
+                }
+                continue
+            }
             val working = JarvisDriver.isBusy(chatId) || c?.isRunning == true || c?.notFullyIdle == true ||
                 chatId in pendingIds || hasWaitingQuestion(vm, chatId)
             if (!working) { idle.put(chatId); continue }
@@ -1768,11 +1799,7 @@ object ChatMcp {
                 vm.localBackend.compact()
                 "screen"
             }
-            AgentKind.AGY -> {
-                if (!onScreen) return error("An AGY chat compacts on screen: open it with chat_open first.")
-                vm.sendMessage("/compact")
-                "screen"
-            }
+            AgentKind.AGY -> return error("AGY ACP does not expose manual compaction.")
             AgentKind.CLAUDE -> {
                 val b = claudeOf(vm, conv.id) ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
                 b.sendMessage("/compact")
@@ -1826,7 +1853,7 @@ object ChatMcp {
         val known = ids.toSet()
         val approvals = JSONArray()
         val approvalKeys = HashSet<String>()
-        JarvisController.allPending().filter { it.chatId in known }.forEach { p ->
+        JarvisController.allPending().filter { it.chatId in known && knownChat(vm, it.chatId)?.agent != AgentKind.AGY }.forEach { p ->
             // the agy:, attention: and message forms of one request share a key
             if (approvalKeys.add(waitingKey(p))) {
                 approvals.put(JSONObject().put("chat_id", p.chatId).put("tool", p.tool)
@@ -1836,6 +1863,11 @@ object ChatMcp {
         val questions = JSONArray()
         var live = 0
         ids.forEach { chatId ->
+            if (knownChat(vm, chatId)?.agent == AgentKind.AGY) {
+                vm.agyWorkers.status(chatId).pending.forEach { approvals.put(permissionJson(it).put("chat_id", chatId)) }
+                live++
+                return@forEach
+            }
             val msgs = pendingMessages(vm, chatId) ?: return@forEach
             live++
             waitingQuestions(msgs).forEach { t ->
@@ -1860,21 +1892,15 @@ object ChatMcp {
             put("live_scanned", live)
             put("approvals", approvals)
             put("questions", questions)
-            put("note", "Questions come from live chats, and from AGY chats that are running or waiting; an idle chat is not loaded for them.")
+            put("note", "Questions come from live chats. AGY reports ACP permissions only.")
         })
     }
 
-    /**
-     * Messages a chat in the pending tree can be scanned from: the live ones, or an off-screen AGY chat only while it
-     * runs or waits (its hub/drawer state says so), so an unrelated idle chat is never loaded.
-     */
-    private suspend fun pendingMessages(vm: ChatViewModel, chatId: String): List<ChatMessage>? {
-        liveMessages(vm, chatId)?.let { return it }
-        val conv = vm.allConversations.value.firstOrNull { it.id == chatId } ?: created[chatId] ?: return null
-        val hubWaiting = ai.antigem.data.attention.AttentionHub.chats.value[chatId]?.isWaiting == true
-        if (conv.agent != AgentKind.AGY || !(conv.isRunning || conv.notFullyIdle || hubWaiting)) return null
-        return runCatching { JarvisController.readChat(chatId) }.getOrNull()
-    }
+    private fun pendingMessages(vm: ChatViewModel, chatId: String) = liveMessages(vm, chatId)
+
+    private fun permissionJson(p: ai.antigem.data.agent.agy.AgyRemotePermission) =
+        JSONObject().put("key", p.key).put("tool", p.tool).put("summary", p.title.take(300))
+            .put("risk", "unknown").put("kind", "permission")
 
     /** The tree blackboard: get, set, list or delete one entry, scoped to the root of the named chat's tree. */
     private fun kv(context: Context, vm: ChatViewModel, args: JSONObject): JSONObject {
@@ -1932,7 +1958,9 @@ object ChatMcp {
                 out.put(JSONObject().put("id", id).put("error", "No chat with that id."))
                 return@forEach
             }
-            val msgs = runCatching { JarvisController.readChat(id) }.getOrDefault(emptyList())
+            val acp = if (conv.agent == AgentKind.AGY) vm.agyWorkers.status(id) else null
+            val msgs = if (acp != null) vm.agyWorkers.history(id)
+                else runCatching { JarvisController.readChat(id) }.getOrDefault(emptyList())
             val last = msgs.asReversed().firstOrNull {
                 it.role == MessageRole.ASSISTANT && (it.content.isNotBlank() || it.toolCalls.isNotEmpty())
             }
@@ -1940,7 +1968,8 @@ object ChatMcp {
                 put("id", id)
                 put("title", conv.title)
                 put("agent", conv.agent.name.lowercase())
-                put("busy", JarvisDriver.isBusy(id) || conv.isRunning || conv.notFullyIdle)
+                put("busy", acp?.busy ?: (JarvisDriver.isBusy(id) || conv.isRunning || conv.notFullyIdle))
+                if (acp != null) put("state", acp.state)
                 put("waiting", waitingJson(vm, id))
                 if (last != null) put("reply", JSONObject().apply {
                     val whole = JarvisText.report(last.content)
@@ -2003,8 +2032,13 @@ object ChatMcp {
     )
 
     /** One chat's state right now, from what is already in memory. */
-    private fun stateOf(vm: ChatViewModel, id: String): JSONObject {
+    private suspend fun stateOf(vm: ChatViewModel, id: String): JSONObject {
         val conv = vm.allConversations.value.firstOrNull { it.id == id } ?: created[id]
+        if (conv?.agent == AgentKind.AGY) {
+            val acp = vm.agyWorkers.status(id)
+            return JSONObject().put("id", id).put("state", acp.state).put("busy", acp.busy)
+                .put("waiting_approval", acp.pending.size).put("waiting_question", 0)
+        }
         val pendingKeys = JarvisController.allPending().filter { it.chatId == id }.mapTo(HashSet()) { waitingKey(it) }
         val questionKeys = waitingQuestions(liveMessages(vm, id).orEmpty())
             .mapTo(HashSet()) { waitingKey(id, it.stepIndex, it.id) }
@@ -2026,6 +2060,10 @@ object ChatMcp {
 
     /** What a chat waits on now: approvals and choice questions, live or from the hub/drawer state. */
     private fun waitingJson(vm: ChatViewModel, id: String): JSONArray = JSONArray().apply {
+        if (knownChat(vm, id)?.agent == AgentKind.AGY) {
+            vm.agyWorkers.cached(id)?.pending?.forEach { put(permissionJson(it)) }
+            return@apply
+        }
         val seen = HashSet<String>()
         JarvisController.allPending().filter { it.chatId == id }.forEach {
             if (seen.add(waitingKey(it))) {
@@ -2140,7 +2178,14 @@ object ChatMcp {
                 if (watches[k] != token) return
                 Triple(t, r, k)
             }
-            val state = stateOf(vm, target)
+            val state = try {
+                stateOf(vm, target)
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (System.currentTimeMillis() - start >= CALLBACK_TIMEOUT_MS) return
+                delay(CALLBACK_POLL_MS)
+                continue
+            }
             val name = state.optString("state")
             if (name == "running" || name == "waiting") {
                 if (!sawTurn && name == "running") {
@@ -2228,12 +2273,11 @@ object ChatMcp {
     }
 
     /** The callback prompt: what the watched chat did and what it waits on, with the identity of that state. */
-    private fun resolveCallbackModel(vm: ChatViewModel, agent: AgentKind, modelId: String): String {
+    private fun resolveCallbackModel(vm: ChatViewModel, id: String, agent: AgentKind, modelId: String): String {
         val trimmed = modelId.trim()
         if (agent != AgentKind.AGY && !trimmed.startsWith("MODEL_", ignoreCase = true)) return trimmed
-        val models = vm.agyBackend.availableModels.value +
-            vm.agyBackend.enabledModels.value +
-            vm.remoteAgyBackend.availableModels.value
+        val models = if (vm.remoteAgyBackend.isBoxChat(id)) vm.remoteAgyBackend.availableModels.value
+            else vm.agyBackend.availableModels.value + vm.agyBackend.enabledModels.value
         val match = models.firstOrNull {
             it.id.equals(trimmed, ignoreCase = true) ||
                 (it.key.isNotBlank() && it.key.equals(trimmed, ignoreCase = true))
@@ -2247,7 +2291,7 @@ object ChatMcp {
         val conv = vm.allConversations.value.firstOrNull { it.id == target } ?: created[target]
         val agent = conv?.agent ?: JarvisDriver.agentOf(target)
         val title = conv?.title?.takeIf { it.isNotBlank() } ?: target
-        val history = liveMessages(vm, target)?.takeIf { it.isNotEmpty() }
+        val history = liveMessages(vm, target)?.takeUnless { agent == AgentKind.AGY }?.takeIf { it.isNotEmpty() }
             ?: runCatching { if (conv != null) chatMessagesFor(vm, conv) else JarvisController.readChat(target) }
                 .getOrDefault(emptyList())
         val messages = dispatch.boundary.execution(history.filter { resolveId(it.conversationId) == target })
@@ -2256,7 +2300,7 @@ object ChatMcp {
         val reply = JarvisText.reply(raw).text.trim()
         val lastAssistant = messages.lastOrNull { it.role == MessageRole.ASSISTANT }
         val rawModel = replyMessage?.tokenUsage?.model?.takeIf { it.isNotBlank() } ?: replyMessage?.modelId
-        val model = rawModel?.let { resolveCallbackModel(vm, agent, it) }
+        val model = rawModel?.let { resolveCallbackModel(vm, target, agent, it) }
         val waiting = waitingJson(vm, target)
         // the same settle/waiting state is not reported twice: status, waits, reply and the turn that produced them
         val identity = buildString {
@@ -2332,9 +2376,7 @@ object ChatMcp {
         val tree = chatTree(vm)
         if (tree.rootOf(source) != tree.rootOf(destination)) return emptyList()
         // Keep turn boundaries from the same authorized snapshot. Never return prompt text.
-        val history = if (agent == AgentKind.AGY && vm.remoteAgyBackend.isBoxChat(source)) {
-            vm.remoteAgyBackend.messages.value
-        } else JarvisController.readChat(source)
+        val history = if (agent == AgentKind.AGY) vm.agyWorkers.history(source) else JarvisController.readChat(source)
         if (history.any { it.conversationId != source }) return emptyList()
         return history.mapNotNull { message ->
             when (message.role) {
@@ -2522,7 +2564,7 @@ object ChatMcp {
         put("title", c.title)
         put("agent", c.agent.name.lowercase())
         put("target", if (c.agent == AgentKind.DSH || vm.isBoxChatId(c.id, c.agent)) "cloud" else "phone")
-        put("running", c.isRunning)
+        put("running", if (c.agent == AgentKind.AGY) vm.agyWorkers.cached(c.id)?.busy ?: c.isRunning else c.isRunning)
         if (c.workspaceUri.isNotBlank()) {
             val workspace = workspacePath(c.workspaceUri)
             put("project", workspace.split('/').lastOrNull { it.isNotEmpty() }.orEmpty())
@@ -2539,7 +2581,7 @@ object ChatMcp {
         put("child_count", tree.childrenOf[c.id]?.size ?: 0)
         put("on_screen", vm.currentConversation.value?.id == c.id)
         // approvals and questions, the hub's off-screen AGY items included (a caller may pass a snapshot)
-        val (approvals, questions) = waitingCounts ?: waitingOf(vm, c.id)
+        val (approvals, questions) = waitingCounts ?: vm.agyWorkers.cached(c.id)?.let { it.pending.size to 0 } ?: waitingOf(vm, c.id)
         if (approvals > 0) put("waiting", approvals)
         if (questions > 0) put("waiting_question", true)
         if (unstarted) put("unstarted", true)
@@ -2602,6 +2644,7 @@ object ChatMcp {
      * the routed backend for a cloud OpenCode/Codex chat (never the local phone backend), else the shared reader.
      */
     private suspend fun chatMessagesFor(vm: ChatViewModel, conv: Conversation): List<ChatMessage> = when {
+        conv.agent == AgentKind.AGY -> vm.agyWorkers.history(conv.id)
         vm.currentConversation.value?.id == conv.id && !vm.hasOlderMessages(conv.id) -> vm.messages.value
         conv.agent == AgentKind.OPENCODE && vm.isBoxChatId(conv.id, conv.agent) -> vm.loadOpenCodeMessages(conv.id)
         conv.agent == AgentKind.CODEX && vm.isBoxChatId(conv.id, conv.agent) -> vm.loadCodexMessages(conv.id)
