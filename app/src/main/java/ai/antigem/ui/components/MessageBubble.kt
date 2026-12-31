@@ -959,6 +959,10 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     ai.antigem.ui.chat.WorkerTimelineBadge(true, surface)
+                    val config = view.dispatch?.config ?: ai.antigem.data.chat.WorkerConfig(
+                        model = view.workerModel ?: match?.model
+                    )
+                    ai.antigem.ui.chat.WorkerIdentity(config, view.title, surface, compact = true)
                     match?.turn?.let { turn ->
                         val style = MaterialTheme.typography.labelSmall.copy(
                             color = colors.onSurfaceVariant.readableAccentOn(surface))

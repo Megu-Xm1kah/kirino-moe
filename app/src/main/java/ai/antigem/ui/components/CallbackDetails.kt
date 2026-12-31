@@ -35,6 +35,7 @@ private fun matchCallback(view: AgentPromptView, history: List<ChatMessage>): Ca
     val index = history.indices.singleOrNull { index ->
         val message = history[index]
         if (message.role != MessageRole.ASSISTANT) return@singleOrNull false
+        if (view.replyId != null && message.id != view.replyId) return@singleOrNull false
         val reply = JarvisText.reply(message.content).text.trim()
         val matches = if (view.replyTruncated) ChatMcp.matchesCallbackPreview(reply, view.latestReply)
             else reply == view.latestReply
@@ -88,6 +89,8 @@ internal fun CallbackDetails(
                         ) {
                             if (view.title.isNotBlank()) Text(view.title, style = MaterialTheme.typography.titleLarge)
                             CallbackMetadata(view, matchedModel)
+                            view.dispatch?.let { ai.antigem.ui.chat.WorkerConfiguration(it.config) }
+                            ai.antigem.ui.chat.WorkerExecutionHistory(sender)
                             view.callbackErrorLabel?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                             if (view.waiting.isNotBlank()) Text(L.components.messageBubble.waitingOn(view.waiting))
                             if (loading) {

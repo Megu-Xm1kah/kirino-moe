@@ -2593,6 +2593,7 @@ fun ChatScreen(
     } else null
     CompositionLocalProvider(
         LocalWorkerSession provides session,
+        LocalWorkerMessages provides rememberUpdatedState(messages),
         LocalFileLinkHandler provides fileLinkHandler,
         ai.antigem.ui.components.LocalChatWorkspace provides currentConv?.workspaceUri?.takeIf { it.isNotBlank() }?.let { ai.antigem.data.remote.HostFileUri.toPath(it) },
         ai.antigem.ui.components.LocalChatIsBox provides (currentConv?.let { viewModel.isBoxChatId(it.id, it.agent) } == true),

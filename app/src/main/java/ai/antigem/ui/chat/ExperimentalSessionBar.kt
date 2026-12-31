@@ -351,6 +351,8 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
+                                WorkerIdentity(ai.antigem.data.chat.ChatMcp.liveWorkerConfig(vm, single),
+                                    single.title, stripSurface, compact = false)
                                 if (singleTurn != null && (singleTurn.tools > 0 || singleTurn.thoughts > 0)) {
                                     val run = "${single.id}:${singleTurn.id}"
                                     if (singleTurn.tools > 0) {
@@ -495,7 +497,8 @@ internal fun ActiveWorkerStrip(vm: ChatViewModel, previewSession: WorkerSession?
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    WorkerActivityRow(session, worker, inline = false, turn = snapshots[worker.id])
+                                    WorkerActivityRow(session, worker, inline = false, turn = snapshots[worker.id],
+                                        configurations = listOf(ai.antigem.data.chat.ChatMcp.liveWorkerConfig(vm, worker)))
                                 }
                             }
                         }

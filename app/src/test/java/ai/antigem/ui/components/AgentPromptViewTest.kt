@@ -57,6 +57,20 @@ class AgentPromptViewTest {
         assertNull(view.copy(errorKind = null).callbackErrorLabel)
     }
 
+    @Test fun dispatchSnapshotAndReplyIdSurviveRepeatedReplies() {
+        val json = """{"model":"served","reply_id":"turn1","dispatch":{"version":1,"event":"dispatch1","action":"chat_prompt","model":"configured","effort":"low","target":"cloud"}}"""
+        val view = parseAgentPrompt(withWorker(json), true)!!
+        assertEquals("served", view.workerModel)
+        assertEquals("configured", view.dispatch?.config?.model)
+        assertEquals("low", view.dispatch?.config?.effort)
+        assertEquals("cloud", view.dispatch?.config?.target)
+        val first = assistant("ok", model = "served").copy(id = "turn1")
+        val second = assistant("ok", model = "later").copy(id = "turn2")
+        assertEquals("served", matchCallback(view, sequenceOf(first, second))?.model)
+        assertNull(matchCallback(view, sequenceOf(second)))
+        assertNull(parseAgentPrompt(withWorker("""{"configured_effort":"later"}"""), true)!!.dispatch)
+    }
+
     @Test fun workerHeaderCoexistsWithWaitingTimeoutAndError() {
         val json = """{"model":"worker-v2","configured_effort":"high"}"""
         val prompt = withWorker(json, "answer\nerror_kind: auth")

@@ -2899,6 +2899,8 @@
     "components.messageBubble.restoreToBeforeThisMessage": "Restore to before this message",
     "components.messageBubble.fromAgent": "From {agent}",
     "components.messageBubble.summon": "Summon",
+    "components.messageBubble.workerHistory": "Execution history",
+    "components.messageBubble.reportedModel": "Reported model",
     "components.messageBubble.callback": "Callback",
     "components.messageBubble.callbackAgent": "Callback · {agent}",
     "components.messageBubble.latestReply": "Latest reply",

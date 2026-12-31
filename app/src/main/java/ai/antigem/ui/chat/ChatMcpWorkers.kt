@@ -23,6 +23,8 @@ import ai.antigem.ui.components.rememberReducedMotion
 import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.chatMcpOperation
 import ai.antigem.ui.components.chatMcpTargetId
+import ai.antigem.ui.components.workerDispatchOf
+import ai.antigem.ui.components.WorkerDispatch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.background
@@ -144,6 +146,7 @@ internal fun WorkerDetailsPill(surface: Color, onClick: (() -> Unit)? = null) {
 }
 
 internal val LocalDispatchTargets = compositionLocalOf<Set<String>> { emptySet() }
+private val LocalWorkerDispatches = compositionLocalOf<Map<String, List<WorkerDispatch>>> { emptyMap() }
 
 internal fun dispatchTargets(steps: List<ChatFeedItem.AssistantBlock>): Set<String> =
     steps.mapNotNullTo(mutableSetOf()) { step ->
@@ -157,7 +160,12 @@ internal fun dispatchTargets(steps: List<ChatFeedItem.AssistantBlock>): Set<Stri
 @Composable
 internal fun DispatchTimeline(group: ChatFeedItem.StepGroup, content: @Composable () -> Unit) {
     val targets = remember(group.steps) { dispatchTargets(group.steps) }
-    CompositionLocalProvider(LocalDispatchTargets provides targets, content = content)
+    val events = remember(group.steps) {
+        group.steps.mapNotNull { step ->
+            (step.block as? MarkdownBlock.AgentTool)?.toolCall?.let(::workerDispatchOf)
+        }.distinctBy { it.second.event }.groupBy({ it.first }, { it.second })
+    }
+    CompositionLocalProvider(LocalDispatchTargets provides targets, LocalWorkerDispatches provides events, content = content)
 }
 
 // Local CallMerge equivalent. Both lower branches point into the same upward arrow.
@@ -255,6 +263,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
     val background = MaterialTheme.colorScheme.background
     val guideRail = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
     val targets = LocalDispatchTargets.current
+    val events = LocalWorkerDispatches.current
     val dispatch = workers.firstOrNull { it.id in targets }
     Column(if (dispatch != null) Modifier.workerTimelineNode(dispatch.agent) else Modifier) {
         if (workers.size > 1) {
@@ -406,6 +415,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                                 inline = true,
                                 turn = snapshots[worker.id],
                                 summoned = worker.id in targets,
+                                configurations = events[worker.id].orEmpty().map { it.config },
                                 trailing = {
                                     WorkerDetailsPill(background) { peek = worker.id }
                                 }
@@ -424,7 +434,8 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 WorkerStatus(session, child, snapshots[child.id])
                 Text(child.id)
-                if (child.modelId.isNotBlank()) Text(child.modelId)
+                events[child.id].orEmpty().forEach { WorkerConfiguration(it.config) }
+                WorkerExecutionHistory(child.id)
                 child.summary?.takeIf { it.isNotBlank() }?.let { Text(it) }
             }
         },

@@ -350,6 +350,7 @@ internal fun WorkerActivityRow(
     inline: Boolean,
     turn: WorkerTurn?,
     summoned: Boolean = false,
+    configurations: List<ai.antigem.data.chat.WorkerConfig> = emptyList(),
     trailing: (@Composable () -> Unit)? = null
 ) {
     val state = session.activity[worker.id]
@@ -395,6 +396,9 @@ internal fun WorkerActivityRow(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (summoned) WorkerTimelineBadge(false, surface)
+                configurations.forEach { config ->
+                    WorkerIdentity(config, worker.title, surface, compact = inline)
+                }
                 if (turn != null && (turn.tools > 0 || turn.thoughts > 0)) {
                     val motion = active && !waiting && !paused && !panelOptions().eco && !rememberReducedMotion() &&
                         LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value == Lifecycle.State.RESUMED
