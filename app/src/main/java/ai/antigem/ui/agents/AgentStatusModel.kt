@@ -183,7 +183,7 @@ fun rememberAgentStatusSnapshot(
     val localAgyPreferredName = vm?.let { it.agyBackend.preferredModelName.collectAsState().value }.orEmpty()
     val localAgyOnline = vm?.let { it.agyBackend.isServerOnline.collectAsState().value == true } ?: false
     val localAgySystemState = vm?.let { it.agyBackend.systemConnectionState.collectAsState().value }
-    val localAgyHubOnline = localAgyOnline || localAgySystemState?.isHubOnline == true
+    val localAgyHubOnline = localAgyOnline && localAgySystemState?.isAuth == true
     val localAgyRunningChats = vm?.let {
         it.agyBackend.conversations.collectAsState().value.count { c -> c.isRunning }
     } ?: 0

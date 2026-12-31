@@ -72,8 +72,7 @@ class AgyCompanionBackend internal constructor(
                 if (conversationId.isBlank() || current?.id != conversationId) return@combine emptyList()
                 approvals
                     .filter {
-                        it.toolCall.toolType != ToolType.ASK_CHOICE &&
-                            it !in claimedApprovals
+                        it.toolCall.toolType != ToolType.ASK_CHOICE
                     }
                     .map(::agyPendingRequest)
             }.collect { approvals ->
@@ -83,7 +82,9 @@ class AgyCompanionBackend internal constructor(
         registerProfileInvalidation()
     }
 
-    override fun decide(request: CompanionPendingRequest, allow: Boolean): Boolean {
+    override fun decide(request: CompanionPendingRequest, allow: Boolean) = false
+
+    override suspend fun awaitDecision(request: CompanionPendingRequest, allow: Boolean): Boolean {
         if (!isAvailable() || request.harness != AGY_COMPANION_HARNESS || request.isQuestion) return false
         val approval = request.token as? PendingToolApproval ?: return false
         if (request != agyPendingRequest(approval)) return false
@@ -91,31 +92,19 @@ class AgyCompanionBackend internal constructor(
         val current = backend.currentConversation.value
         if (conversationId.isBlank() || current?.id != conversationId) return false
         val tool = approval.toolCall
-        if (tool.stepIndex == null || tool.toolType == ToolType.ASK_CHOICE) return false
+        if (tool.id.isNullOrBlank() || tool.toolType == ToolType.ASK_CHOICE) return false
         if (backend.pendingApprovals.value.none { it == approval }) return false
         if (!claimedApprovals.add(approval)) return false
         return try {
-            if (allow) {
-                backend.approveAndExecuteTerminalTool(
-                    toolCall = tool,
-                    messageId = approval.messageId,
-                    scope = AGY_ONE_TIME_SCOPE
-                )
-            } else {
-                backend.rejectTerminalTool(
-                    toolCall = tool,
-                    messageId = approval.messageId,
-                    reason = "User rejected this command."
-                )
-            }
+            backend.resolvePermissionOf(conversationId, tool, allow, AGY_ONE_TIME_SCOPE).getOrThrow()
             dropPendingApproval(request.id)
             true
         } catch (e: CancellationException) {
-            claimedApprovals.remove(approval)
             throw e
         } catch (_: Exception) {
-            claimedApprovals.remove(approval)
             false
+        } finally {
+            claimedApprovals.remove(approval)
         }
     }
 

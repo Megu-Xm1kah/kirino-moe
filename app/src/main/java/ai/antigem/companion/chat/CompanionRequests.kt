@@ -48,6 +48,7 @@ interface CompanionRequests {
 
     /** Explicit one-time allow ([allow] = true) or deny for one exact pending approval. */
     fun decide(request: CompanionPendingRequest, allow: Boolean): Boolean
+    suspend fun awaitDecision(request: CompanionPendingRequest, allow: Boolean): Boolean = decide(request, allow)
 
     /** Answers one exact pending question request; `null` [answers] is the explicit skip. */
     fun answer(request: CompanionPendingRequest, answers: Map<String, List<String>>?): Boolean

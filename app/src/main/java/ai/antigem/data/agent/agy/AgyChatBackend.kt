@@ -638,7 +638,7 @@ class AgyChatBackend(
     }
 
     override fun selectConversation(id: String) {
-        val row = conversations.value.find { it.id == id } ?: Conversation(id = id, sessionId = id)
+        val row = conversations.value.find { it.id == id } ?: Conversation(id = id, sessionId = id, modelId = recordedModelOfChat(id).orEmpty())
         unsupportedCloud = false
         install(row)
         if (!id.startsWith("draft-")) startPersistentStream(id)

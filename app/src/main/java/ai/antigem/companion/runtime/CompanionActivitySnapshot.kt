@@ -152,7 +152,7 @@ fun rememberCompanionActivitySnapshot(viewModel: ChatViewModel): CompanionActivi
         handles = handles,
         liveBackends = liveBackends,
         unregisteredCurrent = unregisteredCurrent,
-        hubOnline = connection.isHubOnline,
+        hubOnline = connection.isReady,
     )
 }
 
