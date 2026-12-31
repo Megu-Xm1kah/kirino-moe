@@ -81,6 +81,10 @@ import kotlinx.coroutines.delay
 
 import ai.antigem.data.daemon.TabDiskUpdateResult
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import ai.antigem.ui.teams.readableAccentOn
 import ai.antigem.data.ide.RunConfigManager
 import ai.antigem.data.ide.RunConfiguration
 import ai.antigem.data.local.LocalTerminalManager
@@ -484,6 +488,7 @@ fun IdeScreen(
             modifier = Modifier.inlineFocus(sidebarOpen || drawerState.isOpen, ai.antigem.ui.drawer.FocusTarget.History),
             topBar = {
                 TopAppBar(
+                    expandedHeight = 52.dp,
                     navigationIcon = {
                         IconButton(onClick = {
                             coroutineScope.launch {
@@ -1063,26 +1068,41 @@ fun IdeScreen(
                     ActiveFilePathBar(
                         tab = activeTab,
                         projectPath = activeProject?.path,
-                        onOpenFolder = { folderToOpen = it }
+                        onOpenFolder = { folderToOpen = it },
+                        onRevealFolder = { directory ->
+                            activeProject?.path?.let { project ->
+                                coroutineScope.launch { fileTree.revealFolder(project, directory) }
+                                coroutineScope.launch { drawerState.open() }
+                            }
+                        }
                     )
                 }
 
                 // Open File Tabs Bar
                 if (openTabs.isNotEmpty()) {
+                    val tabHeight = if (talkBackOn) 48.dp else 34.dp
+                    val indicator = Color(0xFFB59AF6).readableAccentOn(windowColors.editorBg, 3f)
+                    Row(Modifier.fillMaxWidth().background(windowColors.editorPanel)) {
                     LazyRow(
                         state = tabListState,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (talkBackOn) 48.dp else 38.dp) // 48dp tabs while TalkBack is on
-                            .background(windowColors.editorPanel)
+                            .weight(1f)
+                            .height(tabHeight)
                     ) {
                         items(openTabs) { tab ->
                             val isSelected = tab.path == activeTabPath
                             Row(
                                 modifier = Modifier
-                                    .height(if (talkBackOn) 48.dp else 38.dp)
+                                    .height(tabHeight)
                                     .background(if (isSelected) windowColors.editorBg else windowColors.editorLine)
-                                    .clickable { IdeDaemonManager.setActiveTabPath(tab.path) }
+                                    .drawBehind {
+                                        if (isSelected) drawRect(indicator, size = size.copy(height = 2.dp.toPx()))
+                                    }
+                                    .semantics {
+                                        selected = isSelected
+                                        if (tab.isModified) stateDescription = L.ide.screen.unsavedChanges
+                                    }
+                                    .clickable(role = Role.Tab) { IdeDaemonManager.setActiveTabPath(tab.path) }
                                     .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1113,11 +1133,17 @@ fun IdeScreen(
                                     Spacer(modifier = Modifier.width(5.dp))
                                 }
                                 Text(
-                                    text = if (tab.isModified) "${tab.name} *" else tab.name,
+                                    text = tab.name,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (isSelected) (if (tab.isDiff) windowColors.primary else if (tab.isReadOnly) windowColors.warning else Color.White) else (if (tab.isReadOnly) windowColors.editorMuted else Color.LightGray),
+                                    color = if (isSelected && tab.isDiff) windowColors.primary
+                                        else if (isSelected && tab.isReadOnly) windowColors.warning
+                                        else if (isSelected) windowColors.editorText else windowColors.editorMuted,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                 )
+                                if (tab.isModified) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.size(6.dp).background(indicator, CircleShape))
+                                }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 // the tap area: the icon's own 14dp, 48dp while TalkBack is on (the icon stays 14dp)
                                 Box(
@@ -1142,6 +1168,18 @@ fun IdeScreen(
                             }
                             Spacer(modifier = Modifier.width(1.dp))
                         }
+                    }
+                    if (activeTab != null && !activeTab.isDiff && (!isImageFile || (isSvgFile && showSvgSource)) &&
+                        !isMarkdownPreview && !isHtmlPreview) {
+                        IconToggleButton(
+                            checked = isWordWrap,
+                            onCheckedChange = { isWordWrap = it },
+                            modifier = Modifier.size(tabHeight)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.WrapText, L.ide.screen.wordWrap,
+                                Modifier.size(18.dp), tint = if (isWordWrap) indicator else windowColors.editorMuted)
+                        }
+                    }
                     }
                 }
 

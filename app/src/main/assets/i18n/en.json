@@ -9547,6 +9547,7 @@
     "crash.buddy.tapOrPetToCheerUp": "Tap or pet it to cheer it up",
     "crash.buddy.buddyDescription": "A sad little cat with a band-aid. Tap it to cheer it up.",
     "ide.activeFilePathBar.copyPath": "Copy path",
+    "ide.activeFilePathBar.revealFolder": "Show folder in project tree",
     "ide.activeFilePathBar.pathCopied": "Path copied",
     "ide.screen.previewHtml": "Preview HTML",
     "ide.screen.editHtmlSource": "Edit HTML Source",

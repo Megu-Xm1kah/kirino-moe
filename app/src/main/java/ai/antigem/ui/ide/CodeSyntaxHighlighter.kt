@@ -19,7 +19,7 @@ class CodeSyntaxColors(colors: ai.antigem.theme.ThemeColors) {
     val Function: Color = colors.syntaxFunction
     val String: Color = colors.syntaxString
     val Number: Color = colors.syntaxNumber
-    val Comment: Color = colors.syntaxComment
+    val Comment: Color = androidx.compose.ui.graphics.lerp(colors.syntaxComment, colors.editorText, 0.10f)
     val Tag: Color = colors.syntaxTag
     val Attribute: Color = colors.syntaxAttribute
     val Property: Color = colors.syntaxAttribute

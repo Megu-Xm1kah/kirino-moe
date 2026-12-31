@@ -10,6 +10,28 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import ai.antigem.i18n.L
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
+
+/** Return bridge paths from the project root through the requested directory. */
+internal fun projectFolders(root: String, directory: String): List<String> {
+    if (!root.startsWith('/') || !directory.startsWith('/')) return emptyList()
+    val base = root.trimEnd('/')
+    val normalized = oneDataForm(base)
+    val target = oneDataForm(directory.trimEnd('/'))
+    if (target != normalized && !target.startsWith("$normalized/")) return emptyList()
+    if (target.split('/').any { it == "." || it == ".." || '\u0000' in it }) return emptyList()
+    val folders = mutableListOf(root)
+    if (target != normalized) {
+        var path = base
+        for (part in target.removePrefix("$normalized/").split('/')) {
+            if (part.isEmpty()) return emptyList()
+            path += "/$part"
+            folders.add(path)
+        }
+    }
+    return folders
+}
 
 /** One row of the sidebar's tree: a file or folder, a folder still loading, or a note under a folder. */
 sealed class TreeRow(val key: String, val depth: Int) {
@@ -39,7 +61,7 @@ class IdeFileTreeState {
     private val rerun = HashSet<String>()
 
     /** Bumped when the project changes, so an answer for the old project is dropped. */
-    private var generation = 0
+    private var generation by mutableStateOf(0)
 
     /** An older bridge sends whole trees: then only the project folder is checked, and its answer fills every folder. */
     private var legacy = false
@@ -103,6 +125,20 @@ class IdeFileTreeState {
         expanded = expanded + path
         val listing = listings[path]
         if (listing == null || listing.error != null) load(path, force = true)
+    }
+
+    suspend fun revealFolder(project: String, directory: String) {
+        if (root != project) return
+        val gen = generation
+        val chain = projectFolders(project, directory)
+        for (index in 1 until chain.size) {
+            val parent = chain[index - 1]
+            val child = chain[index]
+            // A refresh or the initial project read may already be in flight.
+            if (parent in inFlight) snapshotFlow { generation != gen || listings[parent] != null }.first { it }
+            if (generation != gen || listings[parent]?.entries?.none { it.isDir && it.path == child } != false) return
+            expand(child)
+        }
     }
 
     suspend fun expand(path: String) {

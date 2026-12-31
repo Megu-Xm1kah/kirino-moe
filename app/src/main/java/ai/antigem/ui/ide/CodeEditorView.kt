@@ -38,6 +38,9 @@ class CodeEditorView @JvmOverloads constructor(
         colorScheme = buildColorScheme(EditorThemeColors.VS_DARK)
         isLineNumberEnabled = true
         setPinLineNumber(true)
+        val density = resources.displayMetrics.density
+        setDividerMargin(4f * density, 6f * density)
+        isBlockLineEnabled = true
         isWordwrap = false
         isEditable = true
     }
@@ -82,15 +85,15 @@ class CodeEditorView @JvmOverloads constructor(
         scheme.setColor(EditorColorScheme.LINE_NUMBER, muted)
         scheme.setColor(EditorColorScheme.LINE_NUMBER_CURRENT, text)
         scheme.setColor(EditorColorScheme.LINE_DIVIDER, t.line)
-        scheme.setColor(EditorColorScheme.CURRENT_LINE, t.panel)
+        scheme.setColor(EditorColorScheme.CURRENT_LINE, ColorUtils.blendARGB(t.panel, text, 0.045f))
         scheme.setColor(EditorColorScheme.SELECTED_TEXT_BACKGROUND, t.selection)
         scheme.setColor(EditorColorScheme.SELECTION_HANDLE, accent)
         scheme.setColor(EditorColorScheme.SELECTION_INSERT, accent)
         scheme.setColor(EditorColorScheme.MATCHED_TEXT_BACKGROUND, ColorUtils.setAlphaComponent(accent, 0x55))
         scheme.setColor(EditorColorScheme.HIGHLIGHTED_DELIMITERS_FOREGROUND, accent)
-        scheme.setColor(EditorColorScheme.BLOCK_LINE, t.line)
+        scheme.setColor(EditorColorScheme.BLOCK_LINE, ColorUtils.setAlphaComponent(muted, 0x55))
         scheme.setColor(EditorColorScheme.BLOCK_LINE_CURRENT, ColorUtils.setAlphaComponent(muted, 0xAA))
-        scheme.setColor(EditorColorScheme.SIDE_BLOCK_LINE, t.line)
+        scheme.setColor(EditorColorScheme.SIDE_BLOCK_LINE, ColorUtils.setAlphaComponent(muted, 0x55))
         scheme.setColor(EditorColorScheme.NON_PRINTABLE_CHAR, muted)
         scheme.setColor(EditorColorScheme.HARD_WRAP_MARKER, t.line)
         scheme.setColor(EditorColorScheme.STICKY_SCROLL_DIVIDER, t.border)
@@ -106,7 +109,7 @@ class CodeEditorView @JvmOverloads constructor(
         scheme.setColor(EditorColorScheme.IDENTIFIER_VAR, text)
         scheme.setColor(EditorColorScheme.KEYWORD, syntax(t.keyword))
         scheme.setColor(EditorColorScheme.LITERAL, syntax(t.string))
-        scheme.setColor(EditorColorScheme.COMMENT, syntax(t.comment, 2.5))
+        scheme.setColor(EditorColorScheme.COMMENT, syntax(ColorUtils.blendARGB(t.comment, text, 0.10f), 3.5))
         scheme.setColor(EditorColorScheme.OPERATOR, syntax(t.punctuation))
         scheme.setColor(EditorColorScheme.FUNCTION_NAME, syntax(t.function))
         scheme.setColor(EditorColorScheme.ANNOTATION, syntax(t.annotation))
@@ -138,7 +141,7 @@ class CodeEditorView @JvmOverloads constructor(
     var isWordWrapEnabled: Boolean
         get() = editor.isWordwrap
         set(value) {
-            editor.isWordwrap = value
+            if (editor.isWordwrap != value) editor.isWordwrap = value
         }
 
     var isReadOnly: Boolean

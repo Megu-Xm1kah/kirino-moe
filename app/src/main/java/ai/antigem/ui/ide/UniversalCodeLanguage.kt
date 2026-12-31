@@ -6,6 +6,7 @@ import io.github.rosemoe.sora.lang.analysis.AnalyzeManager
 import io.github.rosemoe.sora.lang.analysis.AsyncIncrementalAnalyzeManager
 import io.github.rosemoe.sora.lang.analysis.IncrementalAnalyzeManager
 import io.github.rosemoe.sora.lang.styling.Span
+import io.github.rosemoe.sora.lang.styling.CodeBlock
 import io.github.rosemoe.sora.lang.styling.TextStyle
 import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
@@ -252,7 +253,41 @@ class UniversalCodeAnalyzer(private val fileExt: String) : AsyncIncrementalAnaly
     override fun computeBlocks(
         content: Content,
         delegate: CodeBlockAnalyzeDelegate
-    ): Nothing? {
-        return null
+    ): List<CodeBlock> = indentationBlocks(content.lineCount, { content.getLine(it) }, { delegate.isCancelled })
+}
+
+// Sora draws and scrolls these blocks with the text. Emit them in end-line order.
+internal fun indentationBlocks(
+    count: Int,
+    lineAt: (Int) -> CharSequence,
+    cancelled: () -> Boolean
+): List<CodeBlock> {
+    val blocks = ArrayList<CodeBlock>()
+    val open = ArrayDeque<CodeBlock>()
+    var previous = -1
+    var indent = 0
+    fun closeBlock() {
+        val block = open.removeLast()
+        block.endLine = previous
+        block.endColumn = block.startColumn
+        block.toBottomOfEndLine = true
+        blocks.add(block)
     }
+    for (index in 0 until count) {
+        if (cancelled()) return emptyList()
+        val line = lineAt(index)
+        val column = line.indexOfFirst { it != ' ' && it != '\t' }
+        if (column < 0) continue
+        while (open.isNotEmpty() && column <= open.last().startColumn) closeBlock()
+        if (previous >= 0 && column > indent) {
+            open.addLast(CodeBlock().apply {
+                startLine = previous
+                startColumn = indent
+            })
+        }
+        previous = index
+        indent = column
+    }
+    while (open.isNotEmpty()) closeBlock()
+    return blocks
 }

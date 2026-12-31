@@ -143,6 +143,7 @@ internal fun ActiveFilePathBar(
     tab: OpenTab,
     projectPath: String?,
     onOpenFolder: (String) -> Unit,
+    onRevealFolder: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -156,6 +157,10 @@ internal fun ActiveFilePathBar(
     val shown = if (fromAnotherApp) L.ide.activeFilePathBar.fromAnotherAppNotSavedTo
     else remember(fullPath, bridgeHome) { shortenHome(fullPath, context, bridgeHome) }
     val scroll = rememberScrollState()
+    val folders = remember(fullPath, projectPath, fromAnotherApp, tab.isExternal) {
+        if (fromAnotherApp || tab.isExternal || projectPath == null) emptyList()
+        else projectFolders(projectPath, fullPath.substringBeforeLast('/').ifEmpty { "/" })
+    }
     // another file starts at its first folder
     LaunchedEffect(fullPath) { scroll.scrollTo(0) }
     val bg = MaterialTheme.colorScheme.background
@@ -175,17 +180,31 @@ internal fun ActiveFilePathBar(
                     }
                 )
         ) {
-            Text(
-                text = shown,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier
-                    .horizontalScroll(scroll)
-                    .padding(horizontal = 12.dp, vertical = 3.dp)
-            )
+            Row(
+                Modifier.horizontalScroll(scroll).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val parts = if (folders.isEmpty()) listOf(shown) else shown.split('/')
+                parts.forEachIndexed { index, part ->
+                    val last = index == parts.lastIndex
+                    val dir = if (last) null else folders.getOrNull(folders.size - parts.lastIndex + index)
+                    val target = if (dir == null) Modifier else Modifier
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button,
+                            onClickLabel = L.ide.activeFilePathBar.revealFolder) { onRevealFolder(dir) }
+                        .a11yMinTouchTarget(talkBackOn)
+                    Box(target.padding(vertical = 2.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (last) part else "$part/",
+                            color = if (dir == null) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.primary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
             if (scroll.canScrollForward) {
                 Box(
                     Modifier
@@ -207,7 +226,7 @@ internal fun ActiveFilePathBar(
                 modifier = Modifier
                     .a11yMinTouchTarget(talkBackOn)
                     .clickable(onClickLabel = L.ide.activeFilePathBar.openThisFilesFolderAsThe) { onOpenFolder(folder) }
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                    .padding(horizontal = 10.dp, vertical = 2.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.FolderOpen,
