@@ -11,6 +11,18 @@ class ToolRowMetadataTest {
         status = "SUCCESS", output = output, filePath = "/repo/a.kt", interactionType = harness
     )
 
+    @Test fun renderedAggregateHeaderShowsTheActionOnceAndPreservesStats() {
+        val stats = androidx.compose.ui.text.AnnotatedString("+2 −1")
+        fun header(target: String) = ai.antigem.ui.components.toolHeaderLines(
+            target, "Files changed", androidx.compose.ui.graphics.Color.Black, true, stats, null)
+        for (target in listOf("", "Files changed")) {
+            val (primary, secondary) = header(target)
+            assertEquals("Files changed", primary.text)
+            assertEquals(stats, secondary)
+        }
+        assertEquals("+2 −1  Files changed", header("a.kt").second?.text)
+    }
+
     @Test fun codexReadAndCompoundShellKeepRealMetricsAndIds() {
         val read = ToolCall(id = "read1", name = "shell", toolType = ToolType.VIEW_FILE,
             command = "sed -n '12,16p' '/repo/my file.kt'", status = "SUCCESS",

@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -329,23 +330,12 @@ fun AgentToolCallCard(
             val range = metadata.lineRange
             val stats = metadata.totals?.let { diffCounts(it) }
             val rich = stats != null || range != null || isFailed || isPendingApproval || noMatches
+            val (primary, secondary) = toolHeaderLines(target, actionPrefix, actionColor, rich, stats, range)
             Column(Modifier.weight(1f)) {
-                val primary = buildAnnotatedString {
-                    append(target.ifBlank { actionPrefix })
-                    if (!rich && target.isNotBlank()) {
-                        withStyle(SpanStyle(color = actionColor, fontWeight = FontWeight.Normal)) {
-                            append("  ·  $actionPrefix")
-                        }
-                    }
-                }
                 Text(primary, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (rich) {
-                    Text(buildAnnotatedString {
-                        if (stats != null) { append(stats); append("  ") }
-                        if (range != null) append("${range.first}–${range.last}  ")
-                        append(actionPrefix)
-                    }, color = actionColor, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (secondary != null) {
+                    Text(secondary, color = actionColor, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
@@ -896,6 +886,31 @@ private val NAME_SPACES = Regex("\\s+")
 /** A tool name as words for the card label: "invoke_subagent" → "invoke subagent", "CronCreate" stays. */
 internal fun readableToolName(name: String): String =
     name.trim().replace('_', ' ').replace(NAME_SPACES, " ").ifBlank { L.components.agentToolCallCard.unnamedTool }
+
+internal fun toolHeaderLines(
+    target: String, action: String, color: Color, rich: Boolean,
+    stats: AnnotatedString?, range: IntRange?
+): Pair<AnnotatedString, AnnotatedString?> {
+    val distinct = target.isNotBlank() && !target.trim().equals(action.trim(), ignoreCase = true)
+    val primary = buildAnnotatedString {
+        append(if (distinct) target else action)
+        if (!rich && distinct) withStyle(SpanStyle(color = color, fontWeight = FontWeight.Normal)) {
+            append("  ·  $action")
+        }
+    }
+    val secondary = if (!rich) null else buildAnnotatedString {
+        if (stats != null) append(stats)
+        if (range != null) {
+            if (length > 0) append("  ")
+            append("${range.first}–${range.last}")
+        }
+        if (distinct) {
+            if (length > 0) append("  ")
+            append(action)
+        }
+    }.takeIf { it.isNotEmpty() }
+    return primary to secondary
+}
 
 private fun ToolCall.isChangeSummary() =
     toolType == ToolType.EDIT_FILE && name == "files_changed" && command.trim() == "Files changed"
