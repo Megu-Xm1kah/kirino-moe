@@ -47,6 +47,18 @@ class WorkerActivityTest {
     private val read = ToolCall(id = "read", command = "private", toolType = ToolType.VIEW_FILE)
     private val edit = ToolCall(id = "edit", command = "private", toolType = ToolType.EDIT_FILE)
 
+    @Test fun codexTurnDiffIsNeitherAnExecutionNorRecentActivity() {
+        val aggregate = edit.copy(id = "turn_diff_1", name = "files_changed", interactionType = "codex")
+        for (status in listOf("RUNNING", "SUCCESS")) {
+            val message = reply.copy(toolCalls = listOf(edit.copy(status = "SUCCESS"),
+                read.copy(status = "SUCCESS"), aggregate.copy(status = status)))
+            val turn = requireNotNull(workerTurn("child", listOf(prompt, message)))
+            assertEquals(2, turn.tools)
+            assertNull(turn.running)
+            assertEquals(ToolType.VIEW_FILE, turn.recent)
+        }
+    }
+
     @Test fun detachedSnapshotsRequireEvidenceForTheActivePrompt() {
         val stored = reply.copy(isStreaming = false, createdAt = 1300L,
             toolCalls = listOf(read.copy(status = "SUCCESS")))

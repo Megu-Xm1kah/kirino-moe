@@ -169,7 +169,8 @@ internal fun workerTurn(
         if (message.conversationId != id) return null
         if (message.role != MessageRole.ASSISTANT && message.role != MessageRole.TOOL) continue
         for (call in message.toolCalls) {
-            if (call.toolType != ToolType.SYSTEM_NOTIFICATION && call.name != "system_notice") calls[call.id] = call
+            if (call.toolType != ToolType.SYSTEM_NOTIFICATION && call.name != "system_notice" &&
+                !call.isTurnDiffSummary()) calls[call.id] = call
         }
         if (message.role != MessageRole.ASSISTANT) continue
         streaming = message.isStreaming

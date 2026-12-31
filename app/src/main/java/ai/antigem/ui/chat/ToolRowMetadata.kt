@@ -62,11 +62,14 @@ private fun outcomeOf(call: ToolCall) = when {
     else -> ToolRowOutcome.UNKNOWN
 }
 
+internal fun ToolCall.isTurnDiffSummary(): Boolean = toolType == ToolType.EDIT_FILE &&
+    (name == "files_changed" || id.startsWith("turn_diff_") && interactionType == "codex")
+
 internal fun toolRowMetadata(call: ToolCall, project: String? = null): ToolRowMetadata {
     val type = call.toolType
     val outcome = outcomeOf(call)
     val edit = type == ToolType.EDIT_FILE
-    val aggregate = edit && (call.name == "files_changed" || call.id.startsWith("turn_diff_") && call.interactionType == "codex")
+    val aggregate = call.isTurnDiffSummary()
     val shell = type == ToolType.BASH || call.name == "shell"
     val words = if (shell) singleShellWords(call.command) else emptyList()
     val command = call.command.trim()
@@ -108,7 +111,7 @@ internal fun canGroupTool(call: ToolCall, outcome: ToolRowOutcome = outcomeOf(ca
         else -> false
     }
     return ordinary && outcome == ToolRowOutcome.SUCCESS && call.id.isNotBlank() &&
-        call.name != "files_changed" && !(call.id.startsWith("turn_diff_") && call.interactionType == "codex") &&
+        !call.isTurnDiffSummary() &&
         call.questionnaire == null && call.linkedConversationId == null && call.images.isEmpty() &&
         !(call.detailPending && call.toolType == ToolType.VIEW_FILE &&
             call.filePath?.substringAfterLast('.', "")?.lowercase() in deferredImageExtensions) &&
