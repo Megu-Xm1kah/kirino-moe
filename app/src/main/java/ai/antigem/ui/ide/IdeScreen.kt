@@ -393,16 +393,18 @@ fun IdeScreen(
         // no swipe-to-open over the run panel or the HTML preview (the page gets its own swipes); the menu button still opens it
         gesturesEnabled = isVisible && (drawerState.isOpen || (runnerSession == null && !isHtmlPreview)),
         drawerContent = {
+            val width = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
             ModalDrawerSheet(
                 // the sidebar's own color, so the sheet's strip right of it and behind the status bar match it
                 drawerContainerColor = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.width(300.dp)
+                modifier = Modifier.width(if (width < 600) (width * 0.75f).dp else 300.dp)
             ) {
                 ProjectSidebar(
                     projects = allProjects,
                     activeProject = activeProject,
                     fileTree = fileTree,
-                    activeFilePath = activeTabPath,
+                    activeFilePath = activeTab?.let { realPathOf(it, activeProject?.path) },
+                    visible = sidebarOpen,
                     openingPath = openingPath,
                     onSelectProject = { proj ->
                         IdeDaemonManager.setActiveProject(proj)
@@ -1070,8 +1072,8 @@ fun IdeScreen(
                         projectPath = activeProject?.path,
                         onOpenFolder = { folderToOpen = it },
                         onRevealFolder = { directory ->
-                            activeProject?.path?.let { project ->
-                                coroutineScope.launch { fileTree.revealFolder(project, directory) }
+                            if (fileTree.root == activeProject?.path) {
+                                fileTree.revealTarget = directory
                                 coroutineScope.launch { drawerState.open() }
                             }
                         }

@@ -35,6 +35,7 @@ internal fun projectFolders(root: String, directory: String): List<String> {
 
 /** One row of the sidebar's tree: a file or folder, a folder still loading, or a note under a folder. */
 sealed class TreeRow(val key: String, val depth: Int) {
+    class Worktrees(val main: String, val count: Int, val open: Boolean) : TreeRow("worktrees:$main", 1)
     class Item(val node: FileNode, depth: Int, val expanded: Boolean) : TreeRow(node.path, depth)
     class Loading(dir: String, depth: Int) : TreeRow("loading:$dir", depth)
     class Note(dir: String, depth: Int, val text: String, val isError: Boolean) : TreeRow("note:$dir", depth)
@@ -68,6 +69,9 @@ class IdeFileTreeState {
 
     /** The rows to show, open folders unfolded in place. */
     val rows: List<TreeRow> by derivedStateOf { flatten() }
+    var worktreeParents by mutableStateOf<Map<String, String>>(emptyMap())
+    var collapsedGroups by mutableStateOf<Set<String>>(emptySet())
+    var revealTarget by mutableStateOf<String?>(null)
 
     /** The project folder's entries; null while it is first read or when that failed (see [rootError]). */
     val rootEntries: List<FileNode>? get() = root?.let { r -> listings[r]?.takeIf { it.error == null }?.entries }
@@ -85,10 +89,23 @@ class IdeFileTreeState {
                 listing == null -> out += TreeRow.Loading(dir, depth)
                 listing.error != null -> out += TreeRow.Note(dir, depth, listing.error, isError = true)
                 else -> {
-                    for (node in listing.entries) {
+                    val groups = if (depth == 0 && worktreeParents.isNotEmpty())
+                        listing.entries.filter { it.isDir && it.path in worktreeParents }
+                            .groupBy { worktreeParents.getValue(it.path) }
+                    else emptyMap()
+                    fun emit(node: FileNode, level: Int) {
                         val open = node.isDir && node.path in expanded
-                        out += TreeRow.Item(node, depth, open)
-                        if (open) walk(node.path, depth + 1)
+                        out += TreeRow.Item(node, level, open)
+                        if (open) walk(node.path, level + 1)
+                    }
+                    val mains = if (groups.isEmpty()) emptySet() else listing.entries.filter { it.isDir }.map { it.path }.toSet()
+                    for (node in listing.entries) {
+                        if (depth == 0 && node.isDir && worktreeParents[node.path] in mains) continue
+                        emit(node, depth)
+                        val children = groups[node.path] ?: continue
+                        val open = node.path !in collapsedGroups
+                        out += TreeRow.Worktrees(node.path, children.size, open)
+                        if (open) children.forEach { emit(it, 2) }
                     }
                     if (listing.truncated) {
                         out += TreeRow.Note(dir, depth, L.ide.fileTreeState.onlyTheFirstEntriescountEntriesAre(listing.entries.size), isError = false)
@@ -107,6 +124,9 @@ class IdeFileTreeState {
         if (path != root) {
             generation++
             root = path
+            worktreeParents = emptyMap()
+            collapsedGroups = emptySet()
+            revealTarget = null
             listings.clear()
             etags.clear()
             rerun.clear()

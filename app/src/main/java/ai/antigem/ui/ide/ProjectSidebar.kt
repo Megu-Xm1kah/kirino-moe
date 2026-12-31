@@ -11,6 +11,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
@@ -80,10 +83,11 @@ fun ProjectSidebar(
     onDeleteFile: (path: String) -> Unit,
     onOpenTerminal: (path: String) -> Unit = {},
     onRefreshTree: () -> Unit,
+    visible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val windowColors = LocalWindowColors.current
-    var projectsDropdownExpanded by mutableStateOf(false)
+    var projectsDropdownExpanded by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(SidebarTab.EXPLORER) }
     var showCreateFileDialog by remember { mutableStateOf<String?>(null) } // parentPath
     var isNewFolderMode by remember { mutableStateOf(false) }
@@ -95,11 +99,49 @@ fun ProjectSidebar(
     val daemonStatus by ai.antigem.data.daemon.IdeDaemonManager.status.collectAsState()
     // bigger buttons and rows while TalkBack is on
     val talkBackOn = rememberTalkBackOn()
+    val root = fileTree.root
+    val entries = fileTree.rootEntries
+    val listState = rememberLazyListState()
+    var searching by remember(root) { mutableStateOf(false) }
+    var query by remember(root) { mutableStateOf("") }
+    var pickerLinks by remember(projects) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var folded by remember(projects) { mutableStateOf<Set<String>>(emptySet()) }
+    var refresh by remember { mutableIntStateOf(0) }
+    val remote = AuthPreferences.isRemoteEndpoint()
+    LaunchedEffect(visible, projects, remote, refresh) {
+        if (!visible) return@LaunchedEffect
+        pickerLinks = if (remote) emptyMap() else withContext(Dispatchers.IO) {
+            verifiedWorktrees(projects.map { it.path })
+        }
+    }
+    var scanned by remember(root, entries, remote) { mutableStateOf(false) }
+    LaunchedEffect(visible, root, entries, remote, refresh) {
+        if (!visible || entries == null) return@LaunchedEffect
+        scanned = false
+        fileTree.worktreeParents = if (remote) emptyMap() else withContext(Dispatchers.IO) {
+            verifiedWorktrees(entries.filter { it.isDir }.map { it.path })
+        }
+        scanned = true
+    }
+    val target = fileTree.revealTarget
+    LaunchedEffect(target, root, scanned, visible) {
+        if (!visible || target == null || root == null) return@LaunchedEffect
+        selectedTab = SidebarTab.EXPLORER
+        searching = false
+        query = ""
+        if (!scanned) return@LaunchedEffect
+        val first = projectFolders(root, target).getOrNull(1)
+        first?.let { fileTree.worktreeParents[it] }?.let { fileTree.collapsedGroups -= it }
+        fileTree.revealFolder(root, target)
+        val index = if (target == root) 0 else fileTree.rows.indexOfFirst { it.key == target }
+        if (index >= 0) listState.scrollToItem(index)
+        fileTree.revealTarget = null
+    }
 
     Column(
         modifier = modifier
             .fillMaxHeight()
-            .width(280.dp)
+            .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .padding(8.dp)
     ) {
@@ -168,7 +210,11 @@ fun ProjectSidebar(
                             onClick = { projectsDropdownExpanded = false }
                         )
                     } else {
-                        projects.forEach { proj ->
+                        val linked = projects.filter { it.path in pickerLinks }.groupBy { pickerLinks.getValue(it.path) }
+                        val ordered = projects.filterNot { it.path in pickerLinks }.flatMap { main ->
+                            if (main.path in folded) listOf(main) else listOf(main) + linked[main.path].orEmpty()
+                        }
+                        ordered.forEach { proj ->
                             val isSelected = proj.path == activeProject?.path
                             DropdownMenuItem(
                                 text = {
@@ -177,6 +223,20 @@ fun ProjectSidebar(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        if (proj.path in pickerLinks) {
+                                            Spacer(Modifier.width(18.dp))
+                                            Icon(Icons.Default.AccountTree, L.ide.projectSidebar.worktrees, Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                        }
+                                        if (proj.path in linked) {
+                                            val collapsed = proj.path in folded
+                                            IconButton(onClick = {
+                                                folded = if (collapsed) folded - proj.path else folded + proj.path
+                                            }) {
+                                                Icon(if (collapsed) Icons.Default.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
+                                                    (if (collapsed) L.common.expand else L.common.collapse) + " " + L.ide.projectSidebar.worktrees)
+                                            }
+                                        }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = proj.name,
@@ -339,6 +399,9 @@ fun ProjectSidebar(
             ) {
                 Text(
                     text = L.ide.projectSidebar.files.uppercase(),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.8.sp,
@@ -346,7 +409,7 @@ fun ProjectSidebar(
                     fontSize = 10.5.sp
                 )
 
-                Row {
+                FlowRow(modifier = Modifier.widthIn(max = if (talkBackOn) 240.dp else 156.dp)) {
                     IconButton(
                         onClick = {
                             val rootPath = activeProject?.path ?: ""
@@ -406,8 +469,15 @@ fun ProjectSidebar(
                             modifier = Modifier.size(15.dp)
                         )
                     }
+                    IconToggleButton(
+                        checked = searching,
+                        onCheckedChange = { searching = it; query = "" },
+                        modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(26.dp)
+                    ) {
+                        Icon(Icons.Default.Search, L.ide.projectSidebar.filterVisible, Modifier.size(16.dp))
+                    }
                     IconButton(
-                        onClick = onRefreshTree,
+                        onClick = { refresh++; onRefreshTree() },
                         modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(26.dp)
                     ) {
                         Icon(
@@ -420,6 +490,20 @@ fun ProjectSidebar(
                 }
             }
 
+            if (searching) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    label = { Text(L.ide.projectSidebar.filterVisible) },
+                    modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = {
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Default.Close, L.common.clear)
+                        }
+                    }
+                )
+            }
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 3.dp),
                 color = windowColors.border.copy(alpha = 0.16f)
@@ -498,14 +582,28 @@ fun ProjectSidebar(
                     }
                 }
             } else {
-                val rows = fileTree.rows
+                val source = fileTree.rows
+                val rows = remember(source, query) { filterExplorerRows(source, query) }
+                if (rows.isEmpty()) Text(L.ide.projectSidebar.noMatches, Modifier.padding(12.dp))
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxSize()
                         .weight(1f)
                 ) {
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
                         when (row) {
+                            is TreeRow.Worktrees -> TextButton(
+                                onClick = {
+                                    fileTree.collapsedGroups = if (row.open) fileTree.collapsedGroups + row.main
+                                        else fileTree.collapsedGroups - row.main
+                                },
+                                modifier = Modifier.padding(start = 14.dp)
+                            ) {
+                                Icon(if (row.open) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+                                    if (row.open) L.common.collapse else L.common.expand, Modifier.size(16.dp))
+                                Text("${L.ide.projectSidebar.worktrees} (${row.count})")
+                            }
                             is TreeRow.Item -> FileTreeNodeItem(
                                 node = row.node,
                                 depth = row.depth,
@@ -761,9 +859,11 @@ fun FileTreeNodeItem(
     val windowColors = LocalWindowColors.current
     val coroutineScope = rememberCoroutineScope()
     var menuExpanded by remember { mutableStateOf(false) }
-    val isActive = activeFilePath == node.path
-
-    val indentGuideColor = windowColors.border.copy(alpha = 0.16f)
+    val active = activeFilePath?.let(::oneDataForm)
+    val path = oneDataForm(node.path)
+    val isActive = active == path
+    val parent = node.isDir && active?.startsWith("$path/") == true
+    val indentGuideColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
 
     Column {
         Row(
@@ -774,9 +874,10 @@ fun FileTreeNodeItem(
                     if (depth > 0) {
                         val strokePx = 1.dp.toPx()
                         val stepPx = 14.dp.toPx()
-                        val offsetPx = 7.dp.toPx()
+                        val offsetPx = 11.dp.toPx()
                         for (level in 0 until depth) {
-                            val x = level * stepPx + offsetPx
+                            val start = level * stepPx + offsetPx
+                            val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - start else start
                             drawLine(
                                 color = indentGuideColor,
                                 start = Offset(x, 0f),
@@ -788,10 +889,12 @@ fun FileTreeNodeItem(
                 }
                 .padding(start = (depth * 14).dp)
                 .background(
-                    if (isActive) windowColors.primary.copy(alpha = 0.14f)
+                    if (isActive) windowColors.primary.copy(alpha = 0.22f)
+                    else if (parent) windowColors.primary.copy(alpha = 0.09f)
                     else Color.Transparent,
                     shape = RoundedCornerShape(5.dp)
                 )
+                .semantics { selected = isActive }
                 .clickable {
                     if (node.isDir) {
                         onToggleExpand(node.path)
@@ -836,7 +939,7 @@ fun FileTreeNodeItem(
                 text = node.name,
                 style = MaterialTheme.typography.bodyMedium,
                 fontSize = 13.5.sp,
-                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (isActive || parent) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (isActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
