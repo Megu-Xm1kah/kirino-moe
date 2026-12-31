@@ -1,0 +1,64 @@
+package ai.antigem.data.agent.agy
+
+import ai.antigem.domain.model.ChatAttachment
+import ai.antigem.domain.model.MessageRole
+import ai.antigem.domain.model.ToolType
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.*
+import org.junit.Test
+
+class AcpTranscriptTest {
+    @Test fun replayAndIncrementalToolUpdates() {
+        val transcript = AcpTranscript("session")
+        val first = decodeAcpPage("""{"success":true,"events":[
+            {"seq":10,"kind":"prompt","data":[{"type":"text","text":"Fix"}]},
+            {"seq":11,"kind":"update","data":{"sessionUpdate":"agent_thought_chunk","content":{"text":"Inspect"}}},
+            {"seq":12,"kind":"update","data":{"sessionUpdate":"tool_call","toolCallId":"a","title":"Edit","kind":"edit"}}
+        ],"next":12,"more":true,"busy":true}""")
+        transcript.applyPage(first)
+        transcript.applyPage(first)
+        assertEquals(12L, transcript.next)
+        val second = decodeAcpPage("""{"success":true,"events":[
+            {"seq":13,"kind":"update","data":{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed",
+             "content":[{"type":"diff","path":"x","oldText":"old","newText":"new"}],"extension":42}},
+            {"seq":14,"kind":"update","data":{"sessionUpdate":"agent_message_chunk","content":{"text":"Done"}}}
+        ],"next":14,"permissions":[{"key":"k","options":[{"optionId":"once","kind":"allow_once"}]}]}""")
+        transcript.applyPage(second)
+        val rows = transcript.messages(false)
+        assertEquals(4, rows.size)
+        assertEquals(MessageRole.USER, rows.first().role)
+        assertEquals("Inspect", rows[1].thoughtText)
+        val tool = rows[2].toolCalls.single()
+        assertEquals(ToolType.EDIT_FILE, tool.toolType)
+        assertEquals("SUCCESS", tool.status)
+        assertEquals("-old\n+new", tool.output)
+        assertTrue(rows[2].rawPayload!!.contains("extension"))
+        assertEquals("Done", rows.last().content)
+        assertEquals("once", second.permissions.single().allowOption()?.optionId)
+        transcript.applyPage(first.copy(reset = true))
+        assertEquals(3, transcript.messages(true).size)
+        assertEquals(12L, transcript.next)
+    }
+
+    @Test fun truncatedHistoryUsesOnlyUniqueBoundary() {
+        val history = listOf(AgyRemoteMessage("user", "older"), AgyRemoteMessage("user", "newer"))
+        val row = ai.antigem.domain.model.ChatMessage(conversationId = "id", role = MessageRole.USER, content = "newer")
+        val tail = listOf(row)
+        assertEquals(listOf("older", "newer"), restoreAcpHistory("id", history, tail).map { it.content })
+        assertEquals(tail, restoreAcpHistory("id", history + history.last(), tail))
+    }
+
+    @Test fun promptBlocks() {
+        val image = ChatAttachment(name = "a", path = "/a", base64 = "YQ==", isImage = true)
+        val blocks = acpAttachments(listOf(image, image.copy(isImage = false, isAudio = true),
+            image.copy(isImage = false), image.copy(base64 = null, reference = true)))
+        assertEquals(listOf("image", "audio", "resource", "resource_link"),
+            blocks.map { it.jsonObject.getValue("type").jsonPrimitive.content })
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun rejectsApplicationError() {
+        decodeAcpPage("""{"success":false,"error":"offline"}""")
+    }
+}

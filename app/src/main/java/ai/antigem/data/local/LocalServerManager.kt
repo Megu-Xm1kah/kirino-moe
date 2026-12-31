@@ -271,11 +271,6 @@ object LocalServerManager {
         } catch (_: Exception) {
             ai.antigem.BuildConfig.BRIDGE_PORT
         }
-        val hubPort = try {
-            java.net.URI(AuthPreferences.currentHubUrl).port.takeIf { it > 0 } ?: ai.antigem.BuildConfig.HUB_PORT
-        } catch (_: Exception) {
-            ai.antigem.BuildConfig.HUB_PORT
-        }
         val tzOffset = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000
 
         val binParam = if (agyCmd.isNotBlank()) {
@@ -314,13 +309,13 @@ object LocalServerManager {
             ""
         }
 
-        // agents switched off in the app never run (no AGY hub / no Claude Code endpoints); on an automatic
+        // The ACP bridge has no hub switch. Keep the other harness flags. On an automatic
         // launch the harnesses not selected for auto-start stay out too, on a manual start they run
-        val agentFlags = ai.antigem.data.agent.AgentPreferences.bridgeFlags(context, forAutoStart)
+        val agentFlags = ai.antigem.data.agent.AgentPreferences.bridgeFlags(context, forAutoStart).replace(" --no-hub", "")
 
         // --no-proxy-headers: on the phone every app reaches the bridge on loopback, so X-Forwarded-For can't be trusted
         // (it would let them get around the failure limit); an older bridge ignores the flag
-        return "$bridgeCmd -f --token $token -p $bridgePort --hub-port $hubPort --tz-offset $tzOffset --no-proxy-headers$binParam$claudeBinParam$openCodeBinParam$codexBinParam$agentFlags"
+        return "$bridgeCmd --token $token -p $bridgePort --tz-offset $tzOffset --no-proxy-headers$binParam$claudeBinParam$openCodeBinParam$codexBinParam$agentFlags"
     }
 
     /**
@@ -738,7 +733,7 @@ object LocalServerManager {
         // 3. Send pkill to terminate any child tree processes (agy daemon, child node processes)
         if (session != null && !session.isExited.value) {
             try {
-                session.write("pkill -f gemini-server; pkill -f 'server -f'; pkill -f 'agy '\n")
+                session.write("pkill -f gemini-server; pkill -f '[s]erver (-f|--token) '; pkill -f 'agy '\n")
             } catch (_: Exception) {
             }
         }

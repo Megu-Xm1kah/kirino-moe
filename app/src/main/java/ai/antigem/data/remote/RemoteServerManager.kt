@@ -212,9 +212,7 @@ object RemoteServerManager {
         if (AuthPreferences.currentRemoteTunnel) {
             val p = appContext?.let { plan(it) }
             val bp = p?.bridgePort ?: ai.antigem.BuildConfig.BRIDGE_PORT
-            val hp = p?.hubPort ?: ai.antigem.BuildConfig.HUB_PORT
             wanted[bp] = bp to "bridge"
-            wanted[hp] = hp to "hub"
         }
         appContext?.let { ctx ->
             AuthPreferences(ctx).getPortForwardsSync().filter { it.enabled }.forEach { f ->
@@ -466,16 +464,15 @@ object RemoteServerManager {
         val core = buildString {
             // no --token: other users on the server would see it with `ps`. The bridge reads it from the 0600 file
             // startInternal writes first (~/.antigem_bridge/csrf_token.txt)
-            append(q(bin)).append(" -f")
+            append(q(bin))
             append(" -p ").append(p.bridgePort)
-            append(" --hub-port ").append(p.hubPort)
             append(" --bind ").append(q(p.bind))
             append(" --tz-offset ").append(tz)
             if (agyEnabled && agyPath != null) append(" --bin ").append(q(agyPath))
             if (claudeEnabled && claudePath != null) append(" --claude-bin ").append(q(claudePath))
             if (ai.antigem.domain.model.AgentKind.OPENCODE in enabledAgents && openCodePath != null) append(" --opencode-bin ").append(q(openCodePath))
             if (ai.antigem.domain.model.AgentKind.CODEX in enabledAgents && codexPath != null) append(" --codex-bin ").append(q(codexPath))
-            append(ai.antigem.data.agent.AgentPreferences.bridgeFlags(context))
+            append(ai.antigem.data.agent.AgentPreferences.bridgeFlags(context).replace(" --no-hub", ""))
         }
         val log = "$installDir/bridge.log"
         val pathExport = "export PATH=\"\$HOME/.local/bin:\$HOME/.gemini/bin:\$HOME/.antigravity/bin:/usr/local/bin:\$PATH\"; "
@@ -551,13 +548,10 @@ object RemoteServerManager {
         stopInternal()
     }
 
-    /**
-     * `[a]gy_ide_bridge.* -f( |$)`: matches the running bridge but not the shell that runs pgrep. Also a bridge an older
-     * version started with `-f --token …`.
-     */
+    /** Match current -p launches and older -f launches without matching pgrep itself. */
     private fun bridgePattern(context: Context): String {
         val name = effectiveBridgeBin(AuthPreferences(context)).substringAfterLast('/').ifBlank { "agy_ide_bridge" }
-        return "[" + name.first() + "]" + name.drop(1) + ".* -f( |$)"
+        return "[" + name.first() + "]" + name.drop(1) + " (-p [0-9]+|-f)( |$)"
     }
 
     private fun bridgeProcessAlive(s: Session, context: Context): Boolean =
@@ -763,9 +757,6 @@ object RemoteServerManager {
                 "pids=\$(pgrep -f $pat); [ -n \"\$pids\" ] && kill -9 \$pids 2>/dev/null; fi; true",
             20_000
         )
-        // an agent hub the bridge could not stop itself (only when it is still bound to the port)
-        val hubPort = plan(context).hubPort
-        exec(s, "pids=\$(pgrep -f '[a]gy --hub-port=$hubPort'); [ -n \"\$pids\" ] && kill \$pids 2>/dev/null; true", 10_000)
     }
 
     /** Ends a tmux session on the server (the one a finished Run configuration lived in). */

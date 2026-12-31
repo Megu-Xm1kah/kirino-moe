@@ -71,7 +71,8 @@ data class AgyRemoteStatus(
     val stopped: Boolean = false,
     val version: String = "",
     val logs: List<String> = emptyList(),
-    val error: String? = null
+    val error: String? = null,
+    val verified: Boolean = false
 )
 
 /** One AGY session on the Cloud host (`GET /api/agy/sessions`, the bridge's cloudmcp.Session). */
@@ -82,7 +83,8 @@ data class AgyRemoteSession(
     val title: String = "",
     val directory: String = "",
     val model: String = "",
-    val updated_at: Long = 0
+    val updated_at: Long = 0,
+    val parent: String = ""
 )
 
 /** One session's state (`GET /api/agy/sessions/{id}`): cloudmcp.Status plus its pending permissions. */
@@ -187,7 +189,13 @@ private data class SimpleAnswer(val success: Boolean = false, val error: String?
  * ([DshPreferences.remoteUrl] / [DshPreferences.remoteToken]), so a box switch moves it like the other remote
  * harnesses. It never touches the phone hub's login or URL.
  */
-class RemoteAgyClient(private val prefs: DshPreferences) {
+class RemoteAgyClient(private val prefs: DshPreferences? = null) {
+    private val bridge by lazy {
+        // Reuse the framed bridge authentication and edge headers, including over SSH.
+        ai.antigem.data.remote.AgyBridgeService.instance.client.newBuilder()
+            .readTimeout(150, java.util.concurrent.TimeUnit.SECONDS)
+            .followRedirects(false).build()
+    }
     private val jsonType = "application/json".toMediaType()
 
     /** A cold agy start plus one ACP call can take a couple of minutes (the bridge bounds it at 2). */
@@ -201,18 +209,50 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
         .callTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 
-    private fun remoteBase(): HttpUrl = dshRemoteBaseUrl(prefs.remoteUrl.value)
+    private fun remoteBase(): HttpUrl = dshRemoteBaseUrl(requireNotNull(prefs).remoteUrl.value)
         ?: throw RemoteAgyUnavailableException("Remote AGY is not configured: set the Cloud host in Settings → DeepSeek Harness.", disabled = true)
 
-    private fun remoteToken(): String = prefs.remoteToken.value.trim().takeIf { it.isNotBlank() }
+    private fun remoteToken(): String = requireNotNull(prefs).remoteToken.value.trim().takeIf { it.isNotBlank() }
         ?: throw RemoteAgyUnavailableException("Remote AGY has no bridge token: set it in Settings → DeepSeek Harness.", disabled = true)
 
     private fun url(path: String): String {
+        if (prefs == null) return ai.antigem.data.preferences.AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/agy" + path
         val (routePath, routeQuery) = dshRouteParts(path)
         return dshRemoteUrl(remoteBase(), "/api/agy$routePath", routeQuery).toString()
     }
 
+    // A cancelled long poll must release its socket even if AGY emits no further events.
+    private suspend fun eventBody(call: okhttp3.Call): String =
+        kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                    continuation.resumeWith(Result.failure(e))
+                }
+
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    continuation.resumeWith(runCatching {
+                        response.use {
+                            val body = it.body?.string().orEmpty()
+                            if (!it.isSuccessful) error("AGY events HTTP ${it.code}")
+                            body
+                        }
+                    })
+                }
+            })
+        }
+
     private suspend fun execute(request: Request, quick: Boolean = false): String = withContext(Dispatchers.IO) {
+        if (prefs == null) {
+            val call = bridge.newCall(request)
+            if (request.url.encodedPath.endsWith("/events")) return@withContext eventBody(call)
+            return@withContext call.execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) error("AGY HTTP ${response.code}: " +
+                    runCatching { DshJson.parseToJsonElement(body).obj()?.str("error") }.getOrNull().orEmpty())
+                body
+            }
+        }
         ai.antigem.data.agent.dsh.DshMcpRelayClient.noteCloudActivity()
         val authed = dshApplyAuth(request.newBuilder(), remoteBase(), remoteToken()).build()
         (if (quick) quickClient else client).newCall(authed).execute().use { resp ->
@@ -244,7 +284,7 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
         DshJson.parseToJsonElement(execute(request)).obj() ?: error("bad answer from the server")
 
     private fun checked(o: JsonObject, what: String): JsonObject {
-        if (o["success"] != null && o.str("success") == "false") error(o.str("error")?.take(400) ?: what)
+        if (o.str("success") != "true") error(o.str("error")?.take(400) ?: what)
         return o
     }
 
@@ -254,7 +294,7 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
         Request.Builder().url(url(path)).post(DshJson.encodeToString(JsonObject.serializer(), body).toRequestBody(jsonType)).build()
 
     suspend fun status(): Result<AgyRemoteStatus> = runCatching {
-        DshJson.decodeFromString<AgyRemoteStatus>(execute(get("/status"), quick = true))
+        DshJson.decodeFromString<AgyRemoteStatus>(execute(get("/status"), quick = true)).also { if (!it.success) error(it.error ?: "AGY status failed") }
     }
 
     suspend fun start(): Result<Unit> = runCatching {
@@ -269,15 +309,14 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
 
     suspend fun models(): Result<Pair<List<AgyRemoteModel>, String>> = runCatching {
         val a = DshJson.decodeFromString<ModelsAnswer>(execute(get("/models")))
-        // the bridge may answer just {current, models}: only an explicit failure (or an error without success) fails
-        if (a.success == false || (a.success == null && a.error != null)) error(a.error ?: "AGY did not list its models")
+        if (a.success != true) error(a.error ?: "AGY did not list its models")
         a.models to a.current
     }
 
     /** `GET /api/agy/usage`: the account signed in on the host and its quota groups. */
     suspend fun usage(): Result<AgyRemoteUsage> = runCatching {
         val a = DshJson.decodeFromString<UsageAnswer>(execute(get("/usage")))
-        if (a.success == false || (a.success == null && a.error != null)) error(a.error ?: "AGY did not report its usage")
+        if (a.success != true) error(a.error ?: "AGY did not report its usage")
         AgyRemoteUsage(account = a.account, groups = a.groups.orEmpty())
     }
 
@@ -287,8 +326,9 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
         a.sessions
     }
 
-    suspend fun newSession(workspace: String, title: String, model: String, effort: String = ""): Result<AgyRemoteSession> = runCatching {
+    suspend fun newSession(workspace: String, title: String, model: String, effort: String = "", parent: String = ""): Result<AgyRemoteSession> = runCatching {
         val body = buildJsonObject {
+            if (parent.isNotBlank()) put("parent", parent)
             if (workspace.isNotBlank()) put("workspace", workspace)
             if (title.isNotBlank() && title != "New Chat") put("title", title)
             if (model.isNotBlank()) put("model", model)
@@ -310,8 +350,19 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
         a.status to a.permissions
     }
 
-    suspend fun prompt(id: String, text: String): Result<Unit> = runCatching {
-        checked(answer(post("/sessions/${enc(id)}/prompt", buildJsonObject { put("text", text) })), "AGY did not take the message")
+    internal suspend fun events(id: String, after: Long, wait: Int): AcpPage {
+        val result = execute(get("/sessions/${enc(id)}/events?after=$after&limit=200&wait=$wait"))
+        return decodeAcpPage(result)
+    }
+
+    internal suspend fun loginStatus() = checked(answer(get("/cli/login")), "AGY login status unavailable")
+
+    suspend fun prompt(id: String, text: String, attachments: List<ChatAttachment> = emptyList()): Result<Unit> = runCatching {
+        val blocks = withContext(Dispatchers.IO) { acpAttachments(attachments) }
+        checked(answer(post("/sessions/${enc(id)}/prompt", buildJsonObject {
+            put("text", text)
+            put("attachments", blocks)
+        })), "AGY did not take the message")
         Unit
     }
 
@@ -876,6 +927,7 @@ class RemoteAgyBackend(
             title = title,
             modelId = s.model,
             sessionId = s.id,
+            parentConversationId = s.parent.takeIf { it.isNotBlank() },
             createdAt = updated,
             updatedAt = updated,
             workspaceUri = s.directory.takeIf { it.isNotBlank() }?.let { HostFileUri.of(it) } ?: "",
@@ -1008,18 +1060,10 @@ class RemoteAgyBackend(
         return true
     }
 
-    private fun promptText(content: String, atts: List<ChatAttachment>): String {
-        // Files by path already ride in the message's hidden <attached-files> list (host paths).
-        // AGY over ACP takes text only, so anything else is named, never inlined.
-        val extra = atts.filter { !it.reference }.map { "Attached file (AGY Cloud cannot open it inline): ${it.name}" }
-        return (listOf(content.trim()) + extra).filter { it.isNotBlank() }.joinToString("\n\n")
-    }
-
     private fun sendNow(content: String, atts: List<ChatAttachment>) {
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.AGY) return
-        val text = promptText(content, atts)
-        if (text.isBlank()) return
+        val text = content
         if (_isStreaming.value) {
             _conversationError.value = "AGY is still running this chat's turn."
             return
@@ -1036,7 +1080,7 @@ class RemoteAgyBackend(
             // the user left this chat while its session was being made: send the prompt on the host,
             // but never move the chat on screen (or its streaming state) to it
             if (attachedId != conv.id && attachedId != id) {
-                client.prompt(id, text)
+                client.prompt(id, text, atts)
                 _isStreaming.value = false
                 return@launch
             }
@@ -1046,7 +1090,7 @@ class RemoteAgyBackend(
             pendingIds.add(user.id)
             pendingIds.add(assistant.id)
             _messages.value = _messages.value.filterNot { it.isStreaming } + user + assistant
-            client.prompt(id, text)
+            client.prompt(id, text, atts)
                 .onFailure { e ->
                     _isStreaming.value = false
                     _conversationError.value = e.message ?: "AGY did not take the message."
@@ -1092,20 +1136,27 @@ class RemoteAgyBackend(
         val scope = attachedScope ?: return
         pollJob?.cancel()
         pollJob = backendScope.launch {
+            val transcript = AcpTranscript(id)
             var permissionSince = 0L
             var failures = 0
+            var more = false
             while (isActive && attachedId == id && boxScope.isCurrent(scope)) {
                 client.session(id)
                     .onSuccess { (st, perms) ->
                         failures = 0
                         if (attachedId != id || !boxScope.isCurrent(scope)) return@onSuccess
                         applyStatus(id, st, perms)
-                        client.messages(id).onSuccess { msgs ->
-                            // checked before incomingMessages() folds the answer into the pending ids
-                            if (attachedId == id && boxScope.isCurrent(scope)) {
-                                publishMessages(id, scope, incomingMessages(id, msgs, streaming = _isStreaming.value))
+                        runCatching { client.events(id, transcript.next, 0) }.onSuccess { page ->
+                            if (attachedId != id || !boxScope.isCurrent(scope)) return@launch
+                            transcript.applyPage(page)
+                            more = page.more
+                            if (!page.more) {
+                                publishMessages(id, scope, transcript.messages(page.busy))
+                                _permissions.value = page.permissions
+                                _pendingApprovals.value = approvalsOf(page.permissions)
+                                if (page.lastError.isNotBlank()) _conversationError.value = page.lastError
                             }
-                        }
+                        }.onFailure { more = false; _conversationError.value = it.message }
                         if (_permissions.value.isNotEmpty()) {
                             if (permissionSince == 0L) permissionSince = System.currentTimeMillis()
                             // never stall silently: after this long the request is safely denied
@@ -1124,7 +1175,7 @@ class RemoteAgyBackend(
                             _isStreaming.value = false
                         }
                     }
-                delay(if (_isStreaming.value) 1_000L else 15_000L)
+                if (!more || failures > 0) delay(if (_isStreaming.value) 1_000L else 15_000L)
             }
         }
     }

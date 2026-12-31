@@ -65,16 +65,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         authPrefs = authPrefs,
         store = store,
         isNetworkConnectedProvider = { isNetworkConnected() },
-        onHubOnline = { loadMcpServers() },
+        onHubOnline = {},
         // long tool outputs as previews (read whole when a card is opened), as for the other agents below
         toolPreviews = true
     )
     /** MCP servers and agent plugins (their managers, state and actions). */
-    private val pluginsFacade = ai.antigem.ui.chat.state.PluginsFacade(viewModelScope, agyBackend.agyHubClient, store)
+    private val agyHubClient = AgyHubClient()
+    private val pluginsFacade = ai.antigem.ui.chat.state.PluginsFacade(viewModelScope, agyHubClient, store)
     /** Antigravity's security and project settings. */
-    private val securityFacade = ai.antigem.ui.chat.state.SecurityFacade(viewModelScope, agyBackend.agyHubClient, authPrefs, store)
-    private val agyHubClient get() = agyBackend.agyHubClient
-    private val agyBridgeService get() = agyBackend.agyBridgeService
+    private val securityFacade = ai.antigem.ui.chat.state.SecurityFacade(viewModelScope, agyHubClient, authPrefs, store)
+    private val agyBridgeService get() = ai.antigem.data.remote.AgyBridgeService.instance
 
     // ==================== AGENT ROUTING (Antigravity / Claude Code) ====================
 
@@ -512,7 +512,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (AgentKind.OPENCODE in agents) openCodeBackend.start() else { openCodeBackend.stop(); remoteOpenCodeBackend.stop() }
         if (AgentKind.CODEX in agents) codexBackend.start() else { codexBackend.stop(); remoteCodexBackend.stop() }
-        if (AgentKind.AGY !in agents) remoteAgyBackend.stop()
+        if (AgentKind.AGY in agents) agyBackend.start() else {
+            agyBackend.stop()
+            remoteAgyBackend.stop()
+        }
         if (AgentKind.LOCAL in agents) localBackend.start() else localBackend.stop()
         if (AgentKind.DSH in agents) dshBackend.start() else dshBackend.stop()
         val cur = store.currentConversation.value
@@ -684,7 +687,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val systemConnectionState = agyBackend.systemConnectionState
     val hubStatus = agyBackend.hubStatus
     val trajectoryEngine = agyBackend.trajectoryEngine
-    val speechManager = agyBackend.speechManager
+    val speechManager = codexVoice
     val hasReceivedInitialSync = agyBackend.hasReceivedInitialSync
     val isConversationsLoading = agyBackend.isConversationsLoading
     val pendingApprovals: StateFlow<List<PendingToolApproval>> =
@@ -1935,7 +1938,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val artifacts: StateFlow<List<ArtifactSnapshot>> = combine(
         agyBackend.artifacts, activeAgent, messages
     ) { agyArtifacts, agent, msgs ->
-        if (agent == AgentKind.AGY) agyArtifacts else artifactsOf(msgs)
+        if (agent == AgentKind.AGY && agyArtifacts.isNotEmpty()) agyArtifacts else artifactsOf(msgs)
     }.flowOn(Dispatchers.IO)
         // every streamed token re-emits the messages: the drawer is the only reader, so it must not rescan
         // attachments while it is closed
@@ -2887,7 +2890,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        agyBackend.start()
+        if (AgentKind.AGY in enabledAgents.value) agyBackend.start()
         if (isClaudeEnabled) claudeBackend.start()
         if (isOpenCodeEnabled) openCodeBackend.start()
         if (isCodexEnabled) codexBackend.start()
