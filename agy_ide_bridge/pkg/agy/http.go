@@ -125,6 +125,11 @@ type usageResponse struct {
 func (m *Manager) handleUsage(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), usageTimeout)
 	defer cancel()
+	if r.URL.Query().Get("force") == "true" {
+		m.usageMu.Lock()
+		m.usageAt = time.Time{}
+		m.usageMu.Unlock()
+	}
 	writeJSON(w, http.StatusOK, m.Usage(ctx))
 }
 
@@ -225,14 +230,9 @@ var runAgyCLI = func(ctx context.Context, bin string, args ...string) (string, e
 	cmd := CommandContext(ctx, bin, args...)
 	procgroup.HideConsole(cmd)
 
-	cmd.Stdin = nil
-	var out, errOut strings.Builder
+	var out strings.Builder
 	cmd.Stdout = &out
-	cmd.Stderr = &errOut
 	if err := cmd.Run(); err != nil {
-		if line := cliProblemLine(out.String() + "\n" + errOut.String()); line != "" {
-			return "", fmt.Errorf("%s", line)
-		}
 		return "", fmt.Errorf("agy %s: %w", strings.Join(args, " "), err)
 	}
 	return out.String(), nil

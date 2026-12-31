@@ -164,6 +164,10 @@ data class SettingsDeps(
     /** Antigravity's status and Google account, for its Account & CLI page (null: Antigravity is off). */
     val agyStatus: ai.antigem.ui.agents.AgentStatusEntry? = null,
     val agyAuth: ai.antigem.data.remote.AgyHubClient.AgyAuthInfo = ai.antigem.data.remote.AgyHubClient.AgyAuthInfo(),
+    val agyUsage: ai.antigem.domain.model.QuotaSummaryResponse? = null,
+    val onRefreshAgyUsage: () -> Unit = {},
+    val agyAuthBusy: Boolean = false,
+    val onAgySignIn: () -> Unit = {},
     val onAgySignOut: () -> Unit = {},
     val onAgyCancelSignIn: () -> Unit = {},
     /** Opens on this page (e.g. Jarvis asked to show it); also switches to it while the dialog is open. */

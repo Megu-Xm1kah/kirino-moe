@@ -2,7 +2,11 @@ package agy
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"os/exec"
 	"regexp"
 	"sync"
 	"time"
@@ -11,6 +15,7 @@ import (
 )
 
 type cliJob struct {
+	ID       string `json:"id,omitempty"`
 	Kind     string `json:"kind,omitempty"`
 	Running  bool   `json:"running"`
 	Error    string `json:"error,omitempty"`
@@ -19,10 +24,49 @@ type cliJob struct {
 }
 
 func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
+	w.Header().Set("Cache-Control", "no-store")
+	if path == "/cli/login/code" && r.Method == "POST" {
+		var body struct{ ID, Code string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body) != nil || len(body.Code) > 2048 || !loginCode.MatchString(body.Code) {
+			writeJSON(w, 400, map[string]any{"success": false, "error": "invalid authorization code"})
+			return
+		}
+		m.cliMu.Lock()
+		input := m.loginInput
+		if input == nil || m.job.ID != body.ID || m.job.URL == "" {
+			m.cliMu.Unlock()
+			writeJSON(w, 409, map[string]any{"success": false, "error": "no matching sign-in"})
+			return
+		}
+		m.loginInput = nil
+		m.job.URL = ""
+		m.cliMu.Unlock()
+		_, err := io.WriteString(input, body.Code+"\n")
+		input.Close()
+		writeJSON(w, 200, map[string]any{"success": err == nil})
+		return
+	}
+	if path == "/cli/login/cancel" && r.Method == "POST" {
+		m.cliMu.Lock()
+		if m.cancelLogin != nil && m.job.ID == r.URL.Query().Get("id") {
+			m.cancelLogin()
+		}
+		m.cliMu.Unlock()
+		writeJSON(w, 200, map[string]any{"success": true})
+		return
+	}
 	if path == "/cli" && r.Method == "GET" {
 		m.cliMu.Lock()
 		job := m.job
 		m.cliMu.Unlock()
+		if job.ID != r.URL.Query().Get("id") {
+			job.URL = ""
+		}
+		// Polling an active login must not hash the executable or run --version each second.
+		if job.Kind == "login" && job.ID != "" && job.ID == r.URL.Query().Get("id") {
+			writeJSON(w, 200, map[string]any{"success": true, "job": job})
+			return
+		}
 		bin, err := m.binary()
 		result := map[string]any{"success": true, "installed": err == nil, "verified": err == nil, "path": bin, "job": job, "version": ""}
 		if err != nil {
@@ -43,11 +87,17 @@ func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
 		defer cancel()
 		out, e := runAgyCLI(ctx, bin, "login", "--status")
 		account := parseAgyAccount(out)
-		writeJSON(w, 200, map[string]any{"success": e == nil, "signedIn": account != "", "account": account})
+		var exit *exec.ExitError
+		signedOut := errors.As(e, &exit) && exit.ExitCode() == 1
+		writeJSON(w, 200, map[string]any{"success": e == nil || signedOut, "signedIn": e == nil, "account": account})
 		return
 	}
-	if r.Method != "POST" || (path != "/cli/install" && path != "/cli/update" && path != "/cli/login") {
+	if r.Method != "POST" || (path != "/cli/install" && path != "/cli/update" && path != "/cli/login" && path != "/cli/logout") {
 		writeJSON(w, 404, map[string]any{"success": false, "error": "unknown CLI operation"})
+		return
+	}
+	if (path == "/cli/login" || path == "/cli/logout") && m.busy() {
+		writeJSON(w, 409, map[string]any{"success": false, "error": "Finish AGY replies before changing accounts"})
 		return
 	}
 	m.cliMu.Lock()
@@ -56,15 +106,18 @@ func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
 		writeJSON(w, 409, map[string]any{"success": false, "error": "CLI job in progress"})
 		return
 	}
-	job := cliJob{Kind: path[len("/cli/"):], Running: true, ExitCode: -1}
+	job := cliJob{ID: time.Now().UTC().Format(time.RFC3339Nano), Kind: path[len("/cli/"):], Running: true, ExitCode: -1}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	if job.Kind == "login" {
+		m.cancelLogin = cancel
+	}
 	m.job = job
 	m.cliMu.Unlock()
-	go m.runJob(job.Kind)
+	go m.runJob(ctx, cancel, job.Kind)
 	writeJSON(w, 200, map[string]any{"success": true, "job": job})
 }
 
-func (m *Manager) runJob(kind string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+func (m *Manager) runJob(ctx context.Context, cancel context.CancelFunc, kind string) {
 	defer cancel()
 	go func() {
 		select {
@@ -74,17 +127,27 @@ func (m *Manager) runJob(kind string) {
 		}
 	}()
 	var err error
-	if kind == "login" {
+	if kind == "login" || kind == "logout" {
 		var bin string
 		bin, err = m.binary()
 		if err == nil {
-			cmd := CommandContext(ctx, bin, "login")
-
+			args := []string{kind}
+			if kind == "login" {
+				args = append(args, "--no-browser")
+			}
+			cmd := CommandContext(ctx, bin, args...)
 			procgroup.HideConsole(cmd)
-			output := &loginOutput{manager: m}
-			cmd.Stdout = output
-			cmd.Stderr = output
-			err = cmd.Run()
+			if kind == "login" {
+				output := &loginOutput{manager: m}
+				cmd.Stdout = output
+				cmd.Stderr = output
+				m.cliMu.Lock()
+				m.loginInput, err = cmd.StdinPipe()
+				m.cliMu.Unlock()
+			}
+			if err == nil {
+				err = cmd.Run()
+			}
 		}
 	} else {
 		err = m.install(ctx)
@@ -99,17 +162,21 @@ func (m *Manager) runJob(kind string) {
 	}
 	m.cliMu.Lock()
 	defer m.cliMu.Unlock()
+	m.cancelLogin = nil
+	m.loginInput = nil
 	m.job.Running = false
 	m.job.URL = ""
 	m.job.ExitCode = 0
 	if err != nil {
 		m.job.ExitCode = 1
-		m.job.Error = err.Error()
+		m.job.Error = "AGY " + kind + " failed"
 	}
 }
 
+var loginCode = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]+$`)
+
 // Only surface the Google authorization link, never the rest of the login output.
-var authLink = regexp.MustCompile("https://accounts[.]google[.]com/[^\\s\\x1b]+")
+var authLink = regexp.MustCompile(`(https://accounts[.]google[.]com/o/oauth2/[^\s\x1b]+)[\s\x1b]`)
 
 type loginOutput struct {
 	mu      sync.Mutex
@@ -124,9 +191,10 @@ func (o *loginOutput) Write(p []byte) (int, error) {
 	if len(o.tail) > 16384 {
 		o.tail = o.tail[len(o.tail)-16384:]
 	}
-	if url := authLink.Find(o.tail); url != nil {
+	if match := authLink.FindSubmatch(o.tail); match != nil {
+		o.tail = nil
 		o.manager.cliMu.Lock()
-		o.manager.job.URL = string(url)
+		o.manager.job.URL = string(match[1])
 		o.manager.cliMu.Unlock()
 	}
 	return len(p), nil

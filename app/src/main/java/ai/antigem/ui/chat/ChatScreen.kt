@@ -188,6 +188,68 @@ import ai.antigem.ui.components.a11yMinTouchTarget
 
 enum class ScrollDirection { UP, DOWN }
 
+@Composable
+internal fun AgyLoginDialog(viewModel: ChatViewModel) {
+    val pending by viewModel.pendingLoginUrl.collectAsStateWithLifecycle()
+    val target = pending ?: return
+    val context = LocalContext.current
+    var failed by remember(target) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var code by remember(target) { mutableStateOf("") }
+    var sending by remember(target) { mutableStateOf(false) }
+    var rejected by remember(target) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = viewModel::cancelAgyLogin,
+        title = { Text(L.chat.screen.signInWithBrowser) },
+        text = {
+            Column {
+                Text(if (failed) "No browser could open Google sign-in." else L.chat.screen.antigravityRequiresGoogleAuthentication)
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { code = it.take(2048); rejected = false },
+                    enabled = !sending,
+                    singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
+                    ),
+                    label = { Text("Google authorization code") },
+                    isError = rejected
+                )
+                if (rejected) Text("Could not submit the code. Check it and try again.")
+            }
+        },
+        confirmButton = {
+            Column {
+                Button(enabled = !sending && code.isNotBlank(), onClick = {
+                    sending = true
+                    scope.launch {
+                        rejected = !viewModel.agyBackend.submitLoginCode(code)
+                        code = ""
+                        sending = false
+                    }
+                }) { Text(L.chat.screen.finish) }
+                TextButton(onClick = {
+                    if (viewModel.pendingLoginUrl.value == target) {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
+                                addCategory(Intent.CATEGORY_BROWSABLE)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            })
+                            failed = false
+                        } catch (_: Exception) {
+                            failed = true
+                        }
+                    }
+                }) { Text(L.chat.screen.openBrowser) }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = viewModel::cancelAgyLogin) { Text(L.common.cancel) }
+        }
+    )
+}
+
 /**
  * Keeps the end of the chat on screen while the agent works ([working]): the scroll is requested in the same
  * composition as the new rows, so it applies in the same layout pass and the end never drops below the screen while a
@@ -785,8 +847,6 @@ fun ChatScreen(
     }
     var showNetworkInspectorDialog by remember { mutableStateOf(false) }
     val isTranscribingAudio by viewModel.isTranscribingAudio.collectAsStateWithLifecycle()
-    val pendingLoginUrl by viewModel.pendingLoginUrl.collectAsStateWithLifecycle()
-    val agyLoginIssue by viewModel.agyLoginIssue.collectAsStateWithLifecycle()
     val hubStatus by viewModel.hubStatus.collectAsStateWithLifecycle()
     val systemConnectionState by viewModel.systemConnectionState.collectAsStateWithLifecycle()
     val isNetworkConnected by viewModel.isNetworkConnectedState.collectAsStateWithLifecycle()
@@ -2632,166 +2692,7 @@ fun ChatScreen(
                 onBeforeSwitchConversation = { latestSaveCurrentScroll() },
             ) {
         ai.antigem.ui.agents.BridgeVersionDialog()
-        if (pendingLoginUrl != null) {
-            val targetUrl = pendingLoginUrl!!
-            val remoteSignIn = AuthPreferences.currentRemoteMode
-            var pastedCallback by remember(targetUrl) { mutableStateOf("") }
-            var callbackStatus by remember(targetUrl) { mutableStateOf<String?>(null) }
-            var callbackBusy by remember(targetUrl) { mutableStateOf(false) }
-            AlertDialog(
-                onDismissRequest = { viewModel.clearPendingLoginUrl() },
-                title = {
-                    Text(
-                        text = L.chat.screen.signInWithBrowser,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp
-                    )
-                },
-                text = {
-                    Column {
-                        Text(
-                            text = L.chat.screen.antigravityRequiresGoogleAuthentication,
-                            fontSize = 13.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        if (!remoteSignIn) {
-                            Text(
-                                text = L.chat.screen.doYouWantToOpenYour,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        } else {
-                            Text(
-                                text = L.chat.screen.n1OpenTheBrowserAndSign,
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedTextField(
-                                value = pastedCallback,
-                                onValueChange = { pastedCallback = it; callbackStatus = null },
-                                label = { Text("Address starting with http://localhost") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            callbackStatus?.let {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = it,
-                                    fontSize = 12.sp,
-                                    color = if (it.startsWith("✓")) windowColors.success else Color.Red
-                                )
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (remoteSignIn) {
-                            Button(
-                                onClick = {
-                                    callbackBusy = true
-                                    callbackStatus = L.chat.screen.sendingToTheServer
-                                    viewModel.forwardLoginCallback(pastedCallback) { result ->
-                                        callbackBusy = false
-                                        result.fold(
-                                            {
-                                                callbackStatus = L.chat.screen.sentFinishingSignIn
-                                                viewModel.clearPendingLoginUrl()
-                                            },
-                                            { callbackStatus = "✗ ${it.message}" }
-                                        )
-                                    }
-                                },
-                                enabled = pastedCallback.isNotBlank() && !callbackBusy,
-                                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
-                            ) {
-                                Text(L.chat.screen.finish, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                        Button(
-                            onClick = {
-                                try {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    android.util.Log.e("ChatScreen", "Failed to open browser: ${e.message}")
-                                }
-                                // a remote sign-in stays open for the paste step
-                                if (!remoteSignIn) viewModel.clearPendingLoginUrl()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
-                        ) {
-                            Text(L.chat.screen.openBrowser, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.clearPendingLoginUrl() }) {
-                        Text(L.common.cancel)
-                    }
-                }
-            )
-        }
-        agyLoginIssue?.let { issue ->
-            val verifyUrl = issue.verificationUrl
-            AlertDialog(
-                onDismissRequest = { viewModel.clearAgyLoginIssue() },
-                title = {
-                    Text(
-                        text = if (verifyUrl != null) L.chat.screen.accountVerificationRequired else L.chat.screen.cantSignInToAntigravity,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp
-                    )
-                },
-                text = {
-                    Text(
-                        text = issue.message,
-                        fontSize = 13.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                },
-                confirmButton = {
-                    if (verifyUrl != null) {
-                        Button(
-                            onClick = {
-                                try {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(verifyUrl)).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    android.util.Log.e("ChatScreen", "Failed to open browser: ${e.message}")
-                                }
-                                viewModel.clearAgyLoginIssue()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
-                        ) {
-                            Text(L.chat.screen.verifyAccount, fontWeight = FontWeight.SemiBold)
-                        }
-                    } else {
-                        Button(
-                            onClick = { viewModel.clearAgyLoginIssue() },
-                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
-                        ) {
-                            Text(L.common.ok, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                },
-                dismissButton = if (verifyUrl != null) {
-                    {
-                        TextButton(onClick = { viewModel.clearAgyLoginIssue() }) {
-                            Text(L.common.cancel)
-                        }
-                    }
-                } else null
-            )
-        }
+        AgyLoginDialog(viewModel)
         Scaffold(
             snackbarHost = {},
             topBar = {

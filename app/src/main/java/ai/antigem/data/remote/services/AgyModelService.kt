@@ -5,9 +5,6 @@ import ai.antigem.data.preferences.AuthPreferences
 
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ModelFamily
-import ai.antigem.domain.model.ModelQuotaGroup
-import ai.antigem.domain.model.QuotaSummaryResponse
-import ai.antigem.domain.model.QuotaWindowInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -19,10 +16,9 @@ import java.util.concurrent.CopyOnWriteArraySet
 
 import exa.language_server_pb.GetAvailableModelsRequest
 import exa.language_server_pb.Model
-import exa.language_server_pb.RetrieveUserQuotaSummaryRequest
 
 /**
- * Dedicated RPC service for AI models and user quota telemetry.
+ * Dedicated RPC service for AI models.
  */
 class AgyModelService {
     companion object {
@@ -247,104 +243,6 @@ class AgyModelService {
             Result.success(resultList)
         } catch (e: Exception) {
             Log.e(TAG, "getAvailableModels failed: ${e.message}")
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * Fetches user quota summary (5-hour and weekly buckets) from RetrieveUserQuotaSummary via typed AgyLanguageService
-     */
-    suspend fun retrieveUserQuotaSummary(
-        forceRefresh: Boolean = false,
-        hubUrl: String = AuthPreferences.currentHubUrl
-    ): Result<QuotaSummaryResponse> = withContext(Dispatchers.IO) {
-        try {
-            val req = RetrieveUserQuotaSummaryRequest(force_refresh = forceRefresh)
-            val res = AgyLanguageService.RetrieveUserQuotaSummary().executeSafely(req)
-            if (!res.isSuccess) {
-                return@withContext Result.failure(
-                    res.exceptionOrNull() ?: Exception("Failed to retrieve quota summary")
-                )
-            }
-            val rawResponse = res.getOrThrow()
-            Log.d(TAG, "retrieveUserQuotaSummary response: $rawResponse")
-            val quotaResp = rawResponse.response
-            val groupsList = mutableListOf<ModelQuotaGroup>()
-
-            if (quotaResp != null) {
-                for (grp in quotaResp.groups) {
-                    val dispName = grp.display_name
-                    val desc = grp.description
-                    val buckets = grp.buckets
-
-                    var fiveHourInfo: QuotaWindowInfo? = null
-                    var weeklyInfo: QuotaWindowInfo? = null
-
-                    for (b in buckets) {
-                        val window = b.window
-                        val remFraction = b.remaining_fraction
-                        val remPct = String.format(Locale.US, "%.1f%%", remFraction * 100f)
-                        val usedPct = String.format(Locale.US, "%.1f%%", (1.0f - remFraction) * 100f)
-                        val resetTime = b.reset_time?.let { ts ->
-                            val epochMs = ts.seconds * 1000L + (ts.nanos / 1_000_000L)
-                            ISO_FORMAT.format(Date(epochMs))
-                        }
-                        val bDesc = b.description
-                        val countdown = formatQuotaResetCountdown(resetTime)
-
-                        val windowInfo = QuotaWindowInfo(
-                            window = window,
-                            displayName = b.display_name.ifBlank { window },
-                            remainingFraction = remFraction,
-                            remainingPct = remPct,
-                            usedPct = usedPct,
-                            resetTime = resetTime,
-                            countdown = countdown,
-                            description = bDesc
-                        )
-
-                        if (window.contains("5h", ignoreCase = true)) {
-                            fiveHourInfo = windowInfo
-                        } else if (window.contains("week", ignoreCase = true) || window.contains(
-                                "7d",
-                                ignoreCase = true
-                            )
-                        ) {
-                            weeklyInfo = windowInfo
-                        }
-                    }
-
-                    val gId = when {
-                        dispName.contains("argon", ignoreCase = true) -> "argon"
-                        dispName.contains("claude", ignoreCase = true) || dispName.contains(
-                            "gpt",
-                            ignoreCase = true
-                        ) -> "claude_gpt"
-                        dispName.contains("gemini", ignoreCase = true) -> "gemini"
-
-                        else -> dispName.lowercase().replace(" ", "_")
-                    }
-
-                    groupsList.add(
-                        ModelQuotaGroup(
-                            groupId = gId,
-                            groupName = dispName,
-                            description = desc,
-                            fiveHour = fiveHourInfo,
-                            weekly = weeklyInfo
-                        )
-                    )
-                }
-            }
-
-            Result.success(
-                QuotaSummaryResponse(
-                    groups = groupsList,
-                    lastUpdated = ISO_FORMAT.format(Date())
-                )
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "retrieveUserQuotaSummary failed: ${e.message}")
             Result.failure(e)
         }
     }

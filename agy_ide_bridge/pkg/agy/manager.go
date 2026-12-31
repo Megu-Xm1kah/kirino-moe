@@ -137,6 +137,8 @@ func (p *process) loadedIDs() []string {
 type Manager struct {
 	cliMu        sync.Mutex
 	job          cliJob
+	cancelLogin  context.CancelFunc
+	loginInput   io.WriteCloser
 	HomeDir      string
 	WorkspaceDir string
 	// BinPath is the --agy-bin flag: an existing agy executable instead of

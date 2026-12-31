@@ -571,6 +571,7 @@ internal fun SettingsDialog(
                         }
                     )
                     SettingsSection.MAIN -> MainSettingsMenu(
+                        agyStatus = deps.agyStatus,
                         themeMode = deps.themeMode,
                         isServerOnline = deps.isServerOnline,
                         isBridgeOnline = deps.isBridgeOnline,
@@ -835,10 +836,10 @@ internal fun SettingsDialog(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ai.antigem.ui.agents.AgyCliCard()
-                        ai.antigem.ui.agents.AgyAccountCard(deps.agyStatus, deps.agyAuth, deps.onAgySignOut, deps.onAgyCancelSignIn)
-                        ai.antigem.ui.agents.AgyAccountsCard(deps.agyStatus, deps.agyAuth)
-                        ai.antigem.ui.agents.AgyHubConnectionCard()
-                        ai.antigem.ui.agents.AgyBrowserAccessCard()
+                        ai.antigem.ui.agents.AgyAccountCard(
+                            deps.agyStatus, deps.agyAuth, deps.onAgySignOut, deps.onAgyCancelSignIn,
+                            deps.agyUsage, deps.onRefreshAgyUsage, deps.agyAuthBusy, deps.onAgySignIn
+                        )
                         ai.antigem.ui.agents.AgyStorageCard()
                     }
                     SettingsSection.AGY_CLOUD -> Column(
@@ -1080,6 +1081,7 @@ internal fun SettingsDialog(
  */
 @Composable
 private fun MainSettingsMenu(
+    agyStatus: ai.antigem.ui.agents.AgentStatusEntry?,
     themeMode: String,
     isServerOnline: Boolean,
     isBridgeOnline: Boolean,
@@ -1124,17 +1126,11 @@ private fun MainSettingsMenu(
     val localServerStopped = !AuthPreferences.currentRemoteMode &&
         (localServerStatus is LocalServerStatus.Stopped || localStoppedByUser)
     val mutedStatusColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-    val agyConnection by ai.antigem.data.remote.AgyBridgeService.instance.systemConnectionState.collectAsState()
     val (agyValue, agyColor) = when {
         localServerStopped -> L.common.stopped to mutedStatusColor
         localServerStatus is LocalServerStatus.Starting -> L.common.starting to c.warning
-        agyConnection.status == ai.antigem.data.remote.SystemStatus.READY -> L.common.ready to c.success
-        agyConnection.status == ai.antigem.data.remote.SystemStatus.UNAUTHENTICATED ->
-            L.common.signIn to agyConnection.status.dotColor
-        agyConnection.status == ai.antigem.data.remote.SystemStatus.OFFLINE ->
-            L.settings.dialog.offline to agyConnection.status.dotColor
-        agyConnection.status == ai.antigem.data.remote.SystemStatus.ERROR -> L.settings.dialog.offline to c.danger
-        else -> L.common.starting to agyConnection.status.dotColor
+        agyStatus != null -> agyStatus.label to agyStatus.color
+        else -> L.settings.dialog.offline to mutedStatusColor
     }
     val openCodeRowValue = if (localServerStopped || openCodeStoppedByUser) L.common.stopped else openCodeState?.label
     val openCodeRowColor = if (localServerStopped || openCodeStoppedByUser) mutedStatusColor else

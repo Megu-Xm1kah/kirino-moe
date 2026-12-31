@@ -1,5 +1,6 @@
 package ai.antigem.data.agent.agy
 
+import ai.antigem.data.agent.str
 import android.content.Context
 import android.content.SharedPreferences
 import ai.antigem.data.remote.services.AgyLanguageService
@@ -330,9 +331,7 @@ object AgyCloud {
                 if (page == null) {
                     p.authorize_uri.ifBlank { error("The hub gave no link to connect ${p.display_name.ifBlank { pluginId }}.") }
                 } else {
-                    val email = AgyLanguageService.GetUserStatus()
-                        .executeSafely(exa.language_server_pb.GetUserStatusRequest(metadata = exa.language_server_pb.Metadata()))
-                        .getOrNull()?.user_status?.email?.takeIf { it.isNotBlank() && it != "null" }
+                    val email = runCatching { RemoteAgyClient().loginStatus().str("account") }.getOrNull()
                     accountChooserUrl(page, email)
                 }
             }

@@ -31,6 +31,7 @@ internal fun ChatSettingsSurface(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val agyAuthInfo by vm.agyAuthInfo.collectAsState()
+    val agyUsage by vm.quotaSummary.collectAsState()
     val agyBridgeHttpUrl by vm.agyBridgeHttpUrl.collectAsState(initial = AuthPreferences.currentBridgeHttpUrl)
     val agyHubUrl by vm.agyHubUrl.collectAsState(initial = AuthPreferences.currentHubUrl)
     val allSkills by vm.allSkills.collectAsState()
@@ -139,6 +140,10 @@ internal fun ChatSettingsSurface(
                     },
                     agyStatus = agyStatus,
                     agyAuth = agyAuthInfo,
+                    agyUsage = agyUsage,
+                    onRefreshAgyUsage = { vm.agyBackend.refreshQuotas(showToastFeedback = true) },
+                    agyAuthBusy = vm.isAuthBusy.collectAsState().value,
+                    onAgySignIn = { vm.loginToAgyHub() },
                     onAgySignOut = { vm.logoutFromAgyHub() },
                     onAgyCancelSignIn = { vm.cancelAgyLogin() },
                     onToggleModelEnabled = { modelId, isEnabled ->

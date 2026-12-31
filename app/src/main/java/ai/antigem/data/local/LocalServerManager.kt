@@ -262,8 +262,9 @@ object LocalServerManager {
         } else {
             authPrefs.getAgyBridgeBinaryPathSync().trim().ifBlank { AuthPreferences.DEFAULT_BRIDGE_BINARY_PATH }
         }
-        val agyCmd = if (isChroot) authPrefs.getChrootAgyBinSync().trim().ifBlank { ai.antigem.data.remote.RemoteServerManager.DEFAULT_AGY_BIN }
-            else authPrefs.getAgyBinaryPathSync().trim().ifBlank { AuthPreferences.DEFAULT_AGY_BINARY_PATH }
+        // Leave discovery to the bridge unless an external binary was explicitly selected.
+        val agyCmd = (if (isChroot) authPrefs.getChrootAgyBinSync() else authPrefs.getAgyBinaryPathSync())
+            .trim().takeUnless { it == AuthPreferences.DEFAULT_AGY_BINARY_PATH }.orEmpty()
 
         val token = authPrefs.getSecurityTokenSync()
         val bridgePort = try {
@@ -274,7 +275,7 @@ object LocalServerManager {
         val tzOffset = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000
 
         val binParam = if (agyCmd.isNotBlank()) {
-            " --bin \"$agyCmd\""
+            " --agy-bin \"$agyCmd\""
         } else {
             ""
         }
@@ -311,7 +312,7 @@ object LocalServerManager {
 
         // The ACP bridge has no hub switch. Keep the other harness flags. On an automatic
         // launch the harnesses not selected for auto-start stay out too, on a manual start they run
-        val agentFlags = ai.antigem.data.agent.AgentPreferences.bridgeFlags(context, forAutoStart).replace(" --no-hub", "")
+        val agentFlags = ai.antigem.data.agent.AgentPreferences.bridgeFlags(context, forAutoStart)
 
         // --no-proxy-headers: on the phone every app reaches the bridge on loopback, so X-Forwarded-For can't be trusted
         // (it would let them get around the failure limit); an older bridge ignores the flag

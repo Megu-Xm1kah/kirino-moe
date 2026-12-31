@@ -15,6 +15,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** Merged registry rows deleted in the app, kept out of the list while the daemon still lists them. */
+internal fun googleLoginUrl(raw: String?): String? = raw?.takeIf {
+    it.startsWith("https://accounts.google.com/o/oauth2/") &&
+        runCatching { java.net.URI(it).rawAuthority == "accounts.google.com" }.getOrDefault(false)
+}
+
 private const val CLOUD_ORCH_FORGOTTEN_KEY = "forgotten"
 
 class AgyChatBackend(
@@ -179,19 +184,10 @@ class AgyChatBackend(
     private val _pendingLoginUrl = MutableStateFlow<String?>(null)
     val pendingLoginUrl: StateFlow<String?> = _pendingLoginUrl.asStateFlow()
 
-    fun clearPendingLoginUrl() {
+    private fun clearPendingLoginUrl() {
         _pendingLoginUrl.value = null
     }
 
-    /** Why agy refused the account after the Google sign-in; [verificationUrl] only when the account can fix it there. */
-    data class AgyLoginIssue(val message: String, val verificationUrl: String? = null)
-
-    private val _agyLoginIssue = MutableStateFlow<AgyLoginIssue?>(null)
-    val agyLoginIssue: StateFlow<AgyLoginIssue?> = _agyLoginIssue.asStateFlow()
-
-    fun clearAgyLoginIssue() {
-        _agyLoginIssue.value = null
-    }
     val connectionState: StateFlow<ai.antigem.data.remote.BridgeConnectionState> = combine(_isServerOnline, isCurrentChatActivelyRunning) { online, streaming ->
         when {
             online == false -> ai.antigem.data.remote.BridgeConnectionState.OFFLINE_ERROR
@@ -287,6 +283,7 @@ class AgyChatBackend(
     override fun start() {
         if (monitor?.isActive == true) return
         monitor = backendScope.launch {
+            BridgeInfo.changes.onEach { refresh() }.launchIn(this)
             authPrefs.enabledModelIds.onEach {
                 _enabledModelIds.value = it
                 recomputeEnabledModels()
@@ -303,7 +300,10 @@ class AgyChatBackend(
         if (!refreshLock.tryLock()) return
         _isReconnecting.value = true
         try {
-            val status = client.status().onFailure { _isBridgeOnline.value = false }.getOrThrow()
+            val status = client.status().onFailure {
+                _isBridgeOnline.value = false
+                clearAccount()
+            }.getOrThrow()
             processStatus.value = status
             _isBridgeOnline.value = true
             val ready = status.verified && status.installed && !status.stopped
@@ -316,7 +316,14 @@ class AgyChatBackend(
                 },
                 error = status.error?.takeIf { it.isNotBlank() }, logs = status.logs, stoppedByUser = status.stopped)
             _bridgeStatusMessage.value = hubStatus.value.error
-            if (!ready) return
+            if (!status.verified || !status.installed) {
+                clearAccount()
+                BridgeInfo.refreshAgyCli()
+                return
+            }
+            if (_isAuthBusy.value) return
+            if (!readAccount() || !ready) return
+            refreshQuotas(force = false)
             if (!status.running) {
                 val prefs = ai.antigem.data.agent.AgentPreferences
                 if (!AuthPreferences.currentRemoteMode && (!prefs.autoStartOnLaunchSync(application) ||
@@ -328,8 +335,6 @@ class AgyChatBackend(
                 client.start().getOrThrow()
                 processStatus.value = client.status().getOrThrow()
             }
-            checkAgyAuthStatus()
-            refreshQuotas()
             syncAgyConversations()
             refreshActiveInstances()
             _isRefreshingModels.value = true
@@ -379,23 +384,39 @@ class AgyChatBackend(
     fun onDrawerOpened() = syncAgyConversations()
     fun onUserStartedTyping() { if (isServerOnline.value == false) retryConnections() }
 
+    private val accountLock = Mutex()
+
+    private fun clearAccount() {
+        _agyAuthInfo.value = AgyHubClient.AgyAuthInfo(status = AgyHubClient.AgyAuthStatus.OFFLINE)
+        if (rememberChoices) store.userEmail.value = null
+        resetQuotaState()
+    }
+
+    private suspend fun readAccount(): Boolean = accountLock.withLock {
+        val host = AuthPreferences.currentBridgeHttpUrl
+        try {
+            val reply = client.loginStatus()
+            if (host != AuthPreferences.currentBridgeHttpUrl) return@withLock false
+            val signed = reply.str("signedIn") == "true"
+            val email = if (signed) reply.str("account").orEmpty() else ""
+            if (!signed || email != _agyAuthInfo.value.email) resetQuotaState()
+            _agyAuthInfo.value = AgyHubClient.AgyAuthInfo(
+                status = if (signed) AgyHubClient.AgyAuthStatus.AUTHENTICATED else AgyHubClient.AgyAuthStatus.UNAUTHENTICATED,
+                isLoggedIn = signed, email = email)
+            if (rememberChoices) store.userEmail.value = email.ifBlank { null }
+            signed
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            clearAccount()
+            false
+        }
+    }
+
     fun checkAgyAuthStatus(userInitiated: Boolean = false, accountChanged: Boolean = false) {
-        if (_isAuthBusy.value) return
-        _isAuthBusy.value = true
         launchOperation {
-            try {
-                val reply = client.loginStatus()
-                val signed = reply.str("signedIn") == "true"
-                _agyAuthInfo.value = AgyHubClient.AgyAuthInfo(
-                    status = if (signed) AgyHubClient.AgyAuthStatus.AUTHENTICATED else AgyHubClient.AgyAuthStatus.UNAUTHENTICATED,
-                    isLoggedIn = signed, email = reply.str("account").orEmpty())
-                if (rememberChoices) store.userEmail.value = _agyAuthInfo.value.email
-            } catch (e: Exception) {
-                _agyAuthInfo.value = AgyHubClient.AgyAuthInfo(status = AgyHubClient.AgyAuthStatus.OFFLINE)
-                if (userInitiated) _authFeedbackMessage.tryEmit(e.message.orEmpty())
-            } finally {
-                _isAuthBusy.value = false
-            }
+            if (readAccount()) refreshQuotas()
+            else if (userInitiated && !_isAuthBusy.value) _authFeedbackMessage.tryEmit("AGY sign-in could not be confirmed.")
         }
     }
 
@@ -524,11 +545,15 @@ class AgyChatBackend(
         _quotaSummary.value = null
     }
     fun refreshQuotas(force: Boolean = true, showToastFeedback: Boolean = false) {
+        val account = _agyAuthInfo.value
+        if (!account.isLoggedIn) return
         launchOperation {
-            val usage = client.usage().getOrElse {
+            val usage = client.usage(force).getOrElse {
                 if (showToastFeedback) _authFeedbackMessage.tryEmit(it.message.orEmpty())
                 return@launchOperation
             }
+            if (account !== _agyAuthInfo.value || (account.email.isNotBlank() &&
+                    usage.account.isNotBlank() && usage.account != account.email)) return@launchOperation
             fun AgyRemoteUsageWindow.window(label: String) = remainingPercent?.let {
                 QuotaWindowInfo(window = label, displayName = label, remainingFraction = it.toFloat() / 100f,
                     remainingPct = "$it%", usedPct = "${100 - it}%", resetTime = resetsAt)
@@ -1008,13 +1033,83 @@ class AgyChatBackend(
     fun cancelUserChoices(toolCall: ToolCall, messageId: String) = unsupported("Structured questions")
     fun planModelNumber(): Int = 0
     suspend fun prepareVoiceCall(): Pair<String, Int> = error("AGY ACP does not support voice calls.")
-    fun onLoginCallbackForwarded() = checkAgyAuthStatus()
-    fun cancelAgyLogin() = clearPendingLoginUrl()
-    fun loginToAgyHub(force: Boolean = false) {
-        _authFeedbackMessage.tryEmit("Sign in through the AGY CLI.")
+    private var authJob: Job? = null
+    @Volatile private var loginTarget: Pair<String, String>? = null
+
+    suspend fun submitLoginCode(code: String): Boolean {
+        val (host, id) = loginTarget ?: return false
+        if (host != AuthPreferences.currentBridgeHttpUrl || _pendingLoginUrl.value == null) return false
+        return try {
+            client.submitLoginCode(id, code.trim())
+            if (loginTarget?.second == id) clearPendingLoginUrl()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
     }
-    fun logoutFromAgyHub() {
-        _authFeedbackMessage.tryEmit("Sign out through the AGY CLI.")
+
+    fun cancelAgyLogin() {
+        clearPendingLoginUrl()
+        authJob?.cancel()
+    }
+
+    fun loginToAgyHub(force: Boolean = false) = authenticate("login")
+    fun logoutFromAgyHub() = authenticate("logout")
+
+    private fun authenticate(kind: String) {
+        if (!_isAuthBusy.compareAndSet(false, true)) return
+        val host = AuthPreferences.currentBridgeHttpUrl
+        val operation = backendScope.launch {
+            var id: String? = null
+            var finished = false
+            try {
+                val start = client.cliAction(kind)["job"] as? kotlinx.serialization.json.JsonObject
+                val key = requireNotNull(start.str("id")?.takeIf { it.isNotBlank() })
+                id = key
+                var offered = false
+                withTimeout(620_000L) {
+                    while (true) {
+                        delay(1000)
+                        check(host == AuthPreferences.currentBridgeHttpUrl)
+                        val job = client.cli(key)["job"] as? kotlinx.serialization.json.JsonObject
+                        check(host == AuthPreferences.currentBridgeHttpUrl && job.str("id") == key && job.str("kind") == kind)
+                        if (job.str("running") != "true") {
+                            finished = true
+                            check(job.str("exitCode") == "0")
+                            break
+                        }
+                        // Only the initiating login may hand a link to the browser.
+                        if (kind == "login" && !offered) {
+                            googleLoginUrl(job.str("loginUrl"))?.let {
+                                loginTarget = host to key
+                                _pendingLoginUrl.value = it
+                                offered = true
+                            }
+                        }
+                    }
+                }
+                clearAccount()
+                val signed = readAccount()
+                check(_agyAuthInfo.value.status != AgyHubClient.AgyAuthStatus.OFFLINE && signed == (kind == "login"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _authFeedbackMessage.tryEmit("AGY $kind failed. Check the CLI status and try again.")
+            } finally {
+                loginTarget = null
+                clearPendingLoginUrl()
+                if (!finished && kind == "login" && id != null && host == AuthPreferences.currentBridgeHttpUrl) {
+                    withContext(NonCancellable) { runCatching { client.cliAction("login/cancel?id=$id") } }
+                }
+            }
+        }
+        if (kind == "login") authJob = operation
+        operation.invokeOnCompletion {
+            _isAuthBusy.value = false
+            retryConnections()
+        }
     }
 
     // DTO conversion for existing Jarvis callers only. Chat prompts use ACP blocks.

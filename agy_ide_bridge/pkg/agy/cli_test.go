@@ -1,0 +1,73 @@
+package agy
+
+import (
+	"bytes"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestGoogleLinkOnlyForInitiatingJob(t *testing.T) {
+	dir := t.TempDir()
+	m := NewManager(dir, dir, filepath.Join(dir, "absent"))
+	m.job = cliJob{Kind: "login", ID: "one", Running: true}
+	output := &loginOutput{manager: m}
+	const link = "https://accounts.google.com/o/oauth2/v2/auth?client_id=demo"
+	output.Write([]byte("private output\nhttps://accounts.google.com.example.org/o/oauth2/\n" + link))
+	if m.job.URL != "" {
+		t.Fatal("exposed incomplete or unrelated link")
+	}
+	output.Write([]byte("&state=test\x1b[0m\nprivate output"))
+	if m.job.URL != link+"&state=test" {
+		t.Fatal("missing complete authorization link")
+	}
+	for _, id := range []string{"", "other", "one"} {
+		w := httptest.NewRecorder()
+		m.ServeHTTP(w, httptest.NewRequest("GET", "/api/agy/cli?id="+id, nil))
+		body := w.Body.String()
+		if strings.Contains(body, "private output") || strings.Contains(body, "loginUrl") != (id == "one") ||
+			w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("incorrect disclosure or caching of login output")
+		}
+	}
+}
+
+type codeInput struct{ bytes.Buffer }
+
+func (*codeInput) Close() error { return nil }
+
+func TestLoginCodeIsSingleUseAndJobBound(t *testing.T) {
+	m := NewManager("", "", "")
+	input := &codeInput{}
+	m.job = cliJob{Kind: "login", ID: "one", Running: true, URL: "https://accounts.google.com/o/oauth2/auth"}
+	m.loginInput = input
+	submit := func(payload string, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		m.ServeHTTP(w, httptest.NewRequest("POST", "/api/agy/cli/login/code", strings.NewReader(payload)))
+		if w.Code != want || strings.Contains(w.Body.String(), "demo") {
+			t.Fatalf("unexpected authorization response %d", w.Code)
+		}
+	}
+	submit(`{"id":"other","code":"demo"}`, 409)
+	submit(`{"id":"one","code":"demo\nsecond"}`, 400)
+	submit(`{"id":"one","code":"4/demo"}`, 200)
+	submit(`{"id":"one","code":"4/demo"}`, 409)
+	if input.String() != "4/demo\n" || m.job.URL != "" {
+		t.Fatal("expected one line and cleared authorization URL")
+	}
+}
+
+func TestLoginStatusDoesNotReturnCLIOutput(t *testing.T) {
+	m, _ := newTestManager(t)
+	fakeAgyCLI(t, map[string]fakeCLIAnswer{
+		"login --status": {out: "Signed in as user@example.com (Google OAuth).\nprivate output"},
+	})
+	w := httptest.NewRecorder()
+	m.ServeHTTP(w, httptest.NewRequest("GET", "/api/agy/cli/login", nil))
+	body := w.Body.String()
+	if !strings.Contains(body, `"signedIn":true`) || !strings.Contains(body, "user@example.com") || strings.Contains(body, "private output") {
+		t.Fatal("expected only the account and sign-in status")
+	}
+}

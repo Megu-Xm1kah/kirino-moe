@@ -5,7 +5,9 @@ import ai.antigem.BuildConfig
 import ai.antigem.data.preferences.AuthPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
+import ai.antigem.data.agent.agy.RemoteAgyClient
+import ai.antigem.data.agent.str
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,10 +16,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
-import ai.antigem.i18n.L
 
 /**
  * What the connected IDE bridge (local or on a server) says about itself:
@@ -27,7 +27,7 @@ import ai.antigem.i18n.L
 object BridgeInfo {
 
     data class AgyCli(val installed: Boolean, val path: String, val version: String)
-    data class Job(val kind: String, val running: Boolean, val exitCode: Int?, val log: String)
+    data class Job(val kind: String, val running: Boolean, val exitCode: Int?, val id: String)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -54,6 +54,9 @@ object BridgeInfo {
     /** Forget what was learned (the bridge went away or is about to restart). */
     fun reset() {
         _version.value = null
+        _agyCli.value = null
+        _job.value = null
+        _agyError.value = null
     }
 
     /** Reads the bridge version (cheap; the health endpoint needs no token). */
@@ -73,18 +76,16 @@ object BridgeInfo {
         if (_version.value == null) refreshVersion()
     }
 
-    private fun parseJob(o: JSONObject?): Job? = o?.let {
-        Job(it.optString("kind"), it.optBoolean("running"), if (it.has("exit_code")) it.optInt("exit_code") else null, cleanAgyLog(it.optString("log")))
+    private val client by lazy { RemoteAgyClient() }
+    private val updating = AtomicBoolean()
+    private val _changes = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val changes: kotlinx.coroutines.flow.SharedFlow<Unit> = _changes
+
+    internal fun parseJob(snapshot: JsonObject): Job? {
+        val job = snapshot["job"] as? JsonObject ?: return null
+        val kind = job.str("kind")?.takeIf { it == "install" || it == "update" } ?: return null
+        return Job(kind, job.str("running") == "true", job.str("exitCode")?.toIntOrNull(), job.str("id").orEmpty())
     }
-
-    /**
-     * agy writes a startup log line before it is set up, on Android "ERROR: logging before google.Init: I… Initialized
-     * Android local timezone…". It is not an error; it is left out of what the app shows.
-     */
-    private fun isAgyStartupLog(line: String) = line.trimStart().startsWith("ERROR: logging before google.Init")
-
-    private fun cleanAgyLog(log: String): String =
-        if (!log.contains("logging before google.Init")) log else log.lines().filterNot(::isAgyStartupLog).joinToString("\n")
 
     private val versionRe = Regex("""^v?\d+(\.\d+)+\S*$""")
 
@@ -92,154 +93,89 @@ object BridgeInfo {
     private fun agyVersionOf(raw: String): String =
         raw.lines().map { it.trim() }.firstOrNull { versionRe.matches(it) } ?: ""
 
-    /**
-     * Asks the bridge where `agy` is and which version it is (`agy --version`). [replaceRunningJob]: also accept a
-     * finished job over a cached running one (a retry after the job finished remotely).
-     */
+    internal fun parseCli(snapshot: JsonObject) = AgyCli(
+        snapshot.str("installed") == "true" && snapshot.str("verified") == "true",
+        snapshot.str("path").orEmpty(), agyVersionOf(snapshot.str("version").orEmpty())
+    )
+
     fun refreshAgyCli(replaceRunningJob: Boolean = false) {
+        if (!_checking.compareAndSet(false, true)) return
         scope.launch {
-            _checking.value = true
+            val host = base()
             try {
-                val res = runCatching {
-                    val req = Request.Builder().url("${base()}/api/agy/cli").get().build()
-                    AgyBridgeService.instance.client.newCall(req).execute().use { r ->
-                        when {
-                            r.code == 404 -> error("The bridge is older than the app (no agy support). Update the bridge.")
-                            !r.isSuccessful -> error("The bridge answered HTTP ${r.code}")
-                            else -> JSONObject(r.body?.string().orEmpty())
-                        }
-                    }
-                }
-                res.onSuccess { o ->
-                    _agyCli.value = AgyCli(o.optBoolean("installed"), o.optString("path"), agyVersionOf(o.optString("version")))
-                    _agyError.value = null
-                    val job = parseJob(o.optJSONObject("job"))
-                    if (job != null) {
-                        if (replaceRunningJob || _job.value?.running != true) _job.value = job
-                    } else if (replaceRunningJob) {
-                        // a confirmed empty answer: the cached running job is gone
-                        _job.value = null
-                    }
-                }.onFailure {
-                    _agyError.value = L.remote.bridgeInfo.cannotReachTheBridgeValue(it.message ?: it.javaClass.simpleName)
-                }
+                val snapshot = client.cli()
+                if (host != base()) return@launch
+                _agyCli.value = parseCli(snapshot)
+                _agyError.value = if ("verified" in snapshot) null else "Update the bridge to install verified AGY releases."
+                if (replaceRunningJob || !updating.get()) _job.value = parseJob(snapshot)
+            } catch (_: Exception) {
+                _agyError.value = "Cannot check the verified AGY installation."
             } finally {
                 _checking.value = false
             }
         }
     }
 
-    /** Runs the official installer on the bridge's machine and follows its output. */
     fun installAgy(onFinished: (Boolean) -> Unit = {}) = runAgyJob("install", onFinished)
 
-    private val _agyUpdatedTo = MutableStateFlow<String?>(null)
-    /** The agy version the last Check for updates installed (the server was restarted for it), or null. */
-    val agyUpdatedTo: StateFlow<String?> = _agyUpdatedTo.asStateFlow()
-
-    /**
-     * Runs `agy update` on the bridge's machine (agy's own updater: Google's newest release for that platform, the
-     * Android build on Termux) and follows its output. A running hub keeps the agy it started with, so when a newer
-     * agy was installed the server restarts right away (chats running a reply are stopped); already up to date:
-     * nothing restarts.
-     */
-    fun updateAgy(context: Context, onFinished: ((Boolean) -> Unit)? = null): kotlinx.coroutines.Job {
-        val app = context.applicationContext
-        return runAgyJob("update") { ok ->
-            // the bridge writes "Updated agy <old> -> <new>." only when the version changed
-            val to = _job.value?.log?.let { log ->
-                Regex("""^Updated agy (\S+) -> (\S+)\.$""", RegexOption.MULTILINE).findAll(log).lastOrNull()?.groupValues?.get(2)
-            }
-            if (ok && to != null) {
-                _agyUpdatedTo.value = to
-                ai.antigem.ui.components.AppToastHelper.showToast(
-                    "agy updated to $to. Restarting the server to use it…",
-                    ai.antigem.ui.components.ChatToastType.SUCCESS
-                )
-                ai.antigem.data.local.LocalServerManager.restartServer(app)
-            }
-            onFinished?.invoke(ok)
-        }
-    }
-
-    private fun fetchAgyCliSnapshot(): JSONObject? = runCatching {
-        val req = Request.Builder().url("${base()}/api/agy/cli").get().build()
-        AgyBridgeService.instance.client.newCall(req).execute().use { r -> JSONObject(r.body?.string().orEmpty()) }
-    }.getOrNull()
-
-    private fun applyAgyCliSnapshot(snap: JSONObject) {
-        _agyCli.value = AgyCli(snap.optBoolean("installed"), snap.optString("path"), agyVersionOf(snap.optString("version")))
-        parseJob(snap.optJSONObject("job"))?.let { _job.value = it }
-    }
+    fun updateAgy(context: Context, onFinished: ((Boolean) -> Unit)? = null) =
+        runAgyJob("update") { onFinished?.invoke(it) }
 
     private fun runAgyJob(action: String, onFinished: (Boolean) -> Unit): kotlinx.coroutines.Job {
-        val label = action.replaceFirstChar { it.uppercase() }
-        if (action == "update") _agyUpdatedTo.value = null
-        val reported = AtomicBoolean(false)
-        fun finish(ok: Boolean) {
-            if (reported.compareAndSet(false, true)) onFinished(ok)
-        }
-        val job = scope.launch {
-            var done = false
+        val host = base()
+        return scope.launch {
+            if (!updating.compareAndSet(false, true)) {
+                onFinished(false)
+                return@launch
+            }
+            var success = false
             try {
-                val started = runCatching {
-                    val req = Request.Builder().url("${base()}/api/agy/cli/$action").post("{}".toRequestBody(null)).build()
-                    AgyBridgeService.instance.client.newCall(req).execute().use { r ->
-                        if (r.code == 404) error("The bridge is older than the app (no agy $action). Update the bridge.")
-                        JSONObject(r.body?.string().orEmpty())
-                    }
-                }
-                val o = started.getOrElse {
-                    _agyError.value = L.remote.bridgeInfo.labelFailedToStartMessage(label, it.message)
-                    return@launch
-                }
-                if (!o.optBoolean("success")) {
-                    _agyError.value = o.optString("error").ifBlank { L.remote.bridgeInfo.labelFailedToStart(label) }
-                    return@launch
-                }
+                check(host == base())
+                // Legacy bridges expose the same install route but modify the old executable.
+                check("verified" in client.cli() && host == base())
+                val started = requireNotNull(parseJob(client.cliAction(action)))
+                check(started.id.isNotBlank() && started.kind == action)
+                _job.value = started
                 _agyError.value = null
-                _job.value = parseJob(o.optJSONObject("job"))
-                while (true) {
-                    delay(1500)
-                    val snap = fetchAgyCliSnapshot() ?: continue
-                    val j = parseJob(snap.optJSONObject("job")) ?: continue
-                    _job.value = j
-                    if (!j.running) {
-                        _agyCli.value = AgyCli(snap.optBoolean("installed"), snap.optString("path"), agyVersionOf(snap.optString("version")))
-                        done = true
-                        finish(j.exitCode == 0)
-                        break
+                kotlinx.coroutines.withTimeout(630_000L) {
+                    while (true) {
+                        delay(1500)
+                        check(host == base())
+                        val snapshot = client.cli()
+                        check(host == base())
+                        val job = requireNotNull(parseJob(snapshot))
+                        check(job.id == started.id)
+                        _job.value = job
+                        if (!job.running) {
+                            val cli = parseCli(snapshot)
+                            _agyCli.value = cli
+                            check(job.exitCode == 0 && cli.installed)
+                            success = true
+                            _changes.tryEmit(Unit)
+                            break
+                        }
                     }
+                }
+            } catch (_: Exception) {
+                if (host == base()) {
+                    _agyError.value = "AGY $action failed. Refresh to check the verified release."
+                    if (_job.value?.running == true) _job.value = null
                 }
             } finally {
-                // cancelled or failed: report it, and re-read the real state so a stale running job cannot block a retry
-                if (!done) {
-                    finish(false)
-                    withContext(NonCancellable) {
-                        val snap = fetchAgyCliSnapshot()
-                        if (snap != null) applyAgyCliSnapshot(snap) else _job.value = null
-                    }
-                }
+                updating.set(false)
+                onFinished(success)
             }
         }
-        // a job cancelled before its body starts never reaches the finally
-        job.invokeOnCompletion { finish(false) }
-        return job
     }
 
-    /**
-     * Starts, stops or restarts the AGY hub alone: the bridge and the other harnesses keep running. A stop stays
-     * (also across restarts) until a start. [onDone] gets the error, or null.
-     */
     fun controlHub(action: String, onDone: (String?) -> Unit = {}) {
         scope.launch {
             val err = runCatching {
-                val req = Request.Builder().url("${base()}/api/agy/hub/$action").post("{}".toRequestBody(null)).build()
-                AgyBridgeService.instance.client.newCall(req).execute().use { r ->
-                    if (r.code == 404) error("The bridge is older than the app (no hub control). Update the bridge.")
-                    val o = JSONObject(r.body?.string().orEmpty())
-                    if (!o.optBoolean("success")) error(o.optString("error").ifBlank { "Hub $action failed" })
-                }
+                require(action in setOf("start", "stop", "restart"))
+                if (action != "start") client.stop().getOrThrow()
+                if (action != "stop") client.start().getOrThrow()
             }.exceptionOrNull()?.message
+            _changes.tryEmit(Unit)
             withContext(Dispatchers.Main) { onDone(err) }
         }
     }

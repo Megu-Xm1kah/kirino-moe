@@ -393,7 +393,6 @@ object RemoteServerManager {
     private fun effectiveBridgeBin(prefs: AuthPreferences): String =
         prefs.getRemoteBridgeBinSync().trim().ifBlank { defaultBridgeBin(prefs.getRemoteInstallDirSync()) }
 
-    private fun effectiveAgyBin(prefs: AuthPreferences): String = prefs.getRemoteAgyBinSync().trim().ifBlank { DEFAULT_AGY_BIN }
     private fun effectiveClaudeBin(prefs: AuthPreferences): String = prefs.getRemoteClaudeBinSync().trim().ifBlank { DEFAULT_CLAUDE_BIN }
     private fun effectiveOpenCodeBin(prefs: AuthPreferences): String = prefs.getRemoteOpenCodeBinSync().trim().ifBlank { DEFAULT_OPENCODE_BIN }
     private fun effectiveCodexBin(prefs: AuthPreferences): String = prefs.getRemoteCodexBinSync().trim().ifBlank { DEFAULT_CODEX_BIN }
@@ -468,11 +467,11 @@ object RemoteServerManager {
             append(" -p ").append(p.bridgePort)
             append(" --bind ").append(q(p.bind))
             append(" --tz-offset ").append(tz)
-            if (agyEnabled && agyPath != null) append(" --bin ").append(q(agyPath))
+            if (agyEnabled && agyPath != null) append(" --agy-bin ").append(q(agyPath))
             if (claudeEnabled && claudePath != null) append(" --claude-bin ").append(q(claudePath))
             if (ai.antigem.domain.model.AgentKind.OPENCODE in enabledAgents && openCodePath != null) append(" --opencode-bin ").append(q(openCodePath))
             if (ai.antigem.domain.model.AgentKind.CODEX in enabledAgents && codexPath != null) append(" --codex-bin ").append(q(codexPath))
-            append(ai.antigem.data.agent.AgentPreferences.bridgeFlags(context).replace(" --no-hub", ""))
+            append(ai.antigem.data.agent.AgentPreferences.bridgeFlags(context))
         }
         val log = "$installDir/bridge.log"
         val pathExport = "export PATH=\"\$HOME/.local/bin:\$HOME/.gemini/bin:\$HOME/.antigravity/bin:/usr/local/bin:\$PATH\"; "
@@ -597,7 +596,8 @@ object RemoteServerManager {
                 val home = serverHome(s)
                 val bin = ensureBridgeBinary(context, s, home)
                 val enabledAgents = ai.antigem.data.agent.AgentPreferences.enabledSync(context)
-                val agyPath = agentPathOrNull(s, expandHome(effectiveAgyBin(prefs), home))
+                val agyPath = prefs.getRemoteAgyBinSync().trim().takeIf { it.isNotBlank() && it != DEFAULT_AGY_BIN }
+                    ?.let { agentPathOrNull(s, expandHome(it, home)) }
                 val claudePath = agentPathOrNull(s, expandHome(effectiveClaudeBin(prefs), home))
                 val openCodePath = agentPathOrNull(s, expandHome(effectiveOpenCodeBin(prefs), home))
                 val codexPath = agentPathOrNull(s, expandHome(effectiveCodexBin(prefs), home))

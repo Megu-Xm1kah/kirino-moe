@@ -18,7 +18,6 @@ import ai.antigem.data.box.BoxRegistry
 import ai.antigem.data.local.LocalServerManager
 import ai.antigem.data.local.LocalServerStatus
 import ai.antigem.data.preferences.AuthPreferences
-import ai.antigem.data.remote.AgyBridgeService
 import ai.antigem.data.remote.BridgeInfo
 import ai.antigem.data.remote.SystemConnectionState
 import ai.antigem.domain.model.AgentKind
@@ -229,7 +228,7 @@ fun rememberAgentStatusSnapshot(
                     runningChats = localAgyRunningChats
                 )
                 rewirePhone(reconciled) {
-                    if (AgyBridgeService.instance.systemConnectionState.value is SystemConnectionState.Connected) {
+                    if (localAgySystemState is SystemConnectionState.Connected) {
                         BridgeInfo.controlHub("restart")
                     } else {
                         onRestartServer?.invoke() ?: LocalServerManager.restartServer(context)

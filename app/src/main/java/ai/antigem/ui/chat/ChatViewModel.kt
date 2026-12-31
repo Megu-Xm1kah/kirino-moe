@@ -782,9 +782,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val isAuthBusy = agyBackend.isAuthBusy
     val authFeedbackMessage = agyBackend.authFeedbackMessage
     val pendingLoginUrl = agyBackend.pendingLoginUrl
-    fun clearPendingLoginUrl() = agyBackend.clearPendingLoginUrl()
-    val agyLoginIssue = agyBackend.agyLoginIssue
-    fun clearAgyLoginIssue() = agyBackend.clearAgyLoginIssue()
     fun onDrawerOpened() = agyBackend.onDrawerOpened()
     fun cancelAgyLogin() = agyBackend.cancelAgyLogin()
     fun checkAgyAuthStatus(userInitiated: Boolean = false) = agyBackend.checkAgyAuthStatus(userInitiated)
@@ -2698,15 +2695,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: String) = appearanceFacade.setThemeMode(mode)
 
-    /** Remote hub sign-in: hands the pasted localhost redirect address to the server (see AgyBridgeService.forwardLoginCallback). */
-    fun forwardLoginCallback(url: String, onResult: (Result<String>) -> Unit) {
-        viewModelScope.launch {
-            val result = ai.antigem.data.remote.AgyBridgeService.instance.forwardLoginCallback(url)
-            if (result.isSuccess) agyBackend.onLoginCallbackForwarded()
-            onResult(result)
-        }
-    }
-
     fun saveServerUrls(hubUrl: String, bridgeUrl: String) {
         viewModelScope.launch {
             if (hubUrl.isNotBlank()) {
@@ -2986,10 +2974,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            authPrefs.userEmail.collect { _userEmail.value = it }
-        }
-
-        viewModelScope.launch {
             authPrefs.projectId.collect { it?.let { p -> _projectId.value = p } }
         }
 
@@ -3061,13 +3045,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logout() {
         logoutFromAgyHub()
-        viewModelScope.launch {
-            authPrefs.clearAuth()
-        }
-        _userEmail.value = null
-        _projectId.value = "rising-fact-p41fc"
-        _tier.value = "pro"
-        agyBackend.resetQuotaState()
     }
 
 

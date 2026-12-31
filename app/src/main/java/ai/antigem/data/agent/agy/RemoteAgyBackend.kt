@@ -315,8 +315,8 @@ class RemoteAgyClient(private val prefs: DshPreferences? = null) {
     }
 
     /** `GET /api/agy/usage`: the account signed in on the host and its quota groups. */
-    suspend fun usage(): Result<AgyRemoteUsage> = runCatching {
-        val a = DshJson.decodeFromString<UsageAnswer>(execute(get("/usage")))
+    suspend fun usage(force: Boolean = false): Result<AgyRemoteUsage> = runCatching {
+        val a = DshJson.decodeFromString<UsageAnswer>(execute(get(if (force) "/usage?force=true" else "/usage")))
         if (a.success != true) error(a.error ?: "AGY did not report its usage")
         AgyRemoteUsage(account = a.account, groups = a.groups.orEmpty())
     }
@@ -354,6 +354,19 @@ class RemoteAgyClient(private val prefs: DshPreferences? = null) {
     internal suspend fun events(id: String, after: Long, wait: Int): AcpPage {
         val result = execute(get("/sessions/${enc(id)}/events?after=$after&limit=200&wait=$wait"))
         return decodeAcpPage(result)
+    }
+
+    internal suspend fun cli(loginId: String? = null) =
+        checked(answer(get(if (loginId == null) "/cli" else "/cli?id=$loginId")), "AGY CLI unavailable")
+
+    internal suspend fun cliAction(action: String) =
+        checked(answer(post("/cli/$action")), "AGY CLI action failed")
+
+    internal suspend fun submitLoginCode(id: String, code: String) {
+        checked(answer(post("/cli/login/code", buildJsonObject {
+            put("id", id)
+            put("code", code)
+        })), "AGY could not receive the code")
     }
 
     internal suspend fun loginStatus() = checked(answer(get("/cli/login")), "AGY login status unavailable")
