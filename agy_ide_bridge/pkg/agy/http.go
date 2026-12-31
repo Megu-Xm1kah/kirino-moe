@@ -12,7 +12,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -25,12 +24,14 @@ import (
 const opTimeout = 2 * time.Minute
 
 // maxBodyBytes caps a /api/agy request body.
-const maxBodyBytes = 1 << 20
+const maxBodyBytes = 24 << 20
 
 // ServeHTTP serves /api/agy and /api/agy/*.
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/agy")
 	switch {
+	case path == "/cli" || strings.HasPrefix(path, "/cli/"):
+		m.cli(w, r, path)
 	case path == "/status" && r.Method == http.MethodGet:
 		m.handleStatus(w)
 	case path == "/start" && r.Method == http.MethodPost:
@@ -68,7 +69,12 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) handleStatus(w http.ResponseWriter) {
-	installed := m.Installed()
+	_, verifyErr := m.binary()
+	installed := verifyErr == nil
+	problem := ""
+	if verifyErr != nil {
+		problem = verifyErr.Error()
+	}
 	version := ""
 	if installed {
 		version = m.Version()
@@ -79,11 +85,11 @@ func (m *Manager) handleStatus(w http.ResponseWriter) {
 	m.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"success":   true,
-		"installed": installed,
-		"running":   running,
-		"stopped":   stopped,
-		"version":   version,
-		"logs":      m.recentLogs(20),
+		"installed": installed, "verified": installed, "error": problem,
+		"running": running,
+		"stopped": stopped,
+		"version": version,
+		"logs":    m.recentLogs(20),
 	})
 }
 
@@ -216,8 +222,9 @@ func parseUsageJSON(data []byte) (string, []usageGroup) {
 // runAgyCLI runs one agy CLI command, bounded by ctx; a variable so tests can
 // fake the CLI.
 var runAgyCLI = func(ctx context.Context, bin string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := CommandContext(ctx, bin, args...)
 	procgroup.HideConsole(cmd)
+
 	cmd.Stdin = nil
 	var out, errOut strings.Builder
 	cmd.Stdout = &out
@@ -379,18 +386,19 @@ func (m *Manager) handleSession(w http.ResponseWriter, r *http.Request, rest str
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"success": true, "id": fork})
-	case action == "prompt" && r.Method == http.MethodPost:
-		var body struct {
-			Text string `json:"text"`
-		}
+	case action == "events" && r.Method == "GET":
+		m.eventsHTTP(ctx, w, r, id)
+	case (action == "prompt" || action == "steer") && r.Method == "POST":
+		var body promptBody
 		if !readJSON(w, r, &body) {
 			return
 		}
-		if strings.TrimSpace(body.Text) == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "text is required"})
+		blocks, err := body.blocks()
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": err.Error()})
 			return
 		}
-		if err := m.Prompt(ctx, id, body.Text); err != nil {
+		if err := m.prompt(ctx, id, body.Text, blocks, action == "steer"); err != nil {
 			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
 			return
 		}

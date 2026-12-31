@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gemini-server/pkg/agy"
 	"io"
 	"math"
 	"net/http"
@@ -52,7 +53,12 @@ func conversationList(raw string) (map[string]any, error) {
 
 func (h *Handler) AgyConversationsHandler(w http.ResponseWriter, r *http.Request) {
 	serveConversations(w, r, func(ctx context.Context, args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, h.agyPath(), args...)
+		bin, err := h.Agy.Binary()
+		if err != nil {
+			return "", err
+		}
+		cmd := agy.CommandContext(ctx, bin, args...)
+
 		procgroup.HideConsole(cmd)
 		out, err := cmd.Output()
 		if exit, ok := err.(*exec.ExitError); ok {

@@ -29,8 +29,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"gemini-server/pkg/agy"
 	"gemini-server/pkg/config"
-	"gemini-server/pkg/hub"
 	"gemini-server/pkg/models"
 	"gemini-server/pkg/procgroup"
 	"gemini-server/pkg/scanner"
@@ -48,26 +48,21 @@ type Broadcaster interface {
 
 type Handler struct {
 	Cfg        *config.Config
-	HubManager *hub.HubManager
+	Agy        *agy.Manager
 	Hub        Broadcaster
 	OnShutdown func()
 
-	// for GET /api/debug/report (the app's Troubleshoot page): the security token (only to mask it and to test the hub
-	// with the app's header, never sent back), this run's log file, the command line and the agents turned off
+	// Troubleshooting metadata. SecToken is used only for masking.
 	SecToken   string
 	RunLogPath string
 	StartArgs  []string
 	AgentsOff  []string
-
-	lastLoginURL   string
-	lastLoginURLMu sync.RWMutex
-	lastLoginTime  time.Time
 }
 
-func NewHandler(cfg *config.Config, hubMgr *hub.HubManager) *Handler {
+func NewHandler(cfg *config.Config, agyMgr *agy.Manager) *Handler {
 	return &Handler{
-		Cfg:        cfg,
-		HubManager: hubMgr,
+		Cfg: cfg,
+		Agy: agyMgr,
 	}
 }
 
@@ -107,36 +102,11 @@ func (h *Handler) ShutdownHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) StatusHandler(w http.ResponseWriter, r *http.Request) {
-	hubActive := false
-	hubPort := "1235"
-	hubStatus := "stopped"
-	hubCsrfToken := ""
-	hubError := ""
-	hubDataDir := ""
-	var hubLogs []string
-
-	if h.HubManager != nil {
-		hubActive = h.HubManager.IsRunning()
-		hubPort = h.HubManager.HubPort
-		hubStatus, hubCsrfToken, hubError, hubLogs = h.HubManager.GetStatusInfo()
-		hubDataDir = h.HubManager.DataDirName()
-	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"status":    "ok",
 		"uptime":    time.Since(startTime).Seconds(),
 		"timestamp": time.Now().UTC().Format(time.RFC3339),
 		"version":   buildinfo.Version(),
-		"hub": map[string]interface{}{
-			"active":          hubActive,
-			"status":          hubStatus,
-			"port":            hubPort,
-			"data_dir":        hubDataDir,
-			"csrf_token":      hubCsrfToken,
-			"address":         fmt.Sprintf("http://127.0.0.1:%s", hubPort),
-			"error":           hubError,
-			"logs":            hubLogs,
-			"stopped_by_user": h.HubManager != nil && h.HubManager.StoppedByUser(),
-		},
 		"pool": map[string]interface{}{
 			"activeSessions": 0,
 			"instances":      []interface{}{},
@@ -2088,67 +2058,4 @@ if __name__ == "__main__":
     main()
 `
 	_ = os.WriteFile(scriptPath, []byte(scriptContent), 0755)
-}
-
-// HandleLoginURL captures a login URL from AGY hub output and broadcasts it to clients.
-func (h *Handler) HandleLoginURL(url string) {
-	h.lastLoginURLMu.Lock()
-	h.lastLoginURL = url
-	h.lastLoginTime = time.Now()
-	h.lastLoginURLMu.Unlock()
-
-	if h.Hub != nil {
-		h.Hub.Broadcast(map[string]interface{}{
-			"type":      "auth_login_url",
-			"url":       url,
-			"timestamp": time.Now().UTC().Format(time.RFC3339),
-		})
-	}
-}
-
-// GetLoginURLHandler returns the latest detected Google/AGY login URL.
-func (h *Handler) GetLoginURLHandler(w http.ResponseWriter, r *http.Request) {
-	h.lastLoginURLMu.RLock()
-	url := h.lastLoginURL
-	t := h.lastLoginTime
-	h.lastLoginURLMu.RUnlock()
-
-	// Consider URL expired after 5 minutes
-	if time.Since(t) > 5*time.Minute {
-		url = ""
-	}
-
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"loginUrl":  url,
-		"timestamp": t.UTC().Format(time.RFC3339),
-		"active":    url != "",
-	})
-}
-
-// StartLoginHandler sends a Login request to the AGY Hub RPC server.
-func (h *Handler) StartLoginHandler(w http.ResponseWriter, r *http.Request) {
-	hubPort := "1235"
-	if h.HubManager != nil && h.HubManager.HubPort != "" {
-		hubPort = h.HubManager.HubPort
-	}
-
-	h.lastLoginURLMu.Lock()
-	h.lastLoginURL = ""
-	h.lastLoginURLMu.Unlock()
-
-	hubURL := fmt.Sprintf("http://127.0.0.1:%s/exa.language_server_pb.LanguageServerService/Login", hubPort)
-	req, err := http.NewRequest("POST", hubURL, strings.NewReader(`{"isGcpTos":false}`))
-	if err == nil {
-		req.Header.Set("Content-Type", "application/json")
-		client := &http.Client{Timeout: 5 * time.Second}
-		resp, postErr := client.Do(req)
-		if postErr == nil {
-			_ = resp.Body.Close()
-		}
-	}
-
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"success": true,
-		"message": "Login initiated on AGY Hub",
-	})
 }

@@ -27,7 +27,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"gemini-server/pkg/logpipe"
 	"gemini-server/pkg/procgroup"
 )
 
@@ -38,7 +37,7 @@ const (
 	startTimeout = 90 * time.Second
 	// defaultIdleTimeout stops the process after it has been idle this long.
 	defaultIdleTimeout = 30 * time.Minute
-	// maxLogLines is how many stderr lines the status keeps.
+	// maxLogLines is how many lifecycle lines the status keeps.
 	maxLogLines = 200
 	// terminateGrace is how long a stopped process gets to exit before SIGTERM,
 	// and again before SIGKILL.
@@ -136,6 +135,8 @@ func (p *process) loadedIDs() []string {
 // Manager owns the agy process, its ACP sessions and the bridge's agy state.
 // It is safe for concurrent use.
 type Manager struct {
+	cliMu        sync.Mutex
+	job          cliJob
 	HomeDir      string
 	WorkspaceDir string
 	// BinPath is the --agy-bin flag: an existing agy executable instead of
@@ -200,7 +201,7 @@ func NewManager(homeDir, workspaceDir, binPath string) *Manager {
 
 // binary is the agy executable: the configured one, else agy on PATH, else
 // ~/.local/bin/agy.
-func (m *Manager) binary() (string, error) {
+func (m *Manager) discover() (string, error) {
 	if m.BinPath != "" {
 		if fi, err := os.Stat(m.BinPath); err == nil && !fi.IsDir() {
 			return m.BinPath, nil
@@ -252,7 +253,9 @@ func (m *Manager) Version() string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "--version").Output()
+	cmd := CommandContext(ctx, bin, "--version")
+
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -379,7 +382,7 @@ func (m *Manager) start() (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(bin, m.acpArgs()...)
+	cmd := CommandContext(context.Background(), bin, m.acpArgs()...)
 	dir := m.WorkspaceDir
 	if fi, err := os.Stat(dir); dir == "" || err != nil || !fi.IsDir() {
 		dir = m.HomeDir
@@ -387,7 +390,7 @@ func (m *Manager) start() (*process, error) {
 	cmd.Dir = dir
 	procgroup.Setup(cmd)
 	procgroup.HideConsole(cmd)
-	cmd.Env = os.Environ()
+
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -416,14 +419,7 @@ func (m *Manager) start() (*process, error) {
 	m.mu.Unlock()
 	m.addLog(fmt.Sprintf("starting agy acp (pid %d)", cmd.Process.Pid))
 
-	go func() {
-		sc := logpipe.NewScanner(stderr)
-		for sc.Scan() {
-			if t := strings.TrimSpace(sc.Text()); t != "" {
-				m.addLog(t)
-			}
-		}
-	}()
+	go func() { _, _ = io.Copy(io.Discard, stderr) }()
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
@@ -753,7 +749,7 @@ func (m *Manager) handleLine(p *process, line []byte) {
 	}
 	var msg wireMessage
 	if err := json.Unmarshal(line, &msg); err != nil {
-		m.addLog("non-JSON output: " + truncate(string(line), 300))
+		m.addLog("ignored non-JSON ACP output")
 		return
 	}
 	hasID := len(msg.ID) > 0 && string(msg.ID) != "null"
@@ -812,7 +808,8 @@ func (m *Manager) onServerRequest(p *process, msg wireMessage) {
 	_ = json.Unmarshal(msg.Params, &prm)
 	s := m.sessionFor(prm.SessionID)
 	perm := &Permission{
-		Key:       rawIDString(msg.ID),
+		Key:       fmt.Sprintf("%d:%s", p.gen, rawIDString(msg.ID)),
+		Request:   append(json.RawMessage(nil), msg.Params...),
 		SessionID: prm.SessionID,
 		Tool:      prm.ToolCall.Name,
 		Title:     prm.ToolCall.Title,
@@ -838,9 +835,3 @@ func (m *Manager) onNotification(p *process, msg wireMessage) {
 }
 
 // truncate cuts s to n bytes, marking the cut.
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
-}

@@ -1,0 +1,207 @@
+package agy
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"crypto/sha512"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// Install into a separate store. Never run, repair or overwrite a legacy installation.
+func (m *Manager) storeDir() string { return filepath.Join(m.HomeDir, ".antigem_bridge", "agy-acp") }
+
+func fileDigest(path string) (string, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !fi.Mode().IsRegular() || runtime.GOOS != "windows" && fi.Mode().Perm()&0111 == 0 {
+		return "", errors.New("agy: expected a regular executable")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha512.New()
+	if _, err = io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Binary gates all consumers including plugin and conversation commands.
+func (m *Manager) Binary() (string, error) { return m.binary() }
+func (m *Manager) binary() (string, error) {
+	bin, err := m.discover()
+	want := strings.TrimSpace(os.Getenv("AGY_SHA512"))
+	if want == "" && m.HomeDir != "" {
+		receipt, e := os.ReadFile(filepath.Join(m.storeDir(), "current"))
+		if e == nil {
+			want = strings.TrimSpace(string(receipt))
+			if _, e = hex.DecodeString(want); e != nil || len(want) != 128 {
+				return "", errors.New("agy: invalid release receipt")
+			}
+			bin, err = filepath.Join(m.storeDir(), want, "agy"), nil
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	if want != "" {
+		path, e := filepath.Abs(bin)
+		if e != nil {
+			return "", e
+		}
+		got, e := fileDigest(path)
+		if e != nil {
+			return "", e
+		}
+		if strings.EqualFold(got, want) {
+			return path, nil
+		}
+	}
+	return "", errors.New("agy: unverified or modified executable left untouched. Install a verified release or set AGY_SHA512 from a trusted official executable")
+}
+
+const manifestBase = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/"
+
+func releaseGET(ctx context.Context, url string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, err
+	}
+	if req.URL.Scheme != "https" {
+		return nil, errors.New("agy: expected HTTPS release URL")
+	}
+	client := http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" || len(via) > 5 {
+			return errors.New("agy: invalid release redirect")
+		}
+		return nil
+	}}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != 200 {
+		resp.Body.Close()
+		return nil, fmt.Errorf("agy: release server returned %s", resp.Status)
+	}
+	return resp.Body, nil
+}
+
+func (m *Manager) install(ctx context.Context) error {
+	if m.HomeDir == "" || runtime.GOOS == "windows" || os.Getenv("AGY_SHA512") != "" {
+		return errors.New("agy: use an externally installed release with a trusted AGY_SHA512 on this configuration")
+	}
+	body, err := releaseGET(ctx, manifestBase+releasePlatform()+".json")
+	if err != nil {
+		return err
+	}
+	var manifest struct{ URL, SHA512 string }
+	err = json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&manifest)
+	body.Close()
+	if err != nil || len(manifest.SHA512) != 128 {
+		return errors.New("agy: invalid release manifest")
+	}
+	archive, err := releaseGET(ctx, manifest.URL)
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+	dir := m.storeDir()
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "archive-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	h := sha512.New()
+	if _, err = io.Copy(io.MultiWriter(tmp, h), io.LimitReader(archive, 512<<20)); err != nil {
+		return err
+	}
+	if !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), manifest.SHA512) {
+		return errors.New("agy: release archive checksum mismatch")
+	}
+	if _, err = tmp.Seek(0, 0); err != nil {
+		return err
+	}
+	return publishRelease(dir, tmp)
+}
+
+func publishRelease(dir string, archive io.Reader) error {
+	gz, err := gzip.NewReader(archive)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		header, e := tr.Next()
+		if e != nil {
+			return fmt.Errorf("agy: no executable in archive: %w", e)
+		}
+		if header.Typeflag == tar.TypeReg && (header.Name == "antigravity" || header.Name == "agy") && header.Size > 0 && header.Size <= 1<<30 {
+			break
+		}
+	}
+	f, err := os.CreateTemp(dir, "binary-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	hash := sha512.New()
+	_, err = io.Copy(io.MultiWriter(f, hash), tr)
+	if err == nil {
+		err = f.Chmod(0700)
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	dest := filepath.Join(dir, digest)
+	if err = os.MkdirAll(dest, 0700); err != nil {
+		return err
+	}
+	target := filepath.Join(dest, "agy")
+	if _, err = os.Lstat(target); os.IsNotExist(err) {
+		if err = os.Rename(f.Name(), target); err != nil {
+			return err
+		}
+	}
+	if got, e := fileDigest(target); e != nil || got != digest {
+		return errors.New("agy: existing managed release has been modified, left untouched")
+	}
+	receipt, err := os.CreateTemp(dir, "current-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(receipt.Name())
+	_, err = receipt.WriteString(digest)
+	closeErr = receipt.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(receipt.Name(), filepath.Join(dir, "current"))
+}

@@ -47,16 +47,13 @@ type ClientConn struct {
 	send chan []byte
 	done chan struct{}
 	once sync.Once
-	// wantsCSRF: the client asked for the hub's CSRF value (?hub_csrf=1); everyone else gets hub_status without it
-	wantsCSRF bool
 }
 
-func newClientConn(ws *websocket.Conn, wantsCSRF bool) *ClientConn {
+func newClientConn(ws *websocket.Conn) *ClientConn {
 	c := &ClientConn{
-		ws:        ws,
-		send:      make(chan []byte, clientQueue),
-		done:      make(chan struct{}),
-		wantsCSRF: wantsCSRF,
+		ws:   ws,
+		send: make(chan []byte, clientQueue),
+		done: make(chan struct{}),
 	}
 	go c.writeLoop()
 	return c
@@ -110,17 +107,10 @@ func (c *ClientConn) close() {
 	})
 }
 
-type HubStatusProvider interface {
-	GetStatusInfo() (status string, csrfToken string, errorMsg string, logs []string)
-	StoppedByUser() bool
-}
-
 type Hub struct {
-	Cfg        *config.Config
-	StatusProv HubStatusProvider
-	HubPort    string
-	clients    map[*ClientConn]bool
-	mu         sync.RWMutex
+	Cfg     *config.Config
+	clients map[*ClientConn]bool
+	mu      sync.RWMutex
 }
 
 func NewHub(cfg *config.Config) *Hub {
@@ -158,30 +148,6 @@ func (h *Hub) drop(client *ClientConn) {
 	h.mu.Unlock()
 }
 
-// hubStatusMessage is the hub_status message; the CSRF value only for a client that asked for it.
-func hubStatusMessage(status, port, csrfToken, errorMsg string, logs []string, withCSRF bool, stoppedByUser bool) map[string]interface{} {
-	msg := map[string]interface{}{
-		"type":            "hub_status",
-		"status":          status,
-		"port":            port,
-		"error":           errorMsg,
-		"logs":            logs,
-		"stopped_by_user": stoppedByUser,
-	}
-	if withCSRF {
-		msg["csrf_token"] = csrfToken
-	}
-	return msg
-}
-
-func (h *Hub) BroadcastHubStatus(status string, port string, csrfToken string, errorMsg string, logs []string, stoppedByUser bool) {
-	for _, client := range h.clientList() {
-		if err := client.SendJSON(hubStatusMessage(status, port, csrfToken, errorMsg, logs, client.wantsCSRF, stoppedByUser)); err != nil {
-			h.drop(client)
-		}
-	}
-}
-
 // Close disconnects all active WebSocket clients cleanly.
 func (h *Hub) Close() {
 	h.mu.Lock()
@@ -206,19 +172,11 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		fmt.Printf("[WS] Upgrade error: %v\n", err)
 		return
 	}
-	client := newClientConn(rawConn, r.URL.Query().Get("hub_csrf") == "1")
+	client := newClientConn(rawConn)
 
 	h.mu.Lock()
 	h.clients[client] = true
-	prov := h.StatusProv
-	port := h.HubPort
 	h.mu.Unlock()
-
-	// Send initial hub status immediately on connection
-	if prov != nil {
-		st, csrf, errMsg, logs := prov.GetStatusInfo()
-		_ = client.SendJSON(hubStatusMessage(st, port, csrf, errMsg, logs, client.wantsCSRF, prov.StoppedByUser()))
-	}
 
 	defer func() {
 		h.mu.Lock()

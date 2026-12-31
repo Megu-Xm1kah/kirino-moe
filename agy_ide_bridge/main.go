@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -23,15 +22,15 @@ import (
 	_ "gemini-server/pkg/androiddns"
 	// Let's Encrypt roots for Android 7.0 (its system store has none); see pkg/androidcerts
 	"gemini-server/pkg/acp"
+	"gemini-server/pkg/agy"
 	_ "gemini-server/pkg/androidcerts"
 	"gemini-server/pkg/attention"
 	"gemini-server/pkg/checkpoint"
 	"gemini-server/pkg/claude"
 	"gemini-server/pkg/codex"
 	"gemini-server/pkg/config"
-	"gemini-server/pkg/handlers"
-	"gemini-server/pkg/hub"
 	"gemini-server/pkg/geminiweb"
+	"gemini-server/pkg/handlers"
 	"gemini-server/pkg/localllm"
 	"gemini-server/pkg/memory"
 	"gemini-server/pkg/nativehost"
@@ -46,32 +45,27 @@ import (
 )
 
 func printUsage() {
-	fmt.Println(`antiGem Go IDE Server & AGY Hub Supervisor
+	fmt.Println(`antiGem Go IDE Server
 
 Usage:
   go run main.go [flags]
 
 Flags:
-  -u, --unpatch             Unpatch AGY binary back to standard header and exit (do not start server)
-  --bin <path>              Custom path to AGY binary (for --unpatch or custom setups)
+  --bin <path>              Custom path to AGY binary
   --claude-bin <path>       Custom path to the Claude Code CLI (default: claude on PATH)
   --opencode-bin <path>     Custom path to the OpenCode CLI (default: opencode on PATH or ~/.opencode/bin)
   --codex-bin <path>        Custom path to the Codex CLI (default: codex on PATH or ~/.local/bin)
-  -t, --token <token>       12-character security token for API & AGY CSRF obfuscation
+  -t, --token <token>       12-character security token for API
                             (without it: the one saved in ~/.antigem_bridge/csrf_token.txt, or a new one)
   --show-token              Print the full token in the banner even when the output is not a terminal
   --no-proxy-headers        Never take the client address from X-Forwarded-For (for the phone: no reverse proxy there)
-  -f, --force, --f          Force start AGY Hub automatically without prompting
   -p, --port <port>         Port for the Go IDE Server (default: 1234)
   --bind <address>          Address the IDE Server listens on (default: 127.0.0.1; use 0.0.0.0 only to reach it directly from other machines)
-  --hub-port <port>         Port for the AGY Hub RPC server (default: 1235)
   --tz-offset <seconds>     Timezone offset in seconds (e.g. 20700 for UTC+05:45)
   --tz <location>           Timezone location name (e.g. Asia/Kathmandu)
-  --no-hub                  Skip launching AGY Hub (run IDE server only)
   --no-claude               Disable Claude Code (no /api/claude endpoints, never runs the claude CLI)
   --no-opencode             Disable OpenCode (no /api/opencode endpoints, never runs the opencode CLI)
   --no-codex                Disable Codex (no /api/codex endpoints, never runs the codex CLI)
-  --no-agy-patch            Never patch the agy binary (desktop): the hub keeps the standard x-codeium-csrf-token header
   --agy-data-dir <name>     agy history folder under ~/.gemini (default antigravity-cli; antigravity, antigravity-ide)
   --native-host [--socket <path>]
                             Chrome native messaging host of the AntiGem browser extension (started by Chrome)
@@ -154,7 +148,7 @@ func formatHumanCrash(p interface{}, rawStack []byte) (reason string, location s
 // body or query (provider API keys, harness env names and values): those are
 // never read for logging nor echoed, not even on an error or a panic.
 func sensitiveLogPath(path string) bool {
-	for _, prefix := range []string{"/api/providers", "/api/acp/harnesses"} {
+	for _, prefix := range []string{"/api/agy", "/api/providers", "/api/acp/harnesses"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
@@ -185,7 +179,6 @@ func main() {
 
 	cfg := config.LoadConfig()
 
-	var unpatchOnly bool
 	var customAgyBin string
 	var customClaudeBin string
 	var noClaude bool
@@ -193,21 +186,17 @@ func main() {
 	var noOpenCode bool
 	var customCodexBin string
 	var noCodex bool
-	var noAgyPatch bool
-	var forceStart bool
-	var skipHub bool
 	var cliToken string
 	var showToken bool
 	var tzOffsetSec int
 	var tzName string
-	hubPort := "1235"
 
 	// Parse command line arguments
 	for i := 1; i < len(os.Args); i++ {
 		arg := os.Args[i]
 		switch {
-		case arg == "-u" || arg == "--unpatch":
-			unpatchOnly = true
+		case strings.HasPrefix(arg, "--agy-bin="):
+			customAgyBin = strings.TrimPrefix(arg, "--agy-bin=")
 		case strings.HasPrefix(arg, "--bin="):
 			customAgyBin = strings.TrimPrefix(arg, "--bin=")
 		case arg == "--bin" || arg == "--agy-bin":
@@ -233,10 +222,6 @@ func main() {
 			showToken = true
 		case arg == "--no-proxy-headers":
 			security.TrustProxyHeaders = false
-		case arg == "-f" || arg == "--f" || arg == "--force" || arg == "-force":
-			forceStart = true
-		case arg == "--no-hub" || arg == "-n" || arg == "--skip-hub":
-			skipHub = true
 		case arg == "--no-claude":
 			noClaude = true
 		case strings.HasPrefix(arg, "--opencode-bin="):
@@ -257,16 +242,13 @@ func main() {
 			}
 		case arg == "--no-codex":
 			noCodex = true
-		case arg == "--no-agy-patch":
-			noAgyPatch = true
 		case arg == "--agy-data-dir":
-			// which ~/.gemini/<name> history the hub uses (antigravity-cli, antigravity, antigravity-ide)
+			// which ~/.gemini/<name> history to use (antigravity-cli, antigravity, antigravity-ide)
 			if i+1 < len(os.Args) {
 				name := filepath.Base(strings.TrimSpace(os.Args[i+1]))
 				if name != "" && name != "." && name != "/" {
 					cfg.AppDataDir = filepath.Join(cfg.HomeDir, ".gemini", name)
 					cfg.BrainDir = filepath.Join(cfg.AppDataDir, "brain")
-					cfg.TokenFile = filepath.Join(cfg.AppDataDir, "antigravity-oauth-token")
 				}
 				i++
 			}
@@ -282,13 +264,6 @@ func main() {
 		case arg == "--bind":
 			if i+1 < len(os.Args) {
 				cfg.Bind = os.Args[i+1]
-				i++
-			}
-		case strings.HasPrefix(arg, "--hub-port="):
-			hubPort = strings.TrimPrefix(arg, "--hub-port=")
-		case arg == "--hub-port":
-			if i+1 < len(os.Args) {
-				hubPort = os.Args[i+1]
 				i++
 			}
 		case strings.HasPrefix(arg, "--tz-offset="):
@@ -322,28 +297,6 @@ func main() {
 		}
 	}
 
-	if unpatchOnly {
-		resolvedBin, err := hub.ResolveAgyBinaryInteractive(customAgyBin, true)
-		if err != nil {
-			fmt.Printf("  \033[1;31m✗ Unpatch Failed:\033[0m %v\n", err)
-			os.Exit(1)
-		}
-		patchTarget := hub.ResolvePatchTarget(resolvedBin)
-		fmt.Println("\033[1;36m============================================================\033[0m")
-		fmt.Println("\033[1;33m  ⚡ antiGem AGY Binary Header Unpatcher\033[0m")
-		fmt.Println("\033[1;36m============================================================\033[0m")
-		fmt.Printf("  \033[1m• Target Binary:\033[0m  %s\n", patchTarget)
-
-		restoredHeader, elapsed, err := security.UnpatchAgyHeader(patchTarget)
-		if err != nil {
-			fmt.Printf("  \033[1;31m✗ Unpatch Failed:\033[0m %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Printf("  \033[1;32m✓ Unpatch Succeeded:\033[0m Header restored to standard '%s' in %v\n", restoredHeader, elapsed)
-		fmt.Println("\033[1;36m============================================================\033[0m")
-		os.Exit(0)
-	}
-
 	// Configure local timezone if offset or name is specified (or in environment)
 	if tzOffsetSec == 0 {
 		if envOff := os.Getenv("TZ_OFFSET"); envOff != "" {
@@ -363,18 +316,6 @@ func main() {
 	secToken := security.ResolveToken(cliToken)
 	framedHeader := security.BuildFramedHeader(secToken)
 
-	resolvedAgyBin, err := hub.ResolveAgyBinaryInteractive(customAgyBin, forceStart || skipHub)
-	if customAgyBin != "" && err != nil {
-		// the app always names the agy to use, also before it is installed (Settings → Antigravity CLI → Install):
-		// keep that path and run without the hub until agy is there
-		resolvedAgyBin = hub.ExpandAgyPath(customAgyBin)
-		if !skipHub {
-			fmt.Printf(" \033[33m[!] agy is not installed at %s yet: the AGY Hub starts once it is installed.\033[0m\n", resolvedAgyBin)
-		}
-	} else if err != nil && !skipHub {
-		fmt.Printf(" \033[31m[!] AGY Discovery Warning:\033[0m %v\n", err)
-	}
-
 	// The full token only on a terminal (someone started the bridge by hand) or with --show-token. The app runs the
 	// bridge through `| tee` into a log file, which gets the masked form. Checked before the run log replaces stdout.
 	shownToken, shownHeader := security.MaskSecret(secToken), security.MaskSecret(framedHeader)
@@ -387,14 +328,10 @@ func main() {
 
 	// Stylized Banner
 	fmt.Println("\033[1;36m============================================================\033[0m")
-	fmt.Println("\033[1;32m  ⚡ antiGem Go IDE Server & AGY Hub Supervisor\033[0m")
+	fmt.Println("\033[1;32m  ⚡ antiGem Go IDE Server\033[0m")
 	fmt.Println("\033[1;36m============================================================\033[0m")
 	fmt.Printf("  \033[1m• IDE Server Port:\033[0m  http://%s:%s\n", cfg.Bind, cfg.Port)
 	fmt.Printf("  \033[1m• Projects Dir:\033[0m     %s\n", cfg.ProjectsBaseDir)
-	fmt.Printf("  \033[1m• Target Hub Port:\033[0m  %s\n", hubPort)
-	if resolvedAgyBin != "" {
-		fmt.Printf("  \033[1m• AGY Binary:\033[0m       %s\n", resolvedAgyBin)
-	}
 	fmt.Printf("  \033[1;33m• Security Token:\033[0m   %s\n", shownToken)
 	fmt.Printf("  \033[1;36m• Framed Header:\033[0m    %s\n", shownHeader)
 	fmt.Printf("  \033[1m• Local Time:\033[0m       %s\n", time.Now().Format("2006-01-02 15:04:05 MST"))
@@ -403,18 +340,17 @@ func main() {
 	}
 	fmt.Println("\033[1;36m============================================================\033[0m")
 
-	var hubMgr *hub.HubManager
-	agyWeb := hub.NewWebProxy(hub.DefaultWebProxyDir())
+	agyMgr := agy.NewManager(cfg.HomeDir, cfg.WorkspaceDir, customAgyBin)
 
 	wsHub := ws.NewHub(cfg)
-	h := handlers.NewHandler(cfg, hubMgr)
+	h := handlers.NewHandler(cfg, agyMgr)
 	h.SetHub(wsHub)
 	h.SecToken = secToken
 	h.StartArgs = os.Args
 	if runLogFile != nil {
 		h.RunLogPath = runLogFile.Path
 	}
-	for name, off := range map[string]bool{"antigravity": skipHub, "claude": noClaude, "opencode": noOpenCode, "codex": noCodex} {
+	for name, off := range map[string]bool{"claude": noClaude, "opencode": noOpenCode, "codex": noCodex} {
 		if off {
 			h.AgentsOff = append(h.AgentsOff, name)
 		}
@@ -498,12 +434,8 @@ func main() {
 
 	// Each agent's own skills folder (add from GitHub, update, remove) and Antigravity plugins from GitHub
 	agentSkills := plugins.NewAgentSkills(pluginMgr, cfg.HomeDir, func() string {
-		if hubMgr != nil {
-			if p := hubMgr.GetAgyBin(); p != "" {
-				return p
-			}
-		}
-		return hub.InstallerAgyPath()
+		bin, _ := agyMgr.Binary()
+		return bin
 	})
 	// Codex's custom providers learn what a model can do from the models.dev catalog OpenCode's providers use
 	if codexMgr != nil && openCodeMgr != nil {
@@ -536,26 +468,12 @@ func main() {
 	mux.HandleFunc("/api/health", h.HealthHandler)
 	mux.HandleFunc("/api/status", h.StatusHandler)
 	mux.HandleFunc("/api/shutdown", h.ShutdownHandler)
-	mux.HandleFunc("/api/auth/login-url", h.GetLoginURLHandler)
-	mux.HandleFunc("/api/auth/start-login", h.StartLoginHandler)
-	mux.HandleFunc("/api/auth/forward-callback", h.ForwardLoginCallbackHandler)
 	mux.HandleFunc("/api/server/info", h.ServerInfoHandler)
+	mux.Handle("/api/agy", agyMgr)
+	mux.Handle("/api/agy/", agyMgr)
 	mux.HandleFunc("/api/agy/conversations", h.AgyConversationsHandler)
 	mux.HandleFunc("/api/agy/conversations/", h.AgyConversationsHandler)
-	mux.HandleFunc("/api/agy/cli", h.AgyCliHandler)
-	mux.HandleFunc("/api/agy/cli/install", h.AgyCliInstallHandler)
-	mux.HandleFunc("/api/agy/cli/update", h.AgyCliUpdateHandler)
-	mux.HandleFunc("/api/agy/hub/diag", h.AgyHubDiagHandler)
-	mux.HandleFunc("/api/agy/hub/start", h.AgyHubControlHandler)
-	mux.HandleFunc("/api/agy/hub/stop", h.AgyHubControlHandler)
-	mux.HandleFunc("/api/agy/hub/restart", h.AgyHubControlHandler)
-	// browser access to agy's own web UI through a cookie-guarded proxy (pkg/hub/webproxy.go)
-	mux.Handle("/api/agy/web", agyWeb)
-	mux.Handle("/api/agy/web/", agyWeb)
-	mux.HandleFunc("/api/agy/step", h.AgyStepHandler)
 	mux.HandleFunc("/api/debug/report", h.DebugReportHandler)
-	mux.HandleFunc("/api/agy/accounts", h.AgyAccountsHandler)
-	mux.HandleFunc("/api/agy/accounts/", h.AgyAccountsHandler)
 	mux.HandleFunc("/api/models", h.ModelsHandler)
 	mux.HandleFunc("/api/models/refresh", h.ModelsHandler)
 	mux.HandleFunc("/api/quotas", h.QuotasHandler)
@@ -788,7 +706,7 @@ func main() {
 			if !logSensitive && reqPayload != "" {
 				log.Printf("  \033[33m• Payload:\033[0m %s\n", reqPayload)
 			}
-			if len(respStr) > 0 {
+			if !strings.HasPrefix(r.URL.Path, "/api/agy") && len(respStr) > 0 {
 				respSnippet := strings.TrimSpace(respStr)
 				if len(respSnippet) > 300 {
 					respSnippet = respSnippet[:300] + "... (truncated)"
@@ -818,55 +736,6 @@ func main() {
 		}
 	}
 
-	// Determine if AGY Hub should be started
-	shouldStartHub := false
-	if !skipHub {
-		if forceStart {
-			fmt.Println(" \033[33m⚡ Force flag (-f) detected: auto-starting AGY Hub...\033[0m")
-			shouldStartHub = true
-		} else {
-			// Interactive user prompt
-			fmt.Print(" \033[1;33m? Do you want to start AGY Hub server (port " + hubPort + ")? [Y/n]: \033[0m")
-			reader := bufio.NewReader(os.Stdin)
-			input, err := reader.ReadString('\n')
-			if err == nil {
-				trimmed := strings.ToLower(strings.TrimSpace(input))
-				if trimmed == "" || trimmed == "y" || trimmed == "yes" {
-					shouldStartHub = true
-				} else {
-					fmt.Println(" \033[90mℹ Skipping AGY Hub. Running IDE Server only.\033[0m")
-				}
-			} else {
-				// Non-interactive fallback (e.g. piped or redirected stdin) -> default to starting hub
-				shouldStartHub = true
-			}
-		}
-	}
-
-	// Always initialize HubManager (the handlers use it); with --no-hub it is disabled: no monitoring, no probes
-	hubMgr = hub.NewHubManager(hubPort, cfg.WorkspaceDir, cfg.AppDataDir, secToken, resolvedAgyBin)
-	hubMgr.NoPatch = noAgyPatch
-	hub.OnlyOwnHub = noAgyPatch
-	if skipHub {
-		hubMgr.Disabled = true
-		hubMgr.SetStopped()
-	}
-	h.HubManager = hubMgr
-	agyWeb.Attach(hubMgr)
-	wsHub.StatusProv = hubMgr
-	wsHub.HubPort = hubPort
-	hubMgr.OnLoginURL = h.HandleLoginURL
-	hubMgr.OnStatusChange = func(status string, csrfToken string, errorMsg string, logs []string) {
-		wsHub.BroadcastHubStatus(status, hubPort, csrfToken, errorMsg, logs, hubMgr.StoppedByUser())
-		// agy runs, so it is installed: watch its login for account changes (no-op when already watching)
-		if status == hub.HubStatusOnline {
-			h.EnsureAgyAccountWatcher()
-		}
-	}
-	if !skipHub {
-		hubMgr.StartContinuousMonitor()
-	}
-
 	// Everything the handlers read is wired now: serve after it, never before (a request
 	// arriving earlier would race with these assignments).
 	go func() {
@@ -877,26 +746,13 @@ func main() {
 
 	fmt.Printf(" \033[32m🚀 antiGem IDE Server running at http://%s:%s\033[0m\n\n", cfg.Bind, cfg.Port)
 
-	if shouldStartHub && hubMgr.StoppedByUser() {
-		fmt.Println(" \033[33m[!] AGY Hub was stopped by the user: staying stopped until Start.\033[0m")
-		hubMgr.SetStopped()
-		shouldStartHub = false
-	}
-
-	if shouldStartHub {
-		if err := hubMgr.Start(); err != nil {
-			fmt.Printf(" \033[31m[!] Warning starting AGY Hub:\033[0m %v\n", err)
-		}
-	}
-
 	<-stopChan
 	fmt.Println("\n🛑 Shutting down antiGem server gracefully...")
 
 	// 1. Close all active WebSocket client connections immediately
-	h.StopAgyAccountWatcher()
 	wsHub.Close()
 
-	// 2. Stop Claude Code sessions, then the AGY Hub process group and continuous background monitor
+	// 2. Stop Claude Code sessions, the other agents and AGY ACP
 	if claudeMgr != nil {
 		claudeMgr.StopAll()
 	}
@@ -906,10 +762,7 @@ func main() {
 	if codexMgr != nil {
 		codexMgr.StopAll()
 	}
-	agyWeb.Close()
-	if hubMgr != nil {
-		hubMgr.Stop()
-	}
+	agyMgr.StopAll()
 
 	// 3. Close the HTTP listener without hanging on lingering connections
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)

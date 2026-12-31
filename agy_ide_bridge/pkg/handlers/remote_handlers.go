@@ -7,10 +7,7 @@ import (
 	"gemini-server/pkg/buildinfo"
 	"gemini-server/pkg/logpipe"
 	"gemini-server/pkg/procgroup"
-	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -52,10 +49,6 @@ func firstHeaderValue(v string) string {
 // the right binaries, show the real home directory and know whether the bridge is behind a proxy.
 func (h *Handler) ServerInfoHandler(w http.ResponseWriter, r *http.Request) {
 	hostname, _ := os.Hostname()
-	hubPort := ""
-	if h.HubManager != nil {
-		hubPort = h.HubManager.HubPort
-	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"version":      buildinfo.Version(),
 		"os":           runtime.GOOS,
@@ -66,78 +59,9 @@ func (h *Handler) ServerInfoHandler(w http.ResponseWriter, r *http.Request) {
 		"workspaceDir": h.Cfg.WorkspaceDir,
 		"bind":         h.Cfg.Bind,
 		"port":         h.Cfg.Port,
-		"hubPort":      hubPort,
 		"uptime":       time.Since(startTime).Seconds(),
 		"viaProxy":     r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Forwarded-Proto") != "",
 		"publicBase":   publicBaseURL(r, h.Cfg.Port),
-	})
-}
-
-// ForwardLoginCallbackHandler finishes the Google sign-in of a hub that runs on a remote machine.
-//
-// The sign-in redirects the browser to http://localhost:<port>/... . On a phone that address is the
-// phone, not the server running the hub. The app lets the user copy that final address and sends it
-// here; the bridge replays it against the hub's own localhost callback server.
-func (h *Handler) ForwardLoginCallbackHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]interface{}{"success": false, "error": "POST required"})
-		return
-	}
-	var req struct {
-		URL string `json:"url"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.URL) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "Missing url"})
-		return
-	}
-
-	// Only while a sign-in is in progress (the login URL is announced when the user taps Sign in).
-	h.lastLoginURLMu.RLock()
-	started := h.lastLoginTime
-	h.lastLoginURLMu.RUnlock()
-	if started.IsZero() || time.Since(started) > 15*time.Minute {
-		writeJSON(w, http.StatusConflict, map[string]interface{}{"success": false, "error": "No sign-in is in progress. Tap Sign in again."})
-		return
-	}
-
-	target, err := url.Parse(strings.TrimSpace(req.URL))
-	if err != nil || target.Scheme != "http" {
-		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "Paste the full address starting with http://localhost"})
-		return
-	}
-	hostName := strings.ToLower(target.Hostname())
-	if hostName != "localhost" && hostName != "127.0.0.1" && hostName != "::1" {
-		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "Only localhost callback addresses can be forwarded"})
-		return
-	}
-	if target.Port() == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "The callback address has no port"})
-		return
-	}
-
-	// Always dial the loopback of THIS machine, whatever host name was pasted.
-	callback := *target
-	callback.Host = net.JoinHostPort("127.0.0.1", target.Port())
-
-	client := &http.Client{
-		Timeout:       20 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	resp, err := client.Get(callback.String())
-	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]interface{}{
-			"success": false,
-			"error":   fmt.Sprintf("The hub's sign-in listener did not answer (%v). Tap Sign in again and paste the new address quickly.", err),
-		})
-		return
-	}
-	defer resp.Body.Close()
-	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	ok := resp.StatusCode < 500
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"success": ok,
-		"status":  resp.StatusCode,
-		"message": strings.TrimSpace(string(snippet)),
 	})
 }
 

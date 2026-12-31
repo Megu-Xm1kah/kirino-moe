@@ -23,6 +23,12 @@ func newTestManager(t *testing.T) (*Manager, string) {
 	logPath := filepath.Join(t.TempDir(), "fake.log")
 	t.Setenv("AGY_FAKE_LOG", logPath)
 	m := NewManager(t.TempDir(), t.TempDir(), os.Args[0])
+	var errDigest error
+	pin, errDigest := fileDigest(os.Args[0])
+	t.Setenv("AGY_SHA512", pin)
+	if errDigest != nil {
+		t.Fatal(errDigest)
+	}
 	m.Args = []string{"-test.run=TestFakeACP"}
 	m.IdleTimeout = 0
 	t.Cleanup(m.StopAll)
@@ -253,7 +259,7 @@ func logCount(t *testing.T, path, method string) int {
 	return n
 }
 
-func TestModelsResumesTheNewestSession(t *testing.T) {
+func TestModelsLoadsTheNewestSession(t *testing.T) {
 	m, logPath := newTestManager(t)
 	models, current, err := m.Models(context.Background())
 	if err != nil {
@@ -266,8 +272,8 @@ func TestModelsResumesTheNewestSession(t *testing.T) {
 	if _, _, err := m.Models(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if n := logCount(t, logPath, "session/resume"); n != 1 {
-		t.Fatalf("resumed %d times, want once:\n%s", n, readLog(t, logPath))
+	if n := logCount(t, logPath, "session/load"); n != 1 {
+		t.Fatalf("loaded %d times, want once:\n%s", n, readLog(t, logPath))
 	}
 	if n := logCount(t, logPath, "session/new"); n != 0 {
 		t.Fatalf("created %d sessions, want none:\n%s", n, readLog(t, logPath))

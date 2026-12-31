@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strings"
@@ -70,6 +69,7 @@ type PermissionOption struct {
 
 // Permission is one pending session/request_permission.
 type Permission struct {
+	Request   json.RawMessage    `json:"request,omitempty"`
 	Key       string             `json:"key"`
 	SessionID string             `json:"session_id"`
 	Tool      string             `json:"tool,omitempty"`
@@ -82,7 +82,14 @@ type Permission struct {
 
 // session is one agy chat as the bridge knows it.
 type session struct {
-	mu sync.Mutex
+	replayMu   sync.Mutex
+	events     []event
+	eventBytes int
+	seq        int64
+	changed    chan struct{}
+	truncated  bool
+	turnDone   chan struct{}
+	mu         sync.Mutex
 
 	info       cloudmcp.Session
 	gen        int64 // process generation that loaded it
@@ -112,6 +119,7 @@ func (s *session) processGone(gen int64) {
 	}
 	if s.busy {
 		s.lastErr = "agy exited"
+		s.emitLocked("exit", s.lastErr)
 	}
 	s.busy = false
 	s.openRole = ""
@@ -141,6 +149,7 @@ func (s *session) addPermission(p *Permission) {
 		s.permOrder = append(s.permOrder, p.Key)
 	}
 	s.perms[p.Key] = p
+	s.emitLocked("permission", p)
 }
 
 // appendChunk adds a message chunk, joining consecutive chunks of one role.
@@ -290,7 +299,7 @@ func modelsFromSessionResult(res sessionResult) ([]modelInfo, string) {
 
 // Models returns agy's model catalog and current model. ACP has no standalone
 // model list: a session answer carries it, so this reuses an idle loaded
-// session, else resumes the newest saved one, else creates one. When no
+// session, else loads the newest saved one, else creates one. When no
 // session can be read, the agy CLI's own list is the fallback; when that fails
 // too, the error says why instead of returning an empty list.
 func (m *Manager) Models(ctx context.Context) ([]modelInfo, string, error) {
@@ -321,7 +330,7 @@ func (m *Manager) Models(ctx context.Context) ([]modelInfo, string, error) {
 }
 
 // modelsFromACP reads the catalog from a session: one already loaded here,
-// else the newest saved one (resume does not replay history), else a new one.
+// else the newest saved one (including history), else a new one.
 func (m *Manager) modelsFromACP(ctx context.Context) ([]modelInfo, string, error) {
 	p, err := m.Ensure(ctx)
 	if err != nil {
@@ -369,7 +378,7 @@ func (m *Manager) resumeModels(ctx context.Context, p *process, id string) ([]mo
 // exists; it stays and later calls reuse it.
 func (m *Manager) newProbeSession(ctx context.Context, p *process) ([]modelInfo, string, error) {
 	cwd := m.sessionDir()
-	raw, err := m.call(ctx, p, "session/new", map[string]interface{}{"cwd": cwd, "mcpServers": []interface{}{}})
+	raw, err := m.call(ctx, p, "session/new", map[string]interface{}{"cwd": cwd, "mcpServers": m.mcpServers()})
 	if err != nil {
 		return nil, "", err
 	}
@@ -397,7 +406,8 @@ func (m *Manager) newProbeSession(ctx context.Context, p *process) ([]modelInfo,
 
 // runAgyModelsCLI runs `agy models`; a variable so tests can fake the CLI.
 var runAgyModelsCLI = func(ctx context.Context, bin string) ([]modelInfo, string, error) {
-	cmd := exec.CommandContext(ctx, bin, "models")
+	cmd := CommandContext(ctx, bin, "models")
+
 	procgroup.HideConsole(cmd)
 	cmd.Stdin = nil
 	var out, errOut strings.Builder
@@ -571,7 +581,7 @@ func (m *Manager) Fork(ctx context.Context, sessionID string) (string, error) {
 	if cwd == "" {
 		cwd = m.HomeDir
 	}
-	raw, err := m.call(ctx, proc, "session/fork", map[string]any{"sessionId": sessionID, "cwd": cwd, "mcpServers": []any{}})
+	raw, err := m.call(ctx, proc, "session/fork", map[string]any{"sessionId": sessionID, "cwd": cwd, "mcpServers": m.mcpServers()})
 	if err != nil {
 		return "", err
 	}
@@ -606,7 +616,7 @@ func (m *Manager) New(ctx context.Context, p cloudmcp.NewParams) (cloudmcp.Sessi
 	if cwd == "" {
 		cwd = m.HomeDir
 	}
-	raw, err := m.call(ctx, proc, "session/new", map[string]interface{}{"cwd": cwd, "mcpServers": []interface{}{}})
+	raw, err := m.call(ctx, proc, "session/new", map[string]interface{}{"cwd": cwd, "mcpServers": m.mcpServers()})
 	if err != nil {
 		return cloudmcp.Session{}, err
 	}
@@ -651,12 +661,21 @@ func (m *Manager) Prompt(ctx context.Context, id, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("agy: the prompt text is empty")
 	}
+	return m.prompt(ctx, id, text, []any{map[string]string{"type": "text", "text": text}}, false)
+}
+func (m *Manager) prompt(ctx context.Context, id, text string, blocks []any, steer bool) error {
 	proc, err := m.Ensure(ctx)
 	if err != nil {
 		return err
 	}
-	s, err := m.ensureActive(ctx, proc, id)
-	if err != nil {
+	s := m.sessionFor(id)
+	if steer {
+		if err = m.interrupt(ctx, id, s); err != nil {
+			return err
+		}
+	}
+
+	if _, err = m.ensureActive(ctx, proc, id); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -669,18 +688,21 @@ func (m *Manager) Prompt(ctx context.Context, id, text string) error {
 	s.stopReason = ""
 	s.gen = proc.gen
 	s.appendChunkLocked("user", text)
+	s.emitLocked("prompt", blocks)
 	done := make(chan struct{})
+	s.turnDone = done
 	s.mu.Unlock()
 
 	ch, callID, err := m.startCall(ctx, proc, "session/prompt", map[string]interface{}{
 		"sessionId": id,
-		"prompt":    []map[string]string{{"type": "text", "text": text}},
+		"prompt":    blocks,
 	})
 	if err != nil {
 		s.mu.Lock()
 		s.busy = false
 		s.openRole = ""
 		s.lastErr = err.Error()
+		s.emitLocked("error", s.lastErr)
 		close(done)
 		s.mu.Unlock()
 		return err
@@ -692,7 +714,7 @@ func (m *Manager) Prompt(ctx context.Context, id, text string) error {
 // finishPrompt consumes one session/prompt answer and settles the session.
 func (m *Manager) finishPrompt(proc *process, s *session, ch <-chan rpcResult, callID int64, done chan struct{}) {
 	defer proc.finishCall(callID)
-	var lastErr string
+	var lastErr, stop string
 	select {
 	case r := <-ch:
 		if r.err != nil {
@@ -702,9 +724,7 @@ func (m *Manager) finishPrompt(proc *process, s *session, ch <-chan rpcResult, c
 				StopReason string `json:"stopReason"`
 			}
 			_ = json.Unmarshal(r.result, &res)
-			s.mu.Lock()
-			s.stopReason = res.StopReason
-			s.mu.Unlock()
+			stop = res.StopReason
 		}
 	case <-proc.ctx.Done():
 		lastErr = "agy stopped"
@@ -712,6 +732,13 @@ func (m *Manager) finishPrompt(proc *process, s *session, ch <-chan rpcResult, c
 		lastErr = "agy exited"
 	}
 	s.mu.Lock()
+	if s.turnDone != done {
+		s.mu.Unlock()
+		close(done)
+		return
+	}
+	s.stopReason = stop
+	s.emitLocked("done", map[string]string{"stopReason": stop, "error": lastErr})
 	if lastErr != "" && s.busy {
 		s.lastErr = lastErr
 	}
@@ -724,13 +751,16 @@ func (m *Manager) finishPrompt(proc *process, s *session, ch <-chan rpcResult, c
 }
 
 // ensureActive makes a saved session usable in the current process (a cheap
-// session/resume, no history replay).
+// session/resume when history is already available).
 func (m *Manager) ensureActive(ctx context.Context, p *process, id string) (*session, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, errors.New("agy: session id is required")
 	}
 	s := m.sessionFor(id)
+	if err := m.ensureHistory(ctx, id, s); err != nil {
+		return nil, err
+	}
 	if p.isLoaded(id) {
 		return s, nil
 	}
@@ -743,7 +773,7 @@ func (m *Manager) ensureActive(ctx context.Context, p *process, id string) (*ses
 	if dir == "" {
 		dir = m.HomeDir
 	}
-	raw, err := m.call(ctx, p, "session/resume", map[string]interface{}{"sessionId": id, "cwd": dir, "mcpServers": []interface{}{}})
+	raw, err := m.call(ctx, p, "session/resume", map[string]interface{}{"sessionId": id, "cwd": dir, "mcpServers": m.mcpServers()})
 	if err != nil {
 		return nil, err
 	}
@@ -810,13 +840,8 @@ func (m *Manager) Status(ctx context.Context, id string) (cloudmcp.Status, error
 // its history as session/update notifications.
 func (m *Manager) Messages(ctx context.Context, id string, limit, maxChars int) ([]cloudmcp.Message, error) {
 	s := m.sessionFor(id)
-	s.mu.Lock()
-	need := len(s.messages) == 0 && !s.loaded
-	s.mu.Unlock()
-	if need {
-		if err := m.loadHistory(ctx, id, s); err != nil {
-			return nil, err
-		}
+	if err := m.ensureHistory(ctx, id, s); err != nil {
+		return nil, err
 	}
 	s.mu.Lock()
 	msgs := append([]cloudmcp.Message(nil), s.messages...)
@@ -833,6 +858,18 @@ func (m *Manager) Messages(ctx context.Context, id string, limit, maxChars int) 
 		out = out[len(out)-limit:]
 	}
 	return out, nil
+}
+
+func (m *Manager) ensureHistory(ctx context.Context, id string, s *session) error {
+	s.replayMu.Lock()
+	defer s.replayMu.Unlock()
+	s.mu.Lock()
+	need := !s.loaded && len(s.messages) == 0
+	s.mu.Unlock()
+	if need {
+		return m.loadHistory(ctx, id, s)
+	}
+	return nil
 }
 
 // loadHistory replays a saved session into its transcript, bounded by ctx and
@@ -856,6 +893,7 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 		return nil
 	}
 	done := make(chan struct{})
+	s.gen = p.gen
 	s.loading = true
 	s.loadDone = done
 	dir := s.info.Directory
@@ -866,13 +904,17 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	if dir == "" {
 		dir = m.HomeDir
 	}
-	raw, err := m.call(ctx, p, "session/load", map[string]interface{}{"sessionId": id, "cwd": dir, "mcpServers": []interface{}{}})
+	raw, err := m.call(ctx, p, "session/load", map[string]interface{}{"sessionId": id, "cwd": dir, "mcpServers": m.mcpServers()})
 	s.mu.Lock()
-	s.loading = false
-	if s.loadDone == done {
-		s.loadDone = nil
-	}
-	s.openRole = ""
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.loading = false
+		if s.loadDone == done {
+			s.loadDone = nil
+		}
+		s.openRole = ""
+	}()
 	s.loaded = err == nil
 	s.mu.Unlock()
 	if err != nil {
@@ -882,10 +924,8 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	var res sessionResult
 	_ = json.Unmarshal(raw, &res)
 	s.mu.Lock()
-	if s.gen != p.gen {
-		s.gen = p.gen
-		s.applyOptionsLocked(res)
-	}
+	s.gen = p.gen
+	s.applyOptionsLocked(res)
 	s.mu.Unlock()
 	m.rememberModels(modelsFromSessionResult(res))
 	// The replay's notifications arrive around the response; usage_update marks the end.
@@ -953,7 +993,15 @@ func (m *Manager) Cancel(ctx context.Context, id string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return m.notify(ctx, p, "session/cancel", map[string]string{"sessionId": id})
+	if err := m.notify(ctx, p, "session/cancel", map[string]string{"sessionId": id}); err != nil {
+		return err
+	}
+	for _, perm := range m.PendingPermissions(id) {
+		if perm.Gen == p.gen {
+			_ = m.ReplyPermission(ctx, id, perm.Key, "cancelled")
+		}
+	}
+	return nil
 }
 
 // ReplyPermission answers a pending session/request_permission with one of its
@@ -969,7 +1017,21 @@ func (m *Manager) ReplyPermission(ctx context.Context, sessionID, key, optionID 
 		s.mu.Unlock()
 		return errors.New("agy: this permission request was already answered or has expired")
 	}
+	if optionID != "" && optionID != "cancelled" {
+		valid := false
+		for _, o := range perm.Options {
+			if o.OptionID == optionID {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			s.mu.Unlock()
+			return errors.New("agy: invalid permission option")
+		}
+	}
 	delete(s.perms, key)
+	s.emitLocked("permission_resolved", map[string]string{"key": key, "optionId": optionID})
 	for i, k := range s.permOrder {
 		if k == key {
 			s.permOrder = append(s.permOrder[:i], s.permOrder[i+1:]...)
@@ -1049,6 +1111,9 @@ func (m *Manager) handleSessionUpdate(params json.RawMessage) {
 		return
 	}
 	s := m.sessionFor(prm.SessionID)
+	s.mu.Lock()
+	s.emitLocked("update", prm.Update)
+	s.mu.Unlock()
 	switch head.SessionUpdate {
 	case "user_message_chunk", "agent_message_chunk":
 		var u struct {

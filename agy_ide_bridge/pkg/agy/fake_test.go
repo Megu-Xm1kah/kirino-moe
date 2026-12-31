@@ -207,6 +207,10 @@ func (s *fakeACP) handle(line []byte) {
 		_ = json.Unmarshal(msg.Params, &p)
 		s.reply(id, fakeSessionResult(p.SessionID))
 	case "session/load":
+		if os.Getenv("AGY_FAKE_AUTH_ERR") == "1" {
+			s.replyErr(id, -32000, "Authentication required")
+			return
+		}
 		var p struct {
 			SessionID string `json:"sessionId"`
 		}
