@@ -189,6 +189,31 @@ func TestSteerWithAttachment(t *testing.T) {
 	}
 }
 
+func TestFailedPermissionWriteRemainsPending(t *testing.T) {
+	m := NewManager("", "", "")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	w.Close()
+	m.proc = &process{stdin: w}
+	s := m.sessionFor("a")
+	s.addPermission(&Permission{Key: "k", rawID: json.RawMessage("1")})
+	for i := 0; i < 2; i++ {
+		if err := m.ReplyPermission(context.Background(), "a", "k", "cancelled"); err == nil {
+			t.Fatal("closed pipe accepted permission")
+		}
+		if len(m.PendingPermissions("a")) != 1 {
+			t.Fatal("failed write consumed permission")
+		}
+	}
+	raw, _ := json.Marshal(s.events)
+	if bytes.Contains(raw, []byte("permission_resolved")) {
+		t.Fatal("failed write emitted resolution")
+	}
+}
+
 func TestRejectInvalidPermissionAndAttachment(t *testing.T) {
 	m := NewManager("", "", "")
 	s := m.sessionFor("a")

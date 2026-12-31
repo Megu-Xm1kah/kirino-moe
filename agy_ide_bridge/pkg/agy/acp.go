@@ -76,8 +76,9 @@ type Permission struct {
 	Title     string             `json:"title,omitempty"`
 	Options   []PermissionOption `json:"options"`
 
-	Gen   int64
-	rawID json.RawMessage
+	Gen       int64
+	rawID     json.RawMessage
+	answering bool // guarded by session.mu
 }
 
 // session is one agy chat as the bridge knows it.
@@ -1030,14 +1031,16 @@ func (m *Manager) ReplyPermission(ctx context.Context, sessionID, key, optionID 
 			return errors.New("agy: invalid permission option")
 		}
 	}
-	delete(s.perms, key)
-	s.emitLocked("permission_resolved", map[string]string{"key": key, "optionId": optionID})
-	for i, k := range s.permOrder {
-		if k == key {
-			s.permOrder = append(s.permOrder[:i], s.permOrder[i+1:]...)
-			break
-		}
+	if perm.answering {
+		s.mu.Unlock()
+		return errors.New("agy: permission reply in progress")
 	}
+	perm.answering = true
+	defer func() {
+		s.mu.Lock()
+		perm.answering = false
+		s.mu.Unlock()
+	}()
 	s.mu.Unlock()
 	p := m.procForGen(perm.Gen)
 	if p == nil {
@@ -1051,7 +1054,22 @@ func (m *Manager) ReplyPermission(ctx context.Context, sessionID, key, optionID 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return m.write(ctx, p, map[string]interface{}{"jsonrpc": "2.0", "id": perm.rawID, "result": result})
+	if err := m.write(ctx, p, map[string]interface{}{"jsonrpc": "2.0", "id": perm.rawID, "result": result}); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.perms[key] == perm {
+		delete(s.perms, key)
+		for i, k := range s.permOrder {
+			if k == key {
+				s.permOrder = append(s.permOrder[:i], s.permOrder[i+1:]...)
+				break
+			}
+		}
+		s.emitLocked("permission_resolved", map[string]string{"key": key, "optionId": optionID})
+	}
+	return nil
 }
 
 // PendingPermissions returns a session's unanswered permission requests,
