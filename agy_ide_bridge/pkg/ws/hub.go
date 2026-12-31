@@ -116,7 +116,6 @@ type Hub struct {
 func NewHub(cfg *config.Config) *Hub {
 	return &Hub{
 		Cfg:     cfg,
-		HubPort: "1235",
 		clients: make(map[*ClientConn]bool),
 	}
 }
