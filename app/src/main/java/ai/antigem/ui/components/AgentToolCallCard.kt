@@ -189,6 +189,7 @@ fun AgentToolCallCard(
     } else null
     val chatLabel = chatAction?.label?.invoke()
     val chatDetail = when {
+        toolCall.isChangeSummary() -> toolCall.filePath.orEmpty()
         isBash && !isPendingApproval -> remember(toolCall.command) { shellCardLabel(toolCall.command) }
         chatAction == null -> toolCall.command
         isPendingApproval || isTerminated || isRejected || isFailed -> chatLabel.orEmpty()
@@ -346,7 +347,9 @@ fun AgentToolCallCard(
                 fontFamily = if (isBash || (isMcp && chatAction == null) || isViewFile || isEditFile) FontFamily.Monospace else FontFamily.Default,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Normal,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = androidx.compose.ui.graphics.lerp(
+                    MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.onSurface, 0.22f
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -871,6 +874,9 @@ private val NAME_SPACES = Regex("\\s+")
 internal fun readableToolName(name: String): String =
     name.trim().replace('_', ' ').replace(NAME_SPACES, " ").ifBlank { L.components.agentToolCallCard.unnamedTool }
 
+private fun ToolCall.isChangeSummary() =
+    toolType == ToolType.EDIT_FILE && name == "files_changed" && command.trim() == "Files changed"
+
 private fun toolCallActionPrefix(
     toolCall: ToolCall,
     chatAction: ChatMcpAction?,
@@ -902,6 +908,8 @@ private fun toolCallActionPrefix(
         isPendingApproval && chatAction != null -> L.components.agentToolCallCard.approveMcp
         isPendingApproval && isMcp -> L.components.agentToolCallCard.approveMcp
         isPendingApproval -> L.components.agentToolCallCard.approveCommand
+        isSuccess && toolCall.isChangeSummary() && toolCall.filePath.isNullOrBlank() ->
+            L.components.agentToolCallCard.filesChanged
         noMatches -> L.files.fileExplorer.noMatches
         isBash && isRunning -> L.common.running
         isBash && isSuccess -> L.chat.stepGroupPill.ran
@@ -985,6 +993,7 @@ internal fun toolCallHeadline(toolCall: ToolCall, project: String? = null): Stri
         .orEmpty()
 
     val detail = when {
+        toolCall.isChangeSummary() && toolCall.filePath.isNullOrBlank() -> ""
         isBash && !isPendingApproval -> shellCardLabel(singleLineCommand)
         chatAction != null -> {
             if (isPendingApproval || isTerminated || isRejected || isFailed) {

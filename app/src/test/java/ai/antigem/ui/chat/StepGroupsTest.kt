@@ -35,6 +35,16 @@ class StepGroupsTest {
         assertNull(liveStepLabel(listOf(row(0))))
     }
 
+    @Test fun aggregateEditHasOneLabelAndKeepsRealPaths() {
+        val edit = ToolCall(name = "files_changed", command = "Files changed",
+            toolType = ToolType.EDIT_FILE, status = "SUCCESS")
+        assertEquals(L.components.agentToolCallCard.filesChanged, toolCallHeadline(edit))
+        assertEquals("${L.components.agentToolCallCard.editedFile} Main.kt",
+            toolCallHeadline(edit.copy(filePath = "/repo/Main.kt"), "/repo"))
+        assertEquals("${L.components.agentToolCallCard.editedFile} Files changed",
+            toolCallHeadline(edit.copy(name = "edit_file", filePath = "/repo/Files changed"), "/repo"))
+    }
+
     @Test fun toolCallHeadlineAndSummarizeFormatCleanToolActs() {
         val readFile = ToolCall(
             name = "read_file",

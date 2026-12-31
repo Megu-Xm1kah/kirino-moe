@@ -2236,6 +2236,7 @@
     "components.agentToolCallCard.mathEvaluated": "Math evaluated",
     "components.agentToolCallCard.readFile": "Read file",
     "components.agentToolCallCard.editedFile": "Edited file",
+    "components.agentToolCallCard.filesChanged": "Files changed",
     "components.agentToolCallCard.createdFile": "Created file",
     "components.agentToolCallCard.openSubagentChat": "Open subagent chat",
     "components.agentToolCallCard.permissionLine": "Permission: {decision}",
