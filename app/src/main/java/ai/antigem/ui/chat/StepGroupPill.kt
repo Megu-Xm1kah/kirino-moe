@@ -102,9 +102,12 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
             androidx.compose.foundation.layout.Column(modifier) {
                 val continues = group.expanded || group.connectedBelow
                 StepGroupRow(group, onToggle, Modifier, hasWorkers = true)
-                val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                val targets = LocalDispatchTargets.current
+                val dispatch = workers.any { it.id in targets }
+                val rail = if (dispatch) summonBlue.readableAccentOn(MaterialTheme.colorScheme.background)
+                    else timelineAccent(stepState(group.steps.last().block))
                 androidx.compose.foundation.layout.Column(
-                    Modifier.timelineBranch(rail, above = true, below = continues, outer = false)
+                    Modifier.timelineBranch(rail.copy(alpha = 0.5f), above = true, below = continues, dispatch = dispatch)
                 ) {
                     ChatMcpWorkers(group.key, session, workers)
                 }
@@ -117,7 +120,6 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
 
 @Composable
 private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier, hasWorkers: Boolean = false) {
-    val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
     val project = LocalChatWorkspace.current
     val summary = remember(group.steps, project) { summarize(group.steps, project) }
     val liveText = remember(group.live, group.steps, project) {
@@ -130,7 +132,7 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
     val textColor = MaterialTheme.colorScheme.onSurface.readableAccentOn(background)
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant.readableAccentOn(background)
     val errorColor = windowColors.danger.readableAccentOn(background)
-    val liveColor = windowColors.primary.readableAccentOn(background)
+    val liveColor = runningLavender.readableAccentOn(background)
     val tealColor = windowColors.accentTeal.readableAccentOn(background)
 
     // tabular digits: clocks and counts never change width as the numbers change
@@ -142,18 +144,20 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         group.waiting -> StepNode.Waiting
         group.live -> StepNode.Active
         endedInterrupted(group.steps) -> StepNode.Rejected
+        summary.failed > 0 -> StepNode.Failed
         else -> StepNode.Done
     }
     val accent = when (node) {
         StepNode.Active -> liveColor
         StepNode.Waiting -> windowColors.warning.readableAccentOn(background)
-        StepNode.Rejected -> mutedColor
+        StepNode.Rejected, StepNode.Failed -> errorColor
         StepNode.Done -> tealColor
     }
     val status = when (node) {
         StepNode.Active -> L.common.working
         StepNode.Waiting -> L.drawer.chatHistoryDrawer.needsYou
         StepNode.Rejected -> L.common.stopped
+        StepNode.Failed -> L.common.failed
         StepNode.Done -> L.common.done
     }
     val detail = if (group.expanded) "" else liveText ?: summary.latest
@@ -161,28 +165,15 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         if (summary.failed > 0) withStyle(SpanStyle(color = errorColor)) {
             append("${summary.failed} ${L.common.failed}")
         }
-        if (detail.isNotBlank()) withStyle(SpanStyle(color = mutedColor)) {
+        if (detail.isNotBlank()) withStyle(SpanStyle(color = androidx.compose.ui.graphics.lerp(mutedColor, textColor, 0.22f))) {
             if (length > 0) append("  ·  ")
             append(detail)
         }
     }
 
-    val motion = group.live && !panelOptions().eco && !LocalStudioReadOnly.current &&
-        !rememberReducedMotion() && !LocalWorkspacePaused.current
+    val motion = node == StepNode.Active && timelineMotionAllowed()
     val spin = motion
-    val phase = remember(group.key) { mutableFloatStateOf(0f) }
-    if (spin) {
-        val owner = LocalLifecycleOwner.current
-        LaunchedEffect(owner, phase) {
-            owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                val start = withFrameNanos { it }
-                while (true) {
-                    val elapsed = withFrameNanos { it } - start
-                    phase.floatValue = (elapsed % 2_400_000_000L) / 2_400_000_000f
-                }
-            }
-        }
-    }
+    val phase = if (spin) timelinePhase() else null
     val rotation = if (motion) animateFloatAsState(
         targetValue = if (group.expanded) 180f else 0f,
         animationSpec = tween(durationMillis = 180),
@@ -202,13 +193,12 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
             .drawBehind {
                 val x = stepRailX()
                 val radius = 5.75.dp.toPx()
-                val turn = if (spin) phase.floatValue else 0f
+                val turn = phase?.floatValue ?: 0f
                 val strength = activity?.value ?: if (group.live) 1f else 0f
                 val pulse = if (spin) 1f - kotlin.math.abs(2f * turn - 1f) else 0f
-                val line = rail.copy(alpha = rail.alpha + strength * (0.06f + 0.12f * pulse))
                 val y = nodeY.floatValue
-                if (group.connectedAbove) drawLine(line, Offset(x, 0f), Offset(x, y - radius), 1.5.dp.toPx())
-                if (hasWorkers || group.expanded || group.connectedBelow) drawLine(line, Offset(x, y + radius), Offset(x, size.height), 1.5.dp.toPx())
+                if (group.connectedAbove) timelineLine(accent, x, 0f, y - radius, phase?.floatValue)
+                if (hasWorkers || group.expanded || group.connectedBelow) timelineLine(accent, x, y + radius, size.height, phase?.floatValue)
                 val at = Offset(x, y)
                 if (strength > 0f) {
                     drawCircle(liveColor.copy(alpha = strength * (0.08f + 0.08f * pulse)), radius + (1.8f + 1.4f * pulse).dp.toPx(), at)
@@ -400,7 +390,62 @@ internal fun endedInterrupted(steps: List<ChatFeedItem.AssistantBlock>): Boolean
     }
 }
 
-private enum class StepNode { Active, Waiting, Rejected, Done }
+private enum class StepNode { Active, Waiting, Rejected, Failed, Done }
+
+private val runningLavender = Color(0xFFAC98EF)
+
+private fun stepState(block: MarkdownBlock?): StepNode = when (block) {
+    is MarkdownBlock.AgentTool -> when (block.toolCall.status) {
+        "PENDING_APPROVAL", "AWAITING_CHOICE" -> StepNode.Waiting
+        "RUNNING" -> StepNode.Active
+        "STOPPED", "REJECTED", "CANCELED", "CANCELLED", "INTERRUPTED", "ABORTED" -> StepNode.Rejected
+        else -> if (failed(block.toolCall)) StepNode.Failed else StepNode.Done
+    }
+    is MarkdownBlock.AgentThought -> if (block.isStreaming) StepNode.Active else StepNode.Done
+    is MarkdownBlock.AgentError -> StepNode.Failed
+    else -> StepNode.Done
+}
+
+@Composable
+private fun timelineAccent(state: StepNode): Color {
+    val colors = LocalWindowColors.current
+    return when (state) {
+        StepNode.Active -> runningLavender
+        StepNode.Waiting -> colors.warning
+        StepNode.Failed, StepNode.Rejected -> colors.danger
+        StepNode.Done -> colors.accentTeal
+    }.readableAccentOn(MaterialTheme.colorScheme.background)
+}
+
+@Composable
+private fun timelineMotionAllowed() = !panelOptions().eco && !LocalStudioReadOnly.current &&
+    !rememberReducedMotion() && !LocalWorkspacePaused.current
+
+@Composable
+private fun timelinePhase(): androidx.compose.runtime.FloatState {
+    val phase = remember { mutableFloatStateOf(0f) }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner) {
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                phase.floatValue = (withFrameNanos { it } % 2_400_000_000L) / 2_400_000_000f
+            }
+        }
+    }
+    return phase
+}
+
+private fun DrawScope.timelineLine(color: Color, x: Float, top: Float, bottom: Float, phase: Float?) {
+    if (bottom <= top) return
+    val stroke = 1.5.dp.toPx()
+    drawLine(color.copy(alpha = 0.5f), Offset(x, top), Offset(x, bottom), stroke)
+    if (phase == null) return
+    val length = minOf(18.dp.toPx(), size.height * 0.35f)
+    val head = (size.height + length) * phase
+    val start = maxOf(top, head - length)
+    val end = minOf(bottom, head)
+    if (end > start) drawLine(color.copy(alpha = 0.48f), Offset(x, start), Offset(x, end), stroke)
+}
 
 private fun DrawScope.drawStepNode(
     node: StepNode,
@@ -413,16 +458,14 @@ private fun DrawScope.drawStepNode(
     val fillAlpha = when (node) {
         StepNode.Waiting -> 0.16f
         StepNode.Active -> 0.12f
-        StepNode.Rejected -> 0.10f
+        StepNode.Rejected, StepNode.Failed -> 0.20f
         StepNode.Done -> 0.14f
     }
-    drawCircle(accent.copy(alpha = fillAlpha), radius, at)
+    drawCircle(accent.copy(alpha = fillAlpha + 0.06f), radius, at)
     val ring = Stroke(width = 1.1.dp.toPx())
     val ringAlpha = when (node) {
-        StepNode.Active -> 0.22f
-        StepNode.Waiting -> 0.60f
-        StepNode.Rejected -> 0.45f
-        StepNode.Done -> 0.52f
+        StepNode.Active -> 0.48f
+        else -> 0.82f
     }
     drawCircle(accent.copy(alpha = ringAlpha), radius, at, style = ring)
     val stroke = 1.45.dp.toPx()
@@ -434,7 +477,7 @@ private fun DrawScope.drawStepNode(
             drawArc(accent, -70f + 360f * turn, 165f, false, topLeft, arcSize, style = arcStroke)
             drawArc(secondaryAccent.copy(alpha = 0.85f), 115f + 360f * turn, 95f, false, topLeft, arcSize, style = arcStroke)
         }
-        StepNode.Waiting -> {
+        StepNode.Waiting, StepNode.Failed -> {
             val top = 2.4.dp.toPx()
             val mid = 0.4.dp.toPx()
             val dot = 2.3.dp.toPx()
@@ -470,26 +513,22 @@ internal fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>, project: St
     return null
 }
 
-private fun Modifier.timelineBranch(rail: Color, above: Boolean, below: Boolean, outer: Boolean) =
+private fun Modifier.timelineBranch(rail: Color, above: Boolean, below: Boolean, dispatch: Boolean) =
     drawBehind {
-        val x = stepRailX(if (outer) 16.dp else 0.dp)
-        val y = minOf(center.y, (if (outer) 32.dp else 24.dp).toPx())
+        val x = stepRailX()
+        val y = minOf(center.y, 24.dp.toPx())
         val point = Offset(x, y)
         val stroke = 1.5.dp.toPx()
         if (above) drawLine(rail, Offset(x, 0f), point, stroke)
         if (below) drawLine(rail, point, Offset(x, size.height), stroke)
-        val dx = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) -10.dp else 10.dp
+        val length = if (dispatch) 18.dp else 10.dp
+        val dx = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) -length else length
         drawLine(rail, point, Offset(x + dx.toPx(), y), stroke)
-        drawCircle(rail, 3.dp.toPx(), point)
+        if (!dispatch) drawCircle(rail.copy(alpha = 0.95f), 3.dp.toPx(), point)
     }.padding(start = 30.dp)
 
-internal fun Modifier.stepTimeline(item: ChatFeedItem, rail: Color): Modifier {
-    val lineColor = rail.copy(alpha = 0.18f)
-    if (item is ChatFeedItem.User) {
-        return if (item.connectedAbove || item.connectedBelow)
-            timelineBranch(lineColor, item.connectedAbove, item.connectedBelow, outer = true)
-        else this
-    }
+@Composable
+internal fun Modifier.stepTimeline(item: ChatFeedItem): Modifier {
     val footer = item is ChatFeedItem.AssistantFooter
     val end = when (item) {
         is ChatFeedItem.AssistantBlock -> item.timelineEnd ?: return this
@@ -497,6 +536,11 @@ internal fun Modifier.stepTimeline(item: ChatFeedItem, rail: Color): Modifier {
         else -> return this
     }
     val block = (item as? ChatFeedItem.AssistantBlock)?.block
+    val state = if (item is ChatFeedItem.AssistantFooter && item.message.isStreaming) StepNode.Active
+        else stepState(block)
+    val accent = timelineAccent(state)
+    val phase = if (state == StepNode.Active && timelineMotionAllowed()) timelinePhase() else null
+    val lineColor = accent.copy(alpha = 0.5f)
     val thought = block is MarkdownBlock.AgentThought
     val branch = thought || block is MarkdownBlock.AgentTool
     return drawBehind {
@@ -509,11 +553,11 @@ internal fun Modifier.stepTimeline(item: ChatFeedItem, rail: Color): Modifier {
             else -> y
         }
         val stroke = 1.5.dp.toPx()
-        drawLine(lineColor, Offset(x, 0f), Offset(x, bottom), stroke)
+        timelineLine(accent, x, 0f, bottom, phase?.floatValue)
         if (branch) {
             val dx = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) -10.dp.toPx() else 10.dp.toPx()
             drawLine(lineColor, Offset(x, y), Offset(x + dx, y), stroke)
-            drawCircle(lineColor, 3.dp.toPx(), Offset(x, y))
+            drawCircle(accent, 3.dp.toPx(), Offset(x, y))
         }
     }.padding(start = if (branch) 24.dp else 30.dp)
 }

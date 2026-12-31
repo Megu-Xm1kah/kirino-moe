@@ -6833,12 +6833,11 @@ private fun ChatFeedSection(
                         }
                     }
                     is ChatFeedItem.AssistantBlock -> {
-                        val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                         Box(
                             modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null)
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
-                                .stepTimeline(feedItem, rail)
+                                .stepTimeline(feedItem)
                                 .padding(vertical = 2.dp)
                         ) {
                             val isTool = viewModel != null && feedItem.block is MarkdownBlock.AgentTool
@@ -6878,13 +6877,12 @@ private fun ChatFeedSection(
                         )
                     }
                     is ChatFeedItem.AssistantFooter -> {
-                        val rail = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                         AssistantMessageFooter(
                             message = feedItem.message,
                             showStats = showMessageStats,
                             // fades in where the working row fades out (no pop-in at the end of a turn)
                             modifier = Modifier.animateItem(fadeInSpec = if (reducedMotion) null else tween(160), placementSpec = null, fadeOutSpec = null)
-                                .stepTimeline(feedItem, rail),
+                                .stepTimeline(feedItem),
                             isDevModeEnabled = isDevModeEnabled,
                             canRetry = !isReadOnlyChat,
                             onRetry = { targetMsg ->

@@ -109,9 +109,12 @@ internal fun WorkerMark(session: WorkerSession, worker: Conversation, diameter: 
     })
 }
 
+internal val summonBlue = Color(0xFF548BC4)
+private val callbackPurple = Color(0xFF9774BE)
+
 @Composable
 internal fun WorkerTimelineBadge(callback: Boolean, surface: Color) {
-    val accent = if (callback) Color(0xFF9774BE) else Color(0xFF548BC4)
+    val accent = if (callback) callbackPurple else summonBlue
     val fill = accent.copy(alpha = 0.16f).compositeOver(surface)
     Text(
         if (callback) L.components.messageBubble.callback else L.components.messageBubble.summon,
@@ -140,7 +143,7 @@ internal fun WorkerDetailsPill(surface: Color, onClick: (() -> Unit)? = null) {
     }
 }
 
-private val LocalDispatchTargets = compositionLocalOf<Set<String>> { emptySet() }
+internal val LocalDispatchTargets = compositionLocalOf<Set<String>> { emptySet() }
 
 internal fun dispatchTargets(steps: List<ChatFeedItem.AssistantBlock>): Set<String> =
     steps.mapNotNullTo(mutableSetOf()) { step ->
@@ -183,7 +186,7 @@ internal fun Modifier.workerTimelineNode(agent: AgentKind, callback: ChatFeedIte
     val incoming = callback != null
     val icon = rememberVectorPainter(if (incoming) callMerge else Icons.AutoMirrored.Filled.CallSplit)
     val surface = MaterialTheme.colorScheme.background
-    val tint = agent.accent().readableAccentOn(surface)
+    val tint = (if (incoming) callbackPurple else summonBlue).readableAccentOn(surface)
     val description = if (incoming) L.components.messageBubble.callbackAgent(agent.label())
         else "${L.components.chatMcp.chatPrompt} · ${agent.label()}"
     val node = semantics { contentDescription = description }.drawBehind {
@@ -192,11 +195,11 @@ internal fun Modifier.workerTimelineNode(agent: AgentKind, callback: ChatFeedIte
         val x = if (incoming) stepRailX(16.dp) else stepRailX() - direction * 30.dp.toPx()
         val y = minOf(center.y, (if (incoming) 32.dp else 24.dp).toPx())
         val centerPoint = Offset(x, y)
-        val rail = tint.copy(alpha = 0.25f)
+        val rail = tint.copy(alpha = 0.50f)
         val stroke = 1.5.dp.toPx()
         if (callback?.connectedAbove == true) drawLine(rail, Offset(x, 0f), centerPoint, stroke)
         if (callback?.connectedBelow == true) drawLine(rail, centerPoint, Offset(x, size.height), stroke)
-        drawLine(rail, centerPoint, Offset(x + direction * 18.dp.toPx(), y), stroke)
+        if (incoming) drawLine(rail, centerPoint, Offset(x + direction * 18.dp.toPx(), y), stroke)
         drawCircle(surface, 10.dp.toPx(), centerPoint)
         val side = 17.dp.toPx()
         translate(x - side / 2, y - side / 2) {
