@@ -1335,6 +1335,51 @@ object ChatMcp {
         return json(paged("chats", rows, args))
     }
 
+    private fun workerConfig(
+        vm: ChatViewModel, id: String, kind: AgentKind,
+        backend: ai.antigem.data.agent.AgentChatBackend?,
+        modelFallback: String? = null, effortFallback: String? = null
+    ): WorkerConfig {
+        val model = if (kind == AgentKind.AGY) modelFallback else
+            backend?.selectedModelId?.value?.takeIf { it.isNotBlank() } ?: modelFallback
+        val agy = if (kind == AgentKind.AGY && !model.isNullOrBlank())
+            vm.agyBackend.enabledModels.value.firstOrNull { it.id == model || it.key == model } else null
+        val effort = when (backend) {
+            is ai.antigem.data.agent.claude.ClaudeChatBackend -> backend.effort.value
+            is ai.antigem.data.agent.codex.CodexChatBackend -> backend.effort.value
+            is ai.antigem.data.agent.dsh.DshChatBackend -> backend.effort.value
+            is ai.antigem.data.agent.opencode.OpenCodeChatBackend -> backend.variant.value
+            else -> agy?.levelKey
+        }
+        val mode = when (backend) {
+            is ai.antigem.data.agent.opencode.OpenCodeChatBackend -> backend.agent.value
+            is ai.antigem.data.agent.claude.ClaudeChatBackend -> backend.permissionMode.value
+            is ai.antigem.data.agent.codex.CodexChatBackend, is ai.antigem.data.agent.dsh.DshChatBackend ->
+                if (backend.planMode.value) "plan" else "default"
+            else -> null
+        }
+        return WorkerConfig(
+            model = model?.takeIf { it.isNotBlank() },
+            effort = effort?.takeIf { it.isNotBlank() } ?: effortFallback,
+            display = agy?.displayName ?: backend?.availableModels?.value?.firstOrNull { it.id == model }?.displayName,
+            mode = mode?.takeIf { it.isNotBlank() },
+            target = if (kind == AgentKind.DSH || vm.isBoxChatId(id, kind)) "cloud" else "phone"
+        )
+    }
+
+    internal fun liveWorkerConfig(vm: ChatViewModel, worker: Conversation): WorkerConfig {
+        val id = worker.id
+        val backend = when (worker.agent) {
+            AgentKind.CODEX -> codexOf(vm, id)
+            AgentKind.CLAUDE -> claudeOf(vm, id)
+            AgentKind.OPENCODE -> openCodeOf(vm, id)
+            AgentKind.DSH -> dshOf(vm, id)
+            else -> null
+        }
+        return workerConfig(vm, id, worker.agent, backend, worker.modelId,
+            if (worker.agent == AgentKind.CODEX && backend == null) vm.codexPrefs.effortOf(id) else null)
+    }
+
     private suspend fun prompt(vm: ChatViewModel, args: JSONObject): JSONObject {
         // a draft is evicted as soon as the real session is listed, also after a restart
         watchCreated(vm)
@@ -1363,6 +1408,8 @@ object ChatMcp {
         }
         // an empty chat keeps its model/effort/mode/workspace: re-apply what it was started with
         if (conv.agent != AgentKind.OPENCODE) vm.restoreDraftConfig(conv.id, conv.agent)
+        var config: WorkerConfig? = if (conv.agent == AgentKind.AGY)
+            workerConfig(vm, conv.id, conv.agent, null, vm.agyBackend.modelOfChat(conv.id)) else null
         val sent = JarvisDriver.send(
             conv.id, "${senderTag(from.agent, fromId)}\n$text", attachments,
             beforeSend = { backend ->
@@ -1373,6 +1420,7 @@ object ChatMcp {
                 if (conv.agent == AgentKind.CLAUDE) {
                     vm.restoreDraftConfig(conv.id, conv.agent, backend as? ai.antigem.data.agent.claude.ClaudeChatBackend)
                 }
+                config = workerConfig(vm, conv.id, conv.agent, backend)
             }
         )
         val failure = sent.exceptionOrNull()
@@ -1386,8 +1434,10 @@ object ChatMcp {
         }
         // the agent answers in that chat, whether or not the user is looking at it
         await(1_500) { JarvisDriver.isBusy(conv.id) }
-        if (replyTo != null) watchCallback(vm, conv.id, replyTo)
+        val dispatch = (config ?: WorkerConfig()).asDispatch("chat_prompt")
+        if (replyTo != null) watchCallback(vm, conv.id, replyTo, dispatch)
         return json(row(vm, conv).apply {
+            put("dispatch", dispatch)
             put("sent", true)
             put("busy", JarvisDriver.isBusy(conv.id))
             put("on_screen", conv.id == vm.currentConversation.value?.id)
@@ -1516,7 +1566,18 @@ object ChatMcp {
                 ai.antigem.data.preferences.SummonedChatLinks.link(parentId, chatId)
             }
             if (sendsText) prompted.add(chatId)
-            if (sendsText && replyTo != null) watchCallback(vm, chatId, replyTo)
+            // create() retains the exact backend it configured, including profile defaults.
+            val backend = when (agent) {
+                AgentKind.CLAUDE -> JarvisDriver.claudeOf(chatId)
+                AgentKind.CODEX -> JarvisDriver.codexOf(chatId) ?: JarvisDriver.codexOf(resolveId(chatId))
+                AgentKind.DSH -> JarvisDriver.dshOf(chatId)
+                AgentKind.OPENCODE -> JarvisDriver.openCodeOf(chatId)
+                else -> null
+            }
+            val dispatch = workerConfig(vm, chatId, agent, backend,
+                if (agent == AgentKind.AGY) vm.agyBackend.modelOfChat(chatId) else args.optString("model"),
+                effort).asDispatch("chat_new")
+            if (sendsText && replyTo != null) watchCallback(vm, chatId, replyTo, dispatch)
             val listed = vm.listedConversations.value.firstOrNull { it.id == chatId }
             // the cached row keeps what was asked for (workspace, model), so chat_list shows it before the list syncs
             val conv = listed
@@ -1559,6 +1620,7 @@ object ChatMcp {
                 ai.antigem.data.chat.PendingChatDrafts.remove(chatId)
             }
             return json(row(vm, conv).apply {
+                put("dispatch", dispatch)
                 put("started", true)
                 put("parent", parentId)
                 put("on_screen", chatId == vm.currentConversation.value?.id)
@@ -1979,7 +2041,7 @@ object ChatMcp {
     }
 
     /** Watches [target] and, when it settles, prompts [replyTo] with what happened. One callback per watch. */
-    private fun watchCallback(vm: ChatViewModel, target: String, replyTo: String) {
+    private fun watchCallback(vm: ChatViewModel, target: String, replyTo: String, dispatch: JSONObject) {
         val token = watchSeq.incrementAndGet()
         // registration, ownership and the guard all use the canonical key under one lock: a remap cannot split them
         synchronized(aliasLock) {
@@ -2002,7 +2064,7 @@ object ChatMcp {
                 keepGuard(key)
             }
             try {
-                watchLoop(vm, target, replyTo, token, guard)
+                watchLoop(vm, target, replyTo, token, guard, dispatch)
             } finally {
                 // the pair key may have moved with a remap: the token identifies this watch, not the key
                 synchronized(aliasLock) {
@@ -2014,7 +2076,7 @@ object ChatMcp {
     }
 
     private suspend fun watchLoop(
-        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, token: Long, guard: CallbackGuard
+        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, token: Long, guard: CallbackGuard, dispatch: JSONObject
     ) {
         val start = System.currentTimeMillis()
         var sawTurn = false
@@ -2051,13 +2113,13 @@ object ChatMcp {
             val elapsed = System.currentTimeMillis() - start
             // a turn seen working, then not running for the whole grace: its end. A turn that ended before a poll: the grace below.
             val settledFor = notRunningSince?.let { System.currentTimeMillis() - it }
-            if (settledFor != null && settledFor >= CALLBACK_GRACE_MS) { deliverCallback(vm, target, replyTo, timedOut = false, token, guard); return }
+            if (settledFor != null && settledFor >= CALLBACK_GRACE_MS) { deliverCallback(vm, target, replyTo, timedOut = false, token, guard, dispatch); return }
             if (!sawTurn && elapsed >= CALLBACK_GRACE_MS) {
                 // a chat the list does not know yet may still be starting: give its first turn a minute
                 val listed = vm.allConversations.value.any { it.id == target }
-                if (listed || elapsed >= CALLBACK_START_MS) { deliverCallback(vm, target, replyTo, timedOut = false, token, guard); return }
+                if (listed || elapsed >= CALLBACK_START_MS) { deliverCallback(vm, target, replyTo, timedOut = false, token, guard, dispatch); return }
             }
-            if (elapsed >= CALLBACK_TIMEOUT_MS) { deliverCallback(vm, target, replyTo, timedOut = true, token, guard); return }
+            if (elapsed >= CALLBACK_TIMEOUT_MS) { deliverCallback(vm, target, replyTo, timedOut = true, token, guard, dispatch); return }
             delay(CALLBACK_POLL_MS)
         }
     }
@@ -2068,7 +2130,7 @@ object ChatMcp {
 
     /** Sends one compact callback prompt into [replyTo], unless that would answer a callback with a callback. */
     private suspend fun deliverCallback(
-        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard
+        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard, dispatch: JSONObject
     ) {
         var retries = 0
         var waitedForIdle = false
@@ -2081,7 +2143,7 @@ object ChatMcp {
                 if (watches[key] != token) return
                 Delivery(target, replyTo, callbackGuards[key] ?: guard)
             }
-            val prompt = callbackPrompt(vm, start.target, start.replyTo, timedOut)
+            val prompt = callbackPrompt(vm, start.target, start.replyTo, timedOut, dispatch)
             // take the canonical guard first, then validate the pair and check delivery rules in one aliasLock section
             val outcome = start.guard.lock.withLock {
                 deliverCallbackLocked(rawTarget, rawReplyTo, start, token, prompt)
@@ -2130,7 +2192,7 @@ object ChatMcp {
         return match?.displayName?.takeIf { it.isNotBlank() } ?: trimmed
     }
 
-    private suspend fun callbackPrompt(vm: ChatViewModel, rawTarget: String, replyTo: String, timedOut: Boolean): CallbackPrompt {
+    private suspend fun callbackPrompt(vm: ChatViewModel, rawTarget: String, replyTo: String, timedOut: Boolean, dispatch: JSONObject): CallbackPrompt {
         val target = resolveId(rawTarget)
         val state = stateOf(vm, target)
         val conv = vm.allConversations.value.firstOrNull { it.id == target } ?: created[target]
@@ -2145,14 +2207,6 @@ object ChatMcp {
         val lastAssistant = messages.lastOrNull { it.role == MessageRole.ASSISTANT }
         val rawModel = replyMessage?.tokenUsage?.model?.takeIf { it.isNotBlank() } ?: replyMessage?.modelId
         val model = rawModel?.let { resolveCallbackModel(vm, agent, it) }
-        // A live setting at delivery, never evidence of the effort used by an older reply.
-        val configuredEffort = when (agent) {
-            AgentKind.CLAUDE -> claudeOf(vm, target)?.effort?.value
-            AgentKind.CODEX -> vm.codexPrefs.effortOf(target)?.takeIf { it.isNotBlank() }
-            AgentKind.DSH -> dshOf(vm, target)?.effort?.value
-            AgentKind.OPENCODE -> openCodeOf(vm, target)?.variant?.value
-            else -> null
-        }
         val waiting = waitingJson(vm, target)
         // the same settle/waiting state is not reported twice: status, waits, reply and the turn that produced them
         val identity = buildString {
@@ -2177,7 +2231,9 @@ object ChatMcp {
             if (state.optBoolean("busy")) append(" (busy)")
             val metadata = JSONObject().apply {
                 if (!model.isNullOrBlank()) put("model", model)
-                if (!configuredEffort.isNullOrBlank()) put("configured_effort", configuredEffort)
+                put("dispatch", dispatch)
+                dispatch.optString("effort").takeIf { it.isNotBlank() }?.let { put("configured_effort", it) }
+                replyMessage?.id?.let { put("reply_id", it) }
             }
             if (metadata.length() > 0) append("\nworker: ").append(metadata)
             if (waiting.length() > 0) {

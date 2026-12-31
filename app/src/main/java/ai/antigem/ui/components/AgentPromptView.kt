@@ -50,7 +50,9 @@ internal data class AgentPromptView(
     val replyTruncated: Boolean = false,
     val errorKind: String? = null,
     val workerModel: String? = null,
-    val configuredEffort: String? = null
+    val configuredEffort: String? = null,
+    val dispatch: WorkerDispatch? = null,
+    val replyId: String? = null
 )
 
 // "[from codex chat 1234-…]" at the very start; the rest is the prompt. Only a known harness and a
@@ -177,7 +179,9 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
         replyTruncated = truncated,
         errorKind = errorKind,
         workerModel = worker?.workerField("model"),
-        configuredEffort = worker?.workerField("configured_effort")
+        configuredEffort = worker?.workerField("configured_effort"),
+        dispatch = worker?.workerDispatch(),
+        replyId = worker?.workerField("reply_id")
     )
 }
 

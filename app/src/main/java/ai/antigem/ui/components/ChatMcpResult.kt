@@ -1,6 +1,7 @@
 package ai.antigem.ui.components
 
 import ai.antigem.domain.model.ToolCall
+import ai.antigem.data.chat.WorkerConfig
 import ai.antigem.i18n.L
 import kotlinx.serialization.json.*
 
@@ -52,6 +53,31 @@ internal fun chatMcpResult(call: ToolCall): JsonObject? {
 }
 
 private val chatIdPattern = Regex("[a-zA-Z0-9][a-zA-Z0-9_-]{7,127}")
+
+internal data class WorkerDispatch(val event: String, val action: String, val config: WorkerConfig)
+
+internal fun JsonObject.workerDispatch(): WorkerDispatch? {
+    val record = this["dispatch"] as? JsonObject ?: return null
+    if (record["version"] != JsonPrimitive(1)) return null
+    fun field(key: String) = record.string(key)?.trim()?.takeIf {
+        it.length in 1..512 && it.none(Char::isISOControl)
+    }
+    val event = field("event")?.takeIf(chatIdPattern::matches) ?: return null
+    val action = field("action")?.takeIf { it == "chat_new" || it == "chat_prompt" } ?: return null
+    return WorkerDispatch(event, action, WorkerConfig(
+        model = field("model"), effort = field("effort"), display = field("display"),
+        mode = field("mode"), target = field("target")?.takeIf { it == "phone" || it == "cloud" }
+    ))
+}
+
+internal fun workerDispatchOf(call: ToolCall): Pair<String, WorkerDispatch>? {
+    val action = chatMcpAction(call) ?: return null
+    if (action != ChatMcpAction.CHAT_NEW && action != ChatMcpAction.CHAT_PROMPT) return null
+    val result = chatMcpResult(call) ?: return null
+    val target = result.target(action) ?: return null
+    val event = result.workerDispatch()?.takeIf { it.action == action.name.lowercase() } ?: return null
+    return target to event
+}
 
 private fun JsonObject.target(action: ChatMcpAction): String? {
     val id = string(action.targetField ?: return null) ?: return null
