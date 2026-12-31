@@ -125,6 +125,13 @@ private data class ShellToken(val text: String, val quoted: Boolean)
 /** Header only. Never use this abbreviated text for approval, copying or execution. */
 internal fun shellCardLabel(command: String): String = shellCardLabelInternal(command, depth = 0)
 
+/** A single literal command's arguments, or null for a compound shell invocation. */
+internal fun singleShellWords(command: String): List<String>? {
+    val segments = splitShellSegments(command)
+    if (segments.size > 1) return null
+    return segments.firstOrNull()?.let { tokenizeShellSegment(it.text).map { token -> token.text } }.orEmpty()
+}
+
 private fun shellCardLabelInternal(command: String, depth: Int): String {
     val text = command.trim()
     if (text.isEmpty()) return "…"
