@@ -123,7 +123,9 @@ object BridgeInfo {
     private fun applyAgySnapshot(snapshot: JsonObject): Job? {
         val job = parseJob(snapshot)
         val cli = parseCli(snapshot)
-        val keepExisting = job?.running == true && "verified" !in snapshot && _agyCli.value != null
+        val previous = _agyCli.value
+        val keepExisting = job?.running == true && previous?.installed == true &&
+            ("verified" !in snapshot || !cli.installed)
         if (!keepExisting) _agyCli.value = cli
         val shown = _agyCli.value ?: cli
         _agyError.value = when {

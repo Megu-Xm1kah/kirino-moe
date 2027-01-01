@@ -6,8 +6,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -83,7 +86,7 @@ func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
 				m.versionMu.Lock()
 				cached := m.version
 				m.versionMu.Unlock()
-				if cached.version != "" {
+				if cached.version != "" && cachedBinaryPresent(m, cached) {
 					snapInstalled, snapPath, snapVersion = true, cached.path, cached.version
 				}
 			}
@@ -240,6 +243,21 @@ func (m *Manager) runJob(ctx context.Context, cancel context.CancelFunc, kind st
 }
 
 var loginCode = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]+$`)
+
+// cachedBinaryPresent is a cheap polling check: the cached target still exists
+// and, for a managed path, the current receipt still names its digest.
+func cachedBinaryPresent(m *Manager, cached cachedVersion) bool {
+	fi, err := os.Stat(cached.path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	rel, err := filepath.Rel(m.storeDir(), cached.path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return true
+	}
+	receipt, err := os.ReadFile(filepath.Join(m.storeDir(), "current"))
+	return err == nil && strings.EqualFold(strings.TrimSpace(string(receipt)), cached.digest)
+}
 
 // runAgyInstallJob is a variable so tests can fake install/update completion.
 var runAgyInstallJob = func(ctx context.Context, m *Manager) (bool, error) {

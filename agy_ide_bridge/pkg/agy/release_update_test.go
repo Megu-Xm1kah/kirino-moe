@@ -38,81 +38,194 @@ func testReleaseArchive(t *testing.T, binary string) ([]byte, string) {
 	return data.Bytes(), hex.EncodeToString(sum[:])
 }
 
-func TestInstallSkipsArchiveWhenVersionMatches(t *testing.T) {
-	t.Setenv("AGY_SHA512", "")
-	m := NewManager(t.TempDir(), t.TempDir(), "")
-	if err := os.MkdirAll(m.storeDir(), 0700); err != nil {
-		t.Fatal(err)
-	}
-	current := strings.Repeat("a", 128)
-	if err := os.WriteFile(filepath.Join(m.storeDir(), "current"), []byte(current), 0600); err != nil {
-		t.Fatal(err)
-	}
-	installedPath := filepath.Join(m.storeDir(), current, "agy")
-	m.version = cachedVersion{path: installedPath, digest: current, version: "1.6.7"}
-	manifestURL := manifestBase + releasePlatform() + ".json"
-	archiveURL := "https://storage.googleapis.com/antigravity-public/antigravity-cli/test.tar.gz"
-	archiveCalls := 0
-	oldGET := releaseGET
-	releaseGET = func(_ context.Context, url string) (io.ReadCloser, error) {
-		if url == manifestURL {
-			return io.NopCloser(strings.NewReader(fmt.Sprintf(
-				`{"version":"1.6.7","URL":%q,"SHA512":%q}`, archiveURL, strings.Repeat("c", 128)))), nil
-		}
-		archiveCalls++
-		return nil, errors.New("archive must not be downloaded when current")
-	}
-	t.Cleanup(func() { releaseGET = oldGET })
-
-	changed, err := m.install(context.Background())
-	if err != nil || changed || archiveCalls != 0 {
-		t.Fatalf("install current = changed %v, err %v, archive calls %d", changed, err, archiveCalls)
-	}
+type releaseFixture struct {
+	version       string
+	archive       []byte
+	archiveDigest string
+	archiveURL    string
+	manifestURL   string
+	archiveCalls  int
 }
 
-func TestInstallDownloadsWhenInstalledVersionDiffers(t *testing.T) {
-	t.Setenv("AGY_SHA512", "")
-	m := NewManager(t.TempDir(), t.TempDir(), "")
-	if err := os.MkdirAll(m.storeDir(), 0700); err != nil {
-		t.Fatal(err)
+func newReleaseFixture(t *testing.T, version, binary string) *releaseFixture {
+	t.Helper()
+	archive, digest := testReleaseArchive(t, binary)
+	f := &releaseFixture{
+		version: version, archive: archive, archiveDigest: digest,
+		manifestURL: manifestBase + releasePlatform() + ".json",
+		archiveURL:  "https://storage.googleapis.com/antigravity-public/antigravity-cli/test.tar.gz",
 	}
-	oldDigest := strings.Repeat("b", 128)
-	if err := os.WriteFile(filepath.Join(m.storeDir(), "current"), []byte(oldDigest), 0600); err != nil {
-		t.Fatal(err)
-	}
-	installedPath := filepath.Join(m.storeDir(), oldDigest, "agy")
-	m.version = cachedVersion{path: installedPath, digest: oldDigest, version: "1.6.6"}
-	archive, archiveDigest := testReleaseArchive(t, "newbinary")
-	manifestURL := manifestBase + releasePlatform() + ".json"
-	archiveURL := "https://storage.googleapis.com/antigravity-public/antigravity-cli/test.tar.gz"
-	archiveCalls := 0
 	oldGET := releaseGET
 	releaseGET = func(_ context.Context, url string) (io.ReadCloser, error) {
 		switch url {
-		case manifestURL:
+		case f.manifestURL:
 			return io.NopCloser(strings.NewReader(fmt.Sprintf(
-				`{"version":"1.6.7","URL":%q,"SHA512":%q}`, archiveURL, archiveDigest))), nil
-		case archiveURL:
-			archiveCalls++
-			return io.NopCloser(bytes.NewReader(archive)), nil
+				`{"version":%q,"URL":%q,"SHA512":%q}`, f.version, f.archiveURL, f.archiveDigest))), nil
+		case f.archiveURL:
+			f.archiveCalls++
+			return io.NopCloser(bytes.NewReader(f.archive)), nil
 		default:
 			return nil, errors.New("unexpected URL: " + url)
 		}
 	}
 	t.Cleanup(func() { releaseGET = oldGET })
+	return f
+}
+
+func releaseBinaryDigest(binary string) string {
+	sum := sha512.Sum512([]byte(binary))
+	return hex.EncodeToString(sum[:])
+}
+
+func TestInstallSkipsArchiveWhenReleaseCurrent(t *testing.T) {
+	t.Setenv("AGY_SHA512", "")
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	f := newReleaseFixture(t, "1.6.7", "binary-v1")
 
 	changed, err := m.install(context.Background())
-	if err != nil || !changed || archiveCalls != 1 {
-		t.Fatalf("install changed = changed %v, err %v, archive calls %d", changed, err, archiveCalls)
+	if err != nil || !changed || f.archiveCalls != 1 {
+		t.Fatalf("first install = changed %v, err %v, archive calls %d", changed, err, f.archiveCalls)
 	}
-	sum := sha512.Sum512([]byte("newbinary"))
-	binaryDigest := hex.EncodeToString(sum[:])
-	receipt, err := os.ReadFile(filepath.Join(m.storeDir(), "current"))
-	if err != nil || string(receipt) != binaryDigest {
-		t.Fatalf("receipt = %q, %v, want %s", receipt, err, binaryDigest)
+	meta, ok := readReleaseMetadata(m.releaseMetadataPath())
+	if !ok || meta.Version != "1.6.7" || meta.ArchiveSHA512 != f.archiveDigest ||
+		meta.BinarySHA512 != releaseBinaryDigest("binary-v1") {
+		t.Fatalf("release metadata = %+v, ok=%v", meta, ok)
 	}
-	if data, err := os.ReadFile(filepath.Join(m.storeDir(), binaryDigest, "agy")); err != nil || string(data) != "newbinary" {
-		t.Fatalf("installed binary = %q, %v", data, err)
+	if fi, err := os.Stat(m.releaseMetadataPath()); err != nil || fi.Mode().Perm() != 0600 {
+		t.Fatalf("release metadata file = %v, %v", fi, err)
+	}
+	changed, err = m.install(context.Background())
+	if err != nil || changed || f.archiveCalls != 1 {
+		t.Fatalf("current install = changed %v, err %v, archive calls %d", changed, err, f.archiveCalls)
+	}
+}
+
+func TestInstallDoesNotSkipBrokenManagedStore(t *testing.T) {
+	t.Setenv("AGY_SHA512", "")
+	tests := []struct {
+		name   string
+		broken func(t *testing.T, m *Manager, meta releaseMetadata)
+		fail   bool
+	}{
+		{
+			name: "missing binary",
+			broken: func(t *testing.T, m *Manager, meta releaseMetadata) {
+				if err := os.Remove(filepath.Join(m.storeDir(), meta.BinarySHA512, "agy")); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "corrupt binary",
+			broken: func(t *testing.T, m *Manager, meta releaseMetadata) {
+				path := filepath.Join(m.storeDir(), meta.BinarySHA512, "agy")
+				if err := os.WriteFile(path, []byte("tampered"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			},
+			fail: true,
+		},
+		{
+			name: "missing release metadata",
+			broken: func(t *testing.T, m *Manager, meta releaseMetadata) {
+				if err := os.Remove(m.releaseMetadataPath()); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "missing receipt",
+			broken: func(t *testing.T, m *Manager, meta releaseMetadata) {
+				if err := os.Remove(filepath.Join(m.storeDir(), "current")); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "invalid receipt",
+			broken: func(t *testing.T, m *Manager, meta releaseMetadata) {
+				if err := os.WriteFile(filepath.Join(m.storeDir(), "current"), []byte("not-a-digest"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager(t.TempDir(), t.TempDir(), "")
+			f := newReleaseFixture(t, "1.6.7", "binary-v1")
+			if changed, err := m.install(context.Background()); err != nil || !changed {
+				t.Fatalf("initial install = changed %v, err %v", changed, err)
+			}
+			meta, ok := readReleaseMetadata(m.releaseMetadataPath())
+			if !ok {
+				t.Fatal("initial install wrote no metadata")
+			}
+			tc.broken(t, m, meta)
+			changed, err := m.install(context.Background())
+			if f.archiveCalls != 2 {
+				t.Fatalf("archive calls = %d, want re-download", f.archiveCalls)
+			}
+			if tc.fail {
+				if err == nil || !strings.Contains(err.Error(), "modified") || changed {
+					t.Fatalf("corrupt binary install = changed %v, err %v", changed, err)
+				}
+				return
+			}
+			if err != nil || !changed {
+				t.Fatalf("repair install = changed %v, err %v", changed, err)
+			}
+			if _, ok := readReleaseMetadata(m.releaseMetadataPath()); !ok {
+				t.Fatal("repair install did not rewrite metadata")
+			}
+		})
+	}
+}
+
+func TestInstallUpdatesWhenVersionDiffers(t *testing.T) {
+	t.Setenv("AGY_SHA512", "")
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	f := newReleaseFixture(t, "1.6.6", "binary-v1")
+	if changed, err := m.install(context.Background()); err != nil || !changed {
+		t.Fatalf("install 1.6.6 = changed %v, err %v", changed, err)
+	}
+	f.version = "1.6.7"
+	f.archive, f.archiveDigest = testReleaseArchive(t, "binary-v2")
+	changed, err := m.install(context.Background())
+	if err != nil || !changed || f.archiveCalls != 2 {
+		t.Fatalf("install 1.6.7 = changed %v, err %v, archive calls %d", changed, err, f.archiveCalls)
+	}
+	meta, ok := readReleaseMetadata(m.releaseMetadataPath())
+	if !ok || meta.Version != "1.6.7" || meta.ArchiveSHA512 != f.archiveDigest ||
+		meta.BinarySHA512 != releaseBinaryDigest("binary-v2") {
+		t.Fatalf("updated metadata = %+v, ok=%v", meta, ok)
+	}
+	changed, err = m.install(context.Background())
+	if err != nil || changed || f.archiveCalls != 2 {
+		t.Fatalf("current 1.6.7 install = changed %v, err %v, archive calls %d", changed, err, f.archiveCalls)
+	}
+}
+
+func TestInstallUpdatesWhenSameVersionHasNewArchiveDigest(t *testing.T) {
+	t.Setenv("AGY_SHA512", "")
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	f := newReleaseFixture(t, "1.6.7", "binary-v1")
+	if changed, err := m.install(context.Background()); err != nil || !changed {
+		t.Fatalf("install v1 = changed %v, err %v", changed, err)
+	}
+	f.archive, f.archiveDigest = testReleaseArchive(t, "binary-v2")
+	changed, err := m.install(context.Background())
+	if err != nil || !changed || f.archiveCalls != 2 {
+		t.Fatalf("install changed manifest = changed %v, err %v, archive calls %d", changed, err, f.archiveCalls)
+	}
+	meta, ok := readReleaseMetadata(m.releaseMetadataPath())
+	if !ok || meta.ArchiveSHA512 != f.archiveDigest ||
+		meta.BinarySHA512 != releaseBinaryDigest("binary-v2") {
+		t.Fatalf("metadata after changed manifest = %+v, ok=%v", meta, ok)
+	}
+	changed, err = m.install(context.Background())
+	if err != nil || changed || f.archiveCalls != 2 {
+		t.Fatalf("repeat install = changed %v, err %v, archive calls %d", changed, err, f.archiveCalls)
 	}
 }
 
@@ -175,6 +288,39 @@ func TestRunJobLoginAndLogoutStillStopAndClearOnSuccess(t *testing.T) {
 				t.Fatalf("%s job = %+v", kind, m.job)
 			}
 		})
+	}
+}
+
+func TestCliPollRunningJobUnknownSnapshotChecksManagedTarget(t *testing.T) {
+	t.Setenv("AGY_SHA512", "")
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	digest := strings.Repeat("a", 128)
+	target := filepath.Join(m.storeDir(), digest, "agy")
+	m.version = cachedVersion{path: target, digest: digest, version: "9.9.9"}
+	m.cliMu.Lock()
+	m.job = cliJob{ID: "job-1", Kind: "update", Running: true, ExitCode: -1}
+	m.cliMu.Unlock()
+	get := func() string {
+		w := httptest.NewRecorder()
+		m.ServeHTTP(w, httptest.NewRequest("GET", "/api/agy/cli?id=job-1", nil))
+		return w.Body.String()
+	}
+	if body := get(); strings.Contains(body, `"installed":true`) || strings.Contains(body, `"version":"9.9.9"`) {
+		t.Fatalf("missing managed target reported installed: %s", body)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("fixture"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.storeDir(), "current"), []byte(digest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	body := get()
+	if !strings.Contains(body, `"installed":true`) || !strings.Contains(body, `"version":"9.9.9"`) ||
+		!strings.Contains(body, `"path":"`+target+`"`) {
+		t.Fatalf("present managed target not reported: %s", body)
 	}
 }
 
