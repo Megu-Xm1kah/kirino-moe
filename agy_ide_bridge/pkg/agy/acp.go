@@ -93,6 +93,7 @@ type session struct {
 	changed     chan struct{}
 	truncated   bool
 	turnDone    chan struct{}
+	tracking    turnTracking
 	mu          sync.Mutex
 
 	info       cloudmcp.Session
@@ -130,6 +131,7 @@ func (s *session) processGone(gen int64) {
 	}
 	if s.busy {
 		s.lastErr = "agy exited"
+		s.tracking.active = 0
 		s.emitLocked("exit", s.lastErr)
 	}
 	s.busy = false
@@ -690,6 +692,10 @@ func (m *Manager) Prompt(ctx context.Context, id, text string) error {
 	return m.prompt(ctx, id, text, []any{map[string]string{"type": "text", "text": text}}, false)
 }
 func (m *Manager) prompt(ctx context.Context, id, text string, blocks []any, steer bool) error {
+	return m.submitPrompt(ctx, id, text, blocks, steer, nil)
+}
+
+func (m *Manager) submitPrompt(ctx context.Context, id, text string, blocks []any, steer bool, receipt *turnReceipt) error {
 	if !m.accountGate.TryRLock() {
 		return fmt.Errorf("agy: account change in progress")
 	}
@@ -699,6 +705,14 @@ func (m *Manager) prompt(ctx context.Context, id, text string, blocks []any, ste
 		return err
 	}
 	s := m.sessionFor(id)
+	if receipt != nil {
+		s.mu.Lock()
+		err = s.validateTicket(receipt)
+		s.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
 	if steer {
 		if err = m.interrupt(ctx, id, s); err != nil {
 			return err
@@ -713,12 +727,19 @@ func (m *Manager) prompt(ctx context.Context, id, text string, blocks []any, ste
 		s.mu.Unlock()
 		return fmt.Errorf("agy: session %s is already running a turn", id)
 	}
+	if receipt != nil {
+		if err := s.validateTicket(receipt); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+	}
 	s.busy = true
 	s.lastErr = ""
 	s.stopReason = ""
 	s.gen = proc.gen
 	s.appendChunkLocked("user", text)
 	s.emitLocked("prompt", blocks)
+	s.trackPrompt(receipt)
 	done := make(chan struct{})
 	s.turnDone = done
 	s.mu.Unlock()
@@ -733,6 +754,7 @@ func (m *Manager) prompt(ctx context.Context, id, text string, blocks []any, ste
 		s.openRole = ""
 		s.lastErr = err.Error()
 		s.emitLocked("error", s.lastErr)
+		s.tracking.active = 0
 		close(done)
 		s.mu.Unlock()
 		return err
@@ -769,6 +791,7 @@ func (m *Manager) finishPrompt(proc *process, s *session, ch <-chan rpcResult, c
 	}
 	s.stopReason = stop
 	s.emitLocked("done", map[string]string{"stopReason": stop, "error": lastErr})
+	s.trackDone()
 	if lastErr != "" && s.busy {
 		s.lastErr = lastErr
 	}
@@ -1110,9 +1133,15 @@ func (m *Manager) Cancel(ctx context.Context, id string) error {
 	if p == nil {
 		return errors.New("agy is not running")
 	}
-	if m.session(id) == nil {
+	s := m.session(id)
+	if s == nil {
 		return fmt.Errorf("agy: session %q not found", id)
 	}
+	s.mu.Lock()
+	s.tracking.active = 0
+	s.tracking.next++
+	s.tracking.floor = s.seq
+	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := m.notify(ctx, p, "session/cancel", map[string]string{"sessionId": id}); err != nil {
@@ -1242,6 +1271,7 @@ func (m *Manager) Close(ctx context.Context, id string) error {
 		s.messages = nil
 		s.closedMessages = 0
 		s.events = nil
+		s.tracking = turnTracking{}
 		s.eventBytes = 0
 		s.truncated = false
 		s.perms = map[string]*Permission{}

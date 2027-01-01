@@ -1,0 +1,119 @@
+package agy
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"gemini-server/pkg/cloudmcp"
+)
+
+func TestTrackedHTTPIdenticalTurnsAndReplay(t *testing.T) {
+	m, _ := newTestManager(t)
+	chat, err := m.New(context.Background(), cloudmcp.NewParams{Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, path, body string, ok bool) turnReceipt {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(method, "/sessions/"+chat.ID+"/"+path, strings.NewReader(body))
+		m.handleSession(w, r, strings.TrimPrefix(r.URL.Path, "/sessions/"))
+		var result struct {
+			Success bool
+			Turn    turnReceipt
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Success != ok {
+			t.Fatalf("%s %s: %s", method, path, w.Body)
+		}
+		return result.Turn
+	}
+	send := func() turnReceipt {
+		ticket := request("GET", "turns", "", true)
+		body := fmt.Sprintf(`{"scope":%q,"ticket":%d,"text":"hello"}`, ticket.Scope, ticket.Ticket)
+		receipt := request("POST", "turns/prompt", body, true)
+		if receipt.Prompt <= 0 || receipt.Ticket != ticket.Ticket || receipt.Scope != ticket.Scope || receipt.ID != chat.ID {
+			t.Fatal(receipt)
+		}
+		waitStatus(t, m, chat.ID, "idle")
+		request("POST", "turns/prompt", body, false)
+		return receipt
+	}
+	read := func(r turnReceipt, ok bool) turnReceipt {
+		return request("GET", fmt.Sprintf("turns?scope=%s&ticket=%d&prompt=%d", r.Scope, r.Ticket, r.Prompt), "", ok)
+	}
+	a, b := send(), send()
+	first, second := read(a, true), read(b, true)
+	if first.Reply != "echo: hello" || second.Reply != first.Reply || first.Done >= second.Prompt || first.Done <= first.Prompt || second.Done <= second.Prompt || first.Ticket == second.Ticket {
+		t.Fatalf("%+v %+v", first, second)
+	}
+	a.Ticket = b.Ticket
+	read(a, false)
+	if err := m.Cancel(context.Background(), chat.ID); err != nil {
+		t.Fatal(err)
+	}
+	read(b, false)
+	retried := send()
+	if retried.Prompt <= second.Done || read(retried, true).Reply != "echo: hello" {
+		t.Fatal("retry did not receive an independent interval")
+	}
+	m.invalidateTurns()
+	read(retried, false)
+	if request("GET", "turns", "", true).Scope == b.Scope {
+		t.Fatal("reused account scope")
+	}
+}
+
+func TestTrackedCompletionRequiresAnUnbrokenLiveInterval(t *testing.T) {
+	for _, fault := range []string{"cancel", "exit", "missing", "replay", "foreign", "error", "gap", "wrong-done", "no-done", "evicted"} {
+		t.Run(fault, func(t *testing.T) {
+			m := &Manager{sessions: map[string]*session{}}
+			s := m.sessionFor("chat")
+			r, err := s.ticket("chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.emitLocked("prompt", "same")
+			s.trackPrompt(&r)
+			if got, err := s.turnResult(r); err != nil || got.Done != 0 {
+				t.Fatal(got, err)
+			}
+			s.emitLocked("update", map[string]string{"sessionUpdate": "usage_update"})
+			if fault == "cancel" {
+				s.tracking.active = 0
+			}
+			if fault == "exit" {
+				s.emitLocked("exit", "stopped")
+			}
+			if fault == "foreign" {
+				s.emitLocked("prompt", "same")
+			}
+			if fault == "gap" {
+				s.seq++
+			}
+			if fault == "error" {
+				s.emitLocked("error", "failed")
+			}
+			s.emitLocked("done", map[string]string{"stopReason": "end_turn"})
+			s.trackDone()
+			switch fault {
+			case "evicted":
+				s.events = s.events[1:]
+			case "missing":
+				s.events = append(s.events[:1], s.events[2:]...)
+			case "replay":
+				s.events[1].turn = 0
+			case "wrong-done":
+				s.events[len(s.events)-1].turn++
+			case "no-done":
+				s.events = s.events[:len(s.events)-1]
+			}
+			if got, err := s.turnResult(r); err == nil {
+				t.Fatalf("accepted %s: %+v", fault, got)
+			}
+		})
+	}
+}

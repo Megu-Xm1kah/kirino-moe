@@ -136,6 +136,9 @@ func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	m.job = job
 	m.cliMu.Unlock()
+	if account {
+		m.invalidateTurns()
+	}
 	go func() {
 		if account {
 			defer m.accountGate.Unlock()

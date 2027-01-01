@@ -12,6 +12,7 @@ import (
 )
 
 type event struct {
+	turn          int64           // internal only, never populated by ACP history replay
 	Seq           int64           `json:"seq"`
 	Kind          string          `json:"kind"`
 	Data          json.RawMessage `json:"data"`
@@ -29,7 +30,7 @@ func (s *session) emitLocked(kind string, value any) {
 	s.seq++
 	// Only complete rows preceding the current message are safe to prepend
 	// when eviction leaves the client in the middle of a streamed chunk.
-	s.events = append(s.events, event{Seq: s.seq, Kind: kind, Data: data, HistoryBefore: s.closedMessages})
+	s.events = append(s.events, event{Seq: s.seq, Kind: kind, Data: data, HistoryBefore: s.closedMessages, turn: s.tracking.active})
 	s.eventBytes += len(data)
 	for len(s.events) > 1 && (len(s.events) > 8192 || s.eventBytes > 32<<20) {
 		s.eventBytes -= len(s.events[0].Data)
@@ -102,6 +103,8 @@ func parseCursor(raw string) (int64, error) {
 }
 
 type promptBody struct {
+	Scope       string            `json:"scope"`
+	Ticket      int64             `json:"ticket"`
 	Text        string            `json:"text"`
 	Attachments []json.RawMessage `json:"attachments"`
 }

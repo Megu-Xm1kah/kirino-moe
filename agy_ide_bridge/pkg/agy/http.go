@@ -389,7 +389,9 @@ func (m *Manager) handleSession(w http.ResponseWriter, r *http.Request, rest str
 		writeJSON(w, http.StatusOK, map[string]any{"success": true, "id": fork})
 	case action == "events" && r.Method == "GET":
 		m.eventsHTTP(ctx, w, r, id)
-	case (action == "prompt" || action == "steer") && r.Method == "POST":
+	case action == "turns" && r.Method == "GET":
+		m.turnsHTTP(w, r, id)
+	case (action == "prompt" || action == "steer" || action == "turns/prompt") && r.Method == "POST":
 		var body promptBody
 		if !readJSON(w, r, &body) {
 			return
@@ -399,8 +401,16 @@ func (m *Manager) handleSession(w http.ResponseWriter, r *http.Request, rest str
 			writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": err.Error()})
 			return
 		}
-		if err := m.prompt(ctx, id, body.Text, blocks, action == "steer"); err != nil {
+		var receipt *turnReceipt
+		if action == "turns/prompt" {
+			receipt = &turnReceipt{ID: id, Scope: body.Scope, Ticket: body.Ticket}
+		}
+		if err := m.submitPrompt(ctx, id, body.Text, blocks, action == "steer", receipt); err != nil {
 			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
+			return
+		}
+		if receipt != nil {
+			writeJSON(w, 200, map[string]any{"success": true, "turn": receipt})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
