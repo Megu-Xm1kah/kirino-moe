@@ -22,9 +22,10 @@ internal class AgyQueue {
     enum class Decision { WAIT, HOLD, SEND }
     // Identity distinguishes attempts even when a cancelled poll finishes after a retry.
     class Item(val host: String, val chat: String, val entry: QueuedMessage, val files: List<ChatAttachment>,
-               val phase: Phase = Phase.WAITING) {
+               val phase: Phase = Phase.WAITING, val turn: AgyQueuedTurn? = null) {
         fun matches(url: String, id: String) = host == url && chat == id
-        fun at(next: Phase) = Item(host, chat, entry, files, next)
+        fun at(next: Phase) = Item(host, chat, entry, files, next,
+            if (next == Phase.RETRY) turn?.retry() else turn)
         fun decide(status: WorkerStatus): Decision = when {
             phase != Phase.WAITING && phase != Phase.RETRY -> Decision.HOLD
             status.busy -> if (phase == Phase.RETRY) Decision.HOLD else Decision.WAIT
@@ -34,6 +35,18 @@ internal class AgyQueue {
     }
     private val items = MutableStateFlow<List<Item>>(emptyList())
     val state = items.asStateFlow()
+    private val stops = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, Long>()
+    fun generation(host: String, chat: String) = stops[host to chat] ?: 0L
+
+    @Synchronized fun stop(host: String, chat: String) {
+        stops[host to chat] = generation(host, chat) + 1
+        hold(host, chat)
+    }
+
+    @Synchronized fun admit(item: Item, generation: Long) {
+        check(generation == this.generation(item.host, item.chat)) { "AGY queue stopped before admission" }
+        enqueue(item)
+    }
 
     fun enqueue(item: Item) = items.update { it + item }
     fun head(item: Item) = items.value.firstOrNull { it.matches(item.host, item.chat) } === item
@@ -800,7 +813,7 @@ class AgyChatBackend(
     fun terminateInstance(conversationId: String) {
         if (isSavedHistory(conversationId)) return
         val host = AuthPreferences.currentBridgeHttpUrl
-        queue.hold(host, conversationId)
+        holdQueue(conversationId, host)
         launchOperation { client.pinned(host).cancel(conversationId).getOrThrow() }
     }
 
@@ -1032,6 +1045,7 @@ class AgyChatBackend(
 
     override fun deleteConversation(id: String) {
         if (isSavedHistory(id)) return
+        holdQueue(id, AuthPreferences.currentBridgeHttpUrl)
         launchOperation {
             if (!id.startsWith("draft-")) client.close(id).getOrThrow()
             // ACP close releases the live session. The CLI retains its transcript on disk.
@@ -1165,17 +1179,21 @@ class AgyChatBackend(
     private val queue = AgyQueue()
     internal fun hasQueued(host: String, id: String) = queue.state.value.any { it.matches(host, id) }
 
-    internal fun queueWorker(host: String, id: String, text: String, files: List<ChatAttachment>): String {
+    internal fun queueGeneration(host: String, id: String) = queue.generation(host, id)
+
+    internal fun queueWorker(host: String, id: String, text: String, files: List<ChatAttachment>,
+                             turn: AgyQueuedTurn?, generation: Long): String {
         backendScope.coroutineContext.ensureActive()
         check(host == AuthPreferences.currentBridgeHttpUrl && id.isNotBlank() &&
             !id.startsWith("draft-") && !isSavedHistory(id)) { "AGY queue requires a writable session on the same host" }
-        return enqueuePrompt(host, id, text, files)
+        return enqueuePrompt(host, id, text, files, turn, generation)
     }
 
-    private fun enqueuePrompt(host: String, id: String, text: String, files: List<ChatAttachment>): String {
+    private fun enqueuePrompt(host: String, id: String, text: String, files: List<ChatAttachment>,
+                              turn: AgyQueuedTurn? = null, generation: Long = queue.generation(host, id)): String {
         val entry = QueuedMessage(UUID.randomUUID().toString(), text, files.size, canSendNow = false)
-        val item = AgyQueue.Item(host, id, entry, files.toList())
-        queue.enqueue(item)
+        val item = AgyQueue.Item(host, id, entry, files.toList(), turn = turn)
+        queue.admit(item, generation)
         pollQueued(item)
         return entry.id
     }
@@ -1189,12 +1207,17 @@ class AgyChatBackend(
 
     private fun pollQueued(item: AgyQueue.Item) = launchOperation {
         var attempt = item
+        val generation = queue.generation(item.host, item.chat)
+        val turn = item.turn
+        fun valid() = generation == queue.generation(item.host, item.chat) &&
+            item.host == AuthPreferences.currentBridgeHttpUrl && !isSavedHistory(item.chat) &&
+            turn?.valid() != false
         try {
             val connection = client.pinned(item.host)
             while (item in queue.state.value) {
                 if (item.phase != AgyQueue.Phase.RETRY) delay(1000)
                 if (item !in queue.state.value) return@launchOperation
-                check(item.host == AuthPreferences.currentBridgeHttpUrl)
+                check(valid())
                 if (!queue.head(item) || sending?.id == item.chat) {
                     check(item.phase != AgyQueue.Phase.RETRY)
                     continue
@@ -1206,22 +1229,51 @@ class AgyChatBackend(
                     AgyQueue.Decision.HOLD -> error("AGY queue paused")
                     AgyQueue.Decision.SEND -> Unit
                 }
+                var accepted: AgyTurn? = null
+                var delivery: AgyDelivery? = null
                 mutations.withLock {
                     currentCoroutineContext().ensureActive()
-                    check(item.host == AuthPreferences.currentBridgeHttpUrl && !isSavedHistory(item.chat))
+                    check(valid())
                     if (!queue.head(item)) return@launchOperation
-                    connection.prompt(item.chat, item.entry.text, item.files) {
+                    val claim = {
+                        check(valid())
                         val claimed = queue.claim(item, AgyQueue.Phase.SENDING)
                         if (claimed != null) attempt = claimed
                         claimed != null
-                    }.getOrThrow()
+                    }
+                    if (turn == null) {
+                        connection.prompt(item.chat, item.entry.text, item.files, claim).getOrThrow()
+                    } else {
+                        val ticket = connection.ticket(item.chat)
+                        check(ticket.scope == turn.scope) { "AGY account or session changed" }
+                        delivery = turn.listener.start(item.entry.id)
+                        accepted = connection.trackedPrompt(ticket, item.entry.text, item.files, claim)
+                    }
                     queue.remove(attempt)
                     if (item.host == AuthPreferences.currentBridgeHttpUrl) recordBusy(item.chat, true)
+                }
+                // Never hold mutations across observation. This coroutine belongs to just this
+                // accepted attempt, even when another prompt for the same pair drains immediately.
+                val receipt = accepted
+                if (turn != null && receipt != null) {
+                    check(withTimeoutOrNull(2 * 60 * 60 * 1000L) {
+                        while (valid()) {
+                            val completed = connection.completion(receipt)
+                            if (completed != null) {
+                                if (valid() && turn.claimDelivery()) checkNotNull(delivery).deliver(connection, completed, ::valid)
+                                break
+                            }
+                            delay(1000)
+                        }
+                        true
+                    } == true) { "AGY callback timed out" }
                 }
                 return@launchOperation
             }
         } catch (e: Exception) {
             val active = attempt in queue.state.value
+            if (!active && turn != null && attempt.phase == AgyQueue.Phase.SENDING && valid() &&
+                e !is CancellationException) _conversationError.value = "AGY queued callback could not be verified or delivered."
             queue.hold(item.host, item.chat, attempt)
             if (e is CancellationException) throw e
             if (active && attached == item.chat && item.host == AuthPreferences.currentBridgeHttpUrl)
@@ -1229,7 +1281,7 @@ class AgyChatBackend(
         }
     }
 
-    internal fun holdQueue(id: String, host: String) = queue.hold(host, id)
+    internal fun holdQueue(id: String, host: String) = queue.stop(host, id)
     private fun visibleQueued(id: String): AgyQueue.Item? {
         val chat = currentConversation.value ?: return null
         return queue.state.value.find { it.entry.id == id && it.matches(AuthPreferences.currentBridgeHttpUrl, chat.id) }

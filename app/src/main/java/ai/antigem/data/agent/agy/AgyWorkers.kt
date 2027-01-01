@@ -10,18 +10,12 @@ import kotlinx.coroutines.*
 
 // A false result selects the ordinary immediate path. Refusal must never fall through to it.
 internal inline fun queueAgyIfNeeded(
-    busy: Boolean, pending: Boolean, box: Boolean, callback: Boolean,
+    busy: Boolean, pending: Boolean, box: Boolean,
     noinline onQueued: ((String) -> Unit)?, enqueue: () -> String
 ): Boolean {
     if (!busy && (onQueued == null || !pending)) return false
     checkNotNull(onQueued) { "AGY is busy. Wait for the turn to finish." }
     check(!box) { "Busy cloud AGY chats do not support queueing." }
-    // The bridge emits prompt and done separately. A transcript cursor plus matching text
-    // cannot distinguish a competing identical send between the cursor read and POST.
-    check(!callback) {
-        "Cannot queue reply_to: the phone AGY prompt acknowledgement lacks the accepted prompt event sequence. " +
-            "Nothing queued or sent. Wait for idle and an empty queue, or omit reply_to."
-    }
     onQueued(enqueue())
     return true
 }
@@ -197,20 +191,38 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
     }
 
     suspend fun send(id: String, prompt: String, files: List<ChatAttachment>,
-                     onQueued: ((String) -> Unit)? = null, callback: Boolean = false) {
+                     onQueued: ((String) -> Unit)? = null, callback: AgyQueueCallback? = null) {
         val t = writableTarget(id)
+        val generation = vm.agyBackend.queueGeneration(t.host, id)
         val busy = refresh(t).busy
         val pending = onQueued != null && !t.box && vm.agyBackend.hasQueued(t.host, id)
-        val queued = queueAgyIfNeeded(busy, pending, t.box, callback, onQueued) {
+        val queued = queueAgyIfNeeded(busy, pending, t.box, onQueued) {
+            val turn = callback?.let {
+                val connection = t.client()
+                val ticket = try {
+                    connection.ticket(id)
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    error("Cannot queue reply_to: phone AGY turn receipts unavailable. Update the bridge or omit reply_to.")
+                }
+                AgyQueuedTurn(ticket.scope, it.bind(connection)).also { bound -> check(bound.valid()) }
+            }
             currentCoroutineContext().ensureActive()
             check(t == writableTarget(id)) { "AGY session target changed" }
-            vm.agyBackend.queueWorker(t.host, id, prompt, files)
+            vm.agyBackend.queueWorker(t.host, id, prompt, files, turn, generation)
         }
         if (queued) return
         val client = t.client()
         client.prompt(id, prompt, files) {
             t == target(id) && (!t.box || vm.remoteAgyBackend.ownsBox(id, client.boxKey))
         }.getOrThrow()
+        publish(t, WorkerStatus("running", emptyList()))
+        watch(t)
+    }
+
+    fun observePhoneAdmission(id: String, host: String) {
+        val t = target(id)
+        if (t.box || t.host != host) return
         publish(t, WorkerStatus("running", emptyList()))
         watch(t)
     }

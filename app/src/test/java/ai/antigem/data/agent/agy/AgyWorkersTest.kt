@@ -6,7 +6,7 @@ import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.QueuedMessage
 
 class AgyWorkersTest {
-    @Test fun unownedCallbackNeverEnqueuesOrFallsThroughEvenBehindHeldIdenticalPrompt() {
+    @Test fun unsupportedBridgeNeverEnqueuesOrFallsThroughEvenBehindHeldIdenticalPrompt() {
         val queue = AgyQueue()
         var immediate = 0
         val receipts = mutableListOf<String>()
@@ -17,13 +17,14 @@ class AgyWorkersTest {
             }
             val before = queue.state.value
             val failure = runCatching {
-                if (!queueAgyIfNeeded(busy, before.isNotEmpty(), false, true, { receipts.add(it) }) {
+                if (!queueAgyIfNeeded(busy, before.isNotEmpty(), false, { receipts.add(it) }) {
+                    AgyTurn("chat", "", 0, 0, 0).ticketFor("chat")
                     queue.enqueue(queued("new"))
                     "new"
                 }) immediate++
             }.exceptionOrNull()
             assertTrue(failure is IllegalStateException)
-            assertTrue(failure?.message.orEmpty().contains("prompt event sequence"))
+            assertTrue(failure?.message.orEmpty().contains("ticket"))
             assertSame(before, queue.state.value)
         }
         assertEquals(0, immediate)
@@ -34,13 +35,55 @@ class AgyWorkersTest {
         val calls = mutableListOf<String>()
         val receipt: (String) -> Unit = { calls.add(it) }
         val insert = { calls.add("insert"); "item" }
-        assertFalse(queueAgyIfNeeded(false, false, false, true, receipt, insert))
-        assertFalse(queueAgyIfNeeded(false, true, false, true, null, insert))
-        assertTrue(runCatching { queueAgyIfNeeded(true, false, false, false, null, insert) }.isFailure)
-        assertTrue(runCatching { queueAgyIfNeeded(true, false, true, false, receipt, insert) }.isFailure)
+        assertFalse(queueAgyIfNeeded(false, false, false, receipt, insert))
+        assertFalse(queueAgyIfNeeded(false, true, false, null, insert))
+        assertTrue(runCatching { queueAgyIfNeeded(true, false, false, null, insert) }.isFailure)
+        assertTrue(runCatching { queueAgyIfNeeded(true, false, true, receipt, insert) }.isFailure)
         assertTrue(calls.isEmpty())
-        assertTrue(queueAgyIfNeeded(true, false, false, false, receipt, insert))
+        assertTrue(queueAgyIfNeeded(true, false, false, receipt, insert))
         assertEquals(listOf("insert", "item"), calls)
+    }
+
+    @Test fun identicalRepliesRequireTheirOwnAdmissionAndTerminalBoundary() {
+        val ticket = AgyTurn("chat", "a".repeat(32), 1, 0, 0).ticketFor("chat")
+        val first = ticket.acceptedBy(ticket.copy(prompt = 10))
+        val second = ticket.copy(ticket = 2, prompt = 20)
+        val one = first.copy(done = 12, reply = "same", replySeq = 11)
+        val two = second.copy(done = 22, reply = "same", replySeq = 21)
+        assertNull(first.completion(first))
+        assertEquals(two, second.completion(two))
+        assertEquals(one, first.completion(one))
+        for (bad in listOf(two, one.copy(ticket = 2), one.copy(id = "other"), one.copy(scope = "b".repeat(32)),
+            one.copy(done = 0), one.copy(replySeq = 9), one.copy(replySeq = 12))) {
+            assertTrue(runCatching { first.completion(bad) }.isFailure)
+        }
+        assertTrue(runCatching { ticket.acceptedBy(second) }.isFailure)
+    }
+
+    @Test fun stopInvalidatesAdmissionAndRetryHasIndependentDeliveryOwnership() {
+        val queue = AgyQueue()
+        val before = queue.generation("one", "chat")
+        var live = true
+        val listener = AgyTurnListener({ live }) { AgyDelivery { _, _, _ -> } }
+        val turn = AgyQueuedTurn("scope", listener)
+        val row = queued("first")
+        val item = AgyQueue.Item(row.host, row.chat, row.entry, row.files, turn = turn)
+        queue.admit(item, before)
+        queue.stop("one", "chat")
+        assertEquals(before, queue.generation("other", "chat"))
+        assertTrue(runCatching { queue.admit(queued("late"), before) }.isFailure)
+        assertNull(queue.claim(item, AgyQueue.Phase.SENDING))
+        val held = queue.state.value.single()
+        val retry = requireNotNull(queue.claim(held, AgyQueue.Phase.RETRY))
+        val attempt = requireNotNull(queue.claim(retry, AgyQueue.Phase.SENDING))
+        val renewed = requireNotNull(attempt.turn)
+        assertNotSame(turn, renewed)
+        assertTrue(renewed.claimDelivery())
+        assertFalse(renewed.claimDelivery())
+        val sibling = AgyQueuedTurn("scope", listener)
+        assertTrue(sibling.claimDelivery())
+        live = false
+        assertFalse(sibling.retry().claimDelivery())
     }
 
     @Test fun ambiguousOrMisleadingOptionsNeverGrantAccess() {

@@ -156,7 +156,7 @@ object JarvisDriver {
 
 
     /** The prompt carries the chat's own id, hidden, so it can name itself as a parent in chat_new. */
-    private fun identified(chatId: String, text: String): String =
+    internal fun identified(chatId: String, text: String): String =
         ai.antigem.data.remote.PromptExpansion.chatIdentity(chatId)?.let { "$text\n\n$it" } ?: text
 
     /**
@@ -173,7 +173,7 @@ object JarvisDriver {
         text: String,
         attachments: List<ChatAttachment>? = null,
         onAgyQueued: ((String) -> Unit)? = null,
-        expectsCallback: Boolean = false,
+        queuedCallback: ai.antigem.data.agent.agy.AgyQueueCallback? = null,
         beforeSend: (suspend (AgentChatBackend) -> Unit)? = null
     ): Result<Unit> = runCatching {
         val agent = agentOf(id)
@@ -227,7 +227,7 @@ object JarvisDriver {
                 beforeSend?.invoke(b)
                 deliver(b)
             }
-            AgentKind.AGY -> vm.agyWorkers.send(id, identified(id, text), atts, onAgyQueued, expectsCallback)
+            AgentKind.AGY -> vm.agyWorkers.send(id, identified(id, text), atts, onAgyQueued, queuedCallback)
             AgentKind.CODEX -> if (screenFree) {
                 beforeSend?.invoke(vm.codexBackendFor(id))
                 deliver(vm.codexBackendFor(id))

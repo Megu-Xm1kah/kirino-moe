@@ -195,6 +195,14 @@ class AuthPreferences(private val context: Context) {
          */
         @Volatile
         var pcOverride: PcOverride? = null
+            set(value) {
+                if (field?.pcId != value?.pcId || field?.bridgeUrl != value?.bridgeUrl) bridgeGeneration.incrementAndGet()
+                field = value
+            }
+
+        // A queued turn must notice even an away-and-back switch between polls.
+        private val bridgeGeneration = java.util.concurrent.atomic.AtomicLong()
+        internal val bridgeHostGeneration get() = bridgeGeneration.get()
 
         @Volatile
         private var storedSecurityToken: String = ""
@@ -268,7 +276,10 @@ class AuthPreferences(private val context: Context) {
 
         var currentBridgeHttpUrl: String
             get() = pcOverride?.bridgeUrl ?: storedBridgeHttpUrl
-            set(value) { storedBridgeHttpUrl = value }
+            set(value) {
+                if (pcOverride == null && storedBridgeHttpUrl != value) bridgeGeneration.incrementAndGet()
+                storedBridgeHttpUrl = value
+            }
 
         val currentBridgeWsUrl: String
             get() = toWsUrl(currentBridgeHttpUrl)

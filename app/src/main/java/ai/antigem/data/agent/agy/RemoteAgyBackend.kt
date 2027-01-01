@@ -439,6 +439,29 @@ class RemoteAgyClient private constructor(
 
     internal suspend fun loginStatus() = checked(answer(get("/cli/login")), "AGY login status unavailable")
 
+    private suspend fun turn(request: Request, allowed: () -> Boolean = { true }): AgyTurn {
+        val body = checked(answer(request, allowed), "AGY turn unavailable")
+        return DshJson.decodeFromString<AgyTurn>(body["turn"]?.toString() ?: error("Missing AGY turn receipt"))
+    }
+
+    internal suspend fun ticket(id: String): AgyTurn =
+        turn(get("/sessions/${enc(id)}/turns")).ticketFor(id)
+
+    internal suspend fun trackedPrompt(ticket: AgyTurn, text: String, files: List<ChatAttachment>,
+                                       allowed: () -> Boolean): AgyTurn {
+        val blocks = withContext(Dispatchers.IO) { acpAttachments(files) }
+        return ticket.acceptedBy(turn(post("/sessions/${enc(ticket.id)}/turns/prompt", buildJsonObject {
+            put("text", text)
+            put("attachments", blocks)
+            put("scope", ticket.scope)
+            put("ticket", ticket.ticket)
+        }), allowed))
+    }
+
+    internal suspend fun completion(receipt: AgyTurn): AgyTurn? = receipt.completion(turn(get(
+        "/sessions/${enc(receipt.id)}/turns?scope=${receipt.scope}&ticket=${receipt.ticket}&prompt=${receipt.prompt}"
+    )))
+
     suspend fun prompt(id: String, text: String, attachments: List<ChatAttachment> = emptyList(), allowed: () -> Boolean = { true }): Result<Unit> = runCatching {
         val blocks = withContext(Dispatchers.IO) { acpAttachments(attachments) }
         checked(answer(post("/sessions/${enc(id)}/prompt", buildJsonObject {
