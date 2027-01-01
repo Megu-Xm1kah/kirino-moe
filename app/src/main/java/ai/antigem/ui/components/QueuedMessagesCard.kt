@@ -50,11 +50,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -128,6 +128,22 @@ private fun formatQueuedDisplay(msg: QueuedMessage): QueuedDisplay {
     )
 }
 
+internal data class QueueSelection(
+    val receiver: String,
+    val showCallbacks: Boolean = false,
+    val expanded: Boolean = false
+) {
+    fun reconcile(target: String, aliases: Map<String, String>, messages: Int, callbacks: Int): QueueSelection {
+        // ChatMcp compresses alias chains. Re-resolve the previous ID after promotion too.
+        val sameChat = (aliases[receiver] ?: receiver) == target
+        return QueueSelection(
+            receiver = target,
+            showCallbacks = callbacks > 0 && (messages == 0 || (sameChat && showCallbacks)),
+            expanded = sameChat && expanded && (messages > 0 || callbacks > 0)
+        )
+    }
+}
+
 @Composable
 fun QueuedMessagesCard(
     receiver: String,
@@ -136,22 +152,23 @@ fun QueuedMessagesCard(
     onDelete: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val aliases by ChatMcp.workerAliases.collectAsStateWithLifecycle()
+    val target = aliases[receiver] ?: receiver
     val pending = if (receiver.isBlank() || receiver == "new") emptyList() else {
         val all by ChatMcp.pendingCallbacks.collectAsStateWithLifecycle()
-        val target = ChatMcp.resolveId(receiver)
-        all.values.filter { ChatMcp.resolveId(it.receiver) == target }
+        all.values.filter { (aliases[it.receiver] ?: it.receiver) == target }
     }
     if (messages.isEmpty() && pending.isEmpty()) return
 
-    val (callbacks, regular) = remember(receiver, messages) {
+    val (callbacks, regular) = remember(messages) {
         messages.map { it to formatQueuedDisplay(it) }.partition { it.second.isCallback }
     }
     val callbackCount = callbacks.size + pending.size
-    // Reset on receiver changes and when either category drains.
-    var showCallbacks by remember(receiver, regular.isEmpty(), callbackCount == 0) {
-        mutableStateOf(regular.isEmpty())
-    }
-    var expanded by remember(receiver) { mutableStateOf(false) }
+    var previous by remember { mutableStateOf(QueueSelection(target)) }
+    val selection = previous.reconcile(target, aliases, regular.size, callbackCount)
+    if (selection != previous) SideEffect { previous = selection }
+    val showCallbacks = selection.showCallbacks
+    val expanded = selection.expanded
     val talkBack = rememberTalkBackOn()
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < .5f
@@ -170,18 +187,16 @@ fun QueuedMessagesCard(
                 Row(Modifier.weight(1f).selectableGroup()) {
                     QueueTab(Modifier.weight(1f), L.components.queuedMessagesCard.messages,
                         regular.size, Icons.Rounded.Forum, violet, expanded && !showCallbacks) {
-                        showCallbacks = false
-                        expanded = true
+                        previous = selection.copy(showCallbacks = false, expanded = true)
                     }
                     QueueTab(Modifier.weight(1f), L.components.queuedMessagesCard.callbacks,
                         callbackCount, Icons.Rounded.SouthWest, cyan, expanded && showCallbacks) {
-                        showCallbacks = true
-                        expanded = true
+                        previous = selection.copy(showCallbacks = true, expanded = true)
                     }
                 }
                 Box(
                     Modifier.a11yMinTouchTarget(talkBack).size(40.dp)
-                        .clickable(role = Role.Button) { expanded = !expanded }
+                        .clickable(role = Role.Button) { previous = selection.copy(expanded = !expanded) }
                         .semantics { stateDescription = state },
                     contentAlignment = Alignment.Center
                 ) {
@@ -189,7 +204,7 @@ fun QueuedMessagesCard(
                         Modifier.size(20.dp).graphicsLayer { rotationZ = if (expanded) 0f else 180f })
                 }
             }
-            if (expanded) key(receiver, showCallbacks) {
+            if (expanded) key(showCallbacks) {
                 val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 val compact = keyboard || LocalConfiguration.current.screenHeightDp < 500
                 val rows = if (showCallbacks) callbacks else regular
@@ -228,11 +243,12 @@ private fun QueueTab(
     selected: Boolean,
     onSelect: () -> Unit
 ) {
-    Column(modifier.selectable(selected, enabled = count > 0, role = Role.Tab, onClick = onSelect)
-        .semantics(mergeDescendants = true) {
-            liveRegion = LiveRegionMode.Polite
-            contentDescription = "$label $count"
-        }) {
+    val enabled = count > 0
+    Column(modifier.alpha(if (enabled) 1f else .45f)
+        .selectable(selected, enabled = enabled, role = Role.Tab, onClick = onSelect)
+        .a11yMinTouchTarget(rememberTalkBackOn()),
+        verticalArrangement = Arrangement.Center
+    ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
