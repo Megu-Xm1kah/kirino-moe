@@ -98,7 +98,8 @@ type session struct {
 
 	info       cloudmcp.Session
 	gen        int64 // process generation that loaded it
-	effort     string
+	modelMu    sync.Mutex
+	choices    modelChoices
 	busy       bool
 	lastErr    string
 	stopReason string
@@ -195,21 +196,36 @@ func (s *session) appendChunkLocked(role, text string) {
 
 // applyOptionsLocked reads the model and thinking level out of a session answer.
 func (s *session) applyOptionsLocked(res sessionResult) {
+	s.choices.models, _ = modelsFromSessionResult(res)
 	if res.Models.CurrentModelID != "" {
-		s.info.Model = res.Models.CurrentModelID
+		s.setModelLocked(res.Models.CurrentModelID)
 	}
 	s.applyConfigLocked(res.ConfigOptions)
 }
 
+func (s *session) setModelLocked(id string) {
+	if id != s.info.Model {
+		s.info.Model, s.info.Effort = id, ""
+	}
+}
+
 func (s *session) applyConfigLocked(options []configOption) {
 	for _, o := range options {
-		switch o.ID {
-		case "model":
-			if o.CurrentValue != "" {
-				s.info.Model = o.CurrentValue
+		if o.ID == "model" {
+			if len(o.Options) > 0 {
+				s.choices.config = o.Options
 			}
-		case "thought_level":
-			s.effort = o.CurrentValue
+			if o.CurrentValue != "" {
+				s.setModelLocked(o.CurrentValue)
+			}
+		}
+	}
+	for _, o := range options {
+		if o.ID == "thought_level" {
+			if len(o.Options) > 0 {
+				s.choices.levels = o.Options
+			}
+			s.info.Effort = o.CurrentValue
 		}
 	}
 }
@@ -564,7 +580,7 @@ func (m *Manager) List(ctx context.Context) ([]cloudmcp.Session, error) {
 		if at := parseTime(item.UpdatedAt); at > 0 {
 			s.info.UpdatedAt = at
 		}
-		out = append(out, s.info)
+		out = append(out, s.snapshotLocked())
 		s.mu.Unlock()
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
@@ -677,7 +693,7 @@ func (m *Manager) New(ctx context.Context, p cloudmcp.NewParams) (cloudmcp.Sessi
 		}
 	}
 	s.mu.Lock()
-	out := s.info
+	out := s.snapshotLocked()
 	s.mu.Unlock()
 	return out, nil
 }
@@ -859,6 +875,8 @@ func (m *Manager) ensureActive(ctx context.Context, p *process, id string) (*ses
 	s.mu.Lock()
 	s.mcpFP = fp
 	s.gen = p.gen
+	s.choices = modelChoices{}
+	s.info.Model, s.info.Effort = "", ""
 	s.applyOptionsLocked(res)
 	s.info.Agent = agentName
 	if s.info.Directory == "" {
@@ -887,7 +905,7 @@ func (m *Manager) Status(ctx context.Context, id string) (cloudmcp.Status, error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := cloudmcp.Status{
-		Session:      s.info,
+		Session:      s.snapshotLocked(),
 		ContextUsed:  s.contextUsed,
 		ContextLimit: s.contextLimit,
 	}
@@ -1019,8 +1037,9 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	s.gen = p.gen
 	s.loading = true
 	s.loadDone = done
-	stage := &session{info: s.info, effort: s.effort, contextUsed: s.contextUsed, contextLimit: s.contextLimit,
+	stage := &session{info: s.info, contextUsed: s.contextUsed, contextLimit: s.contextLimit,
 		events: append([]event(nil), s.events...), seq: s.seq, truncated: s.truncated, eventBytes: s.eventBytes}
+	stage.info.Model, stage.info.Effort = "", ""
 	s.replay = stage
 	dir := s.info.Directory
 	s.mu.Unlock()
@@ -1058,7 +1077,7 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	s.events, s.seq, s.eventBytes, s.truncated = stage.events, stage.seq, stage.eventBytes, stage.truncated
 	s.contextUsed, s.contextLimit = stage.contextUsed, stage.contextLimit
 	s.info.Title, s.info.UpdatedAt = stage.info.Title, stage.info.UpdatedAt
-	s.info.Model, s.effort = stage.info.Model, stage.effort
+	s.info.Model, s.info.Effort, s.choices = stage.info.Model, stage.info.Effort, stage.choices
 	s.loaded, s.forkedUnreplayed, s.mcpFP = true, false, serversFP
 	s.applyOptionsLocked(res)
 	if s.changed != nil {
@@ -1117,30 +1136,41 @@ func (m *Manager) Model(ctx context.Context, id, model, effort string) (cloudmcp
 	if err != nil {
 		return cloudmcp.ModelResult{}, err
 	}
+	s.modelMu.Lock()
+	defer s.modelMu.Unlock()
+	s.mu.Lock()
+	model, effort, err = s.choices.request(model, effort)
+	s.mu.Unlock()
+	if err != nil {
+		return cloudmcp.ModelResult{}, err
+	}
 	if model != "" {
-		if _, err := m.call(ctx, p, "session/set_model", map[string]string{"sessionId": id, "modelId": model}); err != nil {
+		raw, err := m.call(ctx, p, "session/set_model", map[string]string{"sessionId": id, "modelId": model})
+		if err != nil {
 			// Some ACP builds offer the model as a config option instead of
 			// session/set_model; both address the same choice.
-			if _, cerr := m.call(ctx, p, "session/set_config_option", map[string]string{"sessionId": id, "configId": "model", "value": model}); cerr != nil {
+			raw, err = m.call(ctx, p, "session/set_config_option", map[string]string{"sessionId": id, "configId": "model", "value": model})
+			if err != nil {
 				return cloudmcp.ModelResult{}, err
 			}
 		}
+		s.recordChoice(raw, model, "")
 		m.rememberModels(nil, model)
 	}
 	if effort != "" {
-		if _, err := m.call(ctx, p, "session/set_config_option", map[string]string{"sessionId": id, "configId": "thought_level", "value": effort}); err != nil {
+		raw, err := m.call(ctx, p, "session/set_config_option", map[string]string{"sessionId": id, "configId": "thought_level", "value": effort})
+		if err != nil {
 			return cloudmcp.ModelResult{}, err
 		}
+		s.recordChoice(raw, "", effort)
 	}
 	s.mu.Lock()
-	if model != "" {
-		s.info.Model = model
-	}
-	if effort != "" {
-		s.effort = effort
-	}
-	res := cloudmcp.ModelResult{ID: id, Model: s.info.Model, Effort: s.effort}
+	info := s.snapshotLocked()
 	s.mu.Unlock()
+	if effort != "" && info.Effort != effort {
+		return cloudmcp.ModelResult{}, fmt.Errorf("agy: requested effort %q, session reports %q", effort, info.Effort)
+	}
+	res := cloudmcp.ModelResult{ID: id, Model: info.Model, Effort: info.Effort}
 	return res, nil
 }
 

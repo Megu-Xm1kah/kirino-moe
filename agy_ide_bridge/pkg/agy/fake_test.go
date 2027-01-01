@@ -296,7 +296,15 @@ func (s *fakeACP) handle(line []byte) {
 		s.reply(id, map[string]interface{}{})
 		s.update("", map[string]interface{}{"sessionUpdate": "config_option_update", "configOptions": fakeConfigOptions()})
 	case "session/set_config_option":
-		s.reply(id, map[string]interface{}{"configOptions": fakeConfigOptions()})
+		var choice struct{ ConfigID, Value string }
+		_ = json.Unmarshal(msg.Params, &choice)
+		options := fakeConfigOptions()
+		for _, o := range options {
+			if o["id"] == choice.ConfigID {
+				o["currentValue"] = choice.Value
+			}
+		}
+		s.reply(id, map[string]interface{}{"configOptions": options})
 	case "session/close":
 		if os.Getenv("AGY_FAKE_CLOSE_MISSING") == "1" {
 			s.replyErr(id, -32000, "Session not found")

@@ -39,6 +39,7 @@ type Session struct {
 	Title     string `json:"title,omitempty"`
 	Directory string `json:"directory,omitempty"`
 	Model     string `json:"model,omitempty"`
+	Effort    string `json:"effort,omitempty"`
 	UpdatedAt int64  `json:"updated_at,omitempty"` // unix ms
 }
 
