@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+internal fun approvalHostMatches(host: String, generation: Long, currentHost: String, currentGeneration: Long) =
+    host == currentHost && generation == currentGeneration
+
 internal class AgyQueue {
     enum class Phase { WAITING, HELD, RETRY, SENDING }
     enum class Decision { WAIT, HOLD, SEND }
@@ -350,6 +353,7 @@ class AgyChatBackend(
     private var reader: Job? = null
     private var attached: String? = null
     private var attachedHost: String? = null
+    private var approvalGeneration = -1L
     private val mutations = Mutex()
     private val chatModels = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val local = application.getSharedPreferences("agy_acp", android.content.Context.MODE_PRIVATE)
@@ -876,6 +880,11 @@ class AgyChatBackend(
         attached = id
         val host = AuthPreferences.currentBridgeHttpUrl
         attachedHost = host
+        val generation = AuthPreferences.bridgeHostGeneration
+        approvalGeneration = generation
+        pendingApprovals.value = emptyList()
+        fun sameHost() = host == AuthPreferences.currentBridgeHttpUrl &&
+            generation == AuthPreferences.bridgeHostGeneration
         _isLoadingConversation.value = messages.value.isEmpty()
         reader = backendScope.launch {
             if (currentConversation.value?.readOnly == true) {
@@ -896,12 +905,12 @@ class AgyChatBackend(
             var wait = 0
             var first = true
             var retriedOpen = false
-            while (isActive && attached == id && host == AuthPreferences.currentBridgeHttpUrl) {
+            while (isActive && attached == id && sameHost()) {
                 try {
                     val connection = client.pinned(host)
                     val page = connection.events(id, transcript.next, wait)
                     ensureActive()
-                    if (attached != id || host != AuthPreferences.currentBridgeHttpUrl) break
+                    if (attached != id || !sameHost()) break
                     if (page.reset) history = null
                     if (page.truncated && history == null) history = connection.messages(id).getOrNull()
                     val rows = withContext(Dispatchers.Default) {
@@ -914,7 +923,7 @@ class AgyChatBackend(
                     wait = if (page.more) 0 else 25
                     if (page.more) continue
                     val finished = isStreaming.value && !page.busy
-                    if (attached != id || host != AuthPreferences.currentBridgeHttpUrl) break
+                    if (attached != id || !sameHost()) break
                     publishHistory(rows)
                     if (rememberChoices) ai.antigem.data.attention.AttentionHub.onAcpPermissions(id, page.permissions)
                     pendingApprovals.value = approvalsOf(page.permissions)
@@ -934,16 +943,16 @@ class AgyChatBackend(
                     throw e
                 } catch (e: Exception) {
                     ensureActive()
-                    if (attached != id || host != AuthPreferences.currentBridgeHttpUrl) break
+                    if (attached != id || !sameHost()) break
                     if (first && !retriedOpen && transcript.next == 0L) {
                         retriedOpen = true
                         delay(350L)
                         continue
                     }
-                    if (first && rememberChoices && messages.value.isEmpty() && host == AuthPreferences.currentBridgeHttpUrl) {
+                    if (first && rememberChoices && messages.value.isEmpty() && sameHost()) {
                         val cached = runCatching { savedHistory(id) }.getOrNull()
                         ensureActive()
-                        if (attached != id || host != AuthPreferences.currentBridgeHttpUrl) break
+                        if (attached != id || !sameHost()) break
                         if (!cached.isNullOrEmpty()) {
                             _currentConversation.update { if (it?.id == id) it.copy(readOnly = true) else it }
                             publishHistory(cached)
@@ -957,6 +966,9 @@ class AgyChatBackend(
                     delay(3000)
                     wait = 0
                 }
+            }
+            if (attached == id && approvalGeneration == generation && !sameHost()) {
+                pendingApprovals.value = emptyList()
             }
         }
     }
@@ -1151,24 +1163,35 @@ class AgyChatBackend(
         allow: Boolean,
         scope: String? = null,
         reason: String? = null,
-        expected: AgyRemotePermission? = null
+        expected: AgyRemotePermission? = null,
+        host: String = attachedHost ?: AuthPreferences.currentBridgeHttpUrl,
+        generation: Long = approvalGeneration
     ): Result<Unit> {
         return runCatching {
             require(!allow || scope == null || scope == "PERMISSION_SCOPE_ONCE")
-            val pending = client.session(chatId).getOrThrow().second.singleOrNull {
+            fun current() = approvalHostMatches(host, generation, AuthPreferences.currentBridgeHttpUrl,
+                AuthPreferences.bridgeHostGeneration) && attachedHost == host && attached == chatId &&
+                pendingApprovals.value.any { it.toolCall === toolCall && it.acp == expected }
+            check(current()) { "AGY approval expired" }
+            val connection = client.pinned(host)
+            val pending = connection.session(chatId).getOrThrow().second.singleOrNull {
                 it.session_id == chatId && it.key.isNotBlank() && it.key == toolCall.id
             } ?: error("AGY permission is no longer pending.")
             if (expected != null) check(expected == pending && attached == chatId)
             val option = pending.once(allow)
-            client.permission(chatId, pending.key, option).getOrThrow()
+            connection.permission(chatId, pending.key, option, ::current).getOrThrow()
         }
     }
 
     fun replyOnce(request: PendingToolApproval, allow: Boolean) {
         val expected = request.acp ?: return
-        if (request.boxScope != null || attached != expected.session_id || request !in pendingApprovals.value) return
+        val host = attachedHost ?: return
+        val generation = approvalGeneration
+        if (request.boxScope != null || attached != expected.session_id || host != AuthPreferences.currentBridgeHttpUrl ||
+            generation != AuthPreferences.bridgeHostGeneration || pendingApprovals.value.none { it === request }) return
         launchOperation {
-            resolvePermissionOf(expected.session_id, request.toolCall, allow, expected = expected).getOrThrow()
+            resolvePermissionOf(expected.session_id, request.toolCall, allow, expected = expected,
+                host = host, generation = generation).getOrThrow()
         }
     }
 

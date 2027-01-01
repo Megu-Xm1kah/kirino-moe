@@ -96,7 +96,8 @@ class AgyCompanionBackend internal constructor(
         if (backend.pendingApprovals.value.none { it == approval }) return false
         if (!claimedApprovals.add(approval)) return false
         return try {
-            backend.resolvePermissionOf(conversationId, tool, allow, AGY_ONE_TIME_SCOPE).getOrThrow()
+            backend.resolvePermissionOf(conversationId, tool, allow, AGY_ONE_TIME_SCOPE,
+                expected = approval.acp ?: return false).getOrThrow()
             dropPendingApproval(request.id)
             true
         } catch (e: CancellationException) {

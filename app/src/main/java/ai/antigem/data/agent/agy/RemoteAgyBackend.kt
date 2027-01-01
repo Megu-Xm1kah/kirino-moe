@@ -493,11 +493,11 @@ class RemoteAgyClient private constructor(
         a.result ?: AgyRemoteModelResult(id = id, model = model, effort = effort)
     }
 
-    suspend fun permission(id: String, key: String, optionId: String): Result<Unit> = runCatching {
+    suspend fun permission(id: String, key: String, optionId: String, allowed: () -> Boolean = { true }): Result<Unit> = runCatching {
         checked(answer(post("/sessions/${enc(id)}/permission", buildJsonObject {
             put("key", key)
             put("optionId", optionId)
-        })), "AGY did not take the permission answer")
+        }), allowed), "AGY did not take the permission answer")
         Unit
     }
 
