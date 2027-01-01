@@ -6,6 +6,32 @@ import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.QueuedMessage
 
 class AgyWorkersTest {
+    @Test fun existingBoxIdsRequireTheirPersistedOwner() {
+        assertTrue(agyOwnerMatches(false, null, "a"))
+        assertTrue(agyOwnerMatches(true, "a", "a"))
+        assertFalse(agyOwnerMatches(true, "a", "b"))
+        assertFalse(agyOwnerMatches(true, null, "b"))
+        assertFalse(agyOwnerMatches(false, "a", "b"))
+        assertFalse(agyOwnerMatches(true, "", ""))
+    }
+
+    @Test fun installedAloneDoesNotEnableReplay() {
+        val legacy = AgyRemoteStatus(success = true, installed = true)
+        assertFalse(legacy.acpReady)
+        val verified = legacy.copy(verified = true)
+        assertTrue(verified.acpReady)
+        assertFalse(verified.copy(stopped = true).acpReady)
+        assertFalse(verified.copy(installed = false).acpReady)
+    }
+
+    @Test fun failedPermissionReplyRemainsRetryable() {
+        val request = AgyRemotePermission(key = "a", session_id = "s")
+        val other = request.copy(key = "b")
+        val pending = listOf(request, other)
+        assertEquals(pending, pending.afterReply(request, Result.failure(IllegalStateException())))
+        assertEquals(listOf(other), pending.afterReply(request, Result.success(Unit)))
+    }
+
     @Test fun watchBudgetResetsOnlyAfterSuccess() {
         val failures = WatchFailures()
         repeat(19) { assertTrue(failures.retry()) }

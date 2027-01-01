@@ -265,7 +265,7 @@ class AgyChatBackend(
         prefs: ai.antigem.data.agent.dsh.DshPreferences,
         otherChatIds: () -> Set<String>,
         boxIds: () -> Set<String> = { emptySet() },
-        pin: (Conversation) -> Unit = {},
+        pin: (Conversation, String) -> Unit = { _, _ -> },
         unpin: (String) -> Unit = {}
     ) {
         if (cloudOrchJob?.isActive == true) return
@@ -289,7 +289,7 @@ class AgyChatBackend(
             synchronized(summariesLock) {
                 val merged = client.mergeConversations(
                     _conversations.value, registry, { it in ownedElsewhere }, host,
-                    { row -> registryIds.add(row.id); pin(row) }, { id -> registryIds.remove(id); unpin(id) }
+                    { row -> registryIds.add(row.id); pin(row, host) }, { id -> registryIds.remove(id); unpin(id) }
                 )
                 if (merged != _conversations.value) _conversations.value = merged
             }

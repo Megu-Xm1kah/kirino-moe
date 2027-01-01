@@ -80,6 +80,16 @@ data class AgyRemoteStatus(
     val verified: Boolean = false
 )
 
+internal val AgyRemoteStatus.acpReady: Boolean
+    get() = success && installed && verified && !stopped
+
+// A listing alone cannot prove where a pre-migration ID originated.
+internal fun agyOwnerMatches(known: Boolean, owner: String?, host: String): Boolean =
+    host.isNotBlank() && (if (known) owner == host else owner == null || owner == host)
+
+internal fun List<AgyRemotePermission>.afterReply(request: AgyRemotePermission, reply: Result<Unit>) =
+    if (reply.isSuccess) filterNot { it == request } else this
+
 /** One AGY session on the Cloud host (`GET /api/agy/sessions`, the bridge's cloudmcp.Session). */
 @Serializable
 data class AgyRemoteSession(
@@ -203,6 +213,8 @@ class RemoteAgyClient private constructor(
     constructor(prefs: DshPreferences? = null) : this(prefs, null, null, null)
 
     private fun host() = prefs?.remoteUrl?.value ?: ai.antigem.data.preferences.AuthPreferences.currentBridgeHttpUrl
+    internal val boxKey = if (prefs != null && pinnedHost != null) CloudCooldownTracker.canonicalKeyFor(pinnedHost) else ""
+    @Volatile private var verifiedSession = false
 
     // Keep the endpoint and its authentication together, including for cleanup after a switch.
     internal fun pinned(expected: String): RemoteAgyClient {
@@ -279,6 +291,15 @@ class RemoteAgyClient private constructor(
 
     private suspend fun execute(request: Request, quick: Boolean = false, allowed: () -> Boolean = { true }): String = withContext(Dispatchers.IO) {
         val prompt = request.url.encodedPath.endsWith("/prompt")
+        val cleanup = request.url.encodedPath.endsWith("/close")
+        if (prefs != null && !cleanup && request.url.encodedPath.substringAfterLast("/api/agy/").startsWith("sessions")) {
+            check(pinnedHost != null) { "AGY Box session requires a pinned host" }
+            if (!verifiedSession || prompt) {
+                check(status().getOrThrow().acpReady) { "Start AGY on a verified ACP bridge before using Box chats." }
+                verifiedSession = true
+            }
+            check(boxKey == CloudCooldownTracker.canonicalKeyFor(host())) { "AGY Box changed" }
+        }
         fun transport(base: okhttp3.OkHttpClient) = if (prompt)
             base.newBuilder().retryOnConnectionFailure(false).followRedirects(false).build() else base
         coroutineContext.ensureActive()
@@ -506,22 +527,33 @@ class RemoteAgyBackend(
 
     fun isBoxChat(id: String): Boolean = id.isNotBlank() && id in _boxChatIds.value
 
-    /** Pins [id] as a Cloud-host chat (a merged registry chat lives on the bridge host too). */
-    fun pinBoxChat(id: String) = pinAll(listOf(id))
+    // Registry rows can disappear on a switch. Keep their routing identity across pulls.
+    fun pinBoxChat(id: String, host: String) {
+        pinOwned(id, CloudCooldownTracker.canonicalKeyFor(host))
+    }
 
-    /** Unpins [id] when its merged row goes away. */
-    fun unpinBoxChat(id: String) = unpin(id)
-
-    private fun pinAll(ids: Collection<String>) {
-        if (ids.isEmpty()) return
-        synchronized(localLock) {
-            val current = _boxChatIds.value
-            val next = current + ids.filter { it.isNotBlank() }
-            if (next == current) return
-            saveIds(KEY_CHAT_IDS, next)
+    private fun pinOwned(id: String, key: String): Boolean = synchronized(localLock) {
+        val known = isBoxChat(id)
+        if (id.isBlank() || !agyOwnerMatches(known, local.getString("owner_$id", null), key)) return false
+        if (!known) {
+            val next = _boxChatIds.value + id
+            local.edit().putString("owner_$id", key).putString(KEY_CHAT_IDS, next.joinToString("\n")).apply()
             _boxChatIds.value = next
         }
+        true
     }
+
+    internal fun ownsBox(id: String, key: String): Boolean = synchronized(localLock) {
+        isBoxChat(id) && agyOwnerMatches(true, local.getString("owner_$id", null), key)
+    }
+
+    internal fun boxConnection(id: String, host: String = prefs.remoteUrl.value): RemoteAgyClient =
+        client.pinned(host).also {
+            check(ownsBox(id, it.boxKey)) { "AGY chat belongs to another Box or has no verified Box owner." }
+        }
+
+    private fun connectionFor(id: String) = runCatching { boxConnection(id) }
+        .onFailure { _conversationError.value = it.message }.getOrNull()
 
     private fun unpin(id: String) {
         synchronized(localLock) {
@@ -576,6 +608,7 @@ class RemoteAgyBackend(
 
     // ---- the AGY process on the host
     private val _state = MutableStateFlow(RemoteAgyState.CHECKING)
+    @Volatile private var readyBox: String? = null
     val state: StateFlow<RemoteAgyState> = _state.asStateFlow()
     private val _status = MutableStateFlow<AgyRemoteStatus?>(null)
     val status: StateFlow<AgyRemoteStatus?> = _status.asStateFlow()
@@ -665,6 +698,9 @@ class RemoteAgyBackend(
 
     private fun syncHostUsage(host: String = hostKey()): Boolean {
         if (host == usageHostKey) return false
+        readyBox = null
+        _state.value = RemoteAgyState.CHECKING
+        _status.value = null
         resetHostUsage(host)
         return true
     }
@@ -755,7 +791,14 @@ class RemoteAgyBackend(
         syncHostUsage()
         // a redial (or a box switch) opens a new generation: answers of the old requests are dropped
         val id = attachedId?.takeIf { !isDraft(it) }
-        if (id != null) attachedScope = boxScope.attach()
+        if (id != null) {
+            pollJob?.cancel()
+            attachedScope = if (ownsBox(id, hostKey())) boxScope.attach() else null
+            if (attachedScope == null) {
+                _isStreaming.value = false
+                _conversationError.value = "Reconnect to the original AGY Box to use this chat."
+            }
+        }
         backendScope.launch {
             refreshStatus(showProgress = true)
             refreshModels()
@@ -791,18 +834,29 @@ class RemoteAgyBackend(
         val host = hostKey()
         syncHostUsage(host)
         if (showProgress && _state.value != RemoteAgyState.READY) _state.value = RemoteAgyState.CHECKING
-        client.status()
+        runCatching { client.pinned(prefs.remoteUrl.value).status().getOrThrow() }
             .onSuccess { st ->
                 if (host != hostKey()) return@onSuccess
                 val wasReady = _state.value == RemoteAgyState.READY
-                _status.value = st
-                _state.value = if (st.installed) RemoteAgyState.READY else RemoteAgyState.NOT_INSTALLED
+                readyBox = host.takeIf { st.acpReady }
+                _status.value = when {
+                    st.installed && !st.verified -> st.copy(error = "Update the Box bridge for verified ACP support.")
+                    st.stopped -> st.copy(error = "AGY is stopped.")
+                    else -> st
+                }
+                _state.value = when {
+                    st.acpReady -> RemoteAgyState.READY
+                    !st.installed -> RemoteAgyState.NOT_INSTALLED
+                    st.stopped -> RemoteAgyState.OFFLINE
+                    else -> RemoteAgyState.ERROR
+                }
                 if (_state.value == RemoteAgyState.READY && (!wasReady || !hasVerifiedOwner(host))) {
                     ensureContextOwner()
                 }
             }
             .onFailure { e ->
                 if (host != hostKey()) return@onFailure
+                readyBox = null
                 _state.value = when {
                     e is RemoteAgyUnavailableException -> if (e.disabled || e.outdated) RemoteAgyState.ERROR else RemoteAgyState.OFFLINE
                     e is java.io.IOException -> RemoteAgyState.OFFLINE
@@ -946,14 +1000,15 @@ class RemoteAgyBackend(
         setModelValue(modelId)
         val id = attachedId?.takeIf { !isDraft(it) } ?: return
         backendScope.launch {
-            client.setModel(id, modelId)
-                .onSuccess { result -> result.model.takeIf { it.isNotBlank() }?.let(::setModelValue) }
-                .onFailure { _conversationError.value = it.message }
+            connectionFor(id)?.setModel(id, modelId)
+                ?.onSuccess { result -> result.model.takeIf { it.isNotBlank() }?.let(::setModelValue) }
+                ?.onFailure { _conversationError.value = it.message }
         }
     }
 
     /** `GET /api/agy/sessions`: the host's AGY chats as sidebar rows. */
-    internal suspend fun registerWorker(session: AgyRemoteSession) = kotlinx.coroutines.withContext(worker) {
+    internal suspend fun registerWorker(session: AgyRemoteSession, key: String) = kotlinx.coroutines.withContext(worker) {
+        check(key == hostKey() && pinOwned(session.id, key)) { "AGY worker Box ownership conflict" }
         localConversations[session.id] = conversationOf(session)
         publishConversations()
     }
@@ -972,10 +1027,14 @@ class RemoteAgyBackend(
     }
 
     suspend fun refreshSessions() {
-        client.sessions()
+        val connection = runCatching { client.pinned(prefs.remoteUrl.value) }.getOrNull() ?: return
+        connection.sessions()
             .onSuccess { sessions ->
-                val rows = sessions.filter { it.id !in _hiddenIds.value }.map { conversationOf(it) }
                 kotlinx.coroutines.withContext(worker) {
+                    if (connection.boxKey != hostKey()) return@withContext
+                    val rows = sessions.filter { it.id !in _hiddenIds.value }.map {
+                        conversationOf(it).copy(readOnly = !pinOwned(it.id, connection.boxKey))
+                    }
                     val serverIds = rows.mapTo(HashSet()) { it.id }
                     localConversations.keys.removeAll(serverIds)
                     publishConversations(rows)
@@ -992,7 +1051,6 @@ class RemoteAgyBackend(
             .filter { it.id !in _hiddenIds.value }
             .distinctBy { it.id }
             .sortedByDescending { it.updatedAt }
-        pinAll(merged.map { it.id })
         _conversations.value = merged
     }
 
@@ -1021,6 +1079,11 @@ class RemoteAgyBackend(
 
     override fun startNewChat() {
         syncHostUsage()
+        val key = hostKey()
+        if (key.isBlank()) {
+            _conversationError.value = "Select an AGY Box first."
+            return
+        }
         pollJob?.cancel(); pollJob = null
         // drop the previous unsent draft: only the new chat is pinned and listed
         localConversations.keys.filter { isDraft(it) }.forEach { unpin(it); localConversations.remove(it) }
@@ -1033,7 +1096,7 @@ class RemoteAgyBackend(
             workspaceUri = store.currentConversation.value?.workspaceUri.orEmpty(),
             agent = AgentKind.AGY
         )
-        pinAll(listOf(id))
+        if (!pinOwned(id, key)) return
         store.currentConversation.value = conv
         _conversationError.value = null
         _isLoadingConversation.value = false
@@ -1096,7 +1159,6 @@ class RemoteAgyBackend(
         }
         val conv = _conversations.value.find { it.id == id }
             ?: Conversation(id = id, title = "New Chat", sessionId = id, agent = AgentKind.AGY)
-        pinAll(listOf(id))
         store.currentConversation.value = conv
         conv.modelId.takeIf { it.isNotBlank() }?.let { setModelValue(it) }
         _conversationError.value = null
@@ -1112,6 +1174,12 @@ class RemoteAgyBackend(
         pendingIds.clear()
         attachedId = id
         pollJob?.cancel(); pollJob = null
+        val connection = connectionFor(id)
+        if (connection == null) {
+            store.currentConversation.update { if (it?.id == id) it.copy(readOnly = true) else it }
+            _isLoadingConversation.value = false
+            return
+        }
         if (isDraft(id)) {
             _isLoadingConversation.value = false
             if (_state.value == RemoteAgyState.READY) ensureContextOwner()
@@ -1122,7 +1190,7 @@ class RemoteAgyBackend(
         backendScope.launch(worker) {
             if (attachedId != id || !boxScope.isCurrent(scope)) return@launch
             if (_availableModels.value.isEmpty()) refreshModels()
-            client.messages(id)
+            connection.messages(id)
                 .onSuccess { msgs ->
                     // checked before incomingMessages() folds the answer into the pending ids
                     if (attachedId == id && boxScope.isCurrent(scope)) {
@@ -1152,7 +1220,13 @@ class RemoteAgyBackend(
         val host = prefs.remoteUrl.value
         val scope = attachedScope ?: return false
         if (conv.readOnly || conv.agent != AgentKind.AGY || attachedId != conv.id || !boxScope.isCurrent(scope)) return false
-        val connection = runCatching { client.pinned(host) }.getOrElse {
+        if (readyBox != scope.boxKey || _state.value != RemoteAgyState.READY) {
+            _conversationError.value = _status.value?.error?.takeIf { it.isNotBlank() }
+                ?: "Checking the AGY Box. Retry when it is ready."
+            backendScope.launch { refreshStatus(showProgress = true) }
+            return false
+        }
+        val connection = runCatching { boxConnection(conv.id, host) }.getOrElse {
             _conversationError.value = it.message
             return false
         }
@@ -1164,7 +1238,7 @@ class RemoteAgyBackend(
         _conversationError.value = null
         backendScope.launch(worker) {
             val ready = ensureSession(conv, connection, host)
-            if (host != prefs.remoteUrl.value) return@launch
+            if (host != prefs.remoteUrl.value || connection.boxKey != hostKey()) return@launch
             if (ready == null) {
                 if (attachedId == conv.id) _isStreaming.value = false
                 return@launch
@@ -1173,7 +1247,7 @@ class RemoteAgyBackend(
             // the user left this chat while its session was being made: send the prompt on the host,
             // but never move the chat on screen (or its streaming state) to it
             if (!boxScope.isCurrent(scope) || (attachedId != conv.id && attachedId != id)) {
-                connection.prompt(id, text, atts)
+                connection.prompt(id, text, atts) { ownsBox(id, connection.boxKey) }
                 return@launch
             }
             attachedId = id
@@ -1182,7 +1256,7 @@ class RemoteAgyBackend(
             pendingIds.add(user.id)
             pendingIds.add(assistant.id)
             _messages.value = _messages.value.filterNot { it.isStreaming } + user + assistant
-            connection.prompt(id, text, atts)
+            connection.prompt(id, text, atts) { ownsBox(id, connection.boxKey) }
                 .onFailure { e ->
                     if (!boxScope.isCurrent(scope)) return@launch
                     _isStreaming.value = false
@@ -1217,7 +1291,10 @@ class RemoteAgyBackend(
                 modelId = _selectedModelId.value.ifBlank { r.modelId }
             )
         }
-        pinAll(listOf(row.id))
+        if (!pinOwned(row.id, connection.boxKey)) {
+            _conversationError.value = "AGY returned a session with conflicting Box ownership."
+            return null
+        }
         unpin(conv.id)
         localConversations.remove(conv.id)
         localConversations[row.id] = row
@@ -1232,6 +1309,7 @@ class RemoteAgyBackend(
     private fun startPolling(id: String) {
         if (isDraft(id) || attachedId != id) return
         val scope = attachedScope ?: return
+        val connection = connectionFor(id) ?: return
         pollJob?.cancel()
         pollJob = backendScope.launch {
             val transcript = AcpTranscript(id)
@@ -1240,16 +1318,16 @@ class RemoteAgyBackend(
             var failures = 0
             var more = false
             while (isActive && attachedId == id && boxScope.isCurrent(scope)) {
-                client.session(id)
+                connection.session(id)
                     .onSuccess { (st, perms) ->
                         failures = 0
                         if (attachedId != id || !boxScope.isCurrent(scope)) return@onSuccess
                         applyStatus(id, st, perms)
-                        runCatching { client.events(id, transcript.next, 0) }.onSuccess { page ->
+                        runCatching { connection.events(id, transcript.next, 0) }.onSuccess { page ->
                             if (attachedId != id || !boxScope.isCurrent(scope)) return@launch
                             transcript.applyPage(page)
                             if (page.reset) history = null
-                            if (page.truncated && history == null) history = client.messages(id).getOrNull()
+                            if (page.truncated && history == null) history = connection.messages(id).getOrNull()
                             if (attachedId != id || !boxScope.isCurrent(scope)) return@launch
                             more = page.more
                             if (!page.more) {
@@ -1266,7 +1344,7 @@ class RemoteAgyBackend(
                             if (permissionSince == 0L) permissionSince = System.currentTimeMillis()
                             // never stall silently: after this long the request is safely denied
                             else if (System.currentTimeMillis() - permissionSince > PERMISSION_WAIT_MS) {
-                                denyAllPermissions("No answer in time; the request was denied.")
+                                denyAllPermissions()
                                 permissionSince = 0L
                             }
                         } else permissionSince = 0L
@@ -1407,7 +1485,8 @@ class RemoteAgyBackend(
             return
         }
         backendScope.launch {
-            client.cancel(id).onFailure {
+            val connection = connectionFor(id) ?: return@launch
+            connection.cancel(id).onFailure {
                 _conversationError.value = it.message
                 // the box never confirmed the cancel: don't keep the chat locked on a dead turn
                 _isStreaming.value = false
@@ -1417,9 +1496,10 @@ class RemoteAgyBackend(
     }
 
     override fun deleteConversation(id: String) {
+        val connection = connectionFor(id) ?: return
         // the /api/agy surface has no delete: close ends the session on the host, and the id is hidden here
         if (store.currentConversation.value?.id == id) startNewChat()
-        if (!isDraft(id)) backendScope.launch { client.close(id) }
+        if (!isDraft(id)) backendScope.launch { connection.close(id) }
         hide(id)
         unpin(id)
         CloudSnapshotCache.invalidate(snapshotKey(hostKey(), id))
@@ -1432,8 +1512,13 @@ class RemoteAgyBackend(
 
     override fun forkConversation(id: String) {
         backendScope.launch(worker) {
-            client.forkSession(id)
+            val connection = connectionFor(id) ?: return@launch
+            connection.forkSession(id)
                 .onSuccess { forkId ->
+                    if (connection.boxKey != hostKey() || !pinOwned(forkId, connection.boxKey)) {
+                        _conversationError.value = "AGY fork Box ownership conflict."
+                        return@onSuccess
+                    }
                     refreshSessions()
                     selectConversation(forkId)
                 }
@@ -1491,36 +1576,50 @@ class RemoteAgyBackend(
         answerPermission(perm, perm.once(false))
     }
 
-    private fun answerPermission(perm: AgyRemotePermission, optionId: String) {
+    private val answering = java.util.concurrent.ConcurrentHashMap.newKeySet<Triple<String, String, String>>()
+
+    private fun answerPermission(perm: AgyRemotePermission, optionId: String, timeout: Boolean = false) {
         val id = attachedId ?: return
-        _permissions.value = _permissions.value.filterNot { it.key == perm.key }
-        _pendingApprovals.value = _pendingApprovals.value.filterNot { it.toolCall.id == perm.key }
-        backendScope.launch {
-            client.permission(id, perm.key, optionId).onFailure { _conversationError.value = it.message }
+        val scope = attachedScope ?: return
+        val connection = connectionFor(id) ?: return
+        if (!boxScope.isCurrent(scope) || perm.session_id != id || perm.key.isBlank()) {
+            _conversationError.value = "AGY permission target changed. Refresh and retry."
+            return
+        }
+        val key = Triple(connection.boxKey, id, perm.key)
+        backendScope.launch(worker) {
+            if (perm !in _permissions.value || !boxScope.isCurrent(scope) || !answering.add(key)) return@launch
+            try {
+                val reply = connection.permission(id, perm.key, optionId)
+                if (attachedId != id || !boxScope.isCurrent(scope)) return@launch
+                _permissions.update { it.afterReply(perm, reply) }
+                _pendingApprovals.value = approvalsOf(_permissions.value)
+                if (reply.isFailure) {
+                    val action = if (timeout) "Timeout denial" else "Permission reply"
+                    _conversationError.value = "$action failed. Retry the request. ${reply.exceptionOrNull()?.message.orEmpty()}"
+                } else if (timeout && _conversationError.value == null) {
+                    _conversationError.value = "No answer in time. The request was denied."
+                }
+            } finally {
+                answering.remove(key)
+            }
         }
     }
 
     /** Deny unanswered requests at the on-screen timeout. */
-    private fun denyAllPermissions(note: String? = null) {
-        val id = attachedId ?: return
-        val pending = _permissions.value
-        if (pending.isEmpty()) return
-        _permissions.value = emptyList()
-        _pendingApprovals.value = emptyList()
-        backendScope.launch {
-            for (p in pending) client.permission(id, p.key, p.once(false))
-        }
-        if (note != null) _conversationError.value = note
+    private fun denyAllPermissions() {
+        for (p in _permissions.value) answerPermission(p, p.once(false), timeout = true)
     }
 
     /** One read of a session's state and transcript (Refresh / re-open). */
     private suspend fun refreshSessionNow(id: String) {
         val scope = attachedScope ?: return
-        client.session(id).onSuccess { (st, perms) ->
+        val connection = connectionFor(id) ?: return
+        connection.session(id).onSuccess { (st, perms) ->
             if (attachedId != id || !boxScope.isCurrent(scope)) return@onSuccess
             applyStatus(id, st, perms)
         }
-        client.messages(id).onSuccess { msgs ->
+        connection.messages(id).onSuccess { msgs ->
             // checked before incomingMessages() folds the answer into the pending ids
             if (attachedId == id && boxScope.isCurrent(scope)) {
                 publishMessages(id, scope, incomingMessages(id, msgs, streaming = _isStreaming.value), msgs.isNotEmpty())

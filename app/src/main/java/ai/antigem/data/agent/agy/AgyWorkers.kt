@@ -45,6 +45,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
 
     private fun Target.client(): RemoteAgyClient {
         check(this == target(id, box)) { "AGY host changed" }
+        if (box && id.isNotBlank()) return vm.remoteAgyBackend.boxConnection(id, host)
         return (if (box) vm.remoteAgyBackend.client else vm.agyBackend.client).pinned(host)
     }
 
@@ -149,16 +150,16 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
             if (session.id.isNotBlank() && session.id != parent) client.close(session.id).getOrThrow()
             error("AGY host changed")
         }
-        register(session, box, parent)
+        register(session, box, parent, client.boxKey)
         return session.id
     }
 
-    private suspend fun register(session: AgyRemoteSession, box: Boolean, parent: String) {
+    private suspend fun register(session: AgyRemoteSession, box: Boolean, parent: String, key: String) {
         val id = session.id
         check(id != parent && (if (box) !vm.agyBackend.ownsLocal(id) else !vm.remoteAgyBackend.isBoxChat(id))) {
             "Conflicting AGY session ID $id"
         }
-        if (box) vm.remoteAgyBackend.registerWorker(session) else vm.agyBackend.registerWorker(session)
+        if (box) vm.remoteAgyBackend.registerWorker(session, key) else vm.agyBackend.registerWorker(session)
         if (parent.isNotBlank()) {
             SummonedChatLinks.init(vm.getApplication())
             SummonedChatLinks.link(parent, id)
@@ -173,7 +174,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
             if (child.isNotBlank() && child != id) client.close(child).getOrThrow()
             error("AGY host changed")
         }
-        register(AgyRemoteSession(id = child, model = model(id)), t.box, id)
+        register(AgyRemoteSession(id = child, model = model(id)), t.box, id, client.boxKey)
         if (t.box) vm.remoteAgyBackend.refreshSessions() else vm.agyBackend.syncAgyConversations()
         return child
     }
@@ -181,7 +182,10 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
     suspend fun send(id: String, prompt: String, files: List<ChatAttachment>) {
         val t = writableTarget(id)
         check(!refresh(t).busy) { "AGY is busy. Wait for the turn to finish." }
-        t.client().prompt(id, prompt, files).getOrThrow()
+        val client = t.client()
+        client.prompt(id, prompt, files) {
+            t == target(id) && (!t.box || vm.remoteAgyBackend.ownsBox(id, client.boxKey))
+        }.getOrThrow()
         publish(t, WorkerStatus("running", emptyList()))
         watch(t)
     }
