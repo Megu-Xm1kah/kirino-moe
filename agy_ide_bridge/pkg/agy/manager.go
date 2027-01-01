@@ -163,12 +163,9 @@ type Manager struct {
 	gen       int64
 	starting  *startAttempt
 	versionMu sync.Mutex
-	digestMu  sync.Mutex
-	// file SHA-512 cache keyed by absolute path, validated by size and mtime
-	digestCache map[string]digestCacheEntry
-	logs        []string
-	version     cachedVersion
-	stopped     bool // the user stopped it: nothing starts it again until Start
+	logs      []string
+	version   cachedVersion
+	stopped   bool // the user stopped it: nothing starts it again until Start
 	// the model catalog the last session answer carried (for /api/agy/models)
 	models       []modelInfo
 	currentModel string

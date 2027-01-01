@@ -16,51 +16,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 )
 
 // Install into a separate store. Never run, repair or overwrite a legacy installation.
 func (m *Manager) storeDir() string { return filepath.Join(m.HomeDir, ".antigem_bridge", "agy-acp") }
 
-// digestCacheTTL is how long an unchanged executable's digest is reused before
-// it is hashed again. A variable so tests can control expiry.
-var digestCacheTTL = 15 * time.Second
-
-type digestCacheEntry struct {
-	size       int64
-	mtime      time.Time
-	digest     string
-	verifiedAt time.Time
-}
-
 func fileDigest(path string) (string, error) {
-	digest, _, err := fileDigestInfo(path)
-	return digest, err
-}
-
-func fileDigestInfo(path string) (string, os.FileInfo, error) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return "", nil, err
-	}
-	if !fi.Mode().IsRegular() || runtime.GOOS != "windows" && fi.Mode().Perm()&0111 == 0 {
-		return "", nil, errors.New("agy: expected a regular executable")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return "", nil, err
-	}
-	defer f.Close()
-	h := sha512.New()
-	if _, err = io.Copy(h, f); err != nil {
-		return "", nil, err
-	}
-	return hex.EncodeToString(h.Sum(nil)), fi, nil
-}
-
-// cachedFileDigest reuses a recent digest only while the file's size and mtime
-// still match; errors are never cached.
-func (m *Manager) cachedFileDigest(path string) (string, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return "", err
@@ -68,32 +29,16 @@ func (m *Manager) cachedFileDigest(path string) (string, error) {
 	if !fi.Mode().IsRegular() || runtime.GOOS != "windows" && fi.Mode().Perm()&0111 == 0 {
 		return "", errors.New("agy: expected a regular executable")
 	}
-	now := time.Now()
-	m.digestMu.Lock()
-	if entry, ok := m.digestCache[path]; ok && entry.size == fi.Size() &&
-		entry.mtime.Equal(fi.ModTime()) && now.Sub(entry.verifiedAt) < digestCacheTTL {
-		digest := entry.digest
-		m.digestMu.Unlock()
-		return digest, nil
-	}
-	m.digestMu.Unlock()
-
-	digest, info, err := fileDigestInfo(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
-	after, err := os.Stat(path)
-	if err == nil && after.Size() == info.Size() && after.ModTime().Equal(info.ModTime()) {
-		m.digestMu.Lock()
-		if m.digestCache == nil {
-			m.digestCache = map[string]digestCacheEntry{}
-		}
-		m.digestCache[path] = digestCacheEntry{
-			size: info.Size(), mtime: info.ModTime(), digest: digest, verifiedAt: time.Now(),
-		}
-		m.digestMu.Unlock()
+	defer f.Close()
+	h := sha512.New()
+	if _, err = io.Copy(h, f); err != nil {
+		return "", err
 	}
-	return digest, nil
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // Binary gates all consumers including plugin and conversation commands.
@@ -154,7 +99,7 @@ func (m *Manager) resolveBinary(digest *string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	got, e := m.cachedFileDigest(path)
+	got, e := fileDigest(path)
 	if e != nil {
 		return "", e
 	}
