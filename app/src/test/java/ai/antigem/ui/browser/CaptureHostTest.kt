@@ -6,6 +6,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CaptureHostTest {
+    @Test fun onlyConfirmedEmptyBlankDocumentAllowsSolidPixels() {
+        assertTrue(acceptSolidFrame("about:blank", "true"))
+        assertFalse(acceptSolidFrame("about:blank", "false"))
+        assertFalse(acceptSolidFrame("about:blank", null))
+        assertFalse(acceptSolidFrame("https://example.org/", "true"))
+        assertFalse(acceptSolidFrame(null, "true"))
+    }
+
+    @Test fun persistentBlankFailsAfterTwoDrawAttempts() = kotlinx.coroutines.runBlocking {
+        var attempts = 0
+        val failure = runCatching {
+            captureWithRecovery<Unit>({ true }) {
+                attempts++
+                throw CaptureUnavailable("blank")
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is CaptureUnavailable && attempts == 2)
+    }
+
     @Test fun transientFailureRetriesOnlyOnce() = kotlinx.coroutines.runBlocking {
         val attempts = mutableListOf<Boolean>()
         val value = captureWithRecovery({ true }) { retry ->
@@ -55,12 +74,23 @@ class CaptureHostTest {
         assertTrue(host.contains("getPixels(out, 0, width, 0, y, width, 1)"))
         assertFalse(host.contains("pixel != -1 && pixel != 0"))
         val manager = source("ui/browser/BrowserSessionManager")
-        assertTrue(manager.contains("val visibleOnScreen = tab.isVisibleOnScreen()"))
+        assertTrue(host.contains("dialog.window?.setLayout(width, height)"))
+        assertTrue(host.contains("if (retry) awaitVisualFrame(view)"))
+        assertTrue(host.contains("if (privateDisplay) return super.dispatchDraw(canvas)"))
+        assertTrue(manager.contains("var solid = blank(frame)"))
+        assertTrue(manager.contains("solid && !fullPage && copyViewport(frame)"))
+        assertTrue(manager.contains("if (retry) alternate?.invoke() else null"))
         assertTrue(manager.contains("captureWithRecovery("))
         assertTrue(manager.contains("The WebView did not draw the page (blank frame)"))
         val mcp = source("ui/browser/mcp/BrowserMcp")
         assertTrue(mcp.contains("val visibleOnScreen = withContext(Dispatchers.Main) { tab.isVisibleOnScreen() }"))
-        assertTrue(mcp.contains("val direct = if (visibleOnScreen) surface(6000) else null"))
+        assertTrue(mcp.contains("val direct = if (visibleOnScreen) surface(1800) else null"))
+        assertTrue(mcp.contains("takeUnless { it.looksBlank() }"))
+        for (bridge in listOf("CdpBridge", "CdpBrowserMux")) {
+            val code = source("ui/browser/mcp/$bridge")
+            assertTrue(code.contains("answerWithDrawing("))
+            assertFalse(code.contains("SCREENSHOT_WAIT_MS"))
+        }
     }
 
     private fun source(path: String): String {
