@@ -112,7 +112,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -143,7 +146,9 @@ import ai.antigem.ui.components.mergedIntoRow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import ai.antigem.ui.components.LocalTalkBackOn
@@ -756,6 +761,7 @@ fun ChatHistoryDrawer(
                     hiddenAncestorsById,
                     crossHarnessIds,
                     showAllChildrenFor = expansion.showAllChildren,
+                    isHubOnline = systemConnectionState.isHubOnline,
                     currentConversationId = currentConversationId
                 )
                 val idxInTree = sectionTree.indexOfFirst { !it.isMoreRow && it.conv.id == currentConversationId }
@@ -812,6 +818,7 @@ fun ChatHistoryDrawer(
                     hiddenAncestorsById,
                     crossHarnessIds,
                     showAllChildrenFor = expansion.showAllChildren,
+                    isHubOnline = systemConnectionState.isHubOnline,
                     currentConversationId = currentConversationId
                 )
                 val idxInTree = groupTree.indexOfFirst { !it.isMoreRow && it.conv.id == currentConversationId }
@@ -1846,6 +1853,7 @@ fun ChatHistoryDrawer(
                                         hiddenAncestorsById,
                                         crossHarnessIds,
                                         showAllChildrenFor = expansion.showAllChildren,
+                                        isHubOnline = systemConnectionState.isHubOnline,
                                         waitingIds = pendingByChat.keys,
                                         currentConversationId = currentConversationId
                                     )
@@ -1869,7 +1877,7 @@ fun ChatHistoryDrawer(
                                     val conv = item.conv
                                     val isSelected = conv.id == currentConversationId
                                     val activeInst = activeByChat[conv.id]
-                                    val isActivelyRunning = conv.isRunning && (systemConnectionState.isHubOnline || conv.agent != ai.antigem.domain.model.AgentKind.AGY)
+                                    val isActivelyRunning = conv.runningInDrawer(systemConnectionState.isHubOnline)
                                     val isScheduledOrBackground =
                                         systemConnectionState.isHubOnline && !isActivelyRunning && (conv.notFullyIdle || conv.hasActivity || activeInst != null)
 
@@ -2005,6 +2013,7 @@ fun ChatHistoryDrawer(
                                             hiddenAncestorsById,
                                             crossHarnessIds,
                                             showAllChildrenFor = expansion.showAllChildren,
+                                            isHubOnline = systemConnectionState.isHubOnline,
                                             waitingIds = pendingByChat.keys,
                                             currentConversationId = currentConversationId
                                         )
@@ -2028,7 +2037,7 @@ fun ChatHistoryDrawer(
                                         val conv = item.conv
                                         val isSelected = conv.id == currentConversationId
                                         val activeInst = activeByChat[conv.id]
-                                        val isActivelyRunning = conv.isRunning && (systemConnectionState.isHubOnline || conv.agent != ai.antigem.domain.model.AgentKind.AGY)
+                                        val isActivelyRunning = conv.runningInDrawer(systemConnectionState.isHubOnline)
                                         val isScheduledOrBackground =
                                             systemConnectionState.isHubOnline && !isActivelyRunning && (conv.notFullyIdle || conv.hasActivity || activeInst != null)
 
@@ -2595,6 +2604,7 @@ private fun buildVisibleChatTree(
     /** The open chat: its branch stays visible even when a parent collapses its idle workers. */
     currentConversationId: String? = null,
     waitingIds: Set<String> = emptySet(),
+    isHubOnline: Boolean,
     depth: Int = 0,
     // Pass ancestor rails through this sibling group.
     continues: List<Boolean> = emptyList(),
@@ -2614,7 +2624,7 @@ private fun buildVisibleChatTree(
             allChildren.filterTo(this) { it.agent == conv.agent }
         }
         val isExpanded = expandedParentIds.contains(conv.id)
-        val counts = descendantCounts(conv.id, subagentsByParent, waitingIds)
+        val counts = descendantCounts(conv.id, subagentsByParent, waitingIds, isHubOnline)
         result.add(
             VisibleChatTreeItem(
                 conv = conv,
@@ -2645,6 +2655,7 @@ private fun buildVisibleChatTree(
                     showAllChildrenFor = showAllChildrenFor,
                     currentConversationId = currentConversationId,
                     waitingIds = waitingIds,
+                    isHubOnline = isHubOnline,
                     depth = depth + 1,
                     continues = childContinues,
                     followedByMore = hasMore,
@@ -2702,7 +2713,10 @@ private fun subtreeHasActiveChat(
     return subagentsByParent[conv.id].orEmpty().any { subtreeHasActiveChat(it, subagentsByParent, currentConversationId, seen) }
 }
 
-private fun historyIndent(level: Int) = if (level == 0) 0.dp else (12 + level * 21).dp
+private const val MAX_RAIL_DEPTH = 4
+
+internal fun historyIndent(level: Int) =
+    if (level == 0) 0.dp else (12 + level.coerceAtMost(MAX_RAIL_DEPTH) * 21).dp
 
 // Draw across the entire measured item, including its vertical padding.
 private fun Modifier.historyRails(
@@ -2717,8 +2731,10 @@ private fun Modifier.historyRails(
     val mid = size.height / 2f
     val stroke = 1.dp.toPx()
     fun axis(level: Int) = x(historyIndent(level) + if (level == 0) 18.dp else 16.dp)
-    guides.forEachIndexed { level, continues ->
-        val last = level == guides.lastIndex
+    // Keep the nearest ancestors when deeper branches share the same indentation.
+    val visibleGuides = guides.takeLast(MAX_RAIL_DEPTH)
+    visibleGuides.forEachIndexed { level, continues ->
+        val last = level == visibleGuides.lastIndex
         if (continues || last) {
             val rail = axis(level)
             val end = x(indent + 2.dp)
@@ -2735,7 +2751,7 @@ private fun Modifier.historyRails(
             }
         }
     }
-    if (expanded) {
+    if (expanded && indent < historyIndent(MAX_RAIL_DEPTH)) {
         val rail = x(indent + if (indent == 0.dp) 18.dp else 16.dp)
         drawLine(color, Offset(rail, mid + 10.dp.toPx()), Offset(rail, size.height), stroke)
     }
@@ -2755,11 +2771,15 @@ internal data class WorkerCounts(val total: Int = 0, val active: Int = 0, val wa
 
 private val noDescendants = WorkerCounts()
 
+private fun Conversation.runningInDrawer(isHubOnline: Boolean) =
+    isRunning && (isHubOnline || agent != ai.antigem.domain.model.AgentKind.AGY)
+
 /** Count each visible-tree worker once. Waiting takes precedence over running, as on its row. */
 internal fun descendantCounts(
     id: String,
     children: Map<String, List<Conversation>>,
-    waitingIds: Set<String> = emptySet()
+    waitingIds: Set<String> = emptySet(),
+    isHubOnline: Boolean = true
 ): WorkerCounts {
     val first = children[id]?.takeIf { it.isNotEmpty() } ?: return noDescendants
     val seen = hashSetOf(id)
@@ -2769,7 +2789,7 @@ internal fun descendantCounts(
     while (pending.isNotEmpty()) {
         val child = pending.removeLast()
         if (!seen.add(child.id)) continue
-        if (child.id in waitingIds) waiting++ else if (child.isRunning) running++
+        if (child.id in waitingIds) waiting++ else if (child.runningInDrawer(isHubOnline)) running++
         children[child.id]?.let { pending.addAll(it) }
     }
     return WorkerCounts(seen.size - 1, running, waiting)
@@ -3130,22 +3150,36 @@ private fun ChatHistoryItemRow(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(harnessAccent.copy(alpha = 0.10f))
                                 .clickable(role = Role.Button, onClickLabel = toggle) { onToggleSubagents?.invoke() }
-                                .semantics { contentDescription = summary }
+                                .clearAndSetSemantics {
+                                    contentDescription = summary
+                                    stateDescription = if (isSubagentsExpanded) L.components.a11y.expanded
+                                        else L.components.a11y.collapsed
+                                }
+                                .a11yMinTouchTarget(LocalTalkBackOn.current)
                                 .padding(horizontal = 5.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Filled.CallSplit, null, Modifier.size(13.dp), tint = harnessAccent)
-                            Text("${workerCounts.total}", fontSize = 11.sp, maxLines = 1, color = harnessAccent)
-                            if (workerCounts.active > 0) {
-                                Text("● ${workerCounts.active}", color = windowColors.success, fontSize = 11.sp, maxLines = 1)
-                            }
-                            if (workerCounts.waiting > 0) {
-                                Text("◷ ${workerCounts.waiting}", color = windowColors.warning, fontSize = 11.sp, maxLines = 1)
-                            }
+                            Text(
+                                text = buildAnnotatedString {
+                                    append(workerCounts.total.toString())
+                                    if (workerCounts.active > 0) withStyle(SpanStyle(color = windowColors.success)) {
+                                        append("  ● ${workerCounts.active}")
+                                    }
+                                    if (workerCounts.waiting > 0) withStyle(SpanStyle(color = windowColors.warning)) {
+                                        append("  ◷ ${workerCounts.waiting}")
+                                    }
+                                },
+                                modifier = Modifier.weight(1f, fill = false),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = harnessAccent
+                            )
                             Icon(
                                 if (isSubagentsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                toggle, Modifier.size(18.dp), tint = harnessAccent
+                                null, Modifier.size(18.dp), tint = harnessAccent
                             )
                         }
                     }
