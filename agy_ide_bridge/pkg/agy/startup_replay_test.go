@@ -27,6 +27,14 @@ func TestPartialReplayRetriesWithoutDuplicating(t *testing.T) {
 }
 
 func TestCancelledReplayClosesBeforeRetry(t *testing.T) {
+	t.Run("closed", checkCancelledReplay)
+	t.Run("never registered", func(t *testing.T) {
+		t.Setenv("AGY_FAKE_CLOSE_MISSING", "1")
+		checkCancelledReplay(t)
+	})
+}
+
+func checkCancelledReplay(t *testing.T) {
 	m, path := newTestManager(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

@@ -971,8 +971,21 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 		// ACP updates have no request ID. Fence an interrupted stream before
 		// admitting notifications to a new replay on the same process.
 		if _, err := m.call(ctx, p, "session/close", map[string]string{"sessionId": id}); err != nil {
-			return fmt.Errorf("agy: closing interrupted replay: %w", err)
+			var rpc *RPCError
+			if !errors.As(err, &rpc) || ctx.Err() != nil {
+				return fmt.Errorf("agy: closing interrupted replay: %w", err)
+			}
+			// An early cancellation can precede registration. Only an explicit
+			// absence is equivalent to a successful close.
+			switch strings.ToLower(strings.TrimSpace(rpc.Message)) {
+			case "session not found", "session not open", "session is not open":
+			default:
+				return fmt.Errorf("agy: closing interrupted replay: %w", err)
+			}
 		}
+		s.mu.Lock()
+		s.closeReplay = false
+		s.mu.Unlock()
 		p.mu.Lock()
 		delete(p.loaded, id)
 		p.mu.Unlock()

@@ -298,6 +298,10 @@ func (s *fakeACP) handle(line []byte) {
 	case "session/set_config_option":
 		s.reply(id, map[string]interface{}{"configOptions": fakeConfigOptions()})
 	case "session/close":
+		if os.Getenv("AGY_FAKE_CLOSE_MISSING") == "1" {
+			s.replyErr(id, -32000, "Session not found")
+			return
+		}
 		s.reply(id, map[string]interface{}{})
 	default:
 		if hasID {
