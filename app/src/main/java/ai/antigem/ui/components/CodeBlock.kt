@@ -52,6 +52,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextGeometricTransform
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -260,6 +263,53 @@ fun prepareHtmlForPreview(rawCode: String, isDark: Boolean): String {
     """.trimIndent()
 }
 
+private val plainTags = setOf("text", "txt", "plain", "plaintext", "plain-text", "log", "output")
+private val diagramTags = setOf("diagram", "ascii", "ascii-art", "wireframe", "boxdrawing")
+
+internal fun isGridDiagram(code: String, language: String): Boolean {
+    val tag = language.trim().lowercase()
+    if (tag in diagramTags) return true
+    if (tag.isNotEmpty() && tag !in plainTags) return false
+    return '\n' in code && (code.any { it in '\u2500'..'\u257f' } ||
+        ("+---" in code && '|' in code))
+}
+
+internal fun isPlainBlock(code: String, language: String): Boolean =
+    language.trim().lowercase() in plainTags || isGridDiagram(code, language)
+
+private fun gridSymbol(c: Char) = c in '\u2190'..'\u21ff' || c in '\u2500'..'\u27bf' || c in "≡⋮…·"
+
+// Android fallback fonts can give a box rule a different advance than a space.
+// Measure a single probe paragraph and scale runs without modifying selectable text.
+@Composable
+private fun gridText(source: AnnotatedString, style: TextStyle, enabled: Boolean): AnnotatedString {
+    if (!enabled || source.length > 60_000) return source
+    val measurer = rememberTextMeasurer()
+    return remember(measurer, source, style) {
+        val symbols = source.text.filter(::gridSymbol).toSet()
+        if (symbols.isEmpty() || symbols.size > 128) return@remember source
+        val probe = "M\n" + symbols.joinToString("\n")
+        val layout = measurer.measure(probe, style = style, softWrap = false)
+        val cell = layout.getLineRight(0) - layout.getLineLeft(0)
+        val scales = symbols.mapIndexed { index, c ->
+            val width = layout.getLineRight(index + 1) - layout.getLineLeft(index + 1)
+            c to if (width > 0f && cell > 0f) cell / width else 1f
+        }.toMap()
+        val result = AnnotatedString.Builder(source.text)
+        var start = 0
+        while (start < source.length) {
+            val scale = scales[source[start]]
+            var end = start + 1
+            while (end < source.length && source[end] == source[start]) end++
+            if (scale != null && scale != 1f && source.text.getOrNull(end) != '\uFE0F') {
+                result.addStyle(SpanStyle(textGeometricTransform = TextGeometricTransform(scaleX = scale)), start, end)
+            }
+            start = end
+        }
+        result.toAnnotatedString()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -273,8 +323,13 @@ fun CodeBlock(
     val hasComponentStyle = LocalWindowTheme.current.appearance?.componentOverride("code") != null
     val codeTuning = LocalWindowTheme.current.appearance?.typography?.get("code")
     val monoFontFamily = LocalMonoFontFamily.current
-    val inlineCodeStyle = tunedCodeTextStyle(codeTuning, monoFontFamily, 12.5.sp, 19.sp)
-    val fullscreenCodeStyle = tunedCodeTextStyle(codeTuning, monoFontFamily, 12.5.sp, 20.sp)
+    val diagram = remember(code, language) { isGridDiagram(code, language) }
+    fun blockStyle(height: Int): TextStyle = if (diagram) TextStyle(
+        fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = height.sp,
+        fontFeatureSettings = "'liga' 0, 'kern' 0", letterSpacing = 0.sp,
+        textDirection = TextDirection.Ltr, color = windowColors.codeText
+    ) else tunedCodeTextStyle(codeTuning, monoFontFamily, 12.5.sp, height.sp).copy(color = windowColors.codeText)
+    val inlineCodeStyle = blockStyle(19)
     val palette = remember(windowColors) { CodePalette.of(windowColors) }
     var isCopied by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) } // 0 = Code, 1 = Preview
@@ -285,7 +340,7 @@ fun CodeBlock(
         "${code.hashCode()}_${language}"
     }
     var isExpanded by remember(codeKey) {
-        mutableStateOf(CodeBlockExpansionCache.isExpanded(codeKey, default = false))
+        mutableStateOf(CodeBlockExpansionCache.isExpanded(codeKey, default = diagram && code.length <= 16000 && code.count { it == '\n' } < 80))
     }
     val toggleExpand = {
         val next = !isExpanded
@@ -370,7 +425,7 @@ fun CodeBlock(
                 )
                 if (lineCount > 1) {
                     Text(
-                        text = "•  $lineCount lines",
+                        text = "•  " + L.components.toolOutput.lineCount(lineCount),
                         fontSize = 10.5.sp,
                         color = palette.codeText.copy(alpha = 0.5f)
                     )
@@ -522,8 +577,7 @@ fun CodeBlock(
                 }
             }
         } else {
-            // Ultra-fast windowed syntax-highlighted code rendering (0.5ms layout, zero frame drops)
-            val displayText = if (isExpanded || !isLongCode) cachedCode.fullText else cachedCode.previewText
+            val displayText = gridText(if (isExpanded || !isLongCode) cachedCode.fullText else cachedCode.previewText, inlineCodeStyle, diagram)
             val horizontalScroll = rememberScrollState()
             // a ```diff block paints each line's colour across the whole row, behind the one selectable Text
             val isDiffBlock = remember(language) { language.lowercase().trim() in setOf("diff", "patch", "udiff") }
@@ -603,7 +657,8 @@ fun CodeBlock(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val hiddenLines = (lineCount - CODE_PREVIEW_LINES).coerceAtLeast(1)
-                        val footerText = if (isExpanded) L.components.codeBlock.collapseCodeBlock2 else L.components.codeBlock.showAllLinecountLinesHiddenlinesMore(lineCount, hiddenLines)
+                        val footerText = (if (isExpanded) L.components.codeBlock.collapseCodeBlock2 else L.components.codeBlock.showAllLinecountLinesHiddenlinesMore(lineCount, hiddenLines))
+                            .replace("▲", "").replace("▼", "").trim()
                         Text(
                             text = footerText,
                             fontSize = 11.5.sp,
@@ -657,7 +712,7 @@ fun CodeBlock(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (selectedTab == 1 && isPreviewable) L.components.codeBlock.interactiveArtifact else "$lineCount lines",
+                                    text = if (selectedTab == 1 && isPreviewable) L.components.codeBlock.interactiveArtifact else L.components.toolOutput.lineCount(lineCount),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -755,7 +810,24 @@ fun CodeBlock(
                             }
                         }
                     } else {
-                        // Fullscreen Code view with line numbers gutter
+                        var wrap by remember { mutableStateOf(false) }
+                        var zoom by remember { mutableStateOf(100) }
+                        val base = blockStyle(20)
+                        val fullscreenCodeStyle = base.copy(
+                            fontSize = base.fontSize * (zoom / 100f),
+                            lineHeight = base.lineHeight * (zoom / 100f)
+                        )
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            if (!diagram) FilterChip(
+                                selected = wrap, onClick = { wrap = !wrap },
+                                label = { Text(if (wrap) L.components.rawPayload.wrapOn else L.components.rawPayload.wrapOff) }
+                            )
+                            Spacer(Modifier.weight(1f))
+                            IconButton(onClick = { zoom -= 10 }, enabled = zoom > 60) { Text("A−") }
+                            TextButton(onClick = { zoom = 100 }) { Text("$zoom%") }
+                            IconButton(onClick = { zoom += 10 }, enabled = zoom < 200) { Text("A+") }
+                        }
                         val modalVerticalScroll = rememberScrollState()
                         val modalHorizontalScroll = rememberScrollState()
                         val lineNumbersText = remember(lineCount) {
@@ -768,7 +840,8 @@ fun CodeBlock(
                                 .background(windowColors.codeBg)
                                 .verticalScroll(modalVerticalScroll)
                         ) {
-                            // Line numbers gutter
+                            // Wrapped visual lines do not correspond to source line numbers.
+                            if (!wrap && !diagram) {
                             Text(
                                 text = lineNumbersText,
                                 style = fullscreenCodeStyle,
@@ -789,18 +862,20 @@ fun CodeBlock(
                                     .background(Color.White.copy(alpha = 0.08f))
                             )
 
-                            // Syntax-highlighted code
+                            }
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .horizontalScroll(modalHorizontalScroll)
+                                    .then(if (wrap) Modifier else Modifier.horizontalScroll(modalHorizontalScroll))
                                     .padding(horizontal = 14.dp, vertical = 14.dp)
                             ) {
-                                Text(
-                                    text = cachedCode.fullText,
-                                    style = fullscreenCodeStyle,
-                                    softWrap = false
-                                )
+                                androidx.compose.foundation.text.selection.SelectionContainer {
+                                    Text(
+                                        text = gridText(cachedCode.fullText, fullscreenCodeStyle, diagram),
+                                        style = fullscreenCodeStyle,
+                                        softWrap = wrap
+                                    )
+                                }
                             }
                         }
                     }
@@ -891,7 +966,7 @@ object CodeBlockCache {
             }
             i++
         }
-        val isLong = lines > CODE_PREVIEW_LINES
+        val isLong = lines > CODE_PREVIEW_LINES + 4
         val preview = if (isLong) full.subSequence(0, endOfPreview) else full
         return CachedCodeBlock(full, preview, lines, isLong)
     }
@@ -959,6 +1034,7 @@ private fun highlightDiffBlock(code: String, palette: CodePalette): AnnotatedStr
  * Fast regex-based lexical tokenizer for syntax highlighting with precompiled patterns and zero allocations.
  */
 private fun highlightSyntax(code: String, lang: String, palette: CodePalette): AnnotatedString {
+    if (isPlainBlock(code, lang)) return AnnotatedString(code)
     // a ```diff block: coloured like a file edit's card (added green, removed red, hunk headers blue)
     if (lang.lowercase().trim() in setOf("diff", "patch", "udiff")) {
         return highlightDiffBlock(code, palette)
