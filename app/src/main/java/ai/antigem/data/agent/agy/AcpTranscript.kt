@@ -79,6 +79,8 @@ private fun JsonObject.attachment(): ChatAttachment? {
 internal class AcpTranscript(private val id: String) {
     private val rows = mutableListOf<ChatMessage>()
     private val tools = mutableMapOf<String, Int>()
+    private val edits = mutableMapOf<Int, LinkedHashMap<String, JsonObject>>()
+    private val outputs = mutableMapOf<Int, String>()
     private val raw = mutableMapOf<Int, MutableList<JsonElement>>()
     private val beforeFirstMessage = mutableListOf<JsonElement>()
     private val dirty = mutableSetOf<Int>()
@@ -90,6 +92,8 @@ internal class AcpTranscript(private val id: String) {
         if (page.reset) {
             rows.clear()
             tools.clear()
+            edits.clear()
+            outputs.clear()
             raw.clear()
             dirty.clear()
             beforeFirstMessage.clear()
@@ -147,7 +151,7 @@ internal class AcpTranscript(private val id: String) {
         val old = rows[i]
         raw.getOrPut(i) { mutableListOf() }.add(u)
         rows[i] = when (kind) {
-            "tool_call", "tool_call_update" -> old.copy(toolCalls = listOf(tool(u, old, i)))
+            "tool_call", "tool_call_update" -> old.copy(toolCalls = tool(u, old, i))
             "agent_thought_chunk" -> old.copy(thoughtText = old.thoughtText.orEmpty() + text)
             "agent_message_chunk", "user_message_chunk" -> old.copy(content = old.content + text,
                 attachments = old.attachments + listOfNotNull(block?.attachment()))
@@ -155,22 +159,23 @@ internal class AcpTranscript(private val id: String) {
         }
     }
 
-    private fun tool(u: JsonObject, row: ChatMessage, index: Int): ToolCall {
+    private fun tool(u: JsonObject, row: ChatMessage, index: Int): List<ToolCall> {
         val prev = row.toolCalls.firstOrNull()
         val parts = (u["content"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-        val diff = parts.firstOrNull { it.str("type") == "diff" }
         val location = (u["locations"] as? JsonArray)?.firstOrNull() as? JsonObject
-        val path = diff.str("path") ?: location.str("path") ?: prev?.filePath
+        val path = location.str("path") ?: prev?.filePath
         val input = u["rawInput"] as? JsonObject
-        val output = parts.joinToString("\n") { part ->
-            if (part.str("type") == "diff") {
-                listOfNotNull(part.str("oldText")?.trimEnd('\n')?.lines()?.joinToString("\n") { "-$it" },
-                    part.str("newText")?.trimEnd('\n')?.lines()?.joinToString("\n") { "+$it" }).joinToString("\n")
-            } else (part["content"] as? JsonObject).str("text") ?: part.str("text").orEmpty()
+        val files = edits.getOrPut(index) { linkedMapOf() }
+        val (diffs, other) = parts.partition { it.str("type") == "diff" }
+        diffs.forEachIndexed { n, part ->
+            files[part.str("path") ?: "#$n"] = part
         }
-        return ToolCall(id = u.str("toolCallId") ?: row.id, name = u.str("kind") ?: prev?.name ?: "tool",
+        other.joinToString("\n") { part ->
+            (part["content"] as? JsonObject).str("text") ?: part.str("text").orEmpty()
+        }.ifBlank { u["rawOutput"]?.toString().orEmpty() }.takeIf { it.isNotBlank() }?.let { outputs[index] = it }
+        val base = ToolCall(id = u.str("toolCallId") ?: row.id, name = u.str("kind") ?: prev?.name ?: "tool",
             command = input.str("command") ?: u.str("title") ?: prev?.command ?: path ?: "Tool",
-            toolType = when (if (diff != null) "edit" else u.str("kind")) {
+            toolType = when (u.str("kind")) {
                 "edit", "delete", "move" -> ToolType.EDIT_FILE
                 "execute" -> ToolType.BASH
                 "read", "search" -> ToolType.VIEW_FILE
@@ -184,9 +189,21 @@ internal class AcpTranscript(private val id: String) {
                 else -> prev?.status ?: "RUNNING"
             },
             stepIndex = index, filePath = path,
-            createdFile = if (diff != null) diff.str("oldText") == null else prev?.createdFile ?: false,
-            output = output.ifBlank { prev?.output?.takeIf { it.isNotBlank() } ?: u["rawOutput"]?.toString().orEmpty() },
+            output = outputs[index].orEmpty(),
             images = parts.mapNotNull { (it["content"] as? JsonObject)?.attachment() }.ifEmpty { prev?.images.orEmpty() })
+        if (files.isEmpty()) return listOf(base)
+        val cards = files.values.mapIndexed { n, diff ->
+            val patch = listOfNotNull(
+                diff.str("oldText")?.trimEnd('\n')?.lines()?.joinToString("\n") { "-$it" },
+                diff.str("newText")?.trimEnd('\n')?.lines()?.joinToString("\n") { "+$it" }
+            ).joinToString("\n")
+            base.copy(id = if (n == 0) base.id else "${base.id}:diff:$n", toolType = ToolType.EDIT_FILE,
+                filePath = diff.str("path") ?: path, createdFile = diff.str("oldText") == null,
+                output = patch, images = if (n == 0) base.images else emptyList())
+        }
+        if (base.output.isBlank()) return cards
+        return cards + base.copy(id = "${base.id}:output", toolType = ToolType.UNKNOWN,
+            filePath = null, images = emptyList())
     }
 
     fun messages(busy: Boolean): List<ChatMessage> {

@@ -9,6 +9,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AcpTranscriptTest {
+    @Test fun fileEditsSurviveLaterOutput() {
+        val transcript = AcpTranscript("s")
+        transcript.applyPage(decodeAcpPage("""{"success":true,"events":[
+            {"seq":1,"kind":"update","data":{"sessionUpdate":"tool_call","toolCallId":"t","content":[
+                {"type":"diff","path":"x","oldText":"old","newText":"new"},
+                {"type":"diff","path":"y","newText":"added"}]}},
+            {"seq":2,"kind":"update","data":{"sessionUpdate":"tool_call_update","toolCallId":"t",
+                "status":"completed","content":[{"type":"content","content":{"text":"ok"}}]}}
+        ],"next":2}"""))
+        val cards = transcript.messages(false).single().toolCalls
+        assertEquals(listOf("x", "y", null), cards.map { it.filePath })
+        assertEquals(listOf(false, true, false), cards.map { it.createdFile })
+        assertEquals(listOf("-old\n+new", "+added", "ok"), cards.map { it.output })
+        assertTrue(cards.all { it.status == "SUCCESS" })
+    }
+
     @Test fun replayAndIncrementalToolUpdates() {
         val transcript = AcpTranscript("session")
         val first = decodeAcpPage("""{"success":true,"events":[
