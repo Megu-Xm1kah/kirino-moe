@@ -182,7 +182,7 @@ func (m *Manager) runJob(ctx context.Context, cancel context.CancelFunc, kind st
 			}
 		}
 	} else {
-		err = m.install(ctx)
+		err = runAgyInstallJob(ctx, m)
 	}
 	if err == nil {
 		m.usageMu.Lock()
@@ -190,6 +190,8 @@ func (m *Manager) runJob(ctx context.Context, cancel context.CancelFunc, kind st
 		m.usageMu.Unlock()
 		// Retire the previous account or binary before reopening admission.
 		m.Stop()
+		// Old-account or old-binary catalogs must not survive the change.
+		m.clearModelsCache()
 	}
 	m.cliMu.Lock()
 	defer m.cliMu.Unlock()
@@ -206,6 +208,11 @@ func (m *Manager) runJob(ctx context.Context, cancel context.CancelFunc, kind st
 }
 
 var loginCode = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]+$`)
+
+// runAgyInstallJob is a variable so tests can fake install/update completion.
+var runAgyInstallJob = func(ctx context.Context, m *Manager) error {
+	return m.install(ctx)
+}
 
 // Only surface the Google authorization link, never the rest of the login output.
 var authLink = regexp.MustCompile(`(https://accounts[.]google[.]com/o/oauth2/[^\s\x1b]+)[\s\x1b]`)

@@ -324,6 +324,14 @@ func (m *Manager) procForGen(gen int64) *process {
 
 const modelsCacheTTL = 24 * time.Hour
 
+// modelsNow is the clock used by model catalog cache expiry; a variable so
+// tests can advance time deterministically.
+var modelsNow = time.Now
+
+// beforeModelsCacheWrite runs under modelsCacheMu before a disk write; a
+// variable so tests can pause a writer against clearModelsCache.
+var beforeModelsCacheWrite func()
+
 type modelsCacheFile struct {
 	Models  []modelInfo `json:"models"`
 	Current string      `json:"current"`
@@ -334,21 +342,36 @@ func (m *Manager) modelsCachePath() string {
 	return filepath.Join(m.storeDir(), "models.json")
 }
 
+func (m *Manager) modelsCacheFreshLocked(now int64) bool {
+	if len(m.models) == 0 || m.modelsAt <= 0 {
+		return false
+	}
+	age := now - m.modelsAt
+	return age >= 0 && age <= modelsCacheTTL.Milliseconds()
+}
+
 func (m *Manager) readModelsCache() ([]modelInfo, string, bool) {
+	m.modelsCacheMu.Lock()
+	defer m.modelsCacheMu.Unlock()
+	models, current, _, ok := m.readModelsCacheLocked()
+	return models, current, ok
+}
+
+func (m *Manager) readModelsCacheLocked() ([]modelInfo, string, int64, bool) {
 	if m.HomeDir == "" {
-		return nil, "", false
+		return nil, "", 0, false
 	}
 	data, err := os.ReadFile(m.modelsCachePath())
 	if err != nil {
-		return nil, "", false
+		return nil, "", 0, false
 	}
 	var cached modelsCacheFile
 	if json.Unmarshal(data, &cached) != nil || len(cached.Models) == 0 || cached.SavedAt <= 0 {
-		return nil, "", false
+		return nil, "", 0, false
 	}
-	age := time.Since(time.UnixMilli(cached.SavedAt))
+	age := modelsNow().Sub(time.UnixMilli(cached.SavedAt))
 	if age < 0 || age > modelsCacheTTL {
-		return nil, "", false
+		return nil, "", 0, false
 	}
 	seen := map[string]bool{}
 	models := make([]modelInfo, 0, len(cached.Models))
@@ -365,14 +388,17 @@ func (m *Manager) readModelsCache() ([]modelInfo, string, bool) {
 		models = append(models, modelInfo{ModelID: id, Name: name})
 	}
 	if len(models) == 0 {
-		return nil, "", false
+		return nil, "", 0, false
 	}
-	return models, strings.TrimSpace(cached.Current), true
+	return models, strings.TrimSpace(cached.Current), cached.SavedAt, true
 }
 
-func (m *Manager) writeModelsCache(models []modelInfo, current string) error {
+func (m *Manager) writeModelsCacheLocked(models []modelInfo, current string, savedAt int64) error {
 	if m.HomeDir == "" || len(models) == 0 {
 		return nil
+	}
+	if savedAt <= 0 {
+		savedAt = modelsNow().UnixMilli()
 	}
 	path := m.modelsCachePath()
 	dir := filepath.Dir(path)
@@ -380,7 +406,7 @@ func (m *Manager) writeModelsCache(models []modelInfo, current string) error {
 		return err
 	}
 	data, err := json.Marshal(modelsCacheFile{
-		Models: models, Current: current, SavedAt: time.Now().UnixMilli(),
+		Models: models, Current: current, SavedAt: savedAt,
 	})
 	if err != nil {
 		return err
@@ -406,33 +432,47 @@ func (m *Manager) writeModelsCache(models []modelInfo, current string) error {
 }
 
 func (m *Manager) clearModelsCache() {
+	m.modelsCacheMu.Lock()
+	defer m.modelsCacheMu.Unlock()
+	m.clearModelsCacheLocked()
+}
+
+func (m *Manager) clearModelsCacheLocked() {
 	m.mu.Lock()
 	m.models = nil
 	m.currentModel = ""
+	m.modelsAt = 0
 	m.mu.Unlock()
 	if m.HomeDir != "" {
 		_ = os.Remove(m.modelsCachePath())
 	}
 }
 
-// cachedModels returns the in-memory catalog, else loads the disk cache once.
+// cachedModels returns a fresh in-memory catalog, else loads the disk cache.
 func (m *Manager) cachedModels() ([]modelInfo, string) {
+	m.modelsCacheMu.Lock()
+	defer m.modelsCacheMu.Unlock()
+	now := modelsNow().UnixMilli()
 	m.mu.Lock()
-	if len(m.models) > 0 {
+	if m.modelsCacheFreshLocked(now) {
 		models := append([]modelInfo(nil), m.models...)
 		current := m.currentModel
 		m.mu.Unlock()
 		return models, current
 	}
+	m.models = nil
+	m.currentModel = ""
+	m.modelsAt = 0
 	m.mu.Unlock()
-	models, current, ok := m.readModelsCache()
+	models, current, savedAt, ok := m.readModelsCacheLocked()
 	if !ok {
 		return nil, ""
 	}
 	m.mu.Lock()
-	if len(m.models) == 0 {
+	if !m.modelsCacheFreshLocked(modelsNow().UnixMilli()) {
 		m.models = append([]modelInfo(nil), models...)
 		m.currentModel = current
+		m.modelsAt = savedAt
 	}
 	models = append([]modelInfo(nil), m.models...)
 	current = m.currentModel
@@ -445,25 +485,46 @@ func (m *Manager) rememberModels(models []modelInfo, current string) {
 	if len(models) == 0 && current == "" {
 		return
 	}
+	m.modelsCacheMu.Lock()
+	defer m.modelsCacheMu.Unlock()
+	now := modelsNow().UnixMilli()
 	m.mu.Lock()
 	if len(models) > 0 {
 		m.models = append([]modelInfo(nil), models...)
+		m.modelsAt = now
+	} else if !m.modelsCacheFreshLocked(now) {
+		// A current-model update must not revive an expired catalog.
+		m.models = nil
+		m.modelsAt = 0
 	}
 	if current != "" {
 		m.currentModel = current
 	}
 	cachedModels := append([]modelInfo(nil), m.models...)
 	cachedCurrent := m.currentModel
+	savedAt := m.modelsAt
 	m.mu.Unlock()
 	if len(cachedModels) > 0 {
-		_ = m.writeModelsCache(cachedModels, cachedCurrent)
+		if beforeModelsCacheWrite != nil {
+			beforeModelsCacheWrite()
+		}
+		_ = m.writeModelsCacheLocked(cachedModels, cachedCurrent, savedAt)
 	}
 }
 
 // AvailableModels is the last model catalog agy answered.
 func (m *Manager) AvailableModels() ([]modelInfo, string) {
+	m.modelsCacheMu.Lock()
+	defer m.modelsCacheMu.Unlock()
+	now := modelsNow().UnixMilli()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.modelsCacheFreshLocked(now) {
+		m.models = nil
+		m.currentModel = ""
+		m.modelsAt = 0
+		return nil, ""
+	}
 	return append([]modelInfo(nil), m.models...), m.currentModel
 }
 
@@ -519,6 +580,10 @@ func modelsFromSessionResult(res sessionResult) ([]modelInfo, string) {
 // AGY. Otherwise ACP supplies it from a real session load/resume/new, with the
 // agy CLI as fallback; when that fails too, the error says why.
 func (m *Manager) Models(ctx context.Context) ([]modelInfo, string, error) {
+	if !m.accountGate.TryRLock() {
+		return nil, "", errors.New("agy: account change in progress")
+	}
+	defer m.accountGate.RUnlock()
 	m.modelsMu.Lock()
 	defer m.modelsMu.Unlock()
 
@@ -526,6 +591,9 @@ func (m *Manager) Models(ctx context.Context) ([]modelInfo, string, error) {
 		return cached, current, nil
 	}
 	models, current, acpErr := m.modelsFromACP(ctx)
+	if acpErr != nil && strings.Contains(acpErr.Error(), "account change in progress") {
+		return nil, "", acpErr
+	}
 	if len(models) > 0 {
 		m.rememberModels(models, current)
 		return models, current, nil
@@ -783,7 +851,9 @@ func (m *Manager) acpArgsFor(skipPermissions bool) []string {
 		return m.Args
 	}
 	args := []string{acpSubcommand}
-	// One shared `agy acp` process serves every session.
+	if !m.DisableProcessPerSession {
+		args = append(args, "--process-per-session")
+	}
 	if skipPermissions {
 		args = append(args, "--dangerously-skip-permissions")
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -72,5 +73,125 @@ func TestClearModelsCacheRemovesMemoryAndDisk(t *testing.T) {
 	}
 	if _, err := os.Stat(m.modelsCachePath()); !os.IsNotExist(err) {
 		t.Fatalf("models cache file still present: %v", err)
+	}
+}
+
+func TestModelsExpiresMemoryAndLoadedDiskCache(t *testing.T) {
+	fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	oldNow := modelsNow
+	modelsNow = func() time.Time { return fixed }
+	t.Cleanup(func() { modelsNow = oldNow })
+
+	home := t.TempDir()
+	m := NewManager(home, t.TempDir(), "")
+	m.rememberModels([]modelInfo{{ModelID: "cached-model", Name: "Cached Model"}}, "cached-model")
+	m2 := NewManager(home, t.TempDir(), "")
+	if models, current := m2.cachedModels(); len(models) != 1 || current != "cached-model" {
+		t.Fatalf("disk cache did not load into memory: %+v %q", models, current)
+	}
+	fixed = fixed.Add(modelsCacheTTL + time.Hour)
+	if models, current := m.cachedModels(); len(models) != 0 || current != "" {
+		t.Fatalf("expired memory cache returned: %+v %q", models, current)
+	}
+	if models, current := m2.cachedModels(); len(models) != 0 || current != "" {
+		t.Fatalf("expired loaded disk cache returned: %+v %q", models, current)
+	}
+	if models, current := m.AvailableModels(); len(models) != 0 || current != "" {
+		t.Fatalf("expired AvailableModels returned: %+v %q", models, current)
+	}
+}
+
+func TestClearModelsCacheSerializesWithRemember(t *testing.T) {
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	oldHook := beforeModelsCacheWrite
+	beforeModelsCacheWrite = func() {
+		close(started)
+		<-release
+	}
+	t.Cleanup(func() { beforeModelsCacheWrite = oldHook })
+
+	writeDone := make(chan struct{})
+	go func() {
+		m.rememberModels([]modelInfo{{ModelID: "cached-model", Name: "Cached Model"}}, "cached-model")
+		close(writeDone)
+	}()
+	<-started
+	clearDone := make(chan struct{})
+	go func() {
+		m.clearModelsCache()
+		close(clearDone)
+	}()
+	select {
+	case <-clearDone:
+		t.Fatal("clearModelsCache bypassed an in-progress cache write")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-writeDone
+	select {
+	case <-clearDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("clearModelsCache did not finish after the write")
+	}
+	if models, current := m.AvailableModels(); len(models) != 0 || current != "" {
+		t.Fatalf("cache survived a clear after the write: %+v %q", models, current)
+	}
+	if _, err := os.Stat(m.modelsCachePath()); !os.IsNotExist(err) {
+		t.Fatalf("models cache file survived clear: %v", err)
+	}
+}
+
+func TestModelsRefusesDuringAccountChange(t *testing.T) {
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	m.rememberModels([]modelInfo{{ModelID: "cached-model", Name: "Cached Model"}}, "cached-model")
+	calls := 0
+	oldCLI := runAgyModelsCLI
+	runAgyModelsCLI = func(context.Context, string) ([]modelInfo, string, error) {
+		calls++
+		return []modelInfo{{ModelID: "cli-model", Name: "CLI Model"}}, "", nil
+	}
+	t.Cleanup(func() { runAgyModelsCLI = oldCLI })
+
+	m.accountGate.Lock()
+	models, current, err := m.Models(context.Background())
+	m.accountGate.Unlock()
+	if err == nil || !strings.Contains(err.Error(), "account change in progress") {
+		t.Fatalf("Models during account change = %+v %q %v, want account-change error", models, current, err)
+	}
+	if len(models) != 0 || current != "" || calls != 0 {
+		t.Fatalf("Models read cache/CLI during account change: %+v %q calls=%d", models, current, calls)
+	}
+	models, current, err = m.Models(context.Background())
+	if err != nil || len(models) != 1 || models[0].ModelID != "cached-model" || current != "cached-model" {
+		t.Fatalf("Models after account change = %+v %q %v", models, current, err)
+	}
+	if calls != 0 {
+		t.Fatalf("CLI fallback called %d times despite cached catalog", calls)
+	}
+}
+
+func TestSuccessfulInstallAndUpdateClearModelsCache(t *testing.T) {
+	oldInstall := runAgyInstallJob
+	t.Cleanup(func() { runAgyInstallJob = oldInstall })
+	for _, kind := range []string{"install", "update"} {
+		t.Run(kind, func(t *testing.T) {
+			m := NewManager(t.TempDir(), t.TempDir(), "")
+			t.Cleanup(m.StopAll)
+			m.rememberModels([]modelInfo{{ModelID: "cached-model", Name: "Cached Model"}}, "cached-model")
+			if _, err := os.Stat(m.modelsCachePath()); err != nil {
+				t.Fatalf("cache file missing before %s: %v", kind, err)
+			}
+			runAgyInstallJob = func(context.Context, *Manager) error { return nil }
+			ctx, cancel := context.WithCancel(context.Background())
+			m.runJob(ctx, cancel, kind)
+			if models, current := m.AvailableModels(); len(models) != 0 || current != "" {
+				t.Fatalf("%s left memory cache: %+v %q", kind, models, current)
+			}
+			if _, err := os.Stat(m.modelsCachePath()); !os.IsNotExist(err) {
+				t.Fatalf("%s left disk cache: %v", kind, err)
+			}
+		})
 	}
 }

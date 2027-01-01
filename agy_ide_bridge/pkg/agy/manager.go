@@ -152,8 +152,8 @@ type Manager struct {
 	BinPath string
 	// Nonempty Args override the default ACP arguments.
 	// Tests run a fake ACP server through it.
-	// DisableProcessPerSession is retained for older configs; AGY now always
-	// shares one acp process across sessions.
+	// DisableProcessPerSession omits --process-per-session so one agy acp
+	// process serves every session.
 	Args                     []string
 	DisableProcessPerSession bool
 	// IdleTimeout stops the process after it has been idle this long; <= 0
@@ -172,9 +172,11 @@ type Manager struct {
 	// skipPermissions appends --dangerously-skip-permissions to acpArgs.
 	skipPermissions bool // guarded by mu
 	// the model catalog the last session answer carried (for /api/agy/models)
-	models       []modelInfo
-	currentModel string
-	modelsMu     sync.Mutex // one catalog fetch at a time (it may create a session)
+	models        []modelInfo
+	currentModel  string
+	modelsAt      int64 // unix milliseconds when the memory catalog was verified
+	modelsCacheMu sync.Mutex
+	modelsMu      sync.Mutex // one catalog fetch at a time (it may create a session)
 	// the last successful CLI usage answer, reused for usageTTL
 	usageMu sync.Mutex
 	usage   usageResponse

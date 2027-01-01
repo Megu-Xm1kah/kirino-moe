@@ -420,7 +420,7 @@ func TestForkAndArgs(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	var real Manager
-	if strings.Join(real.acpArgs(), " ") != "acp" {
+	if strings.Join(real.acpArgs(), " ") != "acp --process-per-session" {
 		t.Fatal(real.acpArgs())
 	}
 	real.DisableProcessPerSession = true
@@ -676,22 +676,23 @@ func TestSkipPermissionsArgv(t *testing.T) {
 	if m.SkipPermissions() {
 		t.Fatal("skipPermissions must default to false")
 	}
-	if got := strings.Join(m.acpArgs(), " "); got != "acp" {
+	if got := strings.Join(m.acpArgs(), " "); got != "acp --process-per-session" {
 		t.Fatal(got)
 	}
 	m.DisableProcessPerSession = true
 	if got := strings.Join(m.acpArgs(), " "); got != "acp" {
 		t.Fatal(got)
 	}
+	m.DisableProcessPerSession = false
 	m.SetSkipPermissions(true)
 	if !m.SkipPermissions() {
 		t.Fatal("skipPermissions was not enabled")
 	}
-	if got := strings.Join(m.acpArgs(), " "); got != "acp --dangerously-skip-permissions" {
+	if got := strings.Join(m.acpArgs(), " "); got != "acp --process-per-session --dangerously-skip-permissions" {
 		t.Fatal(got)
 	}
 	m.SetSkipPermissions(false)
-	if got := strings.Join(m.acpArgs(), " "); got != "acp" {
+	if got := strings.Join(m.acpArgs(), " "); got != "acp --process-per-session" {
 		t.Fatal(got)
 	}
 }
