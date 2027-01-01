@@ -4,6 +4,7 @@ import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.preferences.SummonedChatLinks
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.AiModel
 import ai.antigem.ui.chat.ChatViewModel
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
@@ -20,7 +21,19 @@ internal inline fun queueAgyIfNeeded(
     return true
 }
 
-internal data class WorkerStatus(val state: String, val pending: List<AgyRemotePermission>, val updatedAt: Long = 0) {
+internal fun agyUsageMatches(email: String, account: String) =
+    email.isNotBlank() && email.trim().equals(account.trim(), ignoreCase = true)
+
+internal fun agyModelId(model: String, effort: String, catalog: List<AiModel>): String {
+    if (model.isBlank() || effort.isBlank()) return model
+    val base = catalog.firstOrNull { it.id == model }?.groupKey?.ifBlank { model } ?: model
+    return catalog.singleOrNull { it.groupKey == base && it.levelKey == effort }?.id ?: base
+}
+
+internal data class WorkerStatus(
+    val state: String, val pending: List<AgyRemotePermission>, val updatedAt: Long = 0,
+    val model: String = "", val effort: String = ""
+) {
     val busy get() = state == "running" || state == "waiting"
 }
 
@@ -29,7 +42,8 @@ internal fun workerStatus(id: String, status: AgyRemoteSessionStatus?, permissio
         "Missing or invalid AGY session status"
     }
     check(permissions.all { it.session_id == id && it.key.isNotBlank() }) { "Invalid AGY permission identity" }
-    return WorkerStatus(if (permissions.isEmpty()) status.state else "waiting", permissions, status.updated_at)
+    return WorkerStatus(if (permissions.isEmpty()) status.state else "waiting", permissions, status.updated_at,
+        status.model, status.effort)
 }
 
 internal fun AgyRemotePermission.once(approve: Boolean): String {
@@ -52,6 +66,8 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
     private data class Target(val box: Boolean, val host: String, val id: String)
     private fun target(id: String, box: Boolean = vm.remoteAgyBackend.isBoxChat(id)) =
         Target(box, if (box) vm.dshPrefs.remoteUrl.value else AuthPreferences.currentBridgeHttpUrl, id)
+
+    private fun Target.owner() = if (box) vm.remoteAgyBackend.modelOwner() else vm.agyBackend.modelOwner()
 
     private fun writableTarget(id: String) = target(id).also {
         check(it.box || !vm.agyBackend.isSavedHistory(id)) { "Saved AGY history is read-only" }
@@ -92,8 +108,12 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
     }
 
     private suspend fun refresh(t: Target): WorkerStatus {
+        val owner = t.owner()
         val (status, pending) = t.client().session(t.id).getOrThrow()
-        return workerStatus(t.id, status, pending).also { publish(t, it) }
+        val state = workerStatus(t.id, status, pending)
+        check(t == target(t.id) && owner == t.owner()) { "AGY session target changed" }
+        val catalog = if (t.box) vm.remoteAgyBackend.availableModels else vm.agyBackend.availableModels
+        return state.copy(model = agyModelId(state.model, state.effort, catalog.value)).also { publish(t, it) }
     }
 
     suspend fun status(id: String): WorkerStatus {
@@ -156,6 +176,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
 
     suspend fun create(box: Boolean, path: String, title: String, model: String, effort: String, parent: String): String {
         val t = target("", box)
+        val owner = t.owner()
         val client = t.client()
         val session = client.newSession(path, title, model, effort, parent).getOrThrow()
         // Check the host against the captured target before registering: on a
@@ -165,6 +186,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
             if (session.id.isNotBlank() && session.id != parent) client.close(session.id).getOrThrow()
             error("AGY host changed")
         }
+        check(owner == now.owner()) { "AGY account or session changed" }
         register(session, box, parent, client.boxKey)
         return session.id
     }
@@ -189,7 +211,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
             if (child.isNotBlank() && child != id) client.close(child).getOrThrow()
             error("AGY host changed")
         }
-        register(AgyRemoteSession(id = child, model = model(id)), t.box, id, client.boxKey)
+        register(AgyRemoteSession(id = child), t.box, id, client.boxKey)
         if (t.box) vm.remoteAgyBackend.refreshSessions() else vm.agyBackend.syncAgyConversations()
         return child
     }
@@ -250,10 +272,12 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
 
     suspend fun switch(id: String, model: String, effort: String = "") {
         val t = writableTarget(id)
+        val owner = t.owner()
         val result = t.client().setModel(id, model, effort).getOrThrow()
-        check(t == target(id)) { "AGY session target changed" }
-        val chosen = result.model.ifBlank { model }
-        if (t.box) vm.remoteAgyBackend.workerModel(id, chosen) else vm.agyBackend.workerModel(id, chosen)
+        check(t == target(id) && owner == t.owner()) { "AGY session target changed" }
+        if (t.box) vm.remoteAgyBackend.workerModel(id,
+            agyModelId(result.model, result.effort, vm.remoteAgyBackend.availableModels.value))
+        else vm.agyBackend.workerModel(id, result.model, result.effort)
     }
 
     suspend fun respond(id: String, tool: String, key: String, approve: Boolean): Int {

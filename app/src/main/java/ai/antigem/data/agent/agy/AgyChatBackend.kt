@@ -103,6 +103,27 @@ internal data class AgyCatalogOwner(val target: AgyRefreshTarget, val email: Str
     fun retainCatalog(previous: AgyCatalogOwner?, empty: Boolean) = empty && this == previous
 }
 
+internal fun AgyRemoteUsage.quotaSummary(): QuotaSummaryResponse {
+    fun AgyRemoteUsageWindow.window(label: String) = remainingPercent?.let {
+        QuotaWindowInfo(window = label, displayName = label, remainingFraction = it.toFloat() / 100f,
+            remainingPct = "$it%", usedPct = "${100 - it}%", resetTime = resetsAt)
+    }
+    return QuotaSummaryResponse(groups.map {
+        ModelQuotaGroup(groupName = it.title, fiveHour = it.fiveHour?.window("5h"), weekly = it.weekly?.window("7d"))
+    })
+}
+
+internal fun agyModelQuotas(
+    models: List<AiModel>, summary: QuotaSummaryResponse, overrides: Map<String, String>, pill: QuotaPillWindow
+): List<ModelQuota> {
+    val groups = AgyQuotaGroups.groups(summary)
+    return models.mapNotNull { model ->
+        val group = AgyQuotaGroups.groupOf(model, groups, overrides) ?: return@mapNotNull null
+        val weeklyEmpty = group.tightestWeekly?.let { it.remaining * 100f < 0.05f } == true
+        group.toModelQuota(model.id, if (weeklyEmpty) QuotaPillWindow.WEEKLY else pill)
+    }
+}
+
 class AgyChatBackend(
     private val application: Application,
     private val backendScope: CoroutineScope,
@@ -362,7 +383,11 @@ class AgyChatBackend(
     private var attachedHost: String? = null
     private var approvalGeneration = -1L
     private val mutations = Mutex()
-    private val chatModels = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val chatModels = java.util.concurrent.ConcurrentHashMap<String, AgyRemoteModelResult>()
+    @Volatile private var accountGeneration = -1L
+    @Volatile private var accountEpoch = 0L
+    internal fun modelOwner() = Triple(AuthPreferences.currentBridgeHttpUrl,
+        AuthPreferences.bridgeHostGeneration, accountEpoch)
     private val local = application.getSharedPreferences("agy_acp", android.content.Context.MODE_PRIVATE)
     private fun key(id: String) = "${AuthPreferences.currentBridgeHttpUrl}|$id"
 
@@ -410,7 +435,10 @@ class AgyChatBackend(
     private suspend fun refreshOnce() {
         val host = AuthPreferences.currentBridgeHttpUrl
         val local = !AuthPreferences.currentRemoteMode
-        fun current() = host == AuthPreferences.currentBridgeHttpUrl && local == !AuthPreferences.currentRemoteMode
+        val generation = AuthPreferences.bridgeHostGeneration
+        fun current() = approvalHostMatches(host, generation, AuthPreferences.currentBridgeHttpUrl,
+            AuthPreferences.bridgeHostGeneration) && local == !AuthPreferences.currentRemoteMode
+        if (accountGeneration != generation && _agyAuthInfo.value.isLoggedIn) clearAccount()
         val target = AgyRefreshTarget(host, local)
         if (target.needsReconnect(onlineTarget, _isServerOnline.value)) {
             _isReconnecting.value = true
@@ -505,15 +533,24 @@ class AgyChatBackend(
             }.distinctBy { it.id }
             // Both effort choices and per-model quotas derive from this list.
             if (owner.retainCatalog(catalogOwner, catalog.isEmpty())) return
+            val saved = authPrefs.preferredModelId.first()
+            if (!current() || account !== _agyAuthInfo.value) return
             catalogOwner = owner
             _availableModels.value = catalog
             recomputeEnabledModels()
             recomputeQuotas()
-            val saved = authPrefs.preferredModelId.first()
             pickedModelId = enabledModels.value.firstOrNull { it.id == saved }?.id
                 ?: enabledModels.value.firstOrNull { it.id == currentModel }?.id
                 ?: enabledModels.value.firstOrNull()?.id.orEmpty()
-            if (_selectedModelId.value.isBlank()) _selectedModelId.value = pickedModelId
+            val id = attached
+            if (id == null) {
+                if (catalog.none { it.id == selectedModelId.value }) _selectedModelId.value = pickedModelId
+            } else if (attachedHost == host && approvalGeneration == generation) {
+                chatModels[key(id)]?.let {
+                    if (agyModelId(it.model, it.effort, catalog) != selectedModelId.value)
+                        workerModel(id, it.model, it.effort)
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -547,12 +584,16 @@ class AgyChatBackend(
 
     private suspend fun readAccount(): Boolean = accountLock.withLock {
         val host = AuthPreferences.currentBridgeHttpUrl
+        val generation = AuthPreferences.bridgeHostGeneration
         try {
             val reply = client.pinned(host).loginStatus()
-            if (host != AuthPreferences.currentBridgeHttpUrl) return@withLock false
+            if (!approvalHostMatches(host, generation, AuthPreferences.currentBridgeHttpUrl,
+                    AuthPreferences.bridgeHostGeneration)) return@withLock false
             val signed = reply.str("signedIn") == "true"
             val email = if (signed) reply.str("account").orEmpty() else ""
-            if (!signed || email != _agyAuthInfo.value.email) resetQuotaState()
+            if (!signed || (_agyAuthInfo.value.isLoggedIn &&
+                    (accountGeneration != generation || email != _agyAuthInfo.value.email))) resetQuotaState()
+            accountGeneration = generation
             _agyAuthInfo.value = AgyHubClient.AgyAuthInfo(
                 status = if (signed) AgyHubClient.AgyAuthStatus.AUTHENTICATED else AgyHubClient.AgyAuthStatus.UNAUTHENTICATED,
                 isLoggedIn = signed, email = email)
@@ -561,7 +602,7 @@ class AgyChatBackend(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            if (host == AuthPreferences.currentBridgeHttpUrl) clearAccount()
+            if (host == AuthPreferences.currentBridgeHttpUrl && generation == AuthPreferences.bridgeHostGeneration) clearAccount()
             false
         }
     }
@@ -597,6 +638,8 @@ class AgyChatBackend(
         val models = _enabledModels.value
         if (models.isEmpty()) return Result.failure(IllegalArgumentException("No Antigravity models are loaded yet."))
         val wantedId = baseId.ifBlank { _selectedModelId.value }
+        models.singleOrNull { it.groupKey.isNotBlank() && it.groupKey == wantedId &&
+            levelKey(it.levelKey) == levelKey(level) }?.let { return Result.success(it.id) }
         val base = models.firstOrNull { it.id == wantedId || it.key == wantedId || it.displayName.equals(wantedId, true) }
             ?: if (wantedId.isBlank()) models.first()
             else return Result.failure(IllegalArgumentException("No Antigravity model matches \"$baseId\"."))
@@ -620,7 +663,9 @@ class AgyChatBackend(
         else -> v
     }
 
-    fun rememberChatModel(chatId: String, modelId: String) { chatModels[chatId] = modelId }
+    fun rememberChatModel(chatId: String, modelId: String, effort: String = "") {
+        chatModels[key(chatId)] = AgyRemoteModelResult(chatId, modelId, effort)
+    }
 
     internal fun ownsLocal(id: String) = id !in registryIds && conversations.value.any { it.id == id }
 
@@ -629,33 +674,54 @@ class AgyChatBackend(
     internal fun registerWorker(session: AgyRemoteSession) {
         val row = conversationOf(session)
         unlisted.add(key(row.id))
-        if (row.modelId.isNotBlank()) rememberChatModel(row.id, row.modelId)
+        rememberChatModel(row.id, session.model, session.effort)
         _conversations.update { list -> listOf(row) + list.filterNot { it.id == row.id } }
     }
 
-    internal fun workerModel(id: String, model: String) {
-        rememberChatModel(id, model)
-        if (attached == id) _selectedModelId.value = model
-        updateRow(id) { it.copy(modelId = model) }
+    internal fun workerModel(id: String, model: String, effort: String = "") {
+        rememberChatModel(id, model, effort)
+        val resolved = agyModelId(model, effort, availableModels.value)
+        if (attached == id && attachedHost == AuthPreferences.currentBridgeHttpUrl &&
+            approvalGeneration == AuthPreferences.bridgeHostGeneration) {
+            if (selectedModelId.value != resolved) {
+                contextUsage.value = null
+                contextFeed.detach()
+            }
+            _selectedModelId.value = resolved
+            _currentConversation.update { if (it?.id == id) it.copy(modelId = resolved) else it }
+        }
+        _conversations.update { rows -> rows.map { if (it.id == id) it.copy(modelId = resolved) else it } }
     }
-    fun modelOfChat(chatId: String) = recordedModelOfChat(chatId) ?: selectedModelId.value
-    fun recordedModelOfChat(chatId: String): String? = chatModels[chatId]
+    fun modelOfChat(chatId: String) = recordedModelOfChat(chatId).orEmpty()
+    internal fun effortOfChat(chatId: String) = chatModels[key(chatId)]?.effort?.takeIf { it.isNotBlank() }
+    fun recordedModelOfChat(chatId: String): String? = chatModels[key(chatId)]?.let {
+        agyModelId(it.model, it.effort, availableModels.value)
+    }
         ?: conversations.value.find { it.id == chatId }?.modelId?.takeIf { it.isNotBlank() }
 
-    override suspend fun switchModelOf(id: String, modelId: String): Result<Unit> =
-        if (isSavedHistory(id)) Result.failure(IllegalStateException("Saved AGY history is read-only"))
-        else client.setModel(id, modelId).map { rememberChatModel(id, it.model.ifBlank { modelId }) }
+    override suspend fun switchModelOf(id: String, modelId: String): Result<Unit> = runCatching {
+        check(!isSavedHistory(id)) { "Saved AGY history is read-only" }
+        val owner = modelOwner()
+        val result = client.pinned(owner.first).setModel(id, modelId).getOrThrow()
+        check(owner == modelOwner()) { "AGY session target changed" }
+        workerModel(id, result.model, result.effort)
+    }
 
     override fun selectModel(modelId: String) {
-        _selectedModelId.value = modelId
-        pickedModelId = modelId
         val id = attached
-        if (id != null && !isSavedHistory(id)) {
-            rememberChatModel(id, modelId)
-            launchOperation { mutations.withLock { switchModelOf(id, modelId).getOrThrow() } }
-        }
-        if (rememberChoices) launchOperation {
-            authPrefs.savePreferredModel(modelId, modelId, availableModels.value.find { it.id == modelId }?.displayName.orEmpty())
+        val owner = modelOwner()
+        if (id == null) _selectedModelId.value = modelId
+        launchOperation {
+            mutations.withLock {
+                if (owner != modelOwner() || attached != id) return@withLock
+                if (id != null) {
+                    if (attachedHost != owner.first || approvalGeneration != owner.second) return@withLock
+                    switchModelOf(id, modelId).getOrThrow()
+                }
+                pickedModelId = modelId
+                if (rememberChoices) authPrefs.savePreferredModel(modelId, modelId,
+                    availableModels.value.find { it.id == modelId }?.displayName.orEmpty())
+            }
         }
     }
 
@@ -682,40 +748,41 @@ class AgyChatBackend(
      */
     private fun recomputeQuotas() {
         val summary = _quotaSummary.value ?: return
-        val groups = ai.antigem.domain.model.AgyQuotaGroups.groups(summary)
         val overrides = ai.antigem.domain.model.ModelGroupPrefs.overrides(ai.antigem.domain.model.QuotaAgent.AGY).value
         val pill = ai.antigem.domain.model.ModelGroupPrefs.pillWindow(ai.antigem.domain.model.QuotaAgent.AGY).value
-        _quotas.value = _availableModels.value.mapNotNull { model ->
-            val group = ai.antigem.domain.model.AgyQuotaGroups.groupOf(model, groups, overrides) ?: return@mapNotNull null
-            // under 0.05% left reads as "0.0%" in the pill
-            val weeklyEmpty = group.tightestWeekly?.let { it.remaining * 100f < 0.05f } == true
-            val window = if (weeklyEmpty) ai.antigem.domain.model.QuotaPillWindow.WEEKLY else pill
-            group.toModelQuota(model.id, window)
-        }
+        _quotas.value = agyModelQuotas(_availableModels.value, summary, overrides, pill)
     }
 
     fun resetQuotaState() {
+        accountEpoch++
         catalogOwner = null
+        _availableModels.value = emptyList()
+        recomputeEnabledModels()
+        pickedModelId = ""
+        _selectedModelId.value = ""
+        chatModels.clear()
+        _conversations.update { rows -> rows.map { if (it.id in registryIds) it else it.copy(modelId = "") } }
+        attached?.let { id ->
+            _currentConversation.update { if (it?.id == id && it.agent == AgentKind.AGY) it.copy(modelId = "") else it }
+            contextUsage.value = null
+            contextFeed.detach()
+        }
         _quotas.value = emptyList()
         _quotaSummary.value = null
     }
     fun refreshQuotas(force: Boolean = true, showToastFeedback: Boolean = false) {
         val account = _agyAuthInfo.value
-        if (!account.isLoggedIn) return
+        val owner = modelOwner()
+        if (!account.isLoggedIn || accountGeneration != owner.second) return
         launchOperation {
-            val usage = client.usage(force).getOrElse {
+            if (owner != modelOwner()) return@launchOperation
+            val usage = client.pinned(owner.first).usage(force).getOrElse {
                 if (showToastFeedback) _authFeedbackMessage.tryEmit(it.message.orEmpty())
                 return@launchOperation
             }
-            if (account !== _agyAuthInfo.value || (account.email.isNotBlank() &&
-                    usage.account.isNotBlank() && usage.account != account.email)) return@launchOperation
-            fun AgyRemoteUsageWindow.window(label: String) = remainingPercent?.let {
-                QuotaWindowInfo(window = label, displayName = label, remainingFraction = it.toFloat() / 100f,
-                    remainingPct = "$it%", usedPct = "${100 - it}%", resetTime = resetsAt)
-            }
-            applyQuotaSummary(QuotaSummaryResponse(usage.groups.map {
-                ModelQuotaGroup(groupName = it.title, fiveHour = it.fiveHour?.window("5h"), weekly = it.weekly?.window("7d"))
-            }))
+            if (owner != modelOwner() || account !== _agyAuthInfo.value ||
+                !agyUsageMatches(account.email, usage.account)) return@launchOperation
+            applyQuotaSummary(usage.quotaSummary())
         }
     }
 
@@ -723,7 +790,8 @@ class AgyChatBackend(
         val k = key(session.id)
         val time = session.updated_at.takeIf { it > 0 } ?: System.currentTimeMillis()
         return Conversation(id = session.id, sessionId = session.id, title = local.getString("title:$k", null)
-            ?: PromptExpansion.cleanTitle(session.title).ifBlank { "New Chat" }, modelId = session.model,
+            ?: PromptExpansion.cleanTitle(session.title).ifBlank { "New Chat" },
+            modelId = agyModelId(session.model, session.effort, availableModels.value),
             parentConversationId = session.parent.takeIf { it.isNotBlank() },
             archived = local.getBoolean("archive:$k", false), createdAt = time, updatedAt = time,
             workspaceUri = HostFileUri.of(session.directory), isRunning = activeInstances.value.any { it.conversationId == session.id })
@@ -745,7 +813,8 @@ class AgyChatBackend(
 
     override suspend fun refreshThreads() {
         val host = AuthPreferences.currentBridgeHttpUrl
-        val result = client.sessions()
+        val owner = modelOwner()
+        val result = client.pinned(host).sessions()
         currentCoroutineContext().ensureActive()
         val rows = result.getOrNull().orEmpty()
         val saved = if (rememberChoices && host == AuthPreferences.currentBridgeHttpUrl)
@@ -755,7 +824,7 @@ class AgyChatBackend(
             if (saved == null) result.getOrThrow()
             excluded.addAll(conversations.value.filterNot { it.readOnly }.map { it.id })
         }
-        if (host != AuthPreferences.currentBridgeHttpUrl) return
+        if (owner != modelOwner() || host != AuthPreferences.currentBridgeHttpUrl) return
         synchronized(summariesLock) {
             val visible = rows.filterNot { local.getBoolean("hidden:${key(it.id)}", false) }.map(::conversationOf)
             val archivedRows = saved?.mapNotNull { chat ->
@@ -789,7 +858,7 @@ class AgyChatBackend(
         _currentConversation.value = row
         _messages.value = emptyList()
         _conversationError.value = null
-        if (row.modelId.isNotBlank()) _selectedModelId.value = row.modelId
+        _selectedModelId.value = row.modelId
         if (rememberChoices) {
             ai.antigem.ui.components.ToolCallExpansionCache.setChat(row.id)
             ai.antigem.ui.components.CodeBlockExpansionCache.setChat(row.id)
@@ -811,15 +880,17 @@ class AgyChatBackend(
 
     private suspend fun create(workspace: String, model: String, title: String,
                                host: String = AuthPreferences.currentBridgeHttpUrl): Conversation {
+        val owner = modelOwner()
         val connection = client.pinned(host)
         val session = connection.newSession(HostFileUri.toPath(workspace), title, model).getOrThrow()
         if (host != AuthPreferences.currentBridgeHttpUrl) {
             connection.close(session.id).getOrThrow()
             error("AGY host changed")
         }
-        val row = conversationOf(session).copy(modelId = session.model.ifBlank { model },
+        check(owner == modelOwner()) { "AGY account or session changed" }
+        val row = conversationOf(session).copy(
             workspaceUri = if (session.directory.isBlank()) HostFileUri.of(workspace) else HostFileUri.of(session.directory))
-        if (row.modelId.isNotBlank()) rememberChatModel(row.id, row.modelId)
+        rememberChatModel(row.id, session.model, session.effort)
         _conversations.update { listOf(row) + it.filterNot { c -> c.id == row.id } }
         return row
     }
@@ -834,7 +905,7 @@ class AgyChatBackend(
     override fun selectConversation(id: String) {
         val row = conversations.value.find { it.id == id } ?: Conversation(id = id, sessionId = id, modelId = recordedModelOfChat(id).orEmpty())
         unsupportedCloud = false
-        install(row)
+        install(row.copy(modelId = modelOfChat(id)))
         if (!id.startsWith("draft-")) startPersistentStream(id)
     }
 
@@ -865,13 +936,14 @@ class AgyChatBackend(
         launchOperation { client.pinned(host).cancel(conversationId).getOrThrow() }
     }
 
-    private suspend fun readStatus(id: String) {
-        val status = client.session(id).getOrThrow().first ?: return
+    private suspend fun readStatus(id: String, connection: RemoteAgyClient) {
+        val owner = modelOwner()
+        val before = chatModels[key(id)]
+        val status = connection.session(id).getOrThrow().first ?: return
         currentCoroutineContext().ensureActive()
-        if (attached != id) return
-        if (status.model.isNotBlank() && chatModels.putIfAbsent(id, status.model) == null) {
-            _selectedModelId.value = status.model
-        }
+        if (status.id != id || attached != id || owner != modelOwner() || attachedHost != owner.first ||
+            approvalGeneration != owner.second || before !== chatModels[key(id)]) return
+        workerModel(id, status.model, status.effort)
         if (status.context_limit in 1..Int.MAX_VALUE.toLong() && status.context_used in 0..Int.MAX_VALUE.toLong()) {
             val usage = exa.language_server_pb.ContextWindowUsage(estimated_tokens_used = status.context_used.toInt(),
                 max_context_tokens = status.context_limit.toInt())
@@ -938,8 +1010,11 @@ class AgyChatBackend(
                     else if (page.truncated) _conversationError.value = "AGY truncated its event history. Older tool details may be missing."
                     _isLoadingConversation.value = false
                     recordBusy(id, page.busy)
-                    if (first || finished || page.events.any { (it.data as? kotlinx.serialization.json.JsonObject).str("sessionUpdate") == "usage_update" }) {
-                        readStatus(id)
+                    if (first || finished || page.reset || page.events.isEmpty() || page.events.any {
+                            (it.data as? kotlinx.serialization.json.JsonObject).str("sessionUpdate") in
+                                listOf("usage_update", "config_option_update")
+                        }) {
+                        readStatus(id, connection)
                         first = false
                     }
                     if (finished) {
@@ -1036,6 +1111,7 @@ class AgyChatBackend(
                     if (currentConversation.value?.id == row.id) {
                         attached = ready.id
                         attachedHost = host
+                        _selectedModelId.value = ready.modelId
                         _currentConversation.value = ready
                     }
                     if (request.cancelled) return@withLock

@@ -32,6 +32,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
+import ai.antigem.data.agent.agy.quotaSummary
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -720,7 +721,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val agentModelId = byAgent(routedAgySelectedModelId, claudeBackend.selectedModelId, routedOpenCodeSelectedModelId, routedCodexSelectedModelId, localBackend.selectedModelId, dshBackend.selectedModelId)
     /** The active agent's chosen model; the open chat's own model when its backend lost the choice (after a restore). */
     val selectedModelId: StateFlow<String> = combine(agentModelId, store.currentConversation) { id, conv ->
-        id.ifBlank { conv?.modelId.orEmpty() }
+        if (conv?.agent == AgentKind.AGY) id else id.ifBlank { conv?.modelId.orEmpty() }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, agentModelId.value)
     val preferredModelName = agyBackend.preferredModelName
     /**
@@ -781,7 +782,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val codexQuotas = codexQuotasOf(codexBackend)
     private val remoteCodexQuotas = codexQuotasOf(remoteCodexBackend)
     private val routedCodexQuotas = routedFlow(codexQuotas, remoteCodexQuotas)
-    val quotas = byAgent(agyBackend.quotas, claudeQuotas, routedOpenCodeQuotas, routedCodexQuotas, noQuotas, noQuotas)
+    internal val boxAgyQuotas = combine(
+        remoteAgyBackend.availableModels, remoteAgyBackend.usage, remoteAgyBackend.contextAccount,
+        ai.antigem.domain.model.ModelGroupPrefs.overrides(ai.antigem.domain.model.QuotaAgent.AGY),
+        ai.antigem.domain.model.ModelGroupPrefs.pillWindow(ai.antigem.domain.model.QuotaAgent.AGY)
+    ) { models, usage, owner, overrides, pill ->
+        if (owner == null || usage == null || owner.first != remoteAgyBackend.modelOwner().first ||
+            !ai.antigem.data.agent.agy.agyUsageMatches(owner.second, usage.account)) emptyList()
+        else ai.antigem.data.agent.agy.agyModelQuotas(models, usage.quotaSummary(), overrides, pill)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val quotas = byAgent(routedFlow(agyBackend.quotas, boxAgyQuotas), claudeQuotas, routedOpenCodeQuotas, routedCodexQuotas, noQuotas, noQuotas)
     val quotaSummary = agyBackend.quotaSummary
     /** The open chat's agent is loading it (its own flag; the screen reads [isLoadingConversation], made with the messages). */
     private val agentLoading = byAgent(routedAgyLoading, claudeBackend.isLoadingConversation, routedOpenCodeLoading, routedCodexLoading, localBackend.isLoadingConversation, dshBackend.isLoadingConversation)

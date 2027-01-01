@@ -99,7 +99,8 @@ data class AgyRemoteSession(
     val directory: String = "",
     val model: String = "",
     val updated_at: Long = 0,
-    val parent: String = ""
+    val parent: String = "",
+    val effort: String = ""
 )
 
 /** One session's state (`GET /api/agy/sessions/{id}`): cloudmcp.Status plus its pending permissions. */
@@ -116,7 +117,8 @@ data class AgyRemoteSessionStatus(
     val waiting_on: String = "",
     val options: List<String> = emptyList(),
     val context_used: Long = -1,
-    val context_limit: Long = 0
+    val context_limit: Long = 0,
+    val effort: String = ""
 )
 
 @Serializable
@@ -490,7 +492,7 @@ class RemoteAgyClient private constructor(
             if (effort.isNotBlank()) put("effort", effort)
         })))
         if (!a.success) error(a.error ?: "AGY did not switch the model")
-        a.result ?: AgyRemoteModelResult(id = id, model = model, effort = effort)
+        a.result?.takeIf { it.id == id } ?: error("Missing or mismatched AGY model result")
     }
 
     suspend fun permission(id: String, key: String, optionId: String, allowed: () -> Boolean = { true }): Result<Unit> = runCatching {
@@ -701,7 +703,20 @@ class RemoteAgyBackend(
     /** Optimistic messages the bridge's transcript does not have yet. */
     private val pendingIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    @Volatile private var catalogGeneration = 0L
+    internal fun modelOwner() = hostKey() to catalogGeneration
+
+    private fun clearCatalog() {
+        catalogGeneration++
+        _availableModels.value = emptyList()
+        _modelsLoaded.value = false
+        _selectedModelId.value = ""
+        _contextUsage.value = null
+        contextFeed.detach()
+    }
+
     private fun resetHostUsage(host: String = hostKey()) {
+        clearCatalog()
         usageHostKey = host
         contextFeed.detach()
         _contextUsage.value = null
@@ -915,11 +930,15 @@ class RemoteAgyBackend(
 
     /** `GET /api/agy/models`: the catalog AGY last answered, with the current model. */
     suspend fun refreshModels() {
+        syncHostUsage()
+        val owner = modelOwner()
         if (!_isRefreshingModels.compareAndSet(false, true)) return
         _modelsError.value = null
         try {
             client.models()
                 .onSuccess { (models, current) ->
+                    if (owner != modelOwner()) return@onSuccess
+                    if (models.isEmpty() && _availableModels.value.isNotEmpty() && hasVerifiedOwner()) return@onSuccess
                     _modelsLoaded.value = true
                     _availableModels.value = models.mapNotNull {
                         val id = it.modelId.trim()
@@ -937,11 +956,11 @@ class RemoteAgyBackend(
                             supportsThinking = effort != null
                         )
                     }.distinctBy { it.id }
-                    if (_selectedModelId.value.isBlank()) {
+                    if (_selectedModelId.value.isBlank() && attachedId?.let { !isDraft(it) } != true) {
                         setModelValue(current.ifBlank { _availableModels.value.firstOrNull()?.id.orEmpty() })
                     }
                 }
-                .onFailure { _modelsError.value = it.message ?: "Could not read the models from the Cloud host." }
+                .onFailure { if (owner == modelOwner()) _modelsError.value = it.message ?: "Could not read the models from the Cloud host." }
         } finally {
             _isRefreshingModels.value = false
         }
@@ -963,15 +982,16 @@ class RemoteAgyBackend(
         try {
             client.usage()
                 .onSuccess {
-                    if (host != hostKey()) return@onSuccess
+                    if (host != hostKey() || gen != usageRefreshGen) return@onSuccess
                     usageHostKey = host
+                    if (_usage.value?.account?.trim()?.let { old -> old != it.account.trim() } == true) clearCatalog()
                     contextOwner.value = host to it.account.trim()
                     _usage.value = it
                     _usageLoaded.value = true
                     usageFetchedAtMs = android.os.SystemClock.elapsedRealtime()
                 }
                 .onFailure {
-                    if (host == hostKey()) {
+                    if (host == hostKey() && gen == usageRefreshGen) {
                         contextOwner.value = null
                         _usageError.value = it.message ?: "Could not read the usage from the Cloud host."
                     }
@@ -1017,12 +1037,21 @@ class RemoteAgyBackend(
     override fun selectModel(modelId: String) {
         if (modelId.isBlank()) return
         if (modelId != selectedModelId.value) attachedId?.let { contextFeed.invalidate(contextScope(it)) }
-        setModelValue(modelId)
-        val id = attachedId?.takeIf { !isDraft(it) } ?: return
+        val id = attachedId?.takeIf { !isDraft(it) } ?: return setModelValue(modelId)
+        val owner = modelOwner()
+        val scope = attachedScope ?: return
+        fun current() = modelOwner() == owner && attachedId == id && boxScope.isCurrent(scope)
         backendScope.launch {
+            if (!current()) return@launch
             connectionFor(id)?.setModel(id, modelId)
-                ?.onSuccess { result -> result.model.takeIf { it.isNotBlank() }?.let(::setModelValue) }
-                ?.onFailure { _conversationError.value = it.message }
+                ?.onSuccess { result ->
+                    if (current()) {
+                        val chosen = agyModelId(result.model, result.effort, availableModels.value)
+                        setModelValue(chosen)
+                        workerModel(id, chosen)
+                    }
+                }
+                ?.onFailure { if (current()) _conversationError.value = it.message }
         }
     }
 
@@ -1084,7 +1113,7 @@ class RemoteAgyBackend(
         return Conversation(
             id = s.id,
             title = title,
-            modelId = s.model,
+            modelId = agyModelId(s.model, s.effort, availableModels.value),
             sessionId = s.id,
             parentConversationId = s.parent.takeIf { it.isNotBlank() },
             createdAt = updated,
@@ -1180,7 +1209,7 @@ class RemoteAgyBackend(
         val conv = _conversations.value.find { it.id == id }
             ?: Conversation(id = id, title = "New Chat", sessionId = id, agent = AgentKind.AGY)
         store.currentConversation.value = conv
-        conv.modelId.takeIf { it.isNotBlank() }?.let { setModelValue(it) }
+        _selectedModelId.value = conv.modelId
         _conversationError.value = null
         _pendingApprovals.value = emptyList()
         _permissions.value = emptyList()
@@ -1271,6 +1300,7 @@ class RemoteAgyBackend(
                 return@launch
             }
             attachedId = id
+            _selectedModelId.value = ready.modelId
             val user = ChatMessage(conversationId = id, role = MessageRole.USER, content = text)
             val assistant = ChatMessage(conversationId = id, role = MessageRole.ASSISTANT, content = "", isStreaming = true)
             pendingIds.add(user.id)
@@ -1307,8 +1337,7 @@ class RemoteAgyBackend(
         val row = conversationOf(created).let { r ->
             r.copy(
                 title = conv.title.takeIf { it.isNotBlank() && it != "New Chat" } ?: r.title,
-                workspaceUri = conv.workspaceUri.ifBlank { r.workspaceUri },
-                modelId = _selectedModelId.value.ifBlank { r.modelId }
+                workspaceUri = conv.workspaceUri.ifBlank { r.workspaceUri }
             )
         }
         if (!pinOwned(row.id, connection.boxKey)) {
@@ -1384,7 +1413,9 @@ class RemoteAgyBackend(
     }
 
     private fun applyStatus(id: String, st: AgyRemoteSessionStatus?, perms: List<AgyRemotePermission>) {
-        if (st != null) {
+        if (st != null && st.id == id && attachedId == id) {
+            val model = agyModelId(st.model, st.effort, availableModels.value)
+            if (model != selectedModelId.value) workerModel(id, model)
             val validReading = if (st.context_limit in 1..Int.MAX_VALUE.toLong() &&
                 st.context_used in 0..Int.MAX_VALUE.toLong() && (st.id.isBlank() || st.id == id)
             ) AgyChatBackend.ContextUsage(id, exa.language_server_pb.ContextWindowUsage(
@@ -1393,7 +1424,7 @@ class RemoteAgyBackend(
             )) else null
             if (validReading != null) {
                 _contextUsage.value = validReading
-                val scope = contextScope(id, st.model.ifBlank { selectedModelId.value })
+                val scope = contextScope(id, model)
                 // A status without the session's model cannot establish a reusable reading.
                 contextFeed.publish(scope, validReading.usage, persistable = st.model.isNotBlank() && st.id == id)
             } else if (_contextUsage.value?.conversationId != id) {
@@ -1407,21 +1438,21 @@ class RemoteAgyBackend(
             }
             localConversations[id]?.let { row ->
                 localConversations[id] = row.copy(
-                    modelId = st.model.ifBlank { row.modelId },
+                    modelId = model,
                     title = st.title.takeIf { it.isNotBlank() && it != "Conversation" } ?: row.title,
                     isRunning = running
                 )
             }
             lastServerList = lastServerList.map {
                 if (it.id == id) it.copy(
-                    modelId = st.model.ifBlank { it.modelId },
+                    modelId = model,
                     title = st.title.takeIf { t -> t.isNotBlank() && t != "Conversation" } ?: it.title,
                     isRunning = running
                 ) else it
             }
             _conversations.value = _conversations.value.map {
                 if (it.id == id) it.copy(
-                    modelId = st.model.ifBlank { it.modelId },
+                    modelId = model,
                     title = st.title.takeIf { t -> t.isNotBlank() && t != "Conversation" } ?: it.title,
                     isRunning = running
                 ) else it

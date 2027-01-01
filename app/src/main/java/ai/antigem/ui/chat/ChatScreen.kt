@@ -2443,8 +2443,14 @@ fun ChatScreen(
             },
             family = ai.antigem.domain.model.ModelFamily.OTHER
         )
+    } else if (isAgyChat) {
+        enabledModels.firstOrNull { it.id == selectedModelId } ?: AiModel(
+            id = selectedModelId, displayName = selectedModelId.ifBlank { L.chat.screen.chooseModel }
+        )
     } else AiModel.findInList(enabledModels, selectedModelId, preferredModelName)
-    val currentQuota = quotas.find { it.modelId == selectedModelId }
+    val boxQuotas by viewModel.boxAgyQuotas.collectAsStateWithLifecycle()
+    val currentQuota = if (agyOnBox) boxQuotas.find { it.modelId == agyModelId }
+        else quotas.find { it.modelId == selectedModelId }
 
     val activeChatProject by IdeDaemonManager.activeProject.collectAsStateWithLifecycle()
     val usedProjects by IdeDaemonManager.projects.collectAsStateWithLifecycle()

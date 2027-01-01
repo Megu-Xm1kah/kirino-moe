@@ -572,6 +572,11 @@ object ChatMcp {
             ?: lastReply?.text?.takeIf { classifyChatError(it) != null }
         val errorKind = explicitKind ?: lastReply?.text?.let { classifyChatError(it) }
         return json(row(vm, conv).apply {
+            if (acp != null) {
+                remove("model")
+                if (acp.model.isNotBlank()) put("model", acp.model)
+                if (acp.effort.isNotBlank()) put("effort", acp.effort)
+            }
             if (errorKind != null) {
                 put("error_kind", errorKind)
                 errorCandidate?.takeIf { it.isNotBlank() }?.let { put("error", it.trim().take(300)) }
@@ -714,7 +719,10 @@ object ChatMcp {
         val now = if (onScreen) vm.currentConversation.value?.modelId else null
         return json(row(vm, conv).apply {
             put("switched", true)
-            put("model", model)
+            if (conv.agent == AgentKind.AGY) {
+                remove("model")
+                vm.agyWorkers.model(conv.id).takeIf { it.isNotBlank() }?.let { put("model", it) }
+            } else put("model", model)
             put("on_screen", onScreen)
             if (busyBefore) {
                 put("busy_before", true)
@@ -1385,7 +1393,8 @@ object ChatMcp {
             is ai.antigem.data.agent.codex.CodexChatBackend -> backend.effort.value
             is ai.antigem.data.agent.dsh.DshChatBackend -> backend.effort.value
             is ai.antigem.data.agent.opencode.OpenCodeChatBackend -> backend.variant.value
-            else -> agy?.levelKey
+            else -> if (kind == AgentKind.AGY && !vm.remoteAgyBackend.isBoxChat(id))
+                vm.agyBackend.effortOfChat(id) ?: agy?.levelKey else agy?.levelKey
         }
         val mode = when (backend) {
             is ai.antigem.data.agent.opencode.OpenCodeChatBackend -> backend.agent.value
@@ -1396,7 +1405,7 @@ object ChatMcp {
         }
         return WorkerConfig(
             model = model?.takeIf { it.isNotBlank() },
-            effort = if (kind == AgentKind.AGY && effortFallback != null) effortFallback else effort?.takeIf { it.isNotBlank() } ?: effortFallback,
+            effort = effort?.takeIf { it.isNotBlank() } ?: effortFallback?.takeUnless { kind == AgentKind.AGY },
             display = agy?.displayName ?: backend?.availableModels?.value?.firstOrNull { it.id == model }?.displayName,
             mode = mode?.takeIf { it.isNotBlank() },
             target = if (kind == AgentKind.DSH || vm.isBoxChatId(id, kind)) "cloud" else "phone"
