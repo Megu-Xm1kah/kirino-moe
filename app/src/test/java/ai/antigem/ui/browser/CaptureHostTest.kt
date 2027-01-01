@@ -1,17 +1,52 @@
 package ai.antigem.ui.browser
 
-import java.io.File
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CaptureHostTest {
-    @Test fun onlyConfirmedEmptyBlankDocumentAllowsSolidPixels() {
-        assertTrue(acceptSolidFrame("about:blank", "true"))
-        assertFalse(acceptSolidFrame("about:blank", "false"))
-        assertFalse(acceptSolidFrame("about:blank", null))
-        assertFalse(acceptSolidFrame("https://example.org/", "true"))
-        assertFalse(acceptSolidFrame(null, "true"))
+    @Test fun solidPixelsRequireMatchingOpaqueRendererEvidence() {
+        assertTrue(matchesSolidBackground(-1, "16777215"))
+        assertTrue(matchesSolidBackground(0xff123456.toInt(), "1193046"))
+        assertFalse(matchesSolidBackground(-1, "0"))
+        assertFalse(matchesSolidBackground(0, "0"))
+        assertFalse(matchesSolidBackground(-1, null))
+        assertFalse(matchesSolidBackground(-1, "null"))
+    }
+
+    @Test fun callbackTimeoutCannotUseStaleDrawingOrSubstituteViewportForFullPage() = kotlinx.coroutines.runBlocking {
+        var draws = 0
+        var copies = 0
+        suspend fun capture(fullPage: Boolean, marked: Boolean) = freshCapture(false, fullPage,
+            draw = { draws++; true }, copyViewport = { copies++; marked })
+        assertTrue(runCatching { capture(false, false) }.exceptionOrNull() is CaptureUnavailable)
+        assertTrue(capture(false, true))
+        assertTrue(runCatching { capture(true, true) }.exceptionOrNull() is CaptureUnavailable)
+        assertTrue(draws == 0 && copies == 2)
+    }
+
+    @Test fun firstReadyDrawAvoidsFurtherWork() = kotlinx.coroutines.runBlocking {
+        assertTrue(freshCapture(true, false, { true }, { error("unexpected copy") }))
+        assertFalse(freshCapture(true, true, { false }, { error("viewport for full page") }))
+    }
+
+    @Test fun cancellationWhileAwaitingEvidenceDoesNotRetry() = kotlinx.coroutines.runBlocking {
+        val waiting = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var attempts = 0
+        val capture = launch {
+            captureWithRecovery({ true }) {
+                attempts++
+                freshCapture(false, false, { error("stale draw") }) {
+                    waiting.complete(Unit)
+                    kotlinx.coroutines.awaitCancellation()
+                }
+            }
+        }
+        waiting.await()
+        capture.cancel()
+        capture.join()
+        assertTrue(capture.isCancelled && attempts == 1)
     }
 
     @Test fun persistentBlankFailsAfterTwoDrawAttempts() = kotlinx.coroutines.runBlocking {
@@ -61,40 +96,5 @@ class CaptureHostTest {
     @Test fun emptyFramesAreBlankWithoutReadingRows() {
         assertTrue(uniformPixels(0, 10) { _, _ -> throw AssertionError("must not read") })
         assertTrue(uniformPixels(10, 0) { _, _ -> throw AssertionError("must not read") })
-    }
-
-    @Test fun captureRequiresARealWindowAndHostsHiddenWebViews() {
-        val host = source("ui/browser/CaptureHost")
-        assertTrue(host.contains("view.isAttachedToWindow && view.isShown && view.windowVisibility == View.VISIBLE"))
-        assertTrue(host.contains("wm.addView(host, overlay)"))
-        assertTrue(host.contains("WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE"))
-        assertTrue(host.contains("alpha = 0f"))
-        assertTrue(host.contains("beginCapturePlayback()"))
-        assertTrue(host.contains("endCapturePlayback()"))
-        assertTrue(host.contains("getPixels(out, 0, width, 0, y, width, 1)"))
-        assertFalse(host.contains("pixel != -1 && pixel != 0"))
-        val manager = source("ui/browser/BrowserSessionManager")
-        assertTrue(host.contains("dialog.window?.setLayout(width, height)"))
-        assertTrue(host.contains("if (retry) awaitVisualFrame(view)"))
-        assertTrue(host.contains("if (privateDisplay) return super.dispatchDraw(canvas)"))
-        assertTrue(manager.contains("var solid = blank(frame)"))
-        assertTrue(manager.contains("solid && !fullPage && copyViewport(frame)"))
-        assertTrue(manager.contains("if (retry) alternate?.invoke() else null"))
-        assertTrue(manager.contains("captureWithRecovery("))
-        assertTrue(manager.contains("The WebView did not draw the page (blank frame)"))
-        val mcp = source("ui/browser/mcp/BrowserMcp")
-        assertTrue(mcp.contains("val visibleOnScreen = withContext(Dispatchers.Main) { tab.isVisibleOnScreen() }"))
-        assertTrue(mcp.contains("val direct = if (visibleOnScreen) surface(1800) else null"))
-        assertTrue(mcp.contains("takeUnless { it.looksBlank() }"))
-        for (bridge in listOf("CdpBridge", "CdpBrowserMux")) {
-            val code = source("ui/browser/mcp/$bridge")
-            assertTrue(code.contains("answerWithDrawing("))
-            assertFalse(code.contains("SCREENSHOT_WAIT_MS"))
-        }
-    }
-
-    private fun source(path: String): String {
-        val relative = "src/main/java/ai/antigem/$path.kt"
-        return listOf(File(relative), File("app", relative)).first { it.isFile }.readText()
     }
 }
