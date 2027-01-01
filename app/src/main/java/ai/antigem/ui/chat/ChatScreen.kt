@@ -6520,6 +6520,7 @@ private fun StudioChatPreview(vm: ChatViewModel, interactive: Boolean) {
                             quota = quotas.firstOrNull { it.modelId == modelId },
                             thinkingPreference = thinking, textFieldState = input, isStreaming = running,
                             isBackgroundActive = background, queuedMessages = queued,
+                            cascadeId = conversation?.id.orEmpty(),
                             isOnline = !agy || connection.canSend, isAuth = !agy || connection.isAuth,
                             composerLocked = locked, onToggleComposerLock = {},
                             onToggleSlashCommands = if (agent == AgentKind.CLAUDE || agent == AgentKind.LOCAL) null else ({}),

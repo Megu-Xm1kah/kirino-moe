@@ -751,8 +751,8 @@ fun ChatInputBar(
                 .then(if (expanded) Modifier.fillMaxHeight() else Modifier)
                 .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
-            PendingCallbackQueue(cascadeId)
             QueuedMessagesCard(
+                receiver = cascadeId,
                 messages = queuedMessages,
                 onSendNow = onSendQueuedNow,
                 onDelete = onDeleteQueued,
