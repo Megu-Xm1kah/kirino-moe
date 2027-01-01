@@ -9,6 +9,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import ai.antigem.ui.browser.BrowserIdentity
+import ai.antigem.ui.browser.isVisibleOnScreen
 import ai.antigem.ui.browser.looksBlank
 import ai.antigem.ui.browser.BrowserSessionManager
 import ai.antigem.ui.browser.BrowserTabSession
@@ -1300,7 +1301,9 @@ object BrowserMcp {
                 throw ToolError("Tab changed during capture. Try again.")
         }
         validate()
-        val direct = if (tab.isOnScreen) surface(6000) else null
+        // DevTools only draws a tab whose window is really visible; isOnScreen stays true in the background.
+        val visibleOnScreen = withContext(Dispatchers.Main) { tab.isVisibleOnScreen() }
+        val direct = if (visibleOnScreen) surface(6000) else null
         val bitmap = if (direct != null && !direct.looksBlank()) {
             truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX
             direct

@@ -169,6 +169,17 @@ class BrowserTabSession(
         if (playback.shouldPause) view.onPause() else view.onResume()
     }
 
+    /** Runs the page during a capture even when the app's lifecycle paused it; [endCapturePlayback] restores the pause. */
+    internal fun beginCapturePlayback() {
+        playback.capturing = true
+        webView?.onResume()
+    }
+
+    internal fun endCapturePlayback() {
+        playback.capturing = false
+        applyPlayback()
+    }
+
     internal fun requestPause(paused: Boolean) {
         playback.paused = paused
         applyPlayback()
@@ -1812,6 +1823,8 @@ class BrowserSessionManager private constructor() {
             require(width.toLong() * height <= 16_000_000)
             val bitmap = captureMutex.withLock {
                 validate()
+                // isOnScreen is Compose state and stays true while the whole app is in the background.
+                val visibleOnScreen = tab.isVisibleOnScreen()
                 tab.withCaptureHost(wv) {
                     validate()
                     val pixels = (wv.contentHeight * wv.scale).toInt().coerceAtLeast(height)
@@ -1828,7 +1841,7 @@ class BrowserSessionManager private constructor() {
                         return bmp
                     }
                     var frame = draw()
-                    if (frame.looksBlank() && !tab.isOnScreen) {
+                    if (frame.looksBlank() && !visibleOnScreen) {
                         frame.recycle()
                         wv.invalidate()
                         kotlinx.coroutines.delay(80)
@@ -1842,7 +1855,12 @@ class BrowserSessionManager private constructor() {
                             throw failure
                         }
                         retry?.recycle()
+                        validate()
                         frame = draw()
+                        if (frame.looksBlank()) {
+                            frame.recycle()
+                            throw IllegalStateException("The WebView did not draw the page (blank frame). Bring Kirino to the front and try again.")
+                        }
                     }
                     if (fullPage && pixels > rows) onTruncated?.invoke()
                     frame
