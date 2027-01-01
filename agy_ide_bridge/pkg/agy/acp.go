@@ -683,6 +683,10 @@ func (m *Manager) Prompt(ctx context.Context, id, text string) error {
 	return m.prompt(ctx, id, text, []any{map[string]string{"type": "text", "text": text}}, false)
 }
 func (m *Manager) prompt(ctx context.Context, id, text string, blocks []any, steer bool) error {
+	if !m.accountGate.TryRLock() {
+		return fmt.Errorf("agy: account change in progress")
+	}
+	defer m.accountGate.RUnlock()
 	proc, err := m.Ensure(ctx)
 	if err != nil {
 		return err

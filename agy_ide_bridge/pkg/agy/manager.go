@@ -135,6 +135,8 @@ func (p *process) loadedIDs() []string {
 // Manager owns the agy process, its ACP sessions and the bridge's agy state.
 // It is safe for concurrent use.
 type Manager struct {
+	// Readers cover prompt admission until session.busy takes over.
+	accountGate sync.RWMutex
 	cliMu       sync.Mutex
 	job         cliJob
 	cancelLogin context.CancelFunc

@@ -2,12 +2,32 @@ package agy
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestAccountAdmission(t *testing.T) {
+	m := &Manager{}
+	m.accountGate.Lock()
+	err := m.Prompt(context.Background(), "s", "hello")
+	m.accountGate.Unlock()
+	if err == nil || !strings.Contains(err.Error(), "account change") {
+		t.Fatalf("prompt during login: %v", err)
+	}
+	m.accountGate.RLock()
+	defer m.accountGate.RUnlock()
+	for _, kind := range []string{"login", "logout"} {
+		w := httptest.NewRecorder()
+		m.ServeHTTP(w, httptest.NewRequest("POST", "/api/agy/cli/"+kind, nil))
+		if w.Code != 409 {
+			t.Fatalf("%s during prompt admission: %d", kind, w.Code)
+		}
+	}
+}
 
 func TestGoogleLinkOnlyForInitiatingJob(t *testing.T) {
 	dir := t.TempDir()

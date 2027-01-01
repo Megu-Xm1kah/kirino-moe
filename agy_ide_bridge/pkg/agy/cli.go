@@ -108,13 +108,23 @@ func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
 		writeJSON(w, 404, map[string]any{"success": false, "error": "unknown CLI operation"})
 		return
 	}
-	if (path == "/cli/login" || path == "/cli/logout") && m.busy() {
-		writeJSON(w, 409, map[string]any{"success": false, "error": "Finish AGY replies before changing accounts"})
-		return
+	account := path == "/cli/login" || path == "/cli/logout"
+	if account {
+		locked := m.accountGate.TryLock()
+		if !locked || m.busy() {
+			if locked {
+				m.accountGate.Unlock()
+			}
+			writeJSON(w, 409, map[string]any{"success": false, "error": "Finish AGY replies before changing accounts"})
+			return
+		}
 	}
 	m.cliMu.Lock()
 	if m.job.Running {
 		m.cliMu.Unlock()
+		if account {
+			m.accountGate.Unlock()
+		}
 		writeJSON(w, 409, map[string]any{"success": false, "error": "CLI job in progress"})
 		return
 	}
@@ -125,7 +135,12 @@ func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	m.job = job
 	m.cliMu.Unlock()
-	go m.runJob(ctx, cancel, job.Kind)
+	go func() {
+		if account {
+			defer m.accountGate.Unlock()
+		}
+		m.runJob(ctx, cancel, job.Kind)
+	}()
 	writeJSON(w, 200, map[string]any{"success": true, "job": job})
 }
 
@@ -168,12 +183,8 @@ func (m *Manager) runJob(ctx context.Context, cancel context.CancelFunc, kind st
 		m.usageMu.Lock()
 		m.usageAt = time.Time{}
 		m.usageMu.Unlock()
-		// An install/update must stop the process even when busy (Stop
-		// cancels running turns first): otherwise the old binary keeps
-		// serving while the app is told the new release is running.
-		if !m.busy() || kind == "install" || kind == "update" {
-			m.Stop()
-		}
+		// Retire the previous account or binary before reopening admission.
+		m.Stop()
 	}
 	m.cliMu.Lock()
 	defer m.cliMu.Unlock()
