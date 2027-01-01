@@ -112,3 +112,64 @@ func TestOpenCodeMcpToolsToleratesMissingAndMalformedDatabase(t *testing.T) {
 		t.Fatalf("missing table tools = %+v", got)
 	}
 }
+
+func TestCanonicalJSONEdgeCases(t *testing.T) {
+	// U+2028 (line separator) and U+2029 (paragraph separator) must stay literal, matching JS JSON.stringify.
+	got, ok := canonicalJSON(map[string]interface{}{"s": "a\u2028b\u2029c"})
+	want := "{\"s\":\"a\u2028b\u2029c\"}"
+	if !ok || got != want {
+		t.Fatalf("U+2028/U+2029 canonical = %q, want %q", got, want)
+	}
+
+	// UTF-16 code unit ordering: U+10000 encodes as surrogate pair [0xD800, 0xDC00],
+	// which sorts BEFORE U+E000 [0xE000] in UTF-16 (JS), whereas UTF-8 sorts U+E000 before U+10000.
+	got, ok = canonicalJSON(map[string]interface{}{
+		"\uE000":     1,
+		"\U00010000": 2,
+	})
+	want = "{\"\U00010000\":2,\"\uE000\":1}"
+	if !ok || got != want {
+		t.Fatalf("UTF-16 key order canonical = %q, want %q", got, want)
+	}
+
+	// Empty-string cwd must be preserved as "" rather than coerced to null.
+	withEmptyCwd := json.RawMessage(`{"type":"local","command":["/bin/echo"],"cwd":""}`)
+	withNullCwd := json.RawMessage(`{"type":"local","command":["/bin/echo"],"cwd":null}`)
+	withAbsentCwd := json.RawMessage(`{"type":"local","command":["/bin/echo"]}`)
+	kEmpty, ok1 := openCodeMcpToolsKey(withEmptyCwd)
+	kNull, ok2 := openCodeMcpToolsKey(withNullCwd)
+	kAbsent, ok3 := openCodeMcpToolsKey(withAbsentCwd)
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("keys ok = %v %v %v", ok1, ok2, ok3)
+	}
+	if kNull != kAbsent {
+		t.Fatalf("null cwd key %q != absent cwd key %q", kNull, kAbsent)
+	}
+	if kEmpty == kNull {
+		t.Fatalf("empty-string cwd key %q must differ from null cwd key", kEmpty)
+	}
+}
+
+func TestParseOpenCodeConfigServersMergesLayers(t *testing.T) {
+	payload := []byte(`[
+		{"type":"other","info":{"mcp":{"servers":{"ignored":{"type":"remote","url":"https://ignored.example"}}}}},
+		{"type":"document","path":"/home/u/.config/opencode/opencode.jsonc","info":{"mcp":{"servers":{"tinyfish":{"type":"remote","url":"https://user.example/mcp"},"shared":{"type":"remote","url":"https://old.example/mcp"}}}}},
+		{"type":"document","path":"/tmp/opencode.json","info":{"mcp":{"servers":{"shared":{"type":"remote","url":"https://new.example/mcp"},"antigem_team":{"type":"local","command":["/bin/echo"]}}}}}
+	]`)
+	servers := parseOpenCodeConfigServers(payload)
+	if len(servers) != 3 {
+		t.Fatalf("len(servers) = %d, want 3: %+v", len(servers), servers)
+	}
+	if _, ok := servers["ignored"]; ok {
+		t.Fatalf("non-document entry should be ignored")
+	}
+	if string(servers["tinyfish"]) != `{"type":"remote","url":"https://user.example/mcp"}` {
+		t.Fatalf("tinyfish = %s", servers["tinyfish"])
+	}
+	if string(servers["shared"]) != `{"type":"remote","url":"https://new.example/mcp"}` {
+		t.Fatalf("shared should be overridden by later layer, got %s", servers["shared"])
+	}
+	if string(servers["antigem_team"]) != `{"type":"local","command":["/bin/echo"]}` {
+		t.Fatalf("antigem_team = %s", servers["antigem_team"])
+	}
+}
