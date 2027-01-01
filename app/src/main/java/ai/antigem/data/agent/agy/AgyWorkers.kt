@@ -44,6 +44,9 @@ internal class WatchFailures {
     fun reset() { count = 0 }
 }
 
+internal fun AcpTranscript.workerHistory(id: String, history: List<AgyRemoteMessage>, tail: List<ChatMessage>) =
+    restoreAcpHistory(id, history, tail, historyBefore)
+
 /** Independent of the shared screen store. A host switch invalidates in-flight observations. */
 internal class AgyWorkers(private val vm: ChatViewModel, private val scope: CoroutineScope) {
     private data class Target(val box: Boolean, val host: String, val id: String)
@@ -145,7 +148,8 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
             truncated = page.truncated || (!page.reset && truncated)
         } while (page.more)
         val tail = transcript.messages(page.busy)
-        val rows = if (truncated || tail.isEmpty()) restoreAcpHistory(id, t.client().messages(id).getOrThrow(), tail) else tail
+        val rows = if (truncated || tail.isEmpty())
+            transcript.workerHistory(id, t.client().messages(id).getOrThrow(), tail) else tail
         check(t == target(id)) { "AGY session target changed" }
         rows
     }

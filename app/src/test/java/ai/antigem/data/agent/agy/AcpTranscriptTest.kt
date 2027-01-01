@@ -130,7 +130,7 @@ class AcpTranscriptTest {
             AgyRemoteMessage("user", "again"), AgyRemoteMessage("assistant", "checking"))
         for (reset in listOf(false, true)) {
             transcript.applyPage(page.copy(reset = reset))
-            val rows = restoreAcpHistory("id", history, transcript.messages(false), transcript.historyBefore)
+            val rows = transcript.workerHistory("id", history, transcript.messages(false))
             assertEquals(listOf("again", "first answer", "again", "checking"),
                 rows.map { it.content }.filter { it.isNotBlank() })
             assertEquals(1, rows.flatMap { it.toolCalls }.size)
