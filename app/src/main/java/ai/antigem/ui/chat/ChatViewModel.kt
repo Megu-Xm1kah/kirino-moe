@@ -47,7 +47,8 @@ data class PendingToolApproval(
     val toolCall: ai.antigem.domain.model.ToolCall,
     val messageId: String,
     val acp: ai.antigem.data.agent.agy.AgyRemotePermission? = null,
-    val boxScope: ai.antigem.data.agent.CloudBoxScope? = null
+    val boxScope: ai.antigem.data.agent.CloudBoxScope? = null,
+    val phoneGeneration: Long? = null
 ) {
     internal fun matchesAgy(id: String, remote: Boolean): Boolean =
         acp != null && acp.key.isNotBlank() && acp.key == toolCall.id && id.isNotBlank() &&

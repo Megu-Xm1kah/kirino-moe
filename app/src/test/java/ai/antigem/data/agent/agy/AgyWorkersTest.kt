@@ -6,6 +6,21 @@ import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.QueuedMessage
 
 class AgyWorkersTest {
+    @Test fun refreshedRequestKeepsOnlyTheSameSessionAndPayload() {
+        val request = AgyRemotePermission(key = "7:42", session_id = "child")
+        assertTrue(samePhoneRequest("child", "7:42", request, request.copy()))
+        assertFalse(samePhoneRequest("other", "7:42", request, request))
+        assertFalse(samePhoneRequest("child", "7:43", request, request))
+        assertFalse(samePhoneRequest("child", "7:42", request, request.copy(title = "changed")))
+    }
+
+    @Test fun onlyLiveForegroundTurnReportsErrors() {
+        assertTrue(showTurnError("a", "a") { true })
+        assertFalse(showTurnError("a", "a") { false })
+        assertFalse(showTurnError("a", "b") { true })
+        assertFalse(showTurnError("a", "a") { error("expired") })
+    }
+
     @Test fun unsupportedBridgeNeverEnqueuesOrFallsThroughEvenBehindHeldIdenticalPrompt() {
         val queue = AgyQueue()
         var immediate = 0

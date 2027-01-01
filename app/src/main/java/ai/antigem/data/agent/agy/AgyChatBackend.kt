@@ -20,6 +20,13 @@ import kotlinx.coroutines.sync.withLock
 internal fun approvalHostMatches(host: String, generation: Long, currentHost: String, currentGeneration: Long) =
     host == currentHost && generation == currentGeneration
 
+internal fun samePhoneRequest(id: String, key: String?, expected: AgyRemotePermission?, live: AgyRemotePermission?) =
+    expected != null && expected.session_id == id && expected.key.isNotBlank() &&
+        expected.key == key && expected == live
+
+internal fun showTurnError(id: String, attached: String?, valid: () -> Boolean) =
+    id == attached && runCatching(valid).getOrDefault(false)
+
 internal class AgyQueue {
     enum class Phase { WAITING, HELD, RETRY, SENDING }
     enum class Decision { WAIT, HOLD, SEND }
@@ -1141,7 +1148,7 @@ class AgyChatBackend(
                 interactionType = "permission"
             ),
             messageId = _messages.value.lastOrNull { it.role == MessageRole.ASSISTANT }?.id.orEmpty(),
-            acp = p
+            acp = p, phoneGeneration = approvalGeneration
         )
     }
 
@@ -1171,7 +1178,10 @@ class AgyChatBackend(
             require(!allow || scope == null || scope == "PERMISSION_SCOPE_ONCE")
             fun current() = approvalHostMatches(host, generation, AuthPreferences.currentBridgeHttpUrl,
                 AuthPreferences.bridgeHostGeneration) && attachedHost == host && attached == chatId &&
-                pendingApprovals.value.any { it.toolCall === toolCall && it.acp == expected }
+                approvalGeneration == generation && pendingApprovals.value.any {
+                    it.phoneGeneration == generation && it.toolCall.id == toolCall.id &&
+                        samePhoneRequest(chatId, toolCall.id, expected, it.acp)
+                }
             check(current()) { "AGY approval expired" }
             val connection = client.pinned(host)
             val pending = connection.session(chatId).getOrThrow().second.singleOrNull {
@@ -1188,7 +1198,7 @@ class AgyChatBackend(
         val host = attachedHost ?: return
         val generation = approvalGeneration
         if (request.boxScope != null || attached != expected.session_id || host != AuthPreferences.currentBridgeHttpUrl ||
-            generation != AuthPreferences.bridgeHostGeneration || pendingApprovals.value.none { it === request }) return
+            generation != AuthPreferences.bridgeHostGeneration || request.phoneGeneration != generation) return
         launchOperation {
             resolvePermissionOf(expected.session_id, request.toolCall, allow, expected = expected,
                 host = host, generation = generation).getOrThrow()
@@ -1268,7 +1278,24 @@ class AgyChatBackend(
     internal fun observeTurn(
         connection: RemoteAgyClient, receipt: AgyTurn, turn: AgyQueuedTurn,
         delivery: AgyDelivery, valid: () -> Boolean, notifyWaiting: Boolean = true
-    ) = launchOperation {
+    ) = backendScope.launch {
+        fun report(message: String) {
+            if (showTurnError(receipt.id, attached, valid) && attachedHost == AuthPreferences.currentBridgeHttpUrl &&
+                approvalGeneration == AuthPreferences.bridgeHostGeneration) _conversationError.value = message
+        }
+        try {
+            watchTurn(connection, receipt, turn, delivery, valid, notifyWaiting, ::report)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report(e.message ?: "AGY callback failed")
+        }
+    }
+
+    private suspend fun watchTurn(
+        connection: RemoteAgyClient, receipt: AgyTurn, turn: AgyQueuedTurn,
+        delivery: AgyDelivery, valid: () -> Boolean, notifyWaiting: Boolean, report: (String) -> Unit
+    ) {
         val notices = ApprovalNotices()
         withTimeoutOrNull(2 * 60 * 60 * 1000L) {
             while (valid()) {
@@ -1289,7 +1316,7 @@ class AgyChatBackend(
                             delivery.deliver(connection, receipt, valid, fresh)
                         } catch (e: Exception) {
                             currentCoroutineContext().ensureActive()
-                            if (valid()) _conversationError.value = "AGY approval notification failed."
+                            report("AGY approval notification failed.")
                         }
                     }
                 }
