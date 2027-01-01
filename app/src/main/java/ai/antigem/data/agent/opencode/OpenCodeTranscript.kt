@@ -472,6 +472,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
                 isTurnActive = true
                 retryNotice = null
                 val msg = assistant(d.str("assistantMessageID") ?: return false, d.long("started"))
+                clearTransientInterrupted(msg)
                 msg.model = modelRef(d.o("model")) ?: msg.model
                 msg.agent = d.str("agent") ?: msg.agent
             }
@@ -491,6 +492,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
             "session.text.started", "session.text.delta", "session.text.ended",
             "session.reasoning.started", "session.reasoning.delta", "session.reasoning.ended" -> {
                 val msg = assistant(d.str("assistantMessageID") ?: return false, null)
+                clearTransientInterrupted(msg)
                 waitingNotice = null
                 retryNotice = null
                 val reasoning = type.startsWith("session.reasoning")
@@ -803,6 +805,15 @@ class OpenCodeTranscript(var sessionId: String = "") {
         msg.errorTitle = errorTitle(err)
         msg.error = err.str("message") ?: err.toString()
         msg.errorAuth = isAuthError(err)
+    }
+
+    private fun clearTransientInterrupted(msg: Msg) {
+        val text = msg.error?.lowercase() ?: return
+        if (text.contains("step interrupted") || text == "interrupted") {
+            msg.error = null
+            msg.errorTitle = null
+            msg.errorAuth = false
+        }
     }
 
     private fun isAuthError(err: JsonObject): Boolean {

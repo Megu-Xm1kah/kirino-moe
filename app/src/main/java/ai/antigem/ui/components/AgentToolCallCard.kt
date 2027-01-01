@@ -130,7 +130,7 @@ fun AgentToolCallCard(
     val project = LocalChatWorkspace.current
     val metadata = rememberToolRow(toolCall, project)
     var selectedDiff by remember(toolCall) { mutableStateOf<ToolFileDiff?>(null) }
-    val flat = LocalFlatToolRow.current && toolCall.linkedConversationId == null && !isSystemNotice &&
+    val flat = LocalFlatToolRow.current && toolCall.linkedConversationId == null &&
         metadata.outcome != ToolRowOutcome.WAITING
     val shownPath = remember(toolCall.filePath, project) {
         toolCall.filePath?.takeIf { isViewFile || isEditFile || isListDir || isGrep || isFind }?.let { splitPath(shortPath(it, project)) }
@@ -337,10 +337,10 @@ fun AgentToolCallCard(
             val rich = stats != null || range != null || isFailed || isPendingApproval || noMatches
             val (primary, secondary) = toolHeaderLines(target, actionPrefix, actionColor, rich, stats, range)
             val compact = flat && metadata.outcome == ToolRowOutcome.SUCCESS && target.isNotBlank() &&
-                (isBash || isMcp || chatAction != null || isEditFile || isViewFile || isListDir) && range == null
+                (isBash || isMcp || isSystemNotice || chatAction != null || isEditFile || isViewFile || isListDir) && range == null
             if (compact) {
                 Text(target, Modifier.weight(1f).semantics { contentDescription = "$actionPrefix $target" },
-                    fontSize = 12.sp, fontFamily = if (chatAction != null) FontFamily.Default else FontFamily.Monospace,
+                    fontSize = 12.sp, fontFamily = if (chatAction != null || isSystemNotice) FontFamily.Default else FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (stats != null) Text(stats, Modifier.padding(start = 6.dp), fontSize = 11.sp, maxLines = 1)
             } else Column(Modifier.weight(1f)) {

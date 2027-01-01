@@ -513,6 +513,16 @@ class RemoteAgyClient private constructor(
         a.result?.takeIf { it.id == id } ?: error("Missing or mismatched AGY model result")
     }
 
+    suspend fun setMode(id: String, modeId: String): Result<String> = runCatching {
+        val raw = execute(post("/sessions/${enc(id)}/mode", buildJsonObject {
+            put("modeId", modeId)
+        }))
+        val obj = DshJson.parseToJsonElement(raw).jsonObject
+        val ok = (obj["success"] as? JsonPrimitive)?.booleanOrNull == true
+        if (!ok) error((obj["error"] as? JsonPrimitive)?.contentOrNull ?: "AGY did not switch the mode")
+        (obj["mode"] as? JsonPrimitive)?.contentOrNull ?: modeId
+    }
+
     suspend fun permission(id: String, key: String, optionId: String, allowed: () -> Boolean = { true }): Result<Unit> = runCatching {
         checked(answer(post("/sessions/${enc(id)}/permission", buildJsonObject {
             put("key", key)
@@ -1280,6 +1290,12 @@ class RemoteAgyBackend(
         if (store.currentConversation.value?.readOnly == true) return false
         if (content.isBlank() && attachments.isEmpty()) return false
         return sendNow(content, attachments)
+    }
+
+    override fun compactNow() {
+        val conv = store.currentConversation.value ?: return
+        if (conv.readOnly || isDraft(conv.id) || _isStreaming.value) return
+        sendMessage("/${ai.antigem.data.remote.SlashCommandsCache.COMPACT}", emptyList())
     }
 
     private fun sendNow(content: String, atts: List<ChatAttachment>): Boolean {

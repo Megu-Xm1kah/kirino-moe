@@ -2271,11 +2271,10 @@ fun ChatScreen(
 
 
     var userSentMessageTrigger by remember { mutableStateOf(0) }
-    // Antigravity: "Compact now" (context dialog) sends /compact, when the hub has it and the chat is free
-    val agyCompact: (() -> Unit)? = if (isAgyChat && !isActivelyRunning && attachments.isEmpty() &&
-        allSlashCommands.any { it.type == "command" && it.name.equals(ai.antigem.data.remote.SlashCommandsCache.COMPACT, ignoreCase = true) }
-    ) ({
-        viewModel.sendMessage("/${ai.antigem.data.remote.SlashCommandsCache.COMPACT}")
+    // Antigravity: "Compact now" (context dialog) sends /compact directly to the active ACP session
+    // without reading or clearing whatever text/attachments are in the chatbar.
+    val agyCompact: (() -> Unit)? = if (isAgyChat && !isActivelyRunning && currentConv != null && !isFreshNewChat) ({
+        if (agyOnBox) viewModel.remoteAgyBackend.compactNow() else viewModel.agyBackend.compactNow()
         userSentMessageTrigger++
     }) else null
 
@@ -5497,13 +5496,49 @@ private fun ChatTopBar(
                         }
                     )
                 }
-                if (nativeHeader) WorkspaceLine(
-                    titleAgent, isCloudWorkspaceMode || isCloudChat || currentConv?.isCloud == true,
-                    displayedProjectName, isChatStarted, statusDescription,
-                    openStatus = if (showAgentStatus) openStatus else null,
-                    choose = { onShowProjectPickerDialogChange(true) },
-                    agents = headerAgents, pick = onPickAgent
-                )
+                if (nativeHeader) Box {
+                    WorkspaceLine(
+                        titleAgent, isCloudWorkspaceMode || isCloudChat || currentConv?.isCloud == true,
+                        displayedProjectName, isChatStarted, statusDescription,
+                        openStatus = if (showAgentStatus) openStatus else null,
+                        choose = { onShowProjectPickerDialogChange(true) },
+                        agents = headerAgents, pick = onPickAgent
+                    )
+                    ai.antigem.ui.agents.AgentStatusMenu(
+                        entries = agentEntries,
+                        expanded = statusMenuOpen,
+                        onDismiss = { onStatusMenuOpenChange(false) },
+                        onOpenServerLogs = { onShowLocalServerOutputDialogChange(true) },
+                        onRestartServer = { ai.antigem.data.local.LocalServerManager.restartServer(context) },
+                        onOpenCloudDesktop = {
+                            runCatching {
+                                context.startActivity(ai.antigem.ui.cloud.CloudDesktopActivity.intent(context))
+                            }
+                        },
+                        viewModel = viewModel
+                    )
+                    focusedStatusAgent?.let { focused ->
+                        val focusedEntry = agentEntries.firstOrNull { it.agent == focused }
+                        DropdownMenu(
+                            expanded = true,
+                            onDismissRequest = { onFocusedStatusAgentChange(null) },
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ) {
+                            if (focusedEntry != null) {
+                                ai.antigem.ui.agents.AgentStatusRow(
+                                    entry = focusedEntry,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    onActionDone = { onFocusedStatusAgentChange(null) },
+                                    onStopRequest = {
+                                        onFocusedStatusAgentChange(null)
+                                        onStatusMenuOpenChange(true)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
                 }
                 val talkBackOn = LocalTalkBackOn.current
                 val actionSize = if (nativeHeader) 36.dp else 34.dp
@@ -5548,7 +5583,7 @@ private fun ChatTopBar(
                             }
                         }
                     }
-                    ai.antigem.ui.agents.AgentStatusMenu(
+                    if (!nativeHeader) ai.antigem.ui.agents.AgentStatusMenu(
                         entries = agentEntries,
                         expanded = statusMenuOpen,
                         onDismiss = { onStatusMenuOpenChange(false) },
@@ -5564,7 +5599,7 @@ private fun ChatTopBar(
                     )
                     // a harness tile names one agent: show that row, since the full menu has no
                     // focus parameter (its Phone | Cloud tab still follows the chat)
-                    focusedStatusAgent?.let { focused ->
+                    if (!nativeHeader) focusedStatusAgent?.let { focused ->
                         val focusedEntry = agentEntries.firstOrNull { it.agent == focused }
                         DropdownMenu(
                             expanded = true,
@@ -6029,7 +6064,9 @@ private fun WorkspaceLine(
     }
     WorkspaceRow { compact ->
         val innerSegment = if (compact) segment.widthIn(min = 36.dp) else segment
-        if (!switchable) {
+        // Unified harness · target pill on both empty and active chats: no middle chevron,
+        // tapping anywhere opens the aligned AgentStatusMenu popup.
+        if (true || !switchable) {
             Surface(
                 shape = pillShape,
                 color = pillBg,

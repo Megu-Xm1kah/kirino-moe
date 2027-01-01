@@ -1413,7 +1413,11 @@ class AgyChatBackend(
     fun revertAndEditLastUserMessage(targetMsg: ChatMessage, onRestored: (String) -> Unit) = unsupported("Rewind")
     fun terminateRunningTerminalTool(toolCall: ToolCall, messageId: String) = unsupported("Stopping individual tools")
     fun proceedAfterTermination(toolCall: ToolCall, messageId: String, userInstructions: String?) = unsupported("Tool continuation")
-    override fun compact() = unsupported("Manual compaction")
+    override fun compact() {
+        val row = currentConversation.value ?: return
+        if (row.readOnly || row.id.startsWith("draft-") || _isStreaming.value) return
+        sendMessage("/${ai.antigem.data.remote.SlashCommandsCache.COMPACT}", emptyList())
+    }
     override fun compactNow() = compact()
     private val queue = AgyQueue()
     internal fun hasQueued(host: String, id: String) = queue.state.value.any { it.matches(host, id) }
@@ -1577,8 +1581,27 @@ class AgyChatBackend(
     override fun deleteQueued(id: String) {
         visibleQueued(id)?.takeUnless { it.phase == AgyQueue.Phase.SENDING }?.let(queue::remove)
     }
-    override fun setPlanMode(on: Boolean) = unsupported("Plan mode")
-    override fun setPermissionMode(mode: String) = unsupported("Permission mode")
+    override fun setPlanMode(on: Boolean) = setAcpMode(if (on) "plan" else "default")
+    override fun setPermissionMode(mode: String) {
+        val mapped = when (mode.lowercase()) {
+            "plan" -> "plan"
+            "acceptedits", "accept-edits", "accept_edits" -> "acceptEdits"
+            "bypasspermissions", "bypass", "auto", "allow_all" -> "auto"
+            else -> "default"
+        }
+        setAcpMode(mapped)
+    }
+
+    private fun setAcpMode(modeId: String) {
+        val row = currentConversation.value ?: return
+        if (row.readOnly || row.id.startsWith("draft-") || row.isCloud || unsupportedCloud) return
+        val host = AuthPreferences.currentBridgeHttpUrl
+        launchOperation {
+            client.pinned(host).setMode(row.id, modeId).onFailure { err ->
+                _conversationError.value = err.message ?: "Failed to switch AGY mode"
+            }
+        }
+    }
     fun setNewChatCloudProject(projectId: String?) {
         unsupportedCloud = projectId != null
         if (projectId != null) unsupported("Google Remote Agents")
