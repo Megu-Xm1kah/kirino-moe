@@ -15,15 +15,27 @@ class CaptureHostTest {
         assertFalse(matchesSolidBackground(-1, "null"))
     }
 
-    @Test fun callbackTimeoutCannotUseStaleDrawingOrSubstituteViewportForFullPage() = kotlinx.coroutines.runBlocking {
+    @Test fun timeoutRetriesOnceWithoutDrawingOrCopyingEvenMarkedBuffers() = kotlinx.coroutines.runBlocking {
+        val attempts = mutableListOf<Boolean>()
         var draws = 0
         var copies = 0
-        suspend fun capture(fullPage: Boolean, marked: Boolean) = freshCapture(false, fullPage,
-            draw = { draws++; true }, copyViewport = { copies++; marked })
-        assertTrue(runCatching { capture(false, false) }.exceptionOrNull() is CaptureUnavailable)
-        assertTrue(capture(false, true))
-        assertTrue(runCatching { capture(true, true) }.exceptionOrNull() is CaptureUnavailable)
-        assertTrue(draws == 0 && copies == 2)
+        val failure = runCatching {
+            captureWithRecovery({ true }) { retry ->
+                attempts.add(retry)
+                freshCapture(false, false, { draws++; true }, { copies++; true })
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is CaptureUnavailable)
+        assertTrue(attempts == listOf(false, true))
+        assertTrue(draws == 0 && copies == 0)
+    }
+
+    @Test fun privateCopyRequiresAReadyRetryAndFailedDraw() = kotlinx.coroutines.runBlocking {
+        val events = mutableListOf<String>()
+        val captured = captureWithRecovery({ true }) { retry ->
+            freshCapture(retry, false, { events.add("draw"); false }, { events.add("copy"); true })
+        }
+        assertTrue(captured && events == listOf("draw", "copy"))
     }
 
     @Test fun firstReadyDrawAvoidsFurtherWork() = kotlinx.coroutines.runBlocking {
@@ -37,7 +49,7 @@ class CaptureHostTest {
         val capture = launch {
             captureWithRecovery({ true }) {
                 attempts++
-                freshCapture(false, false, { error("stale draw") }) {
+                freshCapture(true, false, { false }) {
                     waiting.complete(Unit)
                     kotlinx.coroutines.awaitCancellation()
                 }
