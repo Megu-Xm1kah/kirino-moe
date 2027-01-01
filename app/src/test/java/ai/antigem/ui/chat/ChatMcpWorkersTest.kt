@@ -39,6 +39,21 @@ class ChatMcpWorkersTest {
         assertTrue(dispatchTargets(listOf(step("status"), step("prompt", "FAILED"))).isEmpty())
     }
 
+    @Test fun nativeDispatchRequiresExplicitLinkAndRecognizedAction() {
+        fun step(name: String, link: String? = "child", status: String = "SUCCESS") =
+            ChatFeedItem.AssistantBlock("reply", 0, MarkdownBlock.AgentTool(
+                ToolCall(command = "", name = name, toolType = ToolType.UNKNOWN,
+                    linkedConversationId = link, status = status)
+            ), true, true)
+        val aliases = mapOf("child" to "canonical")
+        val calls = listOf(step("spawnAgent", status = "RUNNING"), step("sendInput"))
+        assertEquals(listOf("canonical"), chatMcpWorkerIds(calls, aliases))
+        assertEquals(listOf("chat_new", "chat_prompt"), dispatchActions(calls, aliases)["canonical"])
+        val ignored = listOf(step("wait"), step("spawn_agent", null), step("Agent", status = "FAILED"))
+        assertTrue(chatMcpWorkerIds(ignored).isEmpty())
+        assertTrue(dispatchTargets(ignored).isEmpty())
+    }
+
     @Test fun repeatedAndUnknownTargetsOnlyShowCurrentChildrenInCallOrder() {
         val children = listOf("a", "b").map { Conversation(id = it) }
         val session = WorkerSession("parent", children, true, emptySet(), null)
