@@ -53,8 +53,25 @@ internal class CaptureHost(
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 
+    private var markFrame = false
+
+    fun requestMarkedFrame() {
+        markFrame = true
+        invalidate()
+    }
+
     override fun dispatchDraw(canvas: Canvas) {
-        if (privateDisplay) return super.dispatchDraw(canvas)
+        if (privateDisplay) {
+            super.dispatchDraw(canvas)
+            // One extra row belongs to the host alone. A queued pre-request buffer
+            // cannot contain this mark. The WebView and returned bitmap exclude it.
+            if (markFrame) {
+                val paint = android.graphics.Paint()
+                paint.color = android.graphics.Color.MAGENTA
+                canvas.drawRect(0f, height - 1f, width.toFloat(), height.toFloat(), paint)
+            }
+            return
+        }
         val save = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), 0)
         try {
             super.dispatchDraw(canvas)
@@ -100,7 +117,9 @@ private class PrivateWindow {
         output.setOnImageAvailableListener({ source ->
             if (reader === source) {
                 val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
-                if (waiting?.complete(image) != true) image.close()
+                val request = waiting
+                if (request == null || request.isCompleted || !image.hasCaptureMark() ||
+                    !request.complete(image)) image.close()
             }
         }, Handler(Looper.getMainLooper()))
         val screen = context.getSystemService(DisplayManager::class.java)?.createVirtualDisplay(
@@ -119,7 +138,16 @@ private class PrivateWindow {
     }
 
     // Read only this display's own content, never the activity or a device screen.
-    suspend fun copyViewport(view: WebView, target: Bitmap): Boolean {
+    private fun Image.hasCaptureMark(): Boolean {
+        val plane = planes.singleOrNull() ?: return false
+        val offset = (height - 1) * plane.rowStride
+        val bytes = plane.buffer
+        return plane.pixelStride == 4 && offset >= 0 && offset <= bytes.limit() - 4 &&
+            bytes.get(offset).toInt() == -1 && bytes.get(offset + 1).toInt() == 0 &&
+            bytes.get(offset + 2).toInt() == -1 && bytes.get(offset + 3).toInt() == -1
+    }
+
+    suspend fun copyViewport(host: CaptureHost, view: WebView, target: Bitmap): Boolean {
         val position = IntArray(2)
         view.getLocationOnScreen(position)
         if (position.any { it != 0 } || view.width != target.width || view.height != target.height) return false
@@ -127,12 +155,13 @@ private class PrivateWindow {
         waiting = next
         try {
             view.invalidate()
+            host.requestMarkedFrame()
             val image = withTimeoutOrNull(350L) { next.await() } ?: return false
             return withContext(Dispatchers.Default) {
                 val plane = image.planes.singleOrNull() ?: return@withContext false
                 val bytes = plane.buffer
                 val row = target.rowBytes
-                if (image.width != target.width || image.height != target.height ||
+                if (image.width != target.width || image.height != target.height + 1 ||
                     plane.pixelStride != 4 || plane.rowStride < row) return@withContext false
                 if (plane.rowStride == row) {
                     target.copyPixelsFromBuffer(bytes)
@@ -169,11 +198,13 @@ private class PrivateWindow {
 internal suspend fun <T> BrowserTabSession.withCaptureHost(
     view: WebView,
     retry: Boolean,
-    block: suspend (suspend (Bitmap) -> Boolean) -> T
+    block: suspend (Boolean, suspend (Bitmap) -> Boolean) -> T
 ): T {
     if (isVisibleOnScreen()) {
-        if (retry) awaitVisualFrame(view)
-        return block { false }
+        val ready = awaitVisualFrame(view)
+        if (!ready || !isVisibleOnScreen() || webView !== view)
+            throw CaptureUnavailable("Visible browser frame was not confirmed.")
+        return block(true) { false }
     }
     val width = view.width
     val height = view.height
@@ -185,6 +216,7 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(
     val useOverlay = activityRoot == null
     val privateWindow = if (retry || (useOverlay && !appContext.canOverlay())) PrivateWindow() else null
 
+    val hostHeight = if (privateWindow == null) height else height + 1
     val host = CaptureHost(parent, if (useOverlay) appContext else view.context, privateWindow != null)
     val index = if (parent != null) parent.indexOfChild(view) else -1
     val params = view.layoutParams
@@ -194,7 +226,7 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(
     try {
         if (privateWindow != null) {
             try {
-                privateWindow.show(appContext, host, width, height)
+                privateWindow.show(appContext, host, width, hostHeight)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 throw CaptureUnavailable("Private browser display unavailable. Bring Kirino to the front and retry.")
@@ -229,9 +261,9 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(
         host.addView(view, width, height)
         host.measure(
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+            View.MeasureSpec.makeMeasureSpec(hostHeight, View.MeasureSpec.EXACTLY)
         )
-        host.layout(0, 0, width, height)
+        host.layout(0, 0, width, hostHeight)
         captureStarted = true
         beginCapturePlayback()
         // A WebView moved into a window is attached on the next traversal.
@@ -240,10 +272,12 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(
         withTimeoutOrNull(500L) {
             while (!attached()) delay(16)
         } ?: throw CaptureUnavailable("Browser window did not become visible.")
-        awaitVisualFrame(view)
-        if (!attached() || host.width != width || host.height != height)
+        val ready = awaitVisualFrame(view)
+        if (!attached() || host.width != width || host.height != hostHeight)
             throw CaptureUnavailable("Browser window changed during capture.")
-        return block { target -> privateWindow?.copyViewport(view, target) == true }
+        return block(ready) { target ->
+            privateWindow?.copyViewport(host, view, target) == true && attached()
+        }
     } finally {
         try {
             if (view.parent === host) host.removeView(view)
@@ -262,14 +296,13 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(
     }
 }
 
-private suspend fun awaitVisualFrame(view: WebView) {
+private suspend fun awaitVisualFrame(view: WebView): Boolean {
     val ready = CompletableDeferred<Unit>()
     view.invalidate()
     view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
         override fun onComplete(requestId: Long) { ready.complete(Unit) }
     })
-    // Background renderers can omit the callback. Validate the actual pixels either way.
-    withTimeoutOrNull(800L) { ready.await() }
+    return withTimeoutOrNull(800L) { ready.await() } != null
 }
 
 private fun removeCaptureWindow(windowManager: WindowManager?, host: CaptureHost, activityRoot: ViewGroup?) {
@@ -300,8 +333,59 @@ internal fun uniformPixels(width: Int, height: Int, readRow: (y: Int, out: IntAr
     return true
 }
 
-internal fun acceptSolidFrame(url: String?, emptyDocument: String?) =
-    url == "about:blank" && emptyDocument == "true"
+internal suspend fun freshCapture(
+    ready: Boolean,
+    fullPage: Boolean,
+    draw: suspend () -> Boolean,
+    copyViewport: suspend () -> Boolean
+): Boolean {
+    if (ready && draw()) return true
+    if (!fullPage && copyViewport()) return true
+    if (!ready) throw CaptureUnavailable("No fresh browser frame was confirmed.")
+    return false
+}
+
+internal fun matchesSolidBackground(pixel: Int, evidence: String?): Boolean =
+    pixel ushr 24 == 255 && evidence?.toIntOrNull() == (pixel and 0xffffff)
+
+// Only certify a plain background when no visible foreground intersects the capture.
+// Fail closed on complex painting, excessive DOM work or missing renderer evidence.
+internal fun solidBackgroundScript(fullPage: Boolean) = """
+    (() => {
+      const body = document.body, root = document.documentElement;
+      if (!body || document.readyState !== 'complete') return null;
+      const vp = visualViewport;
+      const intersects = r => r.width && r.height && ($fullPage ||
+        (r.bottom > vp.offsetTop && r.top < vp.offsetTop + vp.height &&
+         r.right > vp.offsetLeft && r.left < vp.offsetLeft + vp.width));
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let background = 'rgb(255, 255, 255)', count = 0;
+      for (let n = root; n; n = walker.nextNode()) {
+        if (++count > 2500) return null;
+        if (n.nodeType === 3) {
+          if (!n.data.trim()) continue;
+          range.selectNodeContents(n);
+          if (Array.from(range.getClientRects()).some(intersects)) return null;
+          continue;
+        }
+        if (n !== root && n !== body && !intersects(n.getBoundingClientRect())) continue;
+        const s = getComputedStyle(n);
+        if (s.display === 'none' || s.visibility === 'hidden') continue;
+        if (n.matches('img,video,iframe,canvas,svg,object,embed,input,button,select,textarea,hr') ||
+            n.shadowRoot || s.backgroundImage !== 'none' || s.boxShadow !== 'none' ||
+            s.filter !== 'none' || s.opacity !== '1' ||
+            ['Top','Right','Bottom','Left'].some(side => parseFloat(s['border'+side+'Width'])) ||
+            ['::before','::after'].some(p => getComputedStyle(n,p).content !== 'none')) return null;
+        if (s.backgroundColor !== 'rgba(0, 0, 0, 0)') {
+          if (n !== root && n !== body && s.backgroundColor !== background) return null;
+          background = s.backgroundColor;
+        }
+      }
+      if (!background.startsWith('rgb(')) return null;
+      return background.match(/[0-9]+/g).reduce((a,b) => a*256 + Number(b), 0);
+    })()
+""".trimIndent()
 
 internal fun Bitmap.looksBlank(): Boolean {
     if (width <= 0 || height <= 0) return true

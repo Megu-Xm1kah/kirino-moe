@@ -1761,7 +1761,12 @@ class BrowserSessionManager private constructor() {
     /**
      * Executes arbitrary JavaScript on the target tab's WebView and returns the raw string result.
      */
-    suspend fun evaluateJs(tabId: String?, script: String): Result<String> = withContext(Dispatchers.Main) {
+    suspend fun evaluateJs(tabId: String?, script: String): Result<String> = evaluateJs(tabId, script) { true }
+
+    internal suspend fun evaluateJs(
+        tabId: String?, script: String, allowed: () -> Boolean
+    ): Result<String> = withContext(Dispatchers.Main) {
+        check(allowed()) { "Screenshot target changed or is restricted" }
         val tab = getTab(tabId) ?: return@withContext Result.failure(Exception("Tab not found"))
         val wv = tab.webView ?: return@withContext Result.failure(Exception("WebView not initialized for tab"))
 
@@ -1783,6 +1788,8 @@ class BrowserSessionManager private constructor() {
                     }
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -1798,6 +1805,7 @@ class BrowserSessionManager private constructor() {
         fullPage: Boolean = false,
         quality: Int = 80,
         alternate: (suspend () -> Bitmap?)? = null,
+        allowed: () -> Boolean = { true },
         onTruncated: (() -> Unit)? = null
     ): Result<Bitmap> {
         var owned: Bitmap? = null
@@ -1811,9 +1819,13 @@ class BrowserSessionManager private constructor() {
                 require(width.toLong() * height <= 16_000_000)
                 val generation = tab.navGeneration.get()
                 fun current() = getTab(tab.id) === tab && tab.webView === wv &&
-                    tab.navGeneration.get() == generation
+                    tab.navGeneration.get() == generation && allowed() &&
+                    !BrowserIdentity.isGoogleSignInUrl(tab.url) && !BrowserIdentity.isGoogleSignInUrl(wv.url)
+                val scrollX = wv.scrollX
+                val scrollY = wv.scrollY
                 fun validate() {
-                    check(current() && wv.width == width && wv.height == height) { "Tab changed during capture" }
+                    check(current() && wv.width == width && wv.height == height &&
+                        wv.scrollX == scrollX && wv.scrollY == scrollY) { "Tab changed during capture" }
                 }
                 suspend fun blank(frame: Bitmap): Boolean {
                     val solid = withContext(Dispatchers.Default) { frame.looksBlank() }
@@ -1831,27 +1843,34 @@ class BrowserSessionManager private constructor() {
                     }
                     validate()
                     captureWithRecovery(::current) { retry ->
-                        tab.withCaptureHost(wv, retry) { copyViewport ->
+                        validate()
+                        tab.withCaptureHost(wv, retry) { ready, copyViewport ->
                             validate()
                             val pixels = (wv.contentHeight * wv.scale).toInt().coerceAtLeast(height)
                             val rows = if (fullPage) minOf(pixels, 8000, 16_000_000 / width) else height
+                            owned?.recycle()
                             val frame = Bitmap.createBitmap(width, rows, Bitmap.Config.ARGB_8888)
                             owned = frame
-                            wv.drawCapture(Canvas(frame), fullPage)
-                            var solid = blank(frame)
-                            if (solid && !fullPage && copyViewport(frame)) solid = blank(frame)
-                            if (solid && wv.url == "about:blank") {
-                                val empty = withTimeoutOrNull(300L) {
-                                    evaluateJs(tab.id, "!!document.body && !document.body.hasChildNodes()").getOrNull()
+                            suspend fun validPixels(): Boolean {
+                                if (!blank(frame)) return true
+                                val evidence = withTimeoutOrNull(350L) {
+                                    evaluateJs(tab.id, solidBackgroundScript(fullPage), ::current).getOrNull()
                                 }
                                 validate()
-                                solid = !acceptSolidFrame(wv.url, empty)
+                                return matchesSolidBackground(frame.getPixel(0, 0), evidence)
                             }
-                            if (solid) {
+                            val accepted = freshCapture(ready, fullPage, draw = {
+                                wv.drawCapture(Canvas(frame), fullPage)
+                                validPixels()
+                            }, copyViewport = {
+                                copyViewport(frame) && validPixels()
+                            })
+                            if (!accepted) {
                                 frame.recycle()
                                 owned = null
                                 wv.invalidate()
-                                val fallback = if (retry) alternate?.invoke() else null
+                                validate()
+                                val fallback = if (retry && ready) alternate?.invoke() else null
                                 owned = fallback
                                 validate()
                                 if (fallback == null || blank(fallback)) {

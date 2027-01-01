@@ -491,6 +491,8 @@ object CdpBridge {
         owned.add(upstream)
         tabSockets.getOrPut(tab.id) { Collections.newSetFromMap(ConcurrentHashMap()) }.add(upstream)
         activity(L.browser.cdp.attachedToValue(tab.url.ifBlank { tab.title }))
+        val captures = SupervisorJob()
+        val connection = CoroutineScope(captures + Dispatchers.IO)
         try {
             client.soTimeout = 0
             val upIn = upstream.inputStream
@@ -502,12 +504,28 @@ object CdpBridge {
 
             val clientIn = client.getInputStream()
             val clientLock = Any()
-            fun send(bytes: ByteArray) = synchronized(clientLock) { out.write(bytes); out.flush() }
-
-            fun answerWithDrawing(id: Int, params: JSONObject) = scope.launch {
-                val response = runCatching { JSONObject().put("id", id).put("result", JSONObject().put("data", CdpTabs.draw(tab, params))) }
-                    .getOrElse { JSONObject().put("id", id).put("error", JSONObject().put("code", -32000).put("message", "Could not draw the tab: ${it.message}")) }
-                runCatching { send(textFrame(response.toString())) }
+            fun answerWithDrawing(id: Int, params: JSONObject, request: ScreenshotRequest) = connection.launch {
+                try {
+                    val data = CdpTabs.draw(request, params)
+                    val bytes = textFrame(JSONObject().put("id", id)
+                        .put("result", JSONObject().put("data", data)).toString())
+                    request.validate()
+                    synchronized(clientLock) {
+                        check(captures.isActive && request.bound()) { "Screenshot target changed" }
+                        out.write(bytes)
+                        out.flush()
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: IOException) {
+                    captures.cancel()
+                } catch (e: Exception) {
+                    val error = JSONObject().put("code", -32000).put("message", "Could not draw the tab: ${e.message}")
+                    val bytes = textFrame(JSONObject().put("id", id).put("error", error).toString())
+                    synchronized(clientLock) {
+                        if (captures.isActive) runCatching { out.write(bytes); out.flush() }
+                    }
+                }
             }
 
             // DevTools → client: whole frames, so the bridge's own answers never land inside one
@@ -520,6 +538,7 @@ object CdpBridge {
                     }
                 } catch (_: IOException) {
                 } finally {
+                    captures.cancel()
                     runCatching { client.shutdownInput() }
                     runCatching { client.close() }
                 }
@@ -537,8 +556,9 @@ object CdpBridge {
                         if (message?.optString("method") == "Page.captureScreenshot" && message.has("id")) {
                             val id = message.getInt("id")
                             val params = message.optJSONObject("params") ?: JSONObject()
+                            val request = ScreenshotRequest(tab)
                             activity(L.browser.cdp.screenshotOfValue(tab.url.ifBlank { tab.title }))
-                            answerWithDrawing(id, params)
+                            answerWithDrawing(id, params, request)
                             continue
                         }
                         upOut.write(f.raw); upOut.write(payload); upOut.flush()
@@ -549,11 +569,13 @@ object CdpBridge {
                 }
             } catch (_: IOException) {
             }
+            captures.cancel()
             runCatching { upstream.shutdownOutput() }
             down.join(5000)
         } catch (e: Exception) {
             Log.w(TAG, "page connection failed: ${e.message}")
         } finally {
+            captures.cancel()
             open.remove(upstream)
             owned.remove(upstream)
             tabSockets[tab.id]?.remove(upstream)

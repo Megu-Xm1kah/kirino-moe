@@ -9,7 +9,6 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import ai.antigem.ui.browser.BrowserIdentity
-import ai.antigem.ui.browser.isVisibleOnScreen
 import ai.antigem.ui.browser.looksBlank
 import ai.antigem.ui.browser.BrowserSessionManager
 import ai.antigem.ui.browser.BrowserTabSession
@@ -560,7 +559,11 @@ object BrowserMcp {
         ?: context.assets.open("browser-mcp/page-agent.js").bufferedReader().use { it.readText() }.also { agentSource = it }
 
     /** Calls window.__antigemAgent.[fn] in the page (injecting the helper when missing) and returns its JSON result. */
-    private suspend fun agent(context: Context, tab: BrowserTabSession, fn: String, vararg args: Any?, frame: Frame? = null): JSONObject {
+    private suspend fun agent(
+        context: Context, tab: BrowserTabSession, fn: String, vararg args: Any?,
+        frame: Frame? = null, screenshot: ScreenshotRequest? = null
+    ): JSONObject {
+        fun allowed() = screenshot?.current() != false
         // Guard JS fallback input in the same evaluation as the event, including helper retries.
         val guard = frame?.viewport?.let { v ->
             "var p=a.viewport();if(p.url!==${JSONObject.quote(v.url)}||p.w!==${v.width}||p.h!==${v.height}" +
@@ -572,7 +575,7 @@ object BrowserMcp {
         repeat(3) {
             if (frame != null && tab.navGeneration.get() != frame.viewport.generation)
                 throw FrameError("Navigation before input dispatch.")
-            val raw = pageWait(10_000) { manager.evaluateJs(tab.id, call) }
+            val raw = pageWait(10_000) { manager.evaluateJs(tab.id, call, ::allowed) }
                 ?: throw ToolError("The page did not answer within 10 s: it may be busy or still loading. Take a screenshot to see it.")
             val text = raw.getOrElse { throw ToolError("Could not run in the page: ${it.message}") }
             val json = runCatching { JSONObject(text) }.getOrNull()
@@ -580,7 +583,7 @@ object BrowserMcp {
             if (json?.optBoolean("__stale") == true) throw FrameError("Viewport changed before input dispatch.")
             if (json != null && !json.optBoolean("__missing")) return json
             // Missing (new page) or the page is between documents: (re)inject the helper and try again
-            pageWait(10_000) { manager.evaluateJs(tab.id, agentSource(context) + "\n;true") }
+            pageWait(10_000) { manager.evaluateJs(tab.id, agentSource(context) + "\n;true", ::allowed) }
             delay(100)
         }
         throw ToolError("Could not load the page helper: the page may be navigating, blocking scripts, or not an HTML page. Try again, or take a screenshot.")
@@ -1280,9 +1283,11 @@ object BrowserMcp {
     }
 
     private suspend fun captureAttempt(context: Context, tab: BrowserTabSession, fullPage: Boolean): Raw {
+        val request = ScreenshotRequest(tab)
+        request.validate()
         val generation = tab.navGeneration.get()
         val view = tab.webView
-        val vp = agent(context, tab, "viewport")
+        val vp = agent(context, tab, "viewport", screenshot = request)
         val viewport = Viewport(generation, vp)
         val pw = vp.optDouble("pw", vp.optDouble("w", 1.0))
         val ph = vp.optDouble("ph", vp.optDouble("h", 1.0))
@@ -1294,7 +1299,9 @@ object BrowserMcp {
                     withContext(Dispatchers.Default) {
                         if (fullPage && pw * min(ph, MAX_FULL_PAGE_CSS_PX) * viewport.density * viewport.density > 16_000_000)
                             return@withContext null
+                        request.validate()
                         val cdp = BrowserCdp.session(tab) ?: return@withContext null
+                        request.validate()
                         val r = cdp.send("Page.captureScreenshot", JSONObject().put("format", "jpeg").put("quality", 90)
                             .put("fromSurface", true).put("captureBeyondViewport", fullPage).apply {
                                 if (fullPage) put("clip", JSONObject().put("x", 0).put("y", 0)
@@ -1323,20 +1330,15 @@ object BrowserMcp {
                 throw ToolError("Tab changed during capture. Try again.")
         }
         validate()
-        // DevTools only draws a tab whose window is really visible; isOnScreen stays true in the background.
-        val visibleOnScreen = withContext(Dispatchers.Main) { tab.isVisibleOnScreen() }
-        val direct = if (visibleOnScreen) surface(1800) else null
-        val bitmap = if (direct != null) {
-            truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX
-            direct
-        } else {
-            manager.captureScreenshot(tab.id, fullPage, if (fullPage) 85 else 90, alternate = {
-                if (visibleOnScreen) null else surface(1800)?.also { truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX }
+        val bitmap = manager.captureScreenshot(tab.id, fullPage, if (fullPage) 85 else 90,
+            allowed = request::current, alternate = {
+                surface(1800)?.also { truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX }
             }) { truncated = true }.getOrElse { throw ToolError("Could not capture the page: ${it.message}") }
-        }
         try {
+            request.validate()
             validate()
-            val after = agent(context, tab, "viewport")
+            val after = agent(context, tab, "viewport", screenshot = request)
+            request.validate()
             validate()
             if (Viewport(generation, after) != viewport)
                 throw ViewportShift()
