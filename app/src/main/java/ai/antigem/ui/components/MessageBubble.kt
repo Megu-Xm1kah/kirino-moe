@@ -972,8 +972,10 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
               }
               // Keep the preview within the delivered excerpt, even when Details resolved a longer reply.
               if (interactive && outcome == CallbackState.DONE && match != null && view.waiting.isBlank()) {
-                  Text(view.latestReply.trim().take(240), style = MaterialTheme.typography.bodySmall,
-                      color = colors.onSurface.readableAccentOn(surface), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                  remember(view.latestReply) { workerCallbackPreview(view.latestReply) }?.let { preview ->
+                      Text(preview, style = MaterialTheme.typography.bodySmall,
+                          color = colors.onSurface.readableAccentOn(surface), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                  }
               }
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FlowRow(

@@ -11,6 +11,7 @@ import ai.antigem.domain.model.ToolCall
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import ai.antigem.i18n.L
 import ai.antigem.theme.LocalWindowColors
@@ -160,7 +161,7 @@ private val LocalWorkerDispatches = compositionLocalOf<Map<String, List<WorkerDi
 private fun ToolCall.nativeAction(): String? {
     if (linkedConversationId.isNullOrBlank() || status !in listOf("SUCCESS", "RUNNING")) return null
     return when (name.lowercase()) {
-        "spawnagent", "spawn_agent", "agent", "task" -> "chat_new"
+        "spawnagent", "spawn_agent", "agent", "task", "subagent" -> "chat_new"
         "followup_task", "sendinput", "send_input" -> "chat_prompt"
         else -> null
     }
@@ -247,6 +248,9 @@ private fun WorkerStatus(session: WorkerSession, worker: Conversation, turn: Wor
         color = color.readableAccentOn(MaterialTheme.colorScheme.surface))
 }
 
+internal fun showWorkerProgress(expanded: Boolean, completed: Int, running: Int, waiting: Int): Boolean =
+    expanded && (completed > 0 || running > 0 || waiting > 0)
+
 private const val MAX_EXPANDED_WORKER_GROUPS = 256
 private val expandedWorkerGroupsLock = Any()
 private val expandedWorkerGroups = object : LinkedHashMap<String, Boolean>(32, 0.75f, true) {
@@ -287,6 +291,9 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                     .fillMaxWidth()
                     .a11yMinTouchTarget(talkBack)
                     .heightIn(min = 40.dp)
+                    .semantics {
+                        stateDescription = if (expanded) L.components.a11y.expanded else L.components.a11y.collapsed
+                    }
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button) {
                         val next = !expanded
@@ -324,10 +331,12 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                     session.activity[it.id]?.state == AttentionHub.DONE &&
                         !session.busy(it) && !session.waitingFor(it, snapshots[it.id])
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LinearProgressIndicator(progress = { completed.toFloat() / workers.size },
-                        modifier = Modifier.weight(1f), color = summonViolet.readableAccentOn(background))
-                    Text("${L.components.markdown.completed} $completed/${workers.size}", style = countStyle)
+                if (showWorkerProgress(expanded, completed, running, waiting)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LinearProgressIndicator(progress = { completed.toFloat() / workers.size },
+                            modifier = Modifier.weight(1f), color = summonViolet.readableAccentOn(background))
+                        Text("${L.components.markdown.completed} $completed/${workers.size}", style = countStyle)
+                    }
                 }
                 if (!expanded) {
                     FlowRow(
