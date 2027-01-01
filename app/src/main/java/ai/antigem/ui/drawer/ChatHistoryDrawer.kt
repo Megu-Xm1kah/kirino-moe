@@ -107,6 +107,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
@@ -141,6 +143,7 @@ import ai.antigem.ui.components.mergedIntoRow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import ai.antigem.ui.components.LocalTalkBackOn
@@ -1843,6 +1846,7 @@ fun ChatHistoryDrawer(
                                         hiddenAncestorsById,
                                         crossHarnessIds,
                                         showAllChildrenFor = expansion.showAllChildren,
+                                        waitingIds = pendingByChat.keys,
                                         currentConversationId = currentConversationId
                                     )
                                 items(visibleTree, key = { it.key }) { item ->
@@ -1880,8 +1884,7 @@ fun ChatHistoryDrawer(
                                         hiddenAncestors = item.hiddenAncestors,
                                         guides = item.guides,
                                         isCrossHarness = item.isCrossHarness,
-                                        descendantCount = item.descendantCount,
-                                        runningDescendantCount = item.runningDescendantCount,
+                                        workerCounts = item.workerCounts,
                                         pending = pendingByChat[conv.id].orEmpty(),
                                         hasPendingBelow = conv.id in pendingBelowIds,
                                         displayName = if (item.depth > 0) conv.subagentRole?.takeIf { it.isNotBlank() }
@@ -2002,6 +2005,7 @@ fun ChatHistoryDrawer(
                                             hiddenAncestorsById,
                                             crossHarnessIds,
                                             showAllChildrenFor = expansion.showAllChildren,
+                                            waitingIds = pendingByChat.keys,
                                             currentConversationId = currentConversationId
                                         )
                                     items(groupTree, key = { it.key }) { item ->
@@ -2039,8 +2043,7 @@ fun ChatHistoryDrawer(
                                             hiddenAncestors = item.hiddenAncestors,
                                             guides = item.guides,
                                             isCrossHarness = item.isCrossHarness,
-                                            descendantCount = item.descendantCount,
-                                            runningDescendantCount = item.runningDescendantCount,
+                                            workerCounts = item.workerCounts,
                                             pending = pendingByChat[conv.id].orEmpty(),
                                             hasPendingBelow = conv.id in pendingBelowIds,
                                             displayName = if (item.depth > 0) conv.subagentRole?.takeIf { it.isNotBlank() }
@@ -2563,10 +2566,7 @@ private data class VisibleChatTreeItem(
     val isExpanded: Boolean,
     /** Rows between this chat and its nearest rendered ancestor that a harness tab hides. */
     val hiddenAncestors: Int = 0,
-    /** Every chat underneath, at any depth and harness, expanded or not. */
-    val descendantCount: Int = 0,
-    /** Chats underneath that are running now (the count pill shows "running/total"). */
-    val runningDescendantCount: Int = 0,
+    val workerCounts: WorkerCounts = WorkerCounts(),
     /** This chat runs on another harness than the chat it is nested under. */
     val isCrossHarness: Boolean = false,
     /** Per rendered ancestor level: its thread line continues below this row (a later chat in that branch). */
@@ -2594,6 +2594,7 @@ private fun buildVisibleChatTree(
     showAllChildrenFor: Set<String> = emptySet(),
     /** The open chat: its branch stays visible even when a parent collapses its idle workers. */
     currentConversationId: String? = null,
+    waitingIds: Set<String> = emptySet(),
     depth: Int = 0,
     // Pass ancestor rails through this sibling group.
     continues: List<Boolean> = emptyList(),
@@ -2613,7 +2614,7 @@ private fun buildVisibleChatTree(
             allChildren.filterTo(this) { it.agent == conv.agent }
         }
         val isExpanded = expandedParentIds.contains(conv.id)
-        val counts = descendantCounts(conv.id, subagentsByParent)
+        val counts = descendantCounts(conv.id, subagentsByParent, waitingIds)
         result.add(
             VisibleChatTreeItem(
                 conv = conv,
@@ -2621,8 +2622,7 @@ private fun buildVisibleChatTree(
                 subagents = children,
                 isExpanded = isExpanded,
                 hiddenAncestors = hidden,
-                descendantCount = counts.first,
-                runningDescendantCount = counts.second,
+                workerCounts = counts,
                 isCrossHarness = conv.id in crossHarnessIds,
                 guides = guides
             )
@@ -2644,6 +2644,7 @@ private fun buildVisibleChatTree(
                     crossHarnessIds = crossHarnessIds,
                     showAllChildrenFor = showAllChildrenFor,
                     currentConversationId = currentConversationId,
+                    waitingIds = waitingIds,
                     depth = depth + 1,
                     continues = childContinues,
                     followedByMore = hasMore,
@@ -2701,7 +2702,7 @@ private fun subtreeHasActiveChat(
     return subagentsByParent[conv.id].orEmpty().any { subtreeHasActiveChat(it, subagentsByParent, currentConversationId, seen) }
 }
 
-private fun historyIndent(level: Int) = if (level == 0) 0.dp else (12 + level * 16).dp
+private fun historyIndent(level: Int) = if (level == 0) 0.dp else (12 + level * 21).dp
 
 // Draw across the entire measured item, including its vertical padding.
 private fun Modifier.historyRails(
@@ -2720,8 +2721,18 @@ private fun Modifier.historyRails(
         val last = level == guides.lastIndex
         if (continues || last) {
             val rail = axis(level)
-            drawLine(color, Offset(rail, 0f), Offset(rail, if (continues) size.height else mid), stroke)
-            if (last) drawLine(color, Offset(rail, mid), Offset(x(indent - 2.dp), mid), stroke)
+            val end = x(indent + 2.dp)
+            if (last && !continues) {
+                val radius = 5.dp.toPx()
+                drawPath(Path().apply {
+                    moveTo(rail, 0f)
+                    lineTo(rail, mid - radius)
+                    quadraticBezierTo(rail, mid, end, mid)
+                }, color, style = Stroke(width = stroke))
+            } else {
+                drawLine(color, Offset(rail, 0f), Offset(rail, size.height), stroke)
+                if (last) drawLine(color, Offset(rail, mid), Offset(end, mid), stroke)
+            }
         }
     }
     if (expanded) {
@@ -2740,21 +2751,28 @@ private fun Modifier.historyRails(
     }
 }
 
-private val noDescendants = 0 to 0
+internal data class WorkerCounts(val total: Int = 0, val active: Int = 0, val waiting: Int = 0)
 
-/** Total and running descendants share a traversal. Malformed parent cycles never count the root. */
-internal fun descendantCounts(id: String, children: Map<String, List<Conversation>>): Pair<Int, Int> {
+private val noDescendants = WorkerCounts()
+
+/** Count each visible-tree worker once. Waiting takes precedence over running, as on its row. */
+internal fun descendantCounts(
+    id: String,
+    children: Map<String, List<Conversation>>,
+    waitingIds: Set<String> = emptySet()
+): WorkerCounts {
     val first = children[id]?.takeIf { it.isNotEmpty() } ?: return noDescendants
     val seen = hashSetOf(id)
     val pending = ArrayDeque(first)
     var running = 0
+    var waiting = 0
     while (pending.isNotEmpty()) {
         val child = pending.removeLast()
         if (!seen.add(child.id)) continue
-        if (child.isRunning) running++
+        if (child.id in waitingIds) waiting++ else if (child.isRunning) running++
         children[child.id]?.let { pending.addAll(it) }
     }
-    return (seen.size - 1) to running
+    return WorkerCounts(seen.size - 1, running, waiting)
 }
 
 /** The "Show N more / Show fewer" line under a parent's worker list, on the same tree rail. */
@@ -2767,7 +2785,7 @@ private fun MoreChildrenRow(
 ) {
     val windowColors = LocalWindowColors.current
     val startPadding = historyIndent(guides.size)
-    val railColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
+    val railColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2813,10 +2831,7 @@ private fun ChatHistoryItemRow(
     hiddenAncestors: Int = 0,
     /** This chat runs on another harness than the one it is nested under. */
     isCrossHarness: Boolean = false,
-    /** All chats underneath, at any depth, for the pill. */
-    descendantCount: Int = 0,
-    /** Running chats underneath: the count pill shows a green dot while there are any. */
-    runningDescendantCount: Int = 0,
+    workerCounts: WorkerCounts = noDescendants,
     /** Waiting on the user in this chat (from the attention feed): a question or an approval. */
     pending: List<ai.antigem.data.attention.AttentionHub.Item> = emptyList(),
     /** A chat below this one is waiting: a small dot, even when the child is collapsed. */
@@ -2849,12 +2864,8 @@ private fun ChatHistoryItemRow(
     val isSubagent = depth > 0 || hiddenAncestors > 0
     // one fixed step per nesting level: a grandchild's title always sits right of its parent's
     val startPadding = historyIndent(depth + hiddenAncestors)
-    val statusDotColor = when {
-        pending.isNotEmpty() -> windowColors.warning
-        isActivelyRunning || runningDescendantCount > 0 -> windowColors.success
-        isScheduledOrBackground -> windowColors.warning
-        else -> null
-    }
+    val statusDotColor = if (isScheduledOrBackground && pending.isEmpty() && !isActivelyRunning && activeInst == null)
+        windowColors.warning else null
     val harnessAccent = conv.agent.accent()
     val swipeConfig by DrawerSwipePrefs.config.collectAsState()
     // the chat's actions: a long press on the row opens them in a sheet (no ⋮ button on each row)
@@ -2865,7 +2876,7 @@ private fun ChatHistoryItemRow(
     // a Teams member's chat (one the user opened): the member's face and name instead of the agent's chat icon
     val member = if (isSubagent || isJarvis) null else ai.antigem.data.teams.TeamCore.memberOfListedChat(conv.id)
     // Reddit-style thread rails: a line per ancestor level, the nearest one elbowed into this row
-    val railColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
+    val railColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
     // swipe: each direction runs the action picked in Swipe actions, then the row snaps back
     val rightAction = if (swipeConfig.rightEnabled) swipeConfig.rightAction else DrawerSwipePrefs.Action.NONE
     val leftAction = if (swipeConfig.leftEnabled) swipeConfig.leftAction else DrawerSwipePrefs.Action.NONE
@@ -3093,7 +3104,7 @@ private fun ChatHistoryItemRow(
                         overflow = TextOverflow.Ellipsis,
                         color = if (isSubagent && isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface
                     )
-                    if (pending.isNotEmpty() || isActivelyRunning) {
+                    if (pending.isNotEmpty() || (isActivelyRunning && activeInst == null)) {
                         Text(
                             text = if (pending.isNotEmpty()) L.drawer.chatHistoryDrawer.needsYou
                             else L.drawer.chatHistoryDrawer.runningChatsFilter,
@@ -3102,6 +3113,41 @@ private fun ChatHistoryItemRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    if (subagents.isNotEmpty()) {
+                        val workers = L.settings.companionSheet.workers
+                        val running = L.drawer.chatHistoryDrawer.runningChatsFilter
+                        val waiting = L.drawer.chatHistoryDrawer.needsYou
+                        val toggle = if (isSubagentsExpanded) L.drawer.chatHistoryDrawer.collapseSubagents
+                            else L.drawer.chatHistoryDrawer.expandSubagents
+                        val summary = buildList {
+                            add("$workers ${workerCounts.total}")
+                            if (workerCounts.active > 0) add("$running ${workerCounts.active}")
+                            if (workerCounts.waiting > 0) add("$waiting ${workerCounts.waiting}")
+                        }.joinToString(", ")
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(harnessAccent.copy(alpha = 0.10f))
+                                .clickable(role = Role.Button, onClickLabel = toggle) { onToggleSubagents?.invoke() }
+                                .semantics { contentDescription = summary }
+                                .padding(horizontal = 5.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.CallSplit, null, Modifier.size(13.dp), tint = harnessAccent)
+                            Text("${workerCounts.total}", fontSize = 11.sp, maxLines = 1, color = harnessAccent)
+                            if (workerCounts.active > 0) {
+                                Text("● ${workerCounts.active}", color = windowColors.success, fontSize = 11.sp, maxLines = 1)
+                            }
+                            if (workerCounts.waiting > 0) {
+                                Text("◷ ${workerCounts.waiting}", color = windowColors.warning, fontSize = 11.sp, maxLines = 1)
+                            }
+                            Icon(
+                                if (isSubagentsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                toggle, Modifier.size(18.dp), tint = harnessAccent
+                            )
+                        }
                     }
                 }
                 if (isCloudChat) {
@@ -3119,40 +3165,6 @@ private fun ChatHistoryItemRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (subagents.isNotEmpty()) {
-                    // the pill speaks the chat's own harness color; status lives on the row, not in here
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = harnessAccent.copy(alpha = if (isSubagentsExpanded) 0.18f else 0.10f),
-                        border = BorderStroke(
-                            1.dp,
-                            harnessAccent.copy(alpha = if (isSubagentsExpanded) 0.45f else 0.22f)
-                        ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onToggleSubagents?.invoke() }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "$descendantCount",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = harnessAccent
-                            )
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Icon(
-                                imageVector = if (isSubagentsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                contentDescription = if (isSubagentsExpanded) L.drawer.chatHistoryDrawer.collapseSubagents else L.drawer.chatHistoryDrawer.expandSubagents,
-                                tint = harnessAccent,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                    }
-                }
-
                 if (isPinned) {
                     Icon(
                         imageVector = Icons.Outlined.PushPin,
@@ -3162,7 +3174,7 @@ private fun ChatHistoryItemRow(
                     )
                 }
                 PendingBadge(pending)
-                if (hasPendingBelow && pending.isEmpty()) {
+                if (hasPendingBelow && workerCounts.waiting == 0 && pending.isEmpty()) {
                     // a collapsed child waits: the dot says so, the exact badge lives on that chat
                     Box(
                         modifier = Modifier
