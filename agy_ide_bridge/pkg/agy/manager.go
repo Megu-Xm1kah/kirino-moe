@@ -152,6 +152,8 @@ type Manager struct {
 	BinPath string
 	// Nonempty Args override the default ACP arguments.
 	// Tests run a fake ACP server through it.
+	// DisableProcessPerSession is retained for older configs; AGY now always
+	// shares one acp process across sessions.
 	Args                     []string
 	DisableProcessPerSession bool
 	// IdleTimeout stops the process after it has been idle this long; <= 0

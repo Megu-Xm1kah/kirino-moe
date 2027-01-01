@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -320,18 +322,141 @@ func (m *Manager) procForGen(gen int64) *process {
 	return nil
 }
 
+const modelsCacheTTL = 24 * time.Hour
+
+type modelsCacheFile struct {
+	Models  []modelInfo `json:"models"`
+	Current string      `json:"current"`
+	SavedAt int64       `json:"savedAt"` // unix milliseconds
+}
+
+func (m *Manager) modelsCachePath() string {
+	return filepath.Join(m.storeDir(), "models.json")
+}
+
+func (m *Manager) readModelsCache() ([]modelInfo, string, bool) {
+	if m.HomeDir == "" {
+		return nil, "", false
+	}
+	data, err := os.ReadFile(m.modelsCachePath())
+	if err != nil {
+		return nil, "", false
+	}
+	var cached modelsCacheFile
+	if json.Unmarshal(data, &cached) != nil || len(cached.Models) == 0 || cached.SavedAt <= 0 {
+		return nil, "", false
+	}
+	age := time.Since(time.UnixMilli(cached.SavedAt))
+	if age < 0 || age > modelsCacheTTL {
+		return nil, "", false
+	}
+	seen := map[string]bool{}
+	models := make([]modelInfo, 0, len(cached.Models))
+	for _, md := range cached.Models {
+		id := strings.TrimSpace(md.ModelID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		name := strings.TrimSpace(md.Name)
+		if name == "" {
+			name = id
+		}
+		models = append(models, modelInfo{ModelID: id, Name: name})
+	}
+	if len(models) == 0 {
+		return nil, "", false
+	}
+	return models, strings.TrimSpace(cached.Current), true
+}
+
+func (m *Manager) writeModelsCache(models []modelInfo, current string) error {
+	if m.HomeDir == "" || len(models) == 0 {
+		return nil
+	}
+	path := m.modelsCachePath()
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(modelsCacheFile{
+		Models: models, Current: current, SavedAt: time.Now().UnixMilli(),
+	})
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, "models-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if err := f.Chmod(0600); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+func (m *Manager) clearModelsCache() {
+	m.mu.Lock()
+	m.models = nil
+	m.currentModel = ""
+	m.mu.Unlock()
+	if m.HomeDir != "" {
+		_ = os.Remove(m.modelsCachePath())
+	}
+}
+
+// cachedModels returns the in-memory catalog, else loads the disk cache once.
+func (m *Manager) cachedModels() ([]modelInfo, string) {
+	m.mu.Lock()
+	if len(m.models) > 0 {
+		models := append([]modelInfo(nil), m.models...)
+		current := m.currentModel
+		m.mu.Unlock()
+		return models, current
+	}
+	m.mu.Unlock()
+	models, current, ok := m.readModelsCache()
+	if !ok {
+		return nil, ""
+	}
+	m.mu.Lock()
+	if len(m.models) == 0 {
+		m.models = append([]modelInfo(nil), models...)
+		m.currentModel = current
+	}
+	models = append([]modelInfo(nil), m.models...)
+	current = m.currentModel
+	m.mu.Unlock()
+	return models, current
+}
+
 // rememberModels keeps the model catalog a session answered, for /api/agy/models.
 func (m *Manager) rememberModels(models []modelInfo, current string) {
 	if len(models) == 0 && current == "" {
 		return
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if len(models) > 0 {
 		m.models = append([]modelInfo(nil), models...)
 	}
 	if current != "" {
 		m.currentModel = current
+	}
+	cachedModels := append([]modelInfo(nil), m.models...)
+	cachedCurrent := m.currentModel
+	m.mu.Unlock()
+	if len(cachedModels) > 0 {
+		_ = m.writeModelsCache(cachedModels, cachedCurrent)
 	}
 }
 
@@ -389,15 +514,17 @@ func modelsFromSessionResult(res sessionResult) ([]modelInfo, string) {
 	return out, current
 }
 
-// Models returns agy's model catalog and current model. ACP has no standalone
-// model list: a session answer carries it, so this reuses an idle loaded
-// session, else loads the newest saved one, else creates one. When no
-// session can be read, the agy CLI's own list is the fallback; when that fails
-// too, the error says why instead of returning an empty list.
+// Models returns agy's model catalog and current model. A cached catalog
+// (memory or disk, at most a day old) answers immediately without starting
+// AGY. Otherwise ACP supplies it from a real session load/resume/new, with the
+// agy CLI as fallback; when that fails too, the error says why.
 func (m *Manager) Models(ctx context.Context) ([]modelInfo, string, error) {
 	m.modelsMu.Lock()
 	defer m.modelsMu.Unlock()
 
+	if cached, current := m.cachedModels(); len(cached) > 0 {
+		return cached, current, nil
+	}
 	models, current, acpErr := m.modelsFromACP(ctx)
 	if len(models) > 0 {
 		m.rememberModels(models, current)
@@ -656,9 +783,7 @@ func (m *Manager) acpArgsFor(skipPermissions bool) []string {
 		return m.Args
 	}
 	args := []string{acpSubcommand}
-	if !m.DisableProcessPerSession {
-		args = append(args, "--process-per-session")
-	}
+	// One shared `agy acp` process serves every session.
 	if skipPermissions {
 		args = append(args, "--dangerously-skip-permissions")
 	}

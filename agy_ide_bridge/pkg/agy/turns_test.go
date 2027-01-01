@@ -115,6 +115,43 @@ func TestTrackedApprovalKeepsItsCompletion(t *testing.T) {
 	}
 }
 
+func TestTrackedToolTurnKeepsCallback(t *testing.T) {
+	m := &Manager{sessions: map[string]*session{}}
+	s := m.sessionFor("chat")
+	r, err := s.ticket("chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.emitLocked("prompt", "use a tool")
+	s.trackPrompt(&r)
+	s.emitLocked("update", map[string]interface{}{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "call-1",
+		"title":         "run command",
+	})
+	s.emitLocked("update", map[string]interface{}{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    "call-1",
+		"status":        "completed",
+		"content": []map[string]interface{}{
+			{"type": "content", "content": map[string]string{"type": "text", "text": "TOOL_CALLBACK_OK"}},
+		},
+	})
+	s.emitLocked("update", map[string]interface{}{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]string{"type": "text", "text": "final reply"},
+	})
+	s.emitLocked("done", map[string]string{"stopReason": "end_turn"})
+	s.trackDone()
+	result, err := s.turnResult(r)
+	if err != nil {
+		t.Fatalf("tool turn rejected: %v", err)
+	}
+	if result.Done == 0 || result.Reply != "final reply" || result.ReplySeq == 0 {
+		t.Fatalf("tool turn completion = %+v", result)
+	}
+}
+
 func TestTrackedCompletionRequiresAnUnbrokenLiveInterval(t *testing.T) {
 	for _, fault := range []string{"cancel", "exit", "missing", "replay", "foreign", "error", "gap", "wrong-done", "no-done", "evicted"} {
 		t.Run(fault, func(t *testing.T) {

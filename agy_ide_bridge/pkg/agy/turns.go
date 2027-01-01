@@ -105,16 +105,19 @@ func (s *session) turnResult(r turnReceipt) (turnReceipt, error) {
 			}
 			var u struct {
 				SessionUpdate string
-				Content       struct{ Type, Text string }
+				Content       json.RawMessage
 			}
 			if json.Unmarshal(e.Data, &u) != nil || u.SessionUpdate == "user_message_chunk" {
 				return turnReceipt{}, errTurn
 			}
-			if u.SessionUpdate == "agent_message_chunk" && (u.Content.Type == "" || u.Content.Type == "text") && u.Content.Text != "" {
-				if r.ReplySeq == 0 {
-					r.ReplySeq = e.Seq
+			if u.SessionUpdate == "agent_message_chunk" && len(u.Content) > 0 {
+				var c struct{ Type, Text string }
+				if json.Unmarshal(u.Content, &c) == nil && (c.Type == "" || c.Type == "text") && c.Text != "" {
+					if r.ReplySeq == 0 {
+						r.ReplySeq = e.Seq
+					}
+					reply.WriteString(c.Text)
 				}
-				reply.WriteString(u.Content.Text)
 			}
 		case "done":
 			var d struct{ StopReason, Error string }
