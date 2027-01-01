@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -2062,7 +2063,10 @@ object ChatMcp {
     private val callbackDelivered = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
 
     /** One callback prompt and the identity of the state it reports (for the duplicate check). */
-    private data class CallbackPrompt(val text: String, val identity: String)
+    private data class CallbackPrompt(val text: String, val identity: String, val title: String)
+    internal data class PendingCallback(val receiver: String, val title: String)
+    private val pending = MutableStateFlow<Map<Any, PendingCallback>>(emptyMap())
+    internal val pendingCallbacks: kotlinx.coroutines.flow.StateFlow<Map<Any, PendingCallback>> = pending
 
     /** The canonical endpoints and guard of one delivery attempt. */
     private data class Delivery(val target: String, val replyTo: String, val guard: CallbackGuard)
@@ -2181,6 +2185,18 @@ object ChatMcp {
     private suspend fun deliverCallback(
         vm: ChatViewModel, rawTarget: String, rawReplyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard, dispatch: WatchedDispatch
     ) {
+        val deliveryId = Any()
+        try {
+            attemptDelivery(vm, rawTarget, rawReplyTo, timedOut, token, guard, dispatch, deliveryId)
+        } finally {
+            pending.update { it - deliveryId }
+        }
+    }
+
+    private suspend fun attemptDelivery(
+        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, timedOut: Boolean,
+        token: Long, guard: CallbackGuard, dispatch: WatchedDispatch, deliveryId: Any
+    ) {
         var retries = 0
         var waitedForIdle = false
         while (retries++ < 8) {
@@ -2202,7 +2218,9 @@ object ChatMcp {
                 // the pair moved while the prompt was generated or the guard was awaited: regenerate for the new one
                 DeliveryOutcome.MOVED -> continue
                 DeliveryOutcome.STOP -> return
-                DeliveryOutcome.BUSY -> Unit
+                DeliveryOutcome.BUSY -> pending.update {
+                    it + (deliveryId to PendingCallback(start.replyTo, prompt.title))
+                }
             }
             if (waitedForIdle) return
             waitedForIdle = true
@@ -2313,7 +2331,7 @@ object ChatMcp {
             }
             append("; continue: chat_prompt with id ").append(target).append(".")
         }
-        return CallbackPrompt(text, identity)
+        return CallbackPrompt(text, identity, title)
     }
 
     /** Treat the envelope as untrusted. Only read a known peer of the displayed conversation. */
