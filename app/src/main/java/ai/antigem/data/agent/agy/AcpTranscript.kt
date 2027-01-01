@@ -76,6 +76,24 @@ private fun JsonObject.attachment(): ChatAttachment? {
         reference = type == "resource_link")
 }
 
+private fun JsonObject.acpUsage(): TokenUsage? {
+    val meta = this["_meta"] as? JsonObject
+    val agy = meta?.get("antigravity") as? JsonObject
+    val turn = agy?.get("turnUsage") as? JsonObject ?: return null
+    fun count(key: String) = (turn[key] as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+    // Context used/size are not reply counts. Thinking is already included in output.
+    val input = count("inputTokens") ?: return null
+    val output = count("outputTokens") ?: return null
+    return TokenUsage(
+        promptTokens = input, outputTokens = output,
+        cachedTokens = count("cachedReadTokens") ?: 0,
+        cacheCreationTokens = count("cachedWriteTokens") ?: 0,
+        reasoningTokens = count("thoughtTokens") ?: 0,
+        totalTokens = count("totalTokens") ?: 0,
+        isAcpTurn = true
+    )
+}
+
 internal class AcpTranscript(private val id: String) {
     private val rows = mutableListOf<ChatMessage>()
     private val tools = mutableMapOf<String, Int>()
@@ -85,11 +103,19 @@ internal class AcpTranscript(private val id: String) {
     private val beforeFirstMessage = mutableListOf<JsonElement>()
     private val dirty = mutableSetOf<Int>()
     private var boundary = true
+    private var reply: Int? = null
+    private var snapshot: TokenUsage? = null
+
+    private fun clearTurn() {
+        reply = null
+        snapshot = null
+    }
     var next = 0L
         private set
 
     fun applyPage(page: AcpPage) {
         if (page.reset) {
+            clearTurn()
             rows.clear()
             tools.clear()
             edits.clear()
@@ -110,7 +136,10 @@ internal class AcpTranscript(private val id: String) {
                         attachments = blocks.mapNotNull { it.attachment() })
                 }
                 "update" -> update(event, event.data as? JsonObject ?: continue)
-                "exit", "error", "done" -> boundary = true
+                "exit", "error", "done" -> {
+                    clearTurn()
+                    boundary = true
+                }
             }
         }
         next = page.next
@@ -118,6 +147,7 @@ internal class AcpTranscript(private val id: String) {
 
     private fun row(event: AcpEvent, role: MessageRole, separate: Boolean = false): Int {
         if (boundary || separate || rows.lastOrNull()?.role != role || rows.last().toolCalls.isNotEmpty()) {
+            if (role == MessageRole.USER) clearTurn()
             if (rows.isEmpty() && beforeFirstMessage.isNotEmpty()) {
                 raw[0] = beforeFirstMessage.toMutableList()
                 beforeFirstMessage.clear()
@@ -150,10 +180,23 @@ internal class AcpTranscript(private val id: String) {
         dirty.add(i)
         val old = rows[i]
         raw.getOrPut(i) { mutableListOf() }.add(u)
+        // Each snapshot replaces the last one. Only text rows have a reply footer.
+        if (kind == "usage_update" && !boundary) {
+            u.acpUsage()?.let { usage ->
+                snapshot = usage
+                reply?.let { index -> rows[index] = rows[index].copy(tokenUsage = usage) }
+            }
+            return
+        }
+        if (kind == "agent_message_chunk" && text.isNotEmpty() && reply != i) {
+            reply?.let { index -> rows[index] = rows[index].copy(tokenUsage = null) }
+            reply = i
+        }
         rows[i] = when (kind) {
             "tool_call", "tool_call_update" -> old.copy(toolCalls = tool(u, old, i))
             "agent_thought_chunk" -> old.copy(thoughtText = old.thoughtText.orEmpty() + text)
             "agent_message_chunk", "user_message_chunk" -> old.copy(content = old.content + text,
+                tokenUsage = if (reply == i) snapshot else old.tokenUsage,
                 attachments = old.attachments + listOfNotNull(block?.attachment()))
             else -> old
         }

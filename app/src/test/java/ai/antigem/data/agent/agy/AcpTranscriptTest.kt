@@ -9,6 +9,58 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AcpTranscriptTest {
+    @Test fun usageSnapshotsFollowOnlyTheLastReplyOfTheirTurn() {
+        val transcript = AcpTranscript("s")
+        val usage = """{"sessionUpdate":"usage_update","used":15796,"size":1048576,
+            "_meta":{"antigravity":{"turnUsage":{"inputTokens":15749,"outputTokens":47,
+            "cachedReadTokens":0,"cachedWriteTokens":0,"thoughtTokens":40,"totalTokens":15796}}}}"""
+        val first = decodeAcpPage("""{"success":true,"next":4,"events":[
+            {"seq":1,"kind":"prompt","data":[]},
+            {"seq":2,"kind":"update","data":{"sessionUpdate":"agent_message_chunk","content":{"text":"working"}}},
+            {"seq":3,"kind":"update","data":$usage},
+            {"seq":4,"kind":"update","data":$usage}
+        ]}""")
+        transcript.applyPage(first)
+        transcript.applyPage(first)
+        val actual = transcript.messages(true).mapNotNull { it.tokenUsage }.single()
+        assertEquals(15749, actual.promptTokens)
+        assertEquals(47, actual.outputTokens)
+        assertEquals(40, actual.reasoningTokens)
+        assertEquals(15796, actual.totalTokens)
+        assertNull(actual.model)
+        assertEquals(0L, actual.durationMs)
+        val changed = usage.replace("Tokens\":0", "Tokens\":12")
+        transcript.applyPage(decodeAcpPage("""{"success":true,"next":10,"events":[
+            {"seq":5,"kind":"update","data":{"sessionUpdate":"agent_thought_chunk","content":{"text":"thinking"}}},
+            {"seq":6,"kind":"update","data":$changed},
+            {"seq":7,"kind":"update","data":{"sessionUpdate":"agent_message_chunk","content":{"text":"final"}}},
+            {"seq":8,"kind":"update","data":{"sessionUpdate":"user_message_chunk","content":{"text":"again"}}},
+            {"seq":9,"kind":"update","data":{"sessionUpdate":"agent_message_chunk","content":{"text":"next"}}},
+            {"seq":10,"kind":"update","data":{"sessionUpdate":"usage_update","used":321,"size":1048576}}
+        ]}"""))
+        val reply = transcript.messages(false).single { it.tokenUsage != null }
+        assertEquals("final", reply.content)
+        assertEquals(actual.copy(cachedTokens = 12, cacheCreationTokens = 12), reply.tokenUsage)
+        transcript.applyPage(first.copy(reset = true))
+        assertEquals(actual, transcript.messages(false).mapNotNull { it.tokenUsage }.single())
+    }
+
+    @Test fun pendingUsageCannotCrossDoneOrPrompt() {
+        val transcript = AcpTranscript("s")
+        val usage = """{"sessionUpdate":"usage_update","_meta":{"antigravity":{"turnUsage":{"inputTokens":8,"outputTokens":2}}}}"""
+        transcript.applyPage(decodeAcpPage("""{"success":true,"next":8,"events":[
+            {"seq":1,"kind":"prompt","data":[]},
+            {"seq":2,"kind":"update","data":$usage},
+            {"seq":3,"kind":"prompt","data":[]},
+            {"seq":4,"kind":"update","data":{"sessionUpdate":"agent_message_chunk","content":{"text":"second"}}},
+            {"seq":5,"kind":"done","data":{}},
+            {"seq":6,"kind":"update","data":$usage},
+            {"seq":7,"kind":"update","data":{"sessionUpdate":"agent_message_chunk","content":{"text":"third"}}},
+            {"seq":8,"kind":"update","data":{"sessionUpdate":"usage_update","_meta":{"antigravity":{"turnUsage":{"inputTokens":1}}}}}
+        ]}"""))
+        assertTrue(transcript.messages(false).all { it.tokenUsage == null })
+    }
+
     @Test fun fileEditsSurviveLaterOutput() {
         val transcript = AcpTranscript("s")
         transcript.applyPage(decodeAcpPage("""{"success":true,"events":[

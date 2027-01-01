@@ -3031,6 +3031,8 @@
       "one": "{count} line",
       "other": "{count} lines"
     },
+    "components.rawPayload.rawAcpEvents": "Raw ACP Events",
+    "components.rawPayload.acpEventsDescription": "ACP session updates recorded for this message.",
     "components.rawPayload.rawRequestPayload": "Raw Request Payload",
     "components.rawPayload.wrapOn": "Wrap: ON",
     "components.rawPayload.wrapOff": "Wrap: OFF",

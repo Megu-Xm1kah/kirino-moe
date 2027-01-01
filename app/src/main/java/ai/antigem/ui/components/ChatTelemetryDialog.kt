@@ -44,7 +44,7 @@ fun ChatTelemetryDialog(
     val totalOutputTokens = turnsWithUsage.sumOf { it.outputTokens }
     val totalCachedTokens = turnsWithUsage.sumOf { it.cachedTokens }
     val totalCreationTokens = turnsWithUsage.sumOf { it.cacheCreationTokens }
-    val totalCombinedTokens = totalPromptTokens + totalOutputTokens
+    val totalCombinedTokens = turnsWithUsage.sumOf { if (it.isAcpTurn && it.totalTokens > 0) it.totalTokens else it.promptTokens + it.outputTokens }
 
     val userMessagesCount = messages.count { it.role == MessageRole.USER }
     val assistantMessagesCount = messages.count { it.role == MessageRole.ASSISTANT }
@@ -134,7 +134,7 @@ fun ChatTelemetryDialog(
                     ) {
                         TelemetryMetricCard(
                             title = L.components.chatTelemetry.cacheReadHits,
-                            value = if (totalCachedTokens > 0) "${numberFormat.format(totalCachedTokens)} ($cacheEfficiencyPct%)" else "0",
+                            value = if (turnsWithUsage.any { it.isAcpTurn }) numberFormat.format(totalCachedTokens) else if (totalCachedTokens > 0) "${numberFormat.format(totalCachedTokens)} ($cacheEfficiencyPct%)" else "0",
                             icon = Icons.Outlined.FlashOn,
                             iconColor = cacheColor,
                             modifier = Modifier.weight(1f)

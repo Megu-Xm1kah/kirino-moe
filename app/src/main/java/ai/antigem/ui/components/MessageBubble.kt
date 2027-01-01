@@ -251,7 +251,7 @@ fun MessageBubble(
                                 add(CustomAccessibilityAction(L.components.messageBubble.retryPrompt) { onRetry(message); true })
                                 val payload = message.rawContent ?: message.rawPayload
                                 if (!payload.isNullOrBlank()) {
-                                    add(CustomAccessibilityAction(L.components.messageBubble.viewRawRequestPayload) { onViewRawPayload?.invoke(payload); true })
+                                    add(CustomAccessibilityAction(if (message.id.startsWith("agy-")) L.components.rawPayload.rawAcpEvents else L.components.messageBubble.viewRawRequestPayload) { onViewRawPayload?.invoke(payload); true })
                                 }
                             }
                         }
@@ -356,7 +356,7 @@ fun MessageBubble(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DataObject,
-                                    contentDescription = L.components.messageBubble.viewRawRequestPayload,
+                                    contentDescription = if (message.id.startsWith("agy-")) L.components.rawPayload.rawAcpEvents else L.components.messageBubble.viewRawRequestPayload,
                                     tint = windowColors.accentTeal,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -455,7 +455,7 @@ fun MessageBubble(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.DataObject,
-                                            contentDescription = L.components.messageBubble.viewRawRequestPayload,
+                                            contentDescription = if (message.id.startsWith("agy-")) L.components.rawPayload.rawAcpEvents else L.components.messageBubble.viewRawRequestPayload,
                                             tint = windowColors.accentTeal,
                                             modifier = Modifier.size(16.dp)
                                         )
@@ -567,7 +567,7 @@ fun UserMessageBubble(
                         }
                         val payload = message.rawContent ?: message.rawPayload
                         if (isDevModeEnabled && !payload.isNullOrBlank()) {
-                            add(CustomAccessibilityAction(L.components.messageBubble.viewRawRequestPayload) { onViewRawPayload?.invoke(payload); true })
+                            add(CustomAccessibilityAction(if (message.id.startsWith("agy-")) L.components.rawPayload.rawAcpEvents else L.components.messageBubble.viewRawRequestPayload) { onViewRawPayload?.invoke(payload); true })
                         }
                     }
                 }
@@ -885,7 +885,7 @@ fun UserMessageBubble(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DataObject,
-                            contentDescription = L.components.messageBubble.viewRawRequestPayload,
+                            contentDescription = if (message.id.startsWith("agy-")) L.components.rawPayload.rawAcpEvents else L.components.messageBubble.viewRawRequestPayload,
                             tint = windowColors.accentTeal,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1147,7 +1147,7 @@ fun AssistantMessageFooter(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.DataObject,
-                        contentDescription = L.components.messageBubble.viewRawRequestPayload,
+                        contentDescription = if (message.id.startsWith("agy-")) L.components.rawPayload.rawAcpEvents else L.components.messageBubble.viewRawRequestPayload,
                         tint = windowColors.accentTeal,
                         modifier = Modifier.size(16.dp)
                     )
@@ -1274,6 +1274,7 @@ fun TokenUsageTelemetryPill(
     val cachePct = if (usage.cachedTokens > 0 && totalInput > 0L) {
         ((usage.cachedTokens.toDouble() / totalInput.toDouble()) * 100.0).toInt().coerceIn(0, 100)
     } else 0
+    val cacheSuffix = if (usage.isAcpTurn) "" else " ($cachePct%)"
 
     val inputColor = Color(0xFF48D9F5)
     val outputColor = Color(0xFF60DDB1)
@@ -1301,7 +1302,7 @@ fun TokenUsageTelemetryPill(
                 .clearAndSetSemantics {
                     contentDescription = buildList {
                         add(L.components.a11y.tokenUsage(usage.promptTokens, usage.outputTokens))
-                        if (usage.cachedTokens > 0) add("${L.components.tokenUsageDetails.cacheRead} ${usage.cachedTokens} ($cachePct%)")
+                        if (usage.cachedTokens > 0) add("${L.components.tokenUsageDetails.cacheRead} ${usage.cachedTokens}" + cacheSuffix)
                         if (usage.durationMs > 0) add("${L.components.tokenUsageDetails.time} ${formatDuration(usage.durationMs)}")
                         usage.model?.takeIf { it.isNotBlank() }?.let { add("${L.components.tokenUsageDetails.model} ${shortModelName(it)}") }
                         if (usage.isEstimated) add(L.components.tokenUsageDetails.tokenCountsAreEstimates)
@@ -1313,7 +1314,7 @@ fun TokenUsageTelemetryPill(
             TelemetryMetric(Icons.Outlined.ArrowDownward, formatCompactTokens(usage.promptTokens), inputOnSurface)
             TelemetryMetric(Icons.Outlined.ArrowUpward, formatCompactTokens(usage.outputTokens), outputOnSurface)
             if (usage.cachedTokens > 0) {
-                TelemetryMetric(Icons.Outlined.Bolt, "${formatCompactTokens(usage.cachedTokens)} ($cachePct%)", cacheOnSurface)
+                TelemetryMetric(Icons.Outlined.Bolt, "${formatCompactTokens(usage.cachedTokens)}" + cacheSuffix, cacheOnSurface)
             }
             if (usage.durationMs > 0) {
                 TelemetryMetric(Icons.Outlined.Schedule, formatDuration(usage.durationMs), durationColor)
