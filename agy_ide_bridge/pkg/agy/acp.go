@@ -107,17 +107,19 @@ type session struct {
 	tracking    turnTracking
 	mu          sync.Mutex
 
-	info       cloudmcp.Session
-	gen        int64 // process generation that loaded it
-	modelMu    sync.Mutex
-	choices    modelChoices
-	modes      []modeInfo
-	mode       string
-	busy       bool
-	lastErr    string
-	stopReason string
-	perms      map[string]*Permission
-	permOrder  []string
+	info         cloudmcp.Session
+	gen          int64 // process generation that loaded it
+	modelMu      sync.Mutex
+	modeMu       sync.Mutex
+	choices      modelChoices
+	modes        []modeInfo
+	mode         string
+	modeNotified bool // a current_mode_update arrived for this session/replay
+	busy         bool
+	lastErr      string
+	stopReason   string
+	perms        map[string]*Permission
+	permOrder    []string
 
 	messages       []cloudmcp.Message
 	closedMessages int    // nonblank text rows before the last message
@@ -146,7 +148,7 @@ func (s *session) processGone(gen int64) {
 	s.gen = 0
 	s.info.Model, s.info.Effort = "", ""
 	s.choices = modelChoices{}
-	s.modes, s.mode = nil, ""
+	s.modeNotified = false
 	s.contextUsed, s.contextLimit = 0, 0
 	if s.busy {
 		s.lastErr = "agy exited"
@@ -223,22 +225,28 @@ func (s *session) applyOptionsLocked(res sessionResult) {
 }
 
 func (s *session) applyModesLocked(res sessionResult) {
-	seen := map[string]bool{}
-	modes := make([]modeInfo, 0, len(res.Modes.AvailableModes))
-	for _, md := range res.Modes.AvailableModes {
-		id := strings.TrimSpace(md.ID)
-		if id == "" || seen[id] {
-			continue
+	if len(res.Modes.AvailableModes) > 0 {
+		seen := map[string]bool{}
+		modes := make([]modeInfo, 0, len(res.Modes.AvailableModes))
+		for _, md := range res.Modes.AvailableModes {
+			id := strings.TrimSpace(md.ID)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			name := strings.TrimSpace(md.Name)
+			if name == "" {
+				name = id
+			}
+			modes = append(modes, modeInfo{ID: id, Name: name})
 		}
-		seen[id] = true
-		name := strings.TrimSpace(md.Name)
-		if name == "" {
-			name = id
+		if len(modes) > 0 {
+			s.modes = modes
 		}
-		modes = append(modes, modeInfo{ID: id, Name: name})
 	}
-	s.modes = modes
-	s.mode = strings.TrimSpace(res.Modes.CurrentModeID)
+	if current := strings.TrimSpace(res.Modes.CurrentModeID); current != "" {
+		s.mode = current
+	}
 }
 
 func (s *session) setModelLocked(id string) {
@@ -637,6 +645,13 @@ func (m *Manager) List(ctx context.Context) ([]cloudmcp.Session, error) {
 }
 
 func (m *Manager) acpArgs() []string {
+	m.mu.Lock()
+	skipPermissions := m.skipPermissions
+	m.mu.Unlock()
+	return m.acpArgsFor(skipPermissions)
+}
+
+func (m *Manager) acpArgsFor(skipPermissions bool) []string {
 	if len(m.Args) > 0 {
 		return m.Args
 	}
@@ -644,7 +659,7 @@ func (m *Manager) acpArgs() []string {
 	if !m.DisableProcessPerSession {
 		args = append(args, "--process-per-session")
 	}
-	if m.skipPermissions.Load() {
+	if skipPermissions {
 		args = append(args, "--dangerously-skip-permissions")
 	}
 	return args
@@ -1090,7 +1105,8 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	s.loading = true
 	s.loadDone = done
 	stage := &session{info: s.info, contextUsed: s.contextUsed, contextLimit: s.contextLimit,
-		events: append([]event(nil), s.events...), seq: s.seq, truncated: s.truncated, eventBytes: s.eventBytes}
+		events: append([]event(nil), s.events...), seq: s.seq, truncated: s.truncated, eventBytes: s.eventBytes,
+		modes: append([]modeInfo(nil), s.modes...), mode: s.mode}
 	stage.info.Model, stage.info.Effort = "", ""
 	s.replay = stage
 	dir := s.info.Directory
@@ -1132,6 +1148,9 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	s.info.Model, s.info.Effort, s.choices = stage.info.Model, stage.info.Effort, stage.choices
 	s.loaded, s.forkedUnreplayed, s.mcpFP = true, false, serversFP
 	s.applyOptionsLocked(res)
+	if stage.modeNotified {
+		s.mode = stage.mode
+	}
 	if s.changed != nil {
 		close(s.changed)
 		s.changed = nil
@@ -1251,7 +1270,13 @@ func (m *Manager) SetMode(ctx context.Context, id, modeID string) (string, error
 	if err != nil {
 		return "", err
 	}
+	s.modeMu.Lock()
+	defer s.modeMu.Unlock()
 	s.mu.Lock()
+	if s.gen != p.gen {
+		s.mu.Unlock()
+		return "", errors.New("agy: session changed during mode switch")
+	}
 	known := len(s.modes) > 0
 	valid := false
 	for _, md := range s.modes {
@@ -1267,7 +1292,14 @@ func (m *Manager) SetMode(ctx context.Context, id, modeID string) (string, error
 	if _, err := m.call(ctx, p, "session/set_mode", map[string]string{"sessionId": id, "modeId": modeID}); err != nil {
 		return "", err
 	}
+	if m.session(id) != s {
+		return "", errors.New("agy: session changed during mode switch")
+	}
 	s.mu.Lock()
+	if s.gen != p.gen {
+		s.mu.Unlock()
+		return "", errors.New("agy: session changed during mode switch")
+	}
 	s.mode = modeID
 	s.mu.Unlock()
 	return modeID, nil
@@ -1513,6 +1545,15 @@ func (m *Manager) handleSessionUpdate(params json.RawMessage) {
 		}
 		_ = json.Unmarshal(prm.Update, &u)
 		s.applyConfigLocked(u.ConfigOptions)
+	case "current_mode_update":
+		var u struct {
+			CurrentModeID string `json:"currentModeId"`
+		}
+		_ = json.Unmarshal(prm.Update, &u)
+		if id := strings.TrimSpace(u.CurrentModeID); id != "" {
+			s.mode = id
+			s.modeNotified = true
+		}
 	}
 }
 

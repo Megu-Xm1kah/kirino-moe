@@ -78,7 +78,8 @@ data class AgyRemoteStatus(
     val logs: List<String> = emptyList(),
     val error: String? = null,
     val verified: Boolean = false,
-    val skipPermissions: Boolean = false
+    /** Null when an older bridge does not advertise the auto-approve setting. */
+    val skipPermissions: Boolean? = null
 )
 
 internal val AgyRemoteStatus.acpReady: Boolean

@@ -85,6 +85,8 @@ type process struct {
 	// dead: a write stalled, so the stream may hold half a JSON line and the
 	// process must not be reused.
 	dead atomic.Bool
+	// skipPermissions is the flag value this process was started with.
+	skipPermissions bool
 
 	ctx    context.Context // ends when the process is stopped
 	cancel context.CancelFunc
@@ -152,8 +154,6 @@ type Manager struct {
 	// Tests run a fake ACP server through it.
 	Args                     []string
 	DisableProcessPerSession bool
-	// skipPermissions appends --dangerously-skip-permissions to acpArgs.
-	skipPermissions atomic.Bool
 	// IdleTimeout stops the process after it has been idle this long; <= 0
 	// keeps it until Stop.
 	IdleTimeout time.Duration
@@ -166,6 +166,8 @@ type Manager struct {
 	logs      []string
 	version   cachedVersion
 	stopped   bool // the user stopped it: nothing starts it again until Start
+	// skipPermissions appends --dangerously-skip-permissions to acpArgs.
+	skipPermissions bool // guarded by mu
 	// the model catalog the last session answer carried (for /api/agy/models)
 	models       []modelInfo
 	currentModel string
@@ -189,6 +191,7 @@ type startAttempt struct {
 	proc    *process
 	err     error
 	stopped bool // protected by Manager.mu
+	stale   bool // protected by Manager.mu: skipPermissions changed during startup
 }
 
 func (a *startAttempt) wait(ctx context.Context) (*process, error) {
@@ -313,17 +316,31 @@ func (m *Manager) liveProc() *process {
 func (m *Manager) Running() bool { return m.liveProc() != nil }
 
 // SkipPermissions reports whether agy starts with --dangerously-skip-permissions.
-func (m *Manager) SkipPermissions() bool { return m.skipPermissions.Load() }
+func (m *Manager) SkipPermissions() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.skipPermissions
+}
 
-// SetSkipPermissions updates the process-wide auto-approve setting. A running
-// agy is stopped (without the user-stop latch) so its next start uses the new
-// argv.
+// SetSkipPermissions updates the process-wide auto-approve setting under the
+// process lifecycle lock. A running agy is removed from service and stopped
+// (without the user-stop latch); an in-flight start is marked stale so it
+// cannot publish a process with the old argv. A fresh process started after
+// the swap is never stopped here.
 func (m *Manager) SetSkipPermissions(enabled bool) {
-	if m.skipPermissions.Swap(enabled) == enabled {
+	m.mu.Lock()
+	if m.skipPermissions == enabled {
+		m.mu.Unlock()
 		return
 	}
-	m.mu.Lock()
+	m.skipPermissions = enabled
+	if a := m.starting; a != nil {
+		a.stale = true
+	}
 	p := m.proc
+	if p != nil {
+		m.proc = nil
+	}
 	m.mu.Unlock()
 	if p != nil && p.alive() {
 		m.stopProcess(p)
@@ -391,6 +408,9 @@ func (m *Manager) Ensure(ctx context.Context) (*process, error) {
 		if a.stopped && err == nil {
 			err = errors.New("agy stopped during startup")
 		}
+		if a.stale && err == nil {
+			err = errors.New("agy: skip-permissions changed during startup")
+		}
 		a.proc, a.err = p, err
 		m.starting = nil
 		m.accountGate.RUnlock()
@@ -428,7 +448,10 @@ func (m *Manager) start(a *startAttempt) (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := CommandContext(context.Background(), bin, m.acpArgs()...)
+	m.mu.Lock()
+	skipPermissions := m.skipPermissions
+	m.mu.Unlock()
+	cmd := CommandContext(context.Background(), bin, m.acpArgsFor(skipPermissions)...)
 	dir := m.WorkspaceDir
 	if fi, err := os.Stat(dir); dir == "" || err != nil || !fi.IsDir() {
 		dir = m.HomeDir
@@ -450,12 +473,17 @@ func (m *Manager) start(a *startAttempt) (*process, error) {
 		return nil, err
 	}
 	m.mu.Lock()
-	if a.stopped || m.stopped {
+	stale := a.stopped || m.stopped || a.stale || m.skipPermissions != skipPermissions
+	stoppedOnly := !a.stale && m.skipPermissions == skipPermissions
+	if stale {
 		m.mu.Unlock()
 		stdin.Close()
 		stdout.Close()
 		stderr.Close()
-		return nil, errors.New("agy stopped during startup")
+		if stoppedOnly {
+			return nil, errors.New("agy stopped during startup")
+		}
+		return nil, errors.New("agy: skip-permissions changed during startup")
 	}
 	if err := cmd.Start(); err != nil {
 		m.mu.Unlock()
@@ -467,7 +495,7 @@ func (m *Manager) start(a *startAttempt) (*process, error) {
 	p := &process{
 		gen: m.gen, cmd: cmd, stdin: stdin, exited: make(chan struct{}),
 		ctx: pctx, cancel: pcancel, calls: map[int64]chan rpcResult{},
-		loaded: map[string]bool{}, started: time.Now(),
+		loaded: map[string]bool{}, started: time.Now(), skipPermissions: skipPermissions,
 	}
 	m.proc = p
 	m.mu.Unlock()

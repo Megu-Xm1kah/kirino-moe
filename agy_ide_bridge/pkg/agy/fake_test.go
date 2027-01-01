@@ -255,6 +255,9 @@ func (s *fakeACP) handle(line []byte) {
 		s.reply(id, fakeSessionResult(p.SessionID))
 		go func() {
 			time.Sleep(30 * time.Millisecond)
+			if os.Getenv("AGY_FAKE_LOAD_MODE_UPDATE") == "1" {
+				s.update(p.SessionID, map[string]interface{}{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+			}
 			s.update(p.SessionID, map[string]interface{}{"sessionUpdate": "user_message_chunk",
 				"content": map[string]string{"type": "text", "text": "hello from history"}})
 			s.update(p.SessionID, map[string]interface{}{"sessionUpdate": "agent_message_chunk",
@@ -314,6 +317,13 @@ func (s *fakeACP) handle(line []byte) {
 			ModeID    string `json:"modeId"`
 		}
 		_ = json.Unmarshal(msg.Params, &p)
+		if os.Getenv("AGY_FAKE_SLOW_SET_MODE") == "1" {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if reject := os.Getenv("AGY_FAKE_REJECT_MODE"); reject != "" && p.ModeID == reject {
+			s.replyErr(id, -32000, "mode rejected")
+			return
+		}
 		s.reply(id, map[string]interface{}{})
 	case "session/set_config_option":
 		var choice struct{ ConfigID, Value string }
@@ -339,6 +349,11 @@ func (s *fakeACP) handle(line []byte) {
 }
 
 func (s *fakeACP) runTurn(id, sid, text string, cancel chan struct{}) {
+	if strings.Contains(text, "mode-update") {
+		s.update(sid, map[string]interface{}{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+		s.reply(id, map[string]string{"stopReason": "end_turn"})
+		return
+	}
 	if strings.Contains(text, "perm") {
 		s.update(sid, map[string]interface{}{"sessionUpdate": "agent_message_chunk",
 			"content": map[string]string{"type": "text", "text": "checking permission"}})

@@ -29,8 +29,10 @@ internal fun CommandsSubScreen(
     pending: List<PendingToolApproval>,
     reply: (PendingToolApproval, Boolean) -> Unit,
     skipPermissions: Boolean = false,
-    onSetSkipPermissions: (Boolean) -> Unit = {}
+    onSetSkipPermissions: (Boolean) -> Unit = {},
+    skipPermissionsSupported: Boolean = true
 ) {
+    val toggle = if (skipPermissionsSupported) onSetSkipPermissions else null
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -41,17 +43,21 @@ internal fun CommandsSubScreen(
             keywords = "AGY auto approve permissions skip dangerous tools"
         ) {
             Row(
-                Modifier.fillMaxWidth().toggleRowSemantics(skipPermissions, onSetSkipPermissions),
+                Modifier.fillMaxWidth().toggleRowSemantics(skipPermissions, toggle, enabled = skipPermissionsSupported),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(L.settings.dialog.agyAutoApprove, style = MaterialTheme.typography.titleMedium)
                     Text(L.settings.dialog.agyAutoApproveHint, style = MaterialTheme.typography.bodyMedium)
+                    if (!skipPermissionsSupported) {
+                        Text(L.settings.dialog.agyAutoApproveUnavailable, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 Switch(
                     checked = skipPermissions,
-                    onCheckedChange = onSetSkipPermissions,
+                    onCheckedChange = toggle,
+                    enabled = skipPermissionsSupported,
                     modifier = Modifier.mergedIntoRow()
                 )
             }

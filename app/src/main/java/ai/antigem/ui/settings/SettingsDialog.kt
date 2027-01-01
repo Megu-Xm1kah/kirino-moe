@@ -766,11 +766,14 @@ internal fun SettingsDialog(
                             LocalContext.current.applicationContext as android.app.Application
                         )
                         val agySkip by vm.agyBackend.skipPermissions.collectAsState()
+                        val agySupport by vm.agyBackend.skipPermissionsSupport.collectAsState()
                         CommandsSubScreen(
                             deps.agyPending,
                             deps.onAgyReply,
-                            skipPermissions = deps.agySkipPermissions ?: agySkip,
-                            onSetSkipPermissions = deps.onSetAgySkipPermissions ?: vm.agyBackend::setSkipPermissions
+                            skipPermissions = agySkip,
+                            onSetSkipPermissions = vm.agyBackend::setSkipPermissions,
+                            skipPermissionsSupported = agySupport ==
+                                ai.antigem.data.agent.agy.AgySkipPermissionsSupport.SUPPORTED
                         )
                     }
 

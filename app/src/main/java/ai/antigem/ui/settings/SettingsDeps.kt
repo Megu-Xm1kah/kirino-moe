@@ -121,10 +121,6 @@ data class SettingsDeps(
     val onToggleShowMessageStats: (Boolean) -> Unit = {},
     val agyPending: List<ai.antigem.ui.chat.PendingToolApproval> = emptyList(),
     val onAgyReply: (ai.antigem.ui.chat.PendingToolApproval, Boolean) -> Unit = { _, _ -> },
-    /** AGY process-wide auto-approve; null reads the active AGY backend. */
-    val agySkipPermissions: Boolean? = null,
-    /** Sets AGY auto-approve; null uses the active AGY backend. */
-    val onSetAgySkipPermissions: ((Boolean) -> Unit)? = null,
     val isFloatingDiagnosticsEnabled: Boolean = false,
     val onToggleFloatingDiagnostics: (Boolean) -> Unit = {},
     val isNetworkInspectorEnabled: Boolean = false,

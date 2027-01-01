@@ -20,6 +20,8 @@ import kotlinx.coroutines.sync.withLock
 internal fun approvalHostMatches(host: String, generation: Long, currentHost: String, currentGeneration: Long) =
     host == currentHost && generation == currentGeneration
 
+enum class AgySkipPermissionsSupport { UNKNOWN, SUPPORTED, UNSUPPORTED }
+
 internal fun samePhoneRequest(id: String, key: String?, expected: AgyRemotePermission?, live: AgyRemotePermission?) =
     expected != null && expected.session_id == id && expected.key.isNotBlank() &&
         expected.key == key && expected == live
@@ -153,12 +155,22 @@ class AgyChatBackend(
 
     val client = RemoteAgyClient()
     val processStatus = MutableStateFlow<AgyRemoteStatus?>(null)
-    /** Effective auto-approve state persisted for AGY and pushed to the active bridge. */
+    /** Effective auto-approve state persisted for AGY on this phone and pushed to its bridge. */
     val skipPermissions: StateFlow<Boolean> = authPrefs.agySkipPermissions
         .stateIn(backendScope, SharingStarted.Eagerly, false)
+    /** Whether the connected bridge advertises the auto-approve setting. */
+    val skipPermissionsSupport: StateFlow<AgySkipPermissionsSupport> = processStatus
+        .map { status ->
+            when {
+                status == null -> AgySkipPermissionsSupport.UNKNOWN
+                status.skipPermissions != null -> AgySkipPermissionsSupport.SUPPORTED
+                else -> AgySkipPermissionsSupport.UNSUPPORTED
+            }
+        }
+        .stateIn(backendScope, SharingStarted.Eagerly, AgySkipPermissionsSupport.UNKNOWN)
     private val skipReconcileLock = Any()
     private val skipPushMutex = Mutex()
-    /** The last saved value attempted for one host/generation, so a mismatched or old bridge is not spammed. */
+    /** One-shot guard for one host/generation/value while a push is in flight. */
     private var skipPushKey: Triple<String, Long, Boolean>? = null
     private var unsupportedCloud = false
     val trajectoryEngine = ai.antigem.domain.chat.TrajectoryEngine(toolPreviews)
@@ -577,17 +589,20 @@ class AgyChatBackend(
     fun startServer() { launchOperation { client.start().getOrThrow(); refresh() } }
     fun stopServer() { launchOperation { client.stop().getOrThrow(); detach(); refresh() } }
 
-    /** Persists AGY auto-approve and pushes it to the active bridge. */
+    /** Persists AGY auto-approve and pushes it to the active phone bridge when supported. */
     fun setSkipPermissions(enabled: Boolean) {
         backendScope.launch {
             authPrefs.setAgySkipPermissions(enabled)
-            val host = AuthPreferences.currentBridgeHttpUrl
-            val generation = AuthPreferences.bridgeHostGeneration
-            synchronized(skipReconcileLock) { skipPushKey = Triple(host, generation, enabled) }
-            skipPushMutex.withLock {
-                if (authPrefs.agySkipPermissions.first() != enabled) return@withLock
-                pushSkipPermissions(enabled)
+            if (processStatus.value?.skipPermissions != null) {
+                val host = AuthPreferences.currentBridgeHttpUrl
+                val generation = AuthPreferences.bridgeHostGeneration
+                synchronized(skipReconcileLock) { skipPushKey = Triple(host, generation, enabled) }
+                skipPushMutex.withLock {
+                    if (authPrefs.agySkipPermissions.first() != enabled) return@withLock
+                    pushSkipPermissions(enabled)
+                }
             }
+            refresh()
         }
     }
 
@@ -603,6 +618,7 @@ class AgyChatBackend(
                 }
             }
             .onFailure { e ->
+                synchronized(skipReconcileLock) { if (skipPushKey == key) skipPushKey = null }
                 if (host == AuthPreferences.currentBridgeHttpUrl && generation == AuthPreferences.bridgeHostGeneration) {
                     _bridgeStatusMessage.value = e.message
                 }
@@ -610,8 +626,13 @@ class AgyChatBackend(
     }
 
     private suspend fun reconcileSkipPermissions(status: AgyRemoteStatus, connection: RemoteAgyClient, host: String, generation: Long) {
+        val reported = status.skipPermissions
+        if (reported == null) {
+            synchronized(skipReconcileLock) { skipPushKey = null }
+            return
+        }
         val desired = authPrefs.agySkipPermissions.first()
-        if (status.skipPermissions == desired) {
+        if (reported == desired) {
             synchronized(skipReconcileLock) { skipPushKey = null }
             return
         }
@@ -629,9 +650,11 @@ class AgyChatBackend(
                     synchronized(skipReconcileLock) { if (skipPushKey == key) skipPushKey = null }
                     if (host == AuthPreferences.currentBridgeHttpUrl && generation == AuthPreferences.bridgeHostGeneration) {
                         processStatus.value = processStatus.value?.copy(skipPermissions = saved)
+                        backendScope.launch { refresh() }
                     }
                 }
                 .onFailure { e ->
+                    synchronized(skipReconcileLock) { if (skipPushKey == key) skipPushKey = null }
                     if (host == AuthPreferences.currentBridgeHttpUrl && generation == AuthPreferences.bridgeHostGeneration) {
                         _bridgeStatusMessage.value = e.message
                     }
