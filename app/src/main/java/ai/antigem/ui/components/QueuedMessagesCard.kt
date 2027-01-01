@@ -63,10 +63,58 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.QueuedMessage
 import ai.antigem.i18n.L
+import ai.antigem.data.chat.ChatMcp
+import androidx.compose.ui.graphics.luminance
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.LocalWorkspacePaused
 import ai.antigem.ui.chat.LocalStudioReadOnly
 import ai.antigem.ui.drawer.panelOptions
+
+@Composable
+internal fun PendingCallbackQueue(receiver: String) {
+    if (receiver.isBlank() || receiver == "new") return
+    val all by ChatMcp.pendingCallbacks.collectAsStateWithLifecycle()
+    if (all.isEmpty()) return
+    val rows = all.values.filter { ChatMcp.resolveId(it.receiver) == ChatMcp.resolveId(receiver) }
+    if (rows.isEmpty()) return
+    var expanded by remember(receiver) { mutableStateOf(false) }
+    val accent = if (MaterialTheme.colorScheme.surface.luminance() < .5f)
+        Color(0xFF49DDF5) else Color(0xFF006577)
+    val label = L.components.queuedMessagesCard.callbacksPending(rows.size)
+    val action = if (expanded) L.common.collapse else L.common.expand
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = accent.copy(alpha = .10f).compositeOver(MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, accent.copy(alpha = .35f))
+    ) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClickLabel = action) { expanded = !expanded }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("↙", color = accent, fontSize = 18.sp)
+                Spacer(Modifier.width(8.dp))
+                Text(label, Modifier.weight(1f), color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Icon(Icons.Filled.KeyboardArrowDown, null,
+                    Modifier.size(20.dp).graphicsLayer { rotationZ = if (expanded) 180f else 0f }, tint = accent)
+            }
+            if (expanded) {
+                Column(Modifier.fillMaxWidth().heightIn(max = 132.dp)
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                    rows.forEach { row ->
+                        HorizontalDivider(color = accent.copy(alpha = .18f))
+                        Text(row.title, Modifier.padding(vertical = 9.dp), fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
 
 internal fun queuedCallback(msg: QueuedMessage): AgentPromptView? {
     if (msg.attachmentCount != 0) return null
