@@ -276,23 +276,29 @@ class AgyChatBackend(
             remote = {
                 // read live: the active box (and so the bridge host) can change under the loop
                 val box = ai.antigem.data.box.BoxRegistry.of(application).active.value
-                (box?.dshUrl ?: prefs.remoteUrl.value).trim() to (box?.dshToken ?: prefs.remoteToken.value).trim()
+                ai.antigem.data.remote.RegistryTarget(
+                    (box?.dshUrl ?: prefs.remoteUrl.value).trim(),
+                    (box?.dshToken ?: prefs.remoteToken.value).trim(),
+                    box?.instaboxMachine.orEmpty(), box?.id.orEmpty()
+                )
             },
             forgotten = cloudOrchForgotten
         ).also { cloudOrch = it }
         cloudOrchJob = client.startPeriodicSync(
             backendScope,
             autoConnect = { ai.antigem.data.agent.dsh.DshPreferences.isAutoConnectCloud(application) }
-        ) { registry, host ->
+        ) { registry, target ->
             // one id set per pull, not one scan per record
             val ownedElsewhere = otherChatIds()
             synchronized(summariesLock) {
+                if (!client.isCurrent(target)) return@startPeriodicSync
                 val merged = client.mergeConversations(
-                    _conversations.value, registry, { it in ownedElsewhere }, host,
-                    { row -> registryIds.add(row.id); pin(row, host) }, { id -> registryIds.remove(id); unpin(id) }
+                    _conversations.value, registry, { it in ownedElsewhere }, target,
+                    { row -> registryIds.add(row.id); pin(row, target.key) }, { id -> registryIds.remove(id); unpin(id) }
                 )
                 if (merged != _conversations.value) _conversations.value = merged
             }
+            if (!client.isCurrent(target)) return@startPeriodicSync
             // a chat deleted in the app stays out across restarts
             val forgotten = cloudOrchForgotten.toSet()
             for ((parentId, childId) in ai.antigem.data.remote.CloudOrchRegistryClient.collectCloudParentLinks(

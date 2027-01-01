@@ -528,8 +528,8 @@ class RemoteAgyBackend(
     fun isBoxChat(id: String): Boolean = id.isNotBlank() && id in _boxChatIds.value
 
     // Registry rows can disappear on a switch. Keep their routing identity across pulls.
-    fun pinBoxChat(id: String, host: String) {
-        pinOwned(id, CloudCooldownTracker.canonicalKeyFor(host))
+    fun pinBoxChat(id: String, boxKey: String) {
+        pinOwned(id, boxKey)
     }
 
     private fun pinOwned(id: String, key: String): Boolean = synchronized(localLock) {

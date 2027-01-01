@@ -248,11 +248,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 ).flatMapTo(HashSet()) { backend -> backend.conversations.value.map { it.id } }
             },
             boxIds = { remoteAgyBackend.boxChatIds.value },
-            pin = { chat, host ->
+            pin = { chat, boxKey ->
                 when (chat.agent) {
                     AgentKind.OPENCODE -> dshPrefs.addBoxOpenCodeId(chat.id)
                     AgentKind.CODEX -> dshPrefs.addBoxCodexId(chat.id)
-                    AgentKind.AGY -> remoteAgyBackend.pinBoxChat(chat.id, host)
+                    AgentKind.AGY -> remoteAgyBackend.pinBoxChat(chat.id, boxKey)
                     else -> {}
                 }
             },
