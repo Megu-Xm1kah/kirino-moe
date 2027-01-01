@@ -64,7 +64,7 @@ class AgyWorkersTest {
         val queue = AgyQueue()
         val before = queue.generation("one", "chat")
         var live = true
-        val listener = AgyTurnListener({ live }) { AgyDelivery { _, _, _ -> } }
+        val listener = AgyTurnListener({ live }) { AgyDelivery { _, _, _, _ -> } }
         val turn = AgyQueuedTurn("scope", listener)
         val row = queued("first")
         val item = AgyQueue.Item(row.host, row.chat, row.entry, row.files, turn = turn)
@@ -128,6 +128,44 @@ class AgyWorkersTest {
         val pending = listOf(request, other)
         assertEquals(pending, pending.afterReply(request, Result.failure(IllegalStateException())))
         assertEquals(listOf(other), pending.afterReply(request, Result.success(Unit)))
+    }
+
+    @Test fun readsRetryOnlyTransportFailuresWhileValid() = kotlinx.coroutines.runBlocking {
+        var calls = 0
+        val result = readTurnState({ true }, {}) {
+            if (++calls == 1) throw java.net.SocketTimeoutException()
+            "done"
+        }
+        assertEquals("done", result)
+        assertEquals(2, calls)
+        calls = 0
+        runCatching { readTurnState({ true }, {}) { calls++; error("invalid receipt") } }
+        assertEquals(1, calls)
+        calls = 0
+        runCatching { readTurnState({ true }, {}) { calls++; throw java.io.IOException() } }
+        assertEquals(20, calls)
+        var live = true
+        calls = 0
+        runCatching { readTurnState({ live }, { live = false }) { calls++; throw java.io.IOException() } }
+        assertEquals(1, calls)
+    }
+
+    @Test fun onlyExplicitReceiverRejectionAllowsAnotherAttempt() {
+        val busy = "agy: session chat is already running a turn"
+        assertTrue(IllegalStateException(busy).receiverBusy("chat"))
+        assertFalse(IllegalStateException(busy).receiverBusy("other"))
+        assertFalse(java.io.IOException(busy).receiverBusy("chat"))
+        assertFalse(IllegalStateException("invalid receipt").receiverBusy("chat"))
+    }
+
+    @Test fun approvalNoticesDoNotClaimCompletion() {
+        val notices = ApprovalNotices()
+        val turn = AgyQueuedTurn("scope", AgyTurnListener({ true }) { AgyDelivery { _, _, _, _ -> } })
+        assertEquals(listOf("a"), notices.fresh(listOf("a", "a")))
+        assertTrue(notices.fresh(listOf("a")).isEmpty())
+        assertEquals(listOf("b"), notices.fresh(listOf("a", "b")))
+        assertTrue(turn.claimDelivery())
+        assertFalse(turn.claimDelivery())
     }
 
     @Test fun watchBudgetResetsOnlyAfterSuccess() {

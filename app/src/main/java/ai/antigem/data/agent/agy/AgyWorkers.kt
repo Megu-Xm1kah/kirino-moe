@@ -195,8 +195,10 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
     }
 
     suspend fun send(id: String, prompt: String, files: List<ChatAttachment>,
-                     onQueued: ((String) -> Unit)? = null, callback: AgyQueueCallback? = null) {
+                     onQueued: ((String) -> Unit)? = null, callback: AgyQueueCallback? = null,
+                     allowed: () -> Boolean = { true }) {
         val t = writableTarget(id)
+        check(callback == null || !t.box) { "AGY callback host changed" }
         val generation = vm.agyBackend.queueGeneration(t.host, id)
         val busy = refresh(t).busy
         val pending = onQueued != null && !t.box && vm.agyBackend.hasQueued(t.host, id)
@@ -217,8 +219,16 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
         }
         if (queued) return
         val client = t.client()
-        client.prompt(id, prompt, files) {
-            t == target(id) && (!t.box || vm.remoteAgyBackend.ownsBox(id, client.boxKey))
+        if (callback != null && !t.box) {
+            val ticket = client.ticket(id)
+            val turn = AgyQueuedTurn(ticket.scope, callback.bind(client))
+            fun valid() = turn.valid() && t == writableTarget(id) &&
+                generation == vm.agyBackend.queueGeneration(t.host, id)
+            val delivery = turn.listener.start(null)
+            val receipt = client.trackedPrompt(ticket, prompt, files, ::valid)
+            vm.agyBackend.observeTurn(client, receipt, turn, delivery, ::valid)
+        } else client.prompt(id, prompt, files) {
+            allowed() && t == target(id) && (!t.box || vm.remoteAgyBackend.ownsBox(id, client.boxKey))
         }.getOrThrow()
         publish(t, WorkerStatus("running", emptyList()))
         watch(t)

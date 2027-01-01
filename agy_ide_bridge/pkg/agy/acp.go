@@ -707,7 +707,12 @@ func (m *Manager) submitPrompt(ctx context.Context, id, text string, blocks []an
 	s := m.sessionFor(id)
 	if receipt != nil {
 		s.mu.Lock()
-		err = s.validateTicket(receipt)
+		if s.busy && receipt.Scope == s.tracking.scope && receipt.Scope != "" && receipt.Ticket > 0 && receipt.Ticket < s.tracking.next {
+			// Another admission won between the receiver ticket and POST.
+			err = fmt.Errorf("agy: session %s is already running a turn", id)
+		} else {
+			err = s.validateTicket(receipt)
+		}
 		s.mu.Unlock()
 		if err != nil {
 			return err

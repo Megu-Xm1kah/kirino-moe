@@ -1,6 +1,7 @@
 package ai.antigem.data.agent.agy
 
 import kotlinx.serialization.Serializable
+import kotlinx.coroutines.ensureActive
 
 @Serializable
 internal data class AgyTurn(
@@ -28,18 +29,43 @@ internal data class AgyTurn(
     }
 }
 
-// Bound only when a send actually needs the phone queue. Immediate sends retain the ordinary watcher.
+// Only idempotent reads may be retried after a transport failure.
+internal suspend fun <T> readTurnState(
+    valid: () -> Boolean, pause: suspend () -> Unit = { kotlinx.coroutines.delay(1000) },
+    read: suspend () -> T
+): T {
+    val failures = WatchFailures()
+    while (true) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        check(valid()) { "AGY callback expired" }
+        try {
+            return read()
+        } catch (e: java.io.IOException) {
+            if (!failures.retry()) throw e
+            pause()
+        }
+    }
+}
+
+internal fun Throwable.receiverBusy(id: String) =
+    this is IllegalStateException && message == "agy: session $id is already running a turn"
+
+internal class ApprovalNotices {
+    private val seen = mutableSetOf<String>()
+    fun fresh(keys: List<String>) = keys.filter { seen.add(it) }
+}
+
 class AgyQueueCallback internal constructor(
     internal val bind: suspend (RemoteAgyClient) -> AgyTurnListener
 )
 
 internal class AgyTurnListener(
     val valid: () -> Boolean,
-    val start: (String) -> AgyDelivery
+    val start: (String?) -> AgyDelivery
 )
 
 internal fun interface AgyDelivery {
-    suspend fun deliver(client: RemoteAgyClient, turn: AgyTurn, valid: () -> Boolean)
+    suspend fun deliver(client: RemoteAgyClient, turn: AgyTurn, valid: () -> Boolean, waiting: List<String>)
 }
 
 internal class AgyQueuedTurn(val scope: String, val listener: AgyTurnListener) {

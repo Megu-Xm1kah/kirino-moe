@@ -54,6 +54,8 @@ object JarvisDriver {
         else -> JarvisController.agentOfChat(id)
     }
 
+    internal class ReceiverBusy : IllegalStateException("Callback receiver is busy")
+
     private fun onScreen(id: String) = vm.currentConversation.value?.id == id
 
     /** The chat is working on a turn right now. */
@@ -174,6 +176,7 @@ object JarvisDriver {
         attachments: List<ChatAttachment>? = null,
         onAgyQueued: ((String) -> Unit)? = null,
         queuedCallback: ai.antigem.data.agent.agy.AgyQueueCallback? = null,
+        callbackValid: (() -> Boolean)? = null,
         beforeSend: (suspend (AgentChatBackend) -> Unit)? = null
     ): Result<Unit> = runCatching {
         val agent = agentOf(id)
@@ -183,6 +186,10 @@ object JarvisDriver {
             (explicit || vm.attachments.value.isEmpty())
         // the same delivery for every backend: an explicit send brings its own list, the old one takes the input box's
         val deliver: (AgentChatBackend) -> Unit = { b ->
+            if (callbackValid != null) {
+                check(callbackValid())
+                if (isBusy(id)) throw ReceiverBusy()
+            }
             val prompt = if (b is OpenCodeChatBackend && b.agent.value == "notools") text else identified(id, text)
             if (explicit) {
                 // a refused send is a failure, never a silent success: chat_prompt must not report sent: true
@@ -227,7 +234,8 @@ object JarvisDriver {
                 beforeSend?.invoke(b)
                 deliver(b)
             }
-            AgentKind.AGY -> vm.agyWorkers.send(id, identified(id, text), atts, onAgyQueued, queuedCallback)
+            AgentKind.AGY -> vm.agyWorkers.send(id, identified(id, text), atts, onAgyQueued, queuedCallback,
+                allowed = callbackValid ?: { true })
             AgentKind.CODEX -> if (screenFree) {
                 beforeSend?.invoke(vm.codexBackendFor(id))
                 deliver(vm.codexBackendFor(id))
@@ -248,7 +256,8 @@ object JarvisDriver {
      * [title] names it before the first turn (so auto-titling keeps it), [mode] starts it in a chat mode (OpenCode
      * agent, Codex plan, Claude plan), and the backend is released after it has been idle for a while.
      */
-    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null, title: String? = null, mode: String? = null, remote: Boolean = false, parent: String = ""): String {
+    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null, title: String? = null, mode: String? = null, remote: Boolean = false, parent: String = "",
+                       agyCallback: ((String) -> ai.antigem.data.agent.agy.AgyQueueCallback)? = null): String {
         val level = effort?.trim()?.takeIf { it.isNotBlank() }
         val name = title?.trim()?.takeIf { it.isNotBlank() }
         val chatMode = mode?.trim()?.takeIf { it.isNotBlank() }
@@ -276,7 +285,10 @@ object JarvisDriver {
                 val chatId = vm.agyWorkers.create(remote, ai.antigem.data.remote.HostFileUri.toPath(ws),
                     name.orEmpty(), base, level.orEmpty(), parent)
                 if (!prompt.isNullOrBlank()) {
-                    runCatching { vm.agyWorkers.send(chatId, identified(chatId, prompt), emptyList()) }
+                    runCatching {
+                        vm.agyWorkers.send(chatId, identified(chatId, prompt), emptyList(),
+                            callback = agyCallback?.invoke(chatId))
+                    }
                         .getOrElse { error("AGY created $chatId but the prompt failed: ${it.message}") }
                 }
                 chatId

@@ -1265,6 +1265,40 @@ class AgyChatBackend(
         }
     }.stateIn(backendScope, SharingStarted.Eagerly, emptyList())
 
+    internal fun observeTurn(
+        connection: RemoteAgyClient, receipt: AgyTurn, turn: AgyQueuedTurn,
+        delivery: AgyDelivery, valid: () -> Boolean, notifyWaiting: Boolean = true
+    ) = launchOperation {
+        val notices = ApprovalNotices()
+        withTimeoutOrNull(2 * 60 * 60 * 1000L) {
+            while (valid()) {
+                val completed = readTurnState(valid) { connection.completion(receipt) }
+                if (completed != null) {
+                    if (valid() && turn.claimDelivery()) delivery.deliver(connection, completed, valid, emptyList())
+                    break
+                }
+                if (notifyWaiting) {
+                    val keys = readTurnState(valid) {
+                        val (status, permissions) = connection.session(receipt.id).getOrThrow()
+                        workerStatus(receipt.id, status, permissions).pending.map { it.key }
+                    }
+                    val fresh = notices.fresh(keys)
+                    if (fresh.isNotEmpty() && valid()) {
+                        // A lost acknowledgement for a notice must never consume the final result.
+                        try {
+                            delivery.deliver(connection, receipt, valid, fresh)
+                        } catch (e: Exception) {
+                            currentCoroutineContext().ensureActive()
+                            if (valid()) _conversationError.value = "AGY approval notification failed."
+                        }
+                    }
+                }
+                delay(1000)
+            }
+            true
+        } ?: error("AGY callback timed out")
+    }
+
     private fun pollQueued(item: AgyQueue.Item) = launchOperation {
         var attempt = item
         val generation = queue.generation(item.host, item.chat)
@@ -1282,12 +1316,16 @@ class AgyChatBackend(
                     check(item.phase != AgyQueue.Phase.RETRY)
                     continue
                 }
-                val (status, permissions) = connection.session(item.chat).getOrThrow()
+                val (status, permissions) = readTurnState(::valid) { connection.session(item.chat).getOrThrow() }
                 val state = workerStatus(item.chat, status, permissions)
                 when (item.decide(state)) {
                     AgyQueue.Decision.WAIT -> continue
                     AgyQueue.Decision.HOLD -> error("AGY queue paused")
                     AgyQueue.Decision.SEND -> Unit
+                }
+                val ticket = turn?.let {
+                    readTurnState(::valid) { connection.ticket(item.chat) }
+                        .also { check(it.scope == turn.scope) { "AGY account or session changed" } }
                 }
                 var accepted: AgyTurn? = null
                 var delivery: AgyDelivery? = null
@@ -1304,10 +1342,8 @@ class AgyChatBackend(
                     if (turn == null) {
                         connection.prompt(item.chat, item.entry.text, item.files, claim).getOrThrow()
                     } else {
-                        val ticket = connection.ticket(item.chat)
-                        check(ticket.scope == turn.scope) { "AGY account or session changed" }
                         delivery = turn.listener.start(item.entry.id)
-                        accepted = connection.trackedPrompt(ticket, item.entry.text, item.files, claim)
+                        accepted = connection.trackedPrompt(checkNotNull(ticket), item.entry.text, item.files, claim)
                     }
                     queue.remove(attempt)
                     if (item.host == AuthPreferences.currentBridgeHttpUrl) recordBusy(item.chat, true)
@@ -1316,17 +1352,7 @@ class AgyChatBackend(
                 // accepted attempt, even when another prompt for the same pair drains immediately.
                 val receipt = accepted
                 if (turn != null && receipt != null) {
-                    check(withTimeoutOrNull(2 * 60 * 60 * 1000L) {
-                        while (valid()) {
-                            val completed = connection.completion(receipt)
-                            if (completed != null) {
-                                if (valid() && turn.claimDelivery()) checkNotNull(delivery).deliver(connection, completed, ::valid)
-                                break
-                            }
-                            delay(1000)
-                        }
-                        true
-                    } == true) { "AGY callback timed out" }
+                    observeTurn(connection, receipt, turn, checkNotNull(delivery), ::valid, notifyWaiting = false)
                 }
                 return@launchOperation
             }

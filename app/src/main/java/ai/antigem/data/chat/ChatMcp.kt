@@ -20,6 +20,8 @@ import ai.antigem.data.jarvis.JarvisText
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.data.agent.agy.AgyQueueCallback
 import ai.antigem.data.agent.agy.AgyDelivery
+import ai.antigem.data.agent.agy.readTurnState
+import ai.antigem.data.agent.agy.receiverBusy
 import ai.antigem.data.agent.agy.AgyTurnListener
 import ai.antigem.data.agent.agy.workerStatus
 import ai.antigem.domain.model.AiModel
@@ -76,7 +78,9 @@ object ChatMcp {
         "chat_new takes parent (the chat that started it) and chat_prompt takes from (the chat that sends): both are " +
         "your own chat id from the hidden line in your messages, and a delivered prompt starts with " +
         "[from <agent> chat <id>]. reply_to on either tool sends a callback prompt back when the chat settles " +
-        "(finishes its turn, or waits on an approval or a question). chat_models lists each harness's models; " +
+        "(finishes its turn, or waits on an approval or a question). Phone AGY requires turn receipts. " +
+        "Immediate phone AGY sends can report approval waits and then the same turn's verified completion. " +
+        "Queued sends report completion only. chat_models lists each harness's models; " +
         "chat_kv is a blackboard shared by a chat tree. " +
         "Only the chat the user has open is live; the others are read from their agent and get a backend of their own. " +
         "A new chat starts in the background and joins the chat list in a few seconds; the page does not move. " +
@@ -168,7 +172,7 @@ object ChatMcp {
         put(tool("chat_prompt",
             "Send a prompt into a chat, including one that is not on screen (it gets a backend of its own, so the page " +
                 "does not move and the user's attachments are left alone). The prompt is tagged with its sender, and " +
-                "reply_to sends a callback back when the chat settles. images sends local image files with it, and " +
+                "reply_to reports settlement. Immediate phone AGY also reports completion after an approval wait. images sends local image files with it, and " +
                 "never touches the attachments the user has in the input box. Without an id, the chat on screen.",
             listOf("from"),
             "text" to prop("string", "What to send (needed unless images is given)"),
@@ -178,7 +182,7 @@ object ChatMcp {
                 .put("items", JSONObject().put("type", "string")),
             "id" to prop("string", "Chat id (default: the chat on screen)"),
             "from" to prop("string", "Required: your own chat id from the hidden line \"Your chat id: ...\" in your messages; the delivered prompt says who sent it."),
-            "reply_to" to prop("string", "Chat id to call back once this chat settles (finishes, or waits on an approval or a question); one callback per prompt (optional)"),
+            "reply_to" to prop("string", "Optional callback chat. Phone AGY requires bridge turn receipts. Immediate sends report new pending approvals and then verified completion, queued sends only completion. Cancelled or unverifiable turns have no final callback. Other chats report the first settled state."),
             "read_only" to prop("boolean", "Mark the chat read-only (true: the user sees a compact viewer bar instead of the input, with a Take over button) or clear it (false); omitted leaves it unchanged. A read-only chat still takes prompts from you")))
         put(tool("chat_model",
             "Change one chat's model, by id (never the chat on screen by default: naming the chat is required). " +
@@ -275,7 +279,7 @@ object ChatMcp {
             "model" to prop("string", "The model for that chat (optional)"),
             "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, opencode (its thinking variants), or an Antigravity thinking level (ACP thought_level) (optional)"),
             "mode" to prop("string", "Chat mode for the new chat: OpenCode agent (build, plan…), Codex plan or default, Claude plan or default (DeepSeek Harness: use chat_mode after creating it) (optional)"),
-            "reply_to" to prop("string", "Chat id to call back once the new chat settles; needs text, since a chat with no turn has nothing to watch (optional)"),
+            "reply_to" to prop("string", "Optional callback chat, requires text. Phone AGY requires turn receipts and can report approval waits followed by verified completion of the same turn. Other chats report the first settled state."),
             "target" to prop("string", "Where to run agy, opencode or codex: phone or cloud (optional; defaults to cloud when parent is a cloud chat and the remote host is configured, otherwise phone; dsh always runs on cloud)"),
             "read_only" to prop("boolean", "Start it read-only: the user sees a compact viewer bar instead of the input until they take it over; you can still prompt it (optional)")))
         put(tool("chat_reparent",
@@ -1471,7 +1475,8 @@ object ChatMcp {
         val draft = isUnstartedDraft(conv.id)
         val belongs: (ChatMessage) -> Boolean = { resolveId(it.conversationId) == conv.id }
         fun boundaryOf(history: List<ChatMessage>?) = DispatchBoundary.fromTranscript(outgoing, history, draft, belongs)
-        var boundary = if (replyTo == null) null else boundaryOf(
+        val tracked = conv.agent == AgentKind.AGY && replyTo != null && !vm.remoteAgyBackend.isBoxChat(conv.id)
+        var boundary = if (replyTo == null || tracked) null else boundaryOf(
             dispatchTranscript(if (conv.agent == AgentKind.AGY) null else liveMessages(vm, conv.id), belongs) {
                 runCatching { JarvisController.dispatchHistory(conv.id, conv.agent) }.getOrElse {
                     currentCoroutineContext().ensureActive()
@@ -1489,8 +1494,7 @@ object ChatMcp {
         val sent = JarvisDriver.send(
             conv.id, outgoing, attachments,
             onAgyQueued = if (queueIfBusy) ({ id -> queueId = id }) else null,
-            queuedCallback = if (queueIfBusy && replyTo != null)
-                queuedCallback(vm, conv, replyTo) else null,
+            queuedCallback = if (tracked && replyTo != null) phoneCallback(vm, conv, replyTo, "chat_prompt") else null,
             beforeSend = { backend ->
                 // Restore the actual sending backend, which may be independent of the visible chat.
                 if (backend is ai.antigem.data.agent.opencode.OpenCodeChatBackend && isUnstartedDraft(conv.id)) {
@@ -1516,7 +1520,7 @@ object ChatMcp {
         // the agent answers in that chat, whether or not the user is looking at it
         if (queueId == null) await(1_500) { JarvisDriver.isBusy(conv.id) }
         val dispatch = (config ?: WorkerConfig()).asDispatch("chat_prompt")
-        if (queueId == null && replyTo != null) watchCallback(vm, conv.id, replyTo, WatchedDispatch(dispatch, checkNotNull(boundary)))
+        if (!tracked && queueId == null && replyTo != null) watchCallback(vm, conv.id, replyTo, WatchedDispatch(dispatch, checkNotNull(boundary)))
         return json(row(vm, conv).apply {
             if (queueId == null) put("dispatch", dispatch)
             put("sent", queueId == null)
@@ -1624,6 +1628,7 @@ object ChatMcp {
             if (replyTo != null && knownChat(vm, replyTo) == null) {
                 return error("No chat with id \"$replyTo\": reply_to must be a chat that exists.")
             }
+            val tracked = agent == AgentKind.AGY && !remote && sendsText && replyTo != null
             val boundary = DispatchBoundary.capture(args.optString("text").trim(), emptyList(), newChat = true)
             val chatId = runCatching {
                 JarvisDriver.create(
@@ -1635,7 +1640,11 @@ object ChatMcp {
                     title = title,
                     mode = mode,
                     remote = remote,
-                    parent = parentId
+                    parent = parentId,
+                    agyCallback = if (tracked && replyTo != null) ({ id ->
+                        val chat = vm.agyBackend.conversations.value.first { it.id == id }
+                        phoneCallback(vm, chat, replyTo, "chat_new")
+                    }) else null
                 )
             }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
             if (agent == AgentKind.CODEX && effort != null) vm.codexPrefs.setEffortOf(resolveId(chatId), effort)
@@ -1663,7 +1672,7 @@ object ChatMcp {
             val dispatch = workerConfig(vm, chatId, agent, backend,
                 if (agent == AgentKind.AGY) vm.agyWorkers.model(chatId) else args.optString("model"),
                 effort).asDispatch("chat_new")
-            if (sendsText && replyTo != null) watchCallback(vm, chatId, replyTo, WatchedDispatch(dispatch, boundary))
+            if (!tracked && sendsText && replyTo != null) watchCallback(vm, chatId, replyTo, WatchedDispatch(dispatch, boundary))
             val listed = vm.listedConversations.value.firstOrNull { it.id == chatId }
             // the cached row keeps what was asked for (workspace, model), so chat_list shows it before the list syncs
             val conv = listed
@@ -2145,9 +2154,8 @@ object ChatMcp {
         }
     }
 
-    // A queued dispatch owns its poll coroutine and receipt. Pair guards serialize delivery
-    // only; the ordinary latest-watch token must never supersede a queued sibling.
-    private fun queuedCallback(vm: ChatViewModel, chat: Conversation, receiver: String): AgyQueueCallback {
+    // Each admission owns its receipt. Pair guards serialize delivery across siblings.
+    private fun phoneCallback(vm: ChatViewModel, chat: Conversation, receiver: String, event: String): AgyQueueCallback {
         val target = chat.id
         val agent = checkNotNull(knownChat(vm, receiver)).agent
         val box = vm.isBoxChatId(receiver, agent)
@@ -2160,64 +2168,96 @@ object ChatMcp {
             val receiverScope = if (phone) connection.ticket(receiver).scope else null
             fun current() = resolveId(target) == target && resolveId(receiver) == receiver &&
                 hostGeneration == ai.antigem.data.preferences.AuthPreferences.bridgeHostGeneration &&
-                !vm.remoteAgyBackend.isBoxChat(target) && knownChat(vm, target)?.agent == AgentKind.AGY &&
+                !vm.remoteAgyBackend.isBoxChat(target) && !vm.agyBackend.isSavedHistory(target) &&
+                (knownChat(vm, target)?.agent == AgentKind.AGY || vm.agyBackend.ownsLocal(target)) &&
                 knownChat(vm, receiver)?.agent == agent && vm.isBoxChatId(receiver, agent) == box &&
                 (!box || vm.dshPrefs.remoteUrl.value == remote) &&
                 (!phone || (!vm.agyBackend.isSavedHistory(receiver) &&
                     vm.agyBackend.queueGeneration(host, receiver) == receiverGeneration))
             AgyTurnListener(::current) { queueId ->
                 val dispatch = workerConfig(vm, target, AgentKind.AGY, null, vm.agyWorkers.model(target))
-                    .asDispatch("chat_prompt").put("queue_id", queueId)
-                queuedDelivery(vm, chat, receiver, phone, host, receiverScope, dispatch)
+                    .asDispatch(event)
+                if (queueId != null) dispatch.put("queue_id", queueId)
+                phoneDelivery(vm, chat, receiver, phone, host, receiverScope, dispatch)
             }
         }
     }
 
-    private fun queuedDelivery(
+    private fun phoneDelivery(
         vm: ChatViewModel, chat: Conversation, receiver: String, phone: Boolean,
         host: String, receiverScope: String?, dispatch: JSONObject
-    ) = AgyDelivery { client, turn, valid ->
+    ) = AgyDelivery { client, turn, valid, waiting ->
         val target = chat.id
         val key = "$target->$receiver"
         val guard = synchronized(aliasLock) { keepGuard(key) }
         try {
             guard.lock.withLock {
-                dispatch.put("prompt_seq", turn.prompt).put("done_seq", turn.done)
-                val metadata = JSONObject().put("dispatch", dispatch)
-                if (turn.replySeq > 0) dispatch.put("reply_seq", turn.replySeq)
+                val receipt = turn.copy(done = 0, reply = "", replySeq = 0)
+                val details = JSONObject(dispatch.toString()).put("prompt_seq", turn.prompt)
+                if (turn.done > 0) details.put("done_seq", turn.done)
+                if (turn.replySeq > 0) details.put("reply_seq", turn.replySeq)
+                val metadata = JSONObject().put("dispatch", details)
                 val reply = JarvisText.reply(turn.reply).text.trim()
-                val text = buildString {
-                    append(senderTag(AgentKind.AGY, target)).append(" [callback] settled: ").append(chat.title)
-                    append("\nchat: ").append(target).append("\nstatus: completed\nworker: ").append(metadata)
-                    if (reply.isNotBlank()) append("\nlatest reply: ").append(replyPreview(reply))
-                    append("\nDetails: chat_status with id ").append(target)
-                    append("; continue: chat_prompt with id ").append(target).append(".")
-                }
                 while (valid()) {
                     val busy = if (phone) {
-                        val (status, permissions) = client.session(receiver).getOrThrow()
+                        val (status, permissions) = readTurnState(valid) { client.session(receiver).getOrThrow() }
                         workerStatus(receiver, status, permissions).busy
                     } else JarvisDriver.isBusy(receiver)
-                    if (!busy) break
-                    delay(CALLBACK_POLL_MS)
+                    if (busy) {
+                        if (waiting.isNotEmpty() && readTurnState(valid) { client.completion(receipt) } != null)
+                            return@withLock
+                        delay(CALLBACK_POLL_MS)
+                        continue
+                    }
+                    val ticket = if (phone) readTurnState(valid) { client.ticket(receiver) }
+                        .also { check(it.scope == receiverScope) } else null
+                    val pending = if (waiting.isEmpty()) emptyList() else {
+                        val (status, permissions) = readTurnState(valid) { client.session(target).getOrThrow() }
+                        workerStatus(target, status, permissions).pending.filter { it.key in waiting }
+                    }
+                    // Read the receipt after permissions so a later turn cannot supply a notice.
+                    val completed = readTurnState(valid) { client.completion(receipt) }
+                    if (waiting.isEmpty()) check(completed == turn)
+                    else if (completed != null || pending.isEmpty()) return@withLock
+                    val text = buildString {
+                        append(senderTag(AgentKind.AGY, target)).append(" [callback] settled: ").append(chat.title)
+                        append("\nchat: ").append(target).append("\nstatus: ")
+                        append(if (pending.isEmpty()) "completed" else "waiting (busy)")
+                        append("\nworker: ").append(metadata)
+                        for (request in pending) append("\nwaiting: approval ").append(request.key)
+                            .append(" ").append(request.title.ifBlank { request.tool }.take(200))
+                        if (reply.isNotBlank()) append("\nlatest reply: ").append(replyPreview(reply))
+                        append("\nDetails: chat_status with id ").append(target)
+                        append("; continue: chat_prompt with id ").append(target).append(".")
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (!valid()) return@withLock
+                    val now = System.currentTimeMillis()
+                    val woken = callbackWoken[target]
+                    if (woken?.first == receiver && now - woken.second < CALLBACK_LOOP_WINDOW_MS) return@withLock
+                    if (ticket != null) {
+                        try {
+                            client.trackedPrompt(ticket, JarvisDriver.identified(receiver, text), emptyList(), valid)
+                        } catch (e: IllegalStateException) {
+                            if (!e.receiverBusy(receiver)) throw e
+                            delay(CALLBACK_POLL_MS)
+                            continue
+                        }
+                        if (valid()) vm.agyWorkers.observePhoneAdmission(receiver, host)
+                    } else {
+                        val sent = JarvisDriver.send(receiver, text, emptyList(), callbackValid = valid)
+                        val failure = sent.exceptionOrNull()
+                        val agyBusy = failure is IllegalStateException && JarvisDriver.agentOf(receiver) == AgentKind.AGY &&
+                            (failure.receiverBusy(receiver) || failure.message == "AGY is busy. Wait for the turn to finish.")
+                        if (failure is JarvisDriver.ReceiverBusy || agyBusy) {
+                            delay(CALLBACK_POLL_MS)
+                            continue
+                        }
+                        sent.getOrThrow()
+                    }
+                    callbackWoken[receiver] = target to now
+                    break
                 }
-                if (!valid()) return@withLock
-                val ticket = if (phone) client.ticket(receiver).also { check(it.scope == receiverScope) } else null
-                val receipt = turn.copy(done = 0, reply = "", replySeq = 0)
-                check(client.completion(receipt) == turn)
-                currentCoroutineContext().ensureActive()
-                if (!valid()) return@withLock
-                val now = System.currentTimeMillis()
-                val woken = callbackWoken[target]
-                if (woken?.first == receiver && now - woken.second < CALLBACK_LOOP_WINDOW_MS) return@withLock
-                // One send attempt. A lost acknowledgement is never grounds for resending.
-                if (ticket != null) {
-                    client.trackedPrompt(ticket, JarvisDriver.identified(receiver, text), emptyList(), valid)
-                    if (valid()) vm.agyWorkers.observePhoneAdmission(receiver, host)
-                } else {
-                    JarvisDriver.send(receiver, text, emptyList(), beforeSend = { check(valid()) }).getOrThrow()
-                }
-                callbackWoken[receiver] = target to now
             }
         } finally {
             synchronized(aliasLock) { dropGuard(key, guard) }
