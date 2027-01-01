@@ -12,9 +12,10 @@ import (
 )
 
 type event struct {
-	Seq  int64           `json:"seq"`
-	Kind string          `json:"kind"`
-	Data json.RawMessage `json:"data"`
+	Seq           int64           `json:"seq"`
+	Kind          string          `json:"kind"`
+	Data          json.RawMessage `json:"data"`
+	HistoryBefore int             `json:"historyBefore"`
 }
 
 func (s *session) emitLocked(kind string, value any) {
@@ -26,7 +27,9 @@ func (s *session) emitLocked(kind string, value any) {
 		s.seq = time.Now().UnixMicro()
 	}
 	s.seq++
-	s.events = append(s.events, event{s.seq, kind, data})
+	// Only complete rows preceding the current message are safe to prepend
+	// when eviction leaves the client in the middle of a streamed chunk.
+	s.events = append(s.events, event{Seq: s.seq, Kind: kind, Data: data, HistoryBefore: s.closedMessages})
 	s.eventBytes += len(data)
 	for len(s.events) > 1 && (len(s.events) > 8192 || s.eventBytes > 32<<20) {
 		s.eventBytes -= len(s.events[0].Data)

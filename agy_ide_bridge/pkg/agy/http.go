@@ -69,7 +69,8 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) handleStatus(w http.ResponseWriter) {
-	_, verifyErr := m.binary()
+	var digest string
+	bin, verifyErr := m.resolveBinary(&digest)
 	installed := verifyErr == nil
 	problem := ""
 	if verifyErr != nil {
@@ -77,10 +78,10 @@ func (m *Manager) handleStatus(w http.ResponseWriter) {
 	}
 	version := ""
 	if installed {
-		version = m.Version()
+		version = m.versionFor(bin, digest)
 	}
 	m.mu.Lock()
-	running := m.proc != nil && m.proc.alive()
+	running := m.starting == nil && m.proc != nil && m.proc.alive()
 	stopped := m.stopped
 	m.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]interface{}{

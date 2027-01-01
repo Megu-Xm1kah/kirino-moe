@@ -27,6 +27,20 @@ sealed class LocalServerStatus {
     data class Error(val message: String) : LocalServerStatus()
 }
 
+internal suspend fun awaitLocalBridge(
+    probe: () -> Boolean,
+    pause: suspend (Long) -> Unit = { delay(it) },
+): Boolean {
+    var backoff = 100L
+    repeat(32) { attempt ->
+        currentCoroutineContext().ensureActive()
+        if (probe()) return true
+        if (attempt < 31) pause(backoff)
+        backoff = (backoff * 2).coerceAtMost(1000L)
+    }
+    return false
+}
+
 object LocalServerManager {
 
     private const val TAG = "LocalServerManager"
@@ -433,6 +447,7 @@ object LocalServerManager {
         if (hasServerScript(context)) {
             hasInitialAutoStarted = true
         }
+        if (!forceRestart && _status.value is LocalServerStatus.Starting && activeJob?.isActive == true) return
         activeJob?.cancel()
         activeJob = managerScope.launch {
             startServerInternal(context, forceRestart, forAutoStart)
@@ -484,7 +499,7 @@ object LocalServerManager {
             existingSession.write("\u0003")
             delay(150)
             existingSession.write("cd \$HOME && $command\n")
-            _status.value = LocalServerStatus.Running()
+            publishWhenHealthy(existingSession)
             return
         }
 
@@ -506,8 +521,6 @@ object LocalServerManager {
         }
 
         _serverSession.value = session
-        _status.value = LocalServerStatus.Running()
-
         exitObserverJob?.cancel()
         exitObserverJob = managerScope.launch {
             session.isExited.collect { isExited ->
@@ -516,6 +529,21 @@ object LocalServerManager {
                 }
             }
         }
+        publishWhenHealthy(session)
+    }
+
+    private suspend fun publishWhenHealthy(session: LocalPtySession) {
+        val host = AuthPreferences.currentBridgeHttpUrl
+        val url = host.trimEnd('/') + "/api/health"
+        fun current() = _serverSession.value === session && !session.isExited.value &&
+            !AuthPreferences.currentRemoteMode && AuthPreferences.currentBridgeHttpUrl == host &&
+            _status.value is LocalServerStatus.Starting
+        val up = withContext(Dispatchers.IO) {
+            awaitLocalBridge(probe = { !current() || bridgeHealthy(url) })
+        }
+        currentCoroutineContext().ensureActive()
+        if (current()) _status.compareAndSet(LocalServerStatus.Starting,
+            if (up) LocalServerStatus.Running() else LocalServerStatus.Error("Local bridge did not become ready"))
     }
 
     /** In the Ubuntu chroot the bridge runs detached; the server session only follows its log. */
@@ -583,7 +611,18 @@ object LocalServerManager {
             )
         }
         _serverSession.value = session
-        _status.value = LocalServerStatus.Running()
+        val healthy = withContext(Dispatchers.IO) {
+            awaitLocalBridge(probe = {
+                AuthPreferences.currentRemoteMode || _serverSession.value !== session ||
+                    AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/health" != healthUrl ||
+                    bridgeHealthy(healthUrl)
+            })
+        }
+        if (AuthPreferences.currentRemoteMode ||
+            AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/health" != healthUrl ||
+            _serverSession.value !== session) return
+        _status.compareAndSet(LocalServerStatus.Starting,
+            if (healthy) LocalServerStatus.Running() else LocalServerStatus.Error("Local bridge did not become ready"))
         // the status follows the bridge (closing the log view does not stop it)
         exitObserverJob?.cancel()
         exitObserverJob = managerScope.launch {

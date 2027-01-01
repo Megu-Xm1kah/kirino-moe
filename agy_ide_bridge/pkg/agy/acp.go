@@ -83,14 +83,17 @@ type Permission struct {
 
 // session is one agy chat as the bridge knows it.
 type session struct {
-	replayMu   sync.Mutex
-	events     []event
-	eventBytes int
-	seq        int64
-	changed    chan struct{}
-	truncated  bool
-	turnDone   chan struct{}
-	mu         sync.Mutex
+	replayGate  chan struct{}
+	replay      *session // private transcript until session/load succeeds
+	retryReplay bool
+	closeReplay bool // cancelled load may still be emitting updates
+	events      []event
+	eventBytes  int
+	seq         int64
+	changed     chan struct{}
+	truncated   bool
+	turnDone    chan struct{}
+	mu          sync.Mutex
 
 	info       cloudmcp.Session
 	gen        int64 // process generation that loaded it
@@ -101,11 +104,12 @@ type session struct {
 	perms      map[string]*Permission
 	permOrder  []string
 
-	messages []cloudmcp.Message
-	openRole string // consecutive chunks of this role join the last message
-	loaded   bool   // its transcript is known (live turn or load replay)
-	loading  bool
-	loadDone chan struct{}
+	messages       []cloudmcp.Message
+	closedMessages int    // nonblank text rows before the last message
+	openRole       string // consecutive chunks of this role join the last message
+	loaded         bool   // its transcript is known (live turn or load replay)
+	loading        bool
+	loadDone       chan struct{}
 	// mcpFP is the mcpServers() fingerprint this session was loaded with;
 	// a mismatch means the process still holds stale MCP servers.
 	mcpFP string
@@ -176,6 +180,9 @@ func (s *session) appendChunkLocked(role, text string) {
 	if s.openRole == role && len(s.messages) > 0 {
 		s.messages[len(s.messages)-1].Text += text
 		return
+	}
+	if n := len(s.messages); n > 0 && strings.TrimSpace(s.messages[n-1].Text) != "" {
+		s.closedMessages++
 	}
 	s.messages = append(s.messages, cloudmcp.Message{Role: role, Text: text, Time: time.Now().UnixMilli()})
 	s.openRole = role
@@ -903,10 +910,23 @@ func (m *Manager) Messages(ctx context.Context, id string, limit, maxChars int) 
 }
 
 func (m *Manager) ensureHistory(ctx context.Context, id string, s *session) error {
-	s.replayMu.Lock()
-	defer s.replayMu.Unlock()
 	s.mu.Lock()
-	need := !s.loaded && len(s.messages) == 0
+	if s.replayGate == nil {
+		s.replayGate = make(chan struct{}, 1)
+	}
+	gate := s.replayGate
+	s.mu.Unlock()
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	need := s.retryReplay || (!s.loaded && len(s.messages) == 0)
 	s.mu.Unlock()
 	if need {
 		return m.loadHistory(ctx, id, s)
@@ -921,13 +941,26 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
+	closePrevious := s.closeReplay && s.gen == p.gen
+	s.mu.Unlock()
+	if closePrevious {
+		// ACP updates have no request ID. Fence an interrupted stream before
+		// admitting notifications to a new replay on the same process.
+		if _, err := m.call(ctx, p, "session/close", map[string]string{"sessionId": id}); err != nil {
+			return fmt.Errorf("agy: closing interrupted replay: %w", err)
+		}
+		p.mu.Lock()
+		delete(p.loaded, id)
+		p.mu.Unlock()
+	}
 	if p.isLoaded(id) {
 		// Active, but the transcript was lost with an earlier process: nothing
 		// replays a live session, so report what is known instead of hanging.
 		// A fork is different: its history exists server-side and was never
 		// replayed here, so fall through to session/load below.
 		s.mu.Lock()
-		replayFork := s.forkedUnreplayed && len(s.messages) == 0
+		replayFork := s.retryReplay || (s.forkedUnreplayed && len(s.messages) == 0)
 		s.mu.Unlock()
 		if !replayFork {
 			s.mu.Lock()
@@ -945,6 +978,9 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	s.gen = p.gen
 	s.loading = true
 	s.loadDone = done
+	stage := &session{info: s.info, effort: s.effort, contextUsed: s.contextUsed, contextLimit: s.contextLimit,
+		events: append([]event(nil), s.events...), seq: s.seq, truncated: s.truncated, eventBytes: s.eventBytes}
+	s.replay = stage
 	dir := s.info.Directory
 	s.mu.Unlock()
 	if dir == "" {
@@ -956,42 +992,73 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	servers := m.mcpServers()
 	serversFP := mcpFingerprint(servers)
 	raw, err := m.call(ctx, p, "session/load", map[string]interface{}{"sessionId": id, "cwd": dir, "mcpServers": servers})
-	s.mu.Lock()
-	defer func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.loading = false
-		if s.loadDone == done {
-			s.loadDone = nil
-		}
-		s.openRole = ""
-	}()
-	s.loaded = err == nil
 	if err == nil {
-		s.forkedUnreplayed = false
-		s.mcpFP = serversFP
+		err = s.waitReplay(ctx, done, stage, replayQuiet)
 	}
-	s.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	p.markLoaded(id)
 	var res sessionResult
 	_ = json.Unmarshal(raw, &res)
 	s.mu.Lock()
-	s.gen = p.gen
-	s.applyOptionsLocked(res)
-	s.mu.Unlock()
-	m.rememberModels(modelsFromSessionResult(res))
-	// The replay's notifications arrive around the response; usage_update marks the end.
-	timer := time.NewTimer(replayQuiet)
-	defer timer.Stop()
-	select {
-	case <-done:
-	case <-timer.C:
-	case <-ctx.Done():
+	if err == nil {
+		err = ctx.Err()
 	}
+	if err == nil && (!s.loading || s.replay != stage || !p.alive()) {
+		err = errors.New("agy: session closed during replay")
+	}
+	s.replay, s.loadDone, s.loading = nil, nil, false
+	s.retryReplay = err != nil
+	s.closeReplay = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+
+	s.messages, s.openRole = stage.messages, ""
+	s.closedMessages = stage.closedMessages
+	s.events, s.seq, s.eventBytes, s.truncated = stage.events, stage.seq, stage.eventBytes, stage.truncated
+	s.contextUsed, s.contextLimit = stage.contextUsed, stage.contextLimit
+	s.info.Title, s.info.UpdatedAt = stage.info.Title, stage.info.UpdatedAt
+	s.info.Model, s.effort = stage.info.Model, stage.effort
+	s.loaded, s.forkedUnreplayed, s.mcpFP = true, false, serversFP
+	s.applyOptionsLocked(res)
+	if s.changed != nil {
+		close(s.changed)
+		s.changed = nil
+	}
+	s.mu.Unlock()
+	p.markLoaded(id)
+	m.rememberModels(modelsFromSessionResult(res))
 	return nil
+}
+
+// Servers without usage_update get a full idle interval after the latest
+// notification, even when large replays span several intervals.
+func (s *session) waitReplay(ctx context.Context, done <-chan struct{}, stage *session, quiet time.Duration) error {
+	for {
+		s.mu.Lock()
+		if stage.changed == nil {
+			stage.changed = make(chan struct{})
+		}
+		changed := stage.changed
+		s.mu.Unlock()
+		timer := time.NewTimer(quiet)
+		select {
+		case <-done:
+			timer.Stop()
+			return ctx.Err()
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-changed:
+			timer.Stop()
+		case <-timer.C:
+			select {
+			case <-changed:
+				continue
+			default:
+				return ctx.Err()
+			}
+		}
+	}
 }
 
 // Model switches a session's model and optional reasoning effort
@@ -1173,12 +1240,15 @@ func (m *Manager) Close(ctx context.Context, id string) error {
 	if s != nil {
 		s.mu.Lock()
 		s.messages = nil
+		s.closedMessages = 0
 		s.events = nil
 		s.eventBytes = 0
 		s.truncated = false
 		s.perms = map[string]*Permission{}
 		s.permOrder = nil
 		s.loaded = false
+		s.loading = false
+		s.replay = nil
 		s.forkedUnreplayed = false
 		s.mcpFP = ""
 		s.openRole = ""
@@ -1212,8 +1282,16 @@ func (m *Manager) handleSessionUpdate(params json.RawMessage) {
 	}
 	s := m.sessionFor(prm.SessionID)
 	s.mu.Lock()
-	s.emitLocked("update", prm.Update)
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	owner := s
+	if s.replay != nil {
+		s = s.replay
+	} else if s.retryReplay {
+		// Ignore late notifications from an abandoned replay.
+		return
+	}
+	// Record the text boundary after folding the chunk, under the same lock.
+	defer s.emitLocked("update", prm.Update)
 	switch head.SessionUpdate {
 	case "user_message_chunk", "agent_message_chunk":
 		var u struct {
@@ -1230,39 +1308,33 @@ func (m *Manager) handleSessionUpdate(params json.RawMessage) {
 		if head.SessionUpdate == "agent_message_chunk" {
 			role = "assistant"
 		}
-		s.appendChunk(role, u.Content.Text)
+		s.appendChunkLocked(role, u.Content.Text)
 	case "usage_update":
 		var u struct {
 			Used int64 `json:"used"`
 			Size int64 `json:"size"`
 		}
 		_ = json.Unmarshal(prm.Update, &u)
-		s.mu.Lock()
 		s.contextUsed, s.contextLimit = u.Used, u.Size
-		if s.loadDone != nil {
-			close(s.loadDone)
-			s.loadDone = nil
+		if owner.loadDone != nil {
+			close(owner.loadDone)
+			owner.loadDone = nil
 		}
-		s.mu.Unlock()
 	case "session_info_update":
 		var u struct {
 			Title string `json:"title"`
 		}
 		_ = json.Unmarshal(prm.Update, &u)
 		if title := strings.TrimSpace(u.Title); title != "" {
-			s.mu.Lock()
 			s.info.Title = title
 			s.info.UpdatedAt = time.Now().UnixMilli()
-			s.mu.Unlock()
 		}
 	case "config_option_update":
 		var u struct {
 			ConfigOptions []configOption `json:"configOptions"`
 		}
 		_ = json.Unmarshal(prm.Update, &u)
-		s.mu.Lock()
 		s.applyConfigLocked(u.ConfigOptions)
-		s.mu.Unlock()
 	}
 }
 

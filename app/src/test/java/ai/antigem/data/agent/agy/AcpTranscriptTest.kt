@@ -117,6 +117,26 @@ class AcpTranscriptTest {
         assertEquals(tail, restoreAcpHistory("id", history + history.last(), tail))
     }
 
+    @Test fun repeatedPromptAfterRejectionKeepsPriorAnswer() {
+        val transcript = AcpTranscript("id")
+        val page = decodeAcpPage("""{"success":true,"truncated":true,"events":[
+            {"seq":20,"kind":"prompt","historyBefore":2,"data":[{"type":"text","text":"again"}]},
+            {"seq":21,"kind":"update","data":{"sessionUpdate":"agent_message_chunk","content":{"text":"checking"}}},
+            {"seq":22,"kind":"update","data":{"sessionUpdate":"tool_call","toolCallId":"t","title":"command"}},
+            {"seq":23,"kind":"permission_resolved","data":{"optionId":"reject_once"}},
+            {"seq":24,"kind":"done","data":{"stopReason":"cancelled"}}
+        ],"next":24}""")
+        val history = listOf(AgyRemoteMessage("user", "again"), AgyRemoteMessage("assistant", "first answer"),
+            AgyRemoteMessage("user", "again"), AgyRemoteMessage("assistant", "checking"))
+        for (reset in listOf(false, true)) {
+            transcript.applyPage(page.copy(reset = reset))
+            val rows = restoreAcpHistory("id", history, transcript.messages(false), transcript.historyBefore)
+            assertEquals(listOf("again", "first answer", "again", "checking"),
+                rows.map { it.content }.filter { it.isNotBlank() })
+            assertEquals(1, rows.flatMap { it.toolCalls }.size)
+        }
+    }
+
     @Test fun promptBlocks() {
         val image = ChatAttachment(name = "a", path = "/a", base64 = "YQ==", isImage = true)
         val blocks = acpAttachments(listOf(image, image.copy(isImage = false, isAudio = true),

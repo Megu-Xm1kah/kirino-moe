@@ -79,12 +79,13 @@ func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
 			writeJSON(w, 200, map[string]any{"success": true, "job": job})
 			return
 		}
-		bin, err := m.binary()
+		var digest string
+		bin, err := m.resolveBinary(&digest)
 		result := map[string]any{"success": true, "installed": err == nil, "verified": err == nil, "installSupported": m.installSupported(), "path": bin, "job": job, "version": ""}
 		if err != nil {
 			result["error"] = err.Error()
 		} else {
-			result["version"] = m.Version()
+			result["version"] = m.versionFor(bin, digest)
 		}
 		writeJSON(w, 200, result)
 		return

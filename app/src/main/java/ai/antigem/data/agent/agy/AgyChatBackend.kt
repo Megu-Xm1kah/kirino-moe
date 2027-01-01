@@ -6,6 +6,8 @@ import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.agent.str
 import ai.antigem.data.preferences.*
 import ai.antigem.data.memory.MemoryBridgeClient
+import ai.antigem.data.local.LocalServerManager
+import ai.antigem.data.local.LocalServerStatus
 import ai.antigem.data.remote.*
 import ai.antigem.domain.model.*
 import ai.antigem.ui.chat.PendingToolApproval
@@ -336,6 +338,9 @@ class AgyChatBackend(
         if (monitor?.isActive == true) return
         monitor = backendScope.launch {
             BridgeInfo.changes.onEach { refresh() }.launchIn(this)
+            LocalServerManager.status.drop(1).filterIsInstance<LocalServerStatus.Running>()
+                .onEach { if (!AuthPreferences.currentRemoteMode && _isBridgeOnline.value != true) refresh() }
+                .launchIn(this)
             authPrefs.enabledModelIds.onEach {
                 _enabledModelIds.value = it
                 recomputeEnabledModels()
@@ -348,22 +353,49 @@ class AgyChatBackend(
     }
 
     private val refreshLock = Mutex()
+    @Volatile private var refreshGeneration = 0L
+
     private suspend fun refresh() {
-        if (!refreshLock.tryLock()) return
+        val generation = refreshGeneration
+        refreshLock.withLock {
+            // Requests arriving during a refresh share one trailing pass.
+            if (generation != refreshGeneration) return
+            refreshGeneration++
+            refreshOnce()
+        }
+    }
+
+    private suspend fun refreshOnce() {
+        val host = AuthPreferences.currentBridgeHttpUrl
+        val local = !AuthPreferences.currentRemoteMode
+        fun current() = host == AuthPreferences.currentBridgeHttpUrl && local == !AuthPreferences.currentRemoteMode
         _isReconnecting.value = true
         try {
-            val status = client.status().onFailure {
+            val connection = client.pinned(host)
+            var result = connection.status()
+            var retries = 0
+            while (local && current() && result.exceptionOrNull() is java.net.ConnectException &&
+                retries < 40 && (LocalServerManager.status.value is LocalServerStatus.Starting ||
+                    (retries < 3 && LocalServerManager.status.value is LocalServerStatus.Idle))) {
+                delay(if (retries++ < 3) 200L else 750L)
+                if (!current()) return
+                result = connection.status()
+            }
+            currentCoroutineContext().ensureActive()
+            if (!current()) return
+            val status = result.onFailure {
                 _isBridgeOnline.value = false
                 clearAccount()
             }.getOrThrow()
             processStatus.value = status
             _isBridgeOnline.value = true
             val ready = status.verified && status.installed && !status.stopped
-            _isServerOnline.value = ready
+            _isServerOnline.value = ready && status.running
             hubStatus.value = AgyHubStatus(
                 status = when {
                     status.stopped -> "stopped"
                     !ready -> "error"
+                    !status.running -> "idle"
                     else -> "online"
                 },
                 error = status.error?.takeIf { it.isNotBlank() }, logs = status.logs, stoppedByUser = status.stopped)
@@ -374,7 +406,7 @@ class AgyChatBackend(
                 return
             }
             if (_isAuthBusy.value) return
-            if (!readAccount() || !ready) return
+            if (!readAccount() || !ready || !current()) return
             refreshQuotas(force = false)
             if (!status.running) {
                 val prefs = ai.antigem.data.agent.AgentPreferences
@@ -384,13 +416,22 @@ class AgyChatBackend(
                     hubStatus.value = AgyHubStatus(status = "idle")
                     return
                 }
-                client.start().getOrThrow()
-                processStatus.value = client.status().getOrThrow()
+                hubStatus.value = hubStatus.value.copy(status = "starting")
+                connection.start().getOrThrow()
+                val started = connection.status().getOrThrow()
+                if (!current()) return
+                processStatus.value = started
+                check(started.running && started.installed && started.verified && !started.stopped) {
+                    started.error ?: "AGY stopped during startup"
+                }
+                _isServerOnline.value = true
+                hubStatus.value = hubStatus.value.copy(status = "online", logs = started.logs)
             }
             syncAgyConversations()
             refreshActiveInstances()
             _isRefreshingModels.value = true
-            val (models, current) = client.models().getOrThrow()
+            val (models, currentModel) = connection.models().getOrThrow()
+            if (!current()) return
             _availableModels.value = models.mapNotNull {
                 val id = it.modelId.trim()
                 if (id.isEmpty()) return@mapNotNull null
@@ -411,12 +452,13 @@ class AgyChatBackend(
             recomputeQuotas()
             val saved = authPrefs.preferredModelId.first()
             pickedModelId = enabledModels.value.firstOrNull { it.id == saved }?.id
-                ?: enabledModels.value.firstOrNull { it.id == current }?.id
+                ?: enabledModels.value.firstOrNull { it.id == currentModel }?.id
                 ?: enabledModels.value.firstOrNull()?.id.orEmpty()
             if (_selectedModelId.value.isBlank()) _selectedModelId.value = pickedModelId
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (!current()) return
             _isServerOnline.value = false
             _bridgeStatusMessage.value = e.message
             hubStatus.value = AgyHubStatus(status = "error", error = e.message)
@@ -424,7 +466,6 @@ class AgyChatBackend(
             _isReconnecting.value = false
             _isRefreshingModels.value = false
             _isConversationsLoading.value = false
-            refreshLock.unlock()
         }
     }
 
@@ -447,7 +488,7 @@ class AgyChatBackend(
     private suspend fun readAccount(): Boolean = accountLock.withLock {
         val host = AuthPreferences.currentBridgeHttpUrl
         try {
-            val reply = client.loginStatus()
+            val reply = client.pinned(host).loginStatus()
             if (host != AuthPreferences.currentBridgeHttpUrl) return@withLock false
             val signed = reply.str("signedIn") == "true"
             val email = if (signed) reply.str("account").orEmpty() else ""
@@ -460,7 +501,7 @@ class AgyChatBackend(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            clearAccount()
+            if (host == AuthPreferences.currentBridgeHttpUrl) clearAccount()
             false
         }
     }
@@ -804,18 +845,20 @@ class AgyChatBackend(
             var history: List<AgyRemoteMessage>? = null
             var wait = 0
             var first = true
+            var retriedOpen = false
             while (isActive && attached == id && host == AuthPreferences.currentBridgeHttpUrl) {
                 try {
-                    val page = client.events(id, transcript.next, wait)
+                    val connection = client.pinned(host)
+                    val page = connection.events(id, transcript.next, wait)
                     ensureActive()
                     if (attached != id || host != AuthPreferences.currentBridgeHttpUrl) break
                     if (page.reset) history = null
-                    if (page.truncated && history == null) history = client.messages(id).getOrNull()
+                    if (page.truncated && history == null) history = connection.messages(id).getOrNull()
                     val rows = withContext(Dispatchers.Default) {
                         transcript.applyPage(page)
                         if (page.more) emptyList() else {
                             val tail = transcript.messages(page.busy)
-                            history?.let { restoreAcpHistory(id, it, tail) } ?: tail
+                            history?.let { restoreAcpHistory(id, it, tail, transcript.historyBefore) } ?: tail
                         }
                     }
                     wait = if (page.more) 0 else 25
@@ -841,6 +884,12 @@ class AgyChatBackend(
                     throw e
                 } catch (e: Exception) {
                     ensureActive()
+                    if (attached != id || host != AuthPreferences.currentBridgeHttpUrl) break
+                    if (first && !retriedOpen && transcript.next == 0L) {
+                        retriedOpen = true
+                        delay(350L)
+                        continue
+                    }
                     if (first && rememberChoices && messages.value.isEmpty() && host == AuthPreferences.currentBridgeHttpUrl) {
                         val cached = runCatching { savedHistory(id) }.getOrNull()
                         ensureActive()

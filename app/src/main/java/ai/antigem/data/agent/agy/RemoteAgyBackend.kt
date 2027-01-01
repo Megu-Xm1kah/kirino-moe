@@ -1329,7 +1329,7 @@ class RemoteAgyBackend(
                             more = page.more
                             if (!page.more) {
                                 val tail = transcript.messages(page.busy)
-                                publishMessages(id, scope, history?.let { restoreAcpHistory(id, it, tail) } ?: tail,
+                                publishMessages(id, scope, history?.let { restoreAcpHistory(id, it, tail, transcript.historyBefore) } ?: tail,
                                     tail.isNotEmpty() || !history.isNullOrEmpty())
                                 _permissions.value = page.permissions
                                 _pendingApprovals.value = approvalsOf(page.permissions)

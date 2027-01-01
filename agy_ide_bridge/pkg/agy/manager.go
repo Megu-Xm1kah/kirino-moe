@@ -156,14 +156,14 @@ type Manager struct {
 	// keeps it until Stop.
 	IdleTimeout time.Duration
 
-	mu       sync.Mutex
-	proc     *process
-	gen      int64
-	starting chan struct{} // closed when the current start attempt is over
-	startErr error
-	logs     []string
-	version  cachedVersion
-	stopped  bool // the user stopped it: nothing starts it again until Start
+	mu        sync.Mutex
+	proc      *process
+	gen       int64
+	starting  *startAttempt
+	versionMu sync.Mutex
+	logs      []string
+	version   cachedVersion
+	stopped   bool // the user stopped it: nothing starts it again until Start
 	// the model catalog the last session answer carried (for /api/agy/models)
 	models       []modelInfo
 	currentModel string
@@ -182,9 +182,31 @@ type Manager struct {
 	closeOnce  sync.Once
 }
 
+type startAttempt struct {
+	done    chan struct{}
+	proc    *process
+	err     error
+	stopped bool // protected by Manager.mu
+}
+
+func (a *startAttempt) wait(ctx context.Context) (*process, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-a.done:
+		if a.err != nil {
+			return nil, a.err
+		}
+		if !a.proc.alive() {
+			return nil, errors.New("agy exited during startup")
+		}
+		return a.proc, nil
+	}
+}
+
 type cachedVersion struct {
-	mod     time.Time
-	version string
+	path, digest string
+	version      string
 }
 
 // NewManager returns the agy manager of one bridge. homeDir locates agy when
@@ -243,18 +265,19 @@ func (m *Manager) Installed() bool {
 
 // Version is `agy --version`, cached while the executable is unchanged.
 func (m *Manager) Version() string {
-	bin, err := m.binary()
+	var digest string
+	bin, err := m.resolveBinary(&digest)
 	if err != nil {
 		return ""
 	}
-	fi, err := os.Stat(bin)
-	if err != nil {
-		return ""
-	}
-	m.mu.Lock()
+	return m.versionFor(bin, digest)
+}
+
+func (m *Manager) versionFor(bin, digest string) string {
+	m.versionMu.Lock()
+	defer m.versionMu.Unlock()
 	c := m.version
-	m.mu.Unlock()
-	if c.version != "" && c.mod.Equal(fi.ModTime()) {
+	if c.version != "" && c.path == bin && c.digest == digest {
 		return c.version
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -269,9 +292,7 @@ func (m *Manager) Version() string {
 	if i := strings.IndexByte(v, '\n'); i >= 0 {
 		v = strings.TrimSpace(v[:i])
 	}
-	m.mu.Lock()
-	m.version = cachedVersion{mod: fi.ModTime(), version: v}
-	m.mu.Unlock()
+	m.version = cachedVersion{path: bin, digest: digest, version: v}
 	return v
 }
 
@@ -313,68 +334,60 @@ func (m *Manager) recentLogs(n int) []string {
 // Ensure starts agy when it is not running and waits until it has answered
 // initialize. Concurrent callers share one start.
 func (m *Manager) Ensure(ctx context.Context) (*process, error) {
-	m.mu.Lock()
-	stopped := m.stopped
-	m.mu.Unlock()
-	if stopped {
-		return nil, errors.New("agy is stopped: start it first")
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	m.reaperOnce.Do(func() { go m.reaper() })
 	m.touch()
-	for {
-		m.mu.Lock()
-		if m.starting != nil {
-			wait := m.starting
-			m.mu.Unlock()
-			select {
-			case <-wait:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			m.mu.Lock()
-			err, p := m.startErr, m.proc
-			m.mu.Unlock()
-			if p != nil && p.alive() {
-				return p, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			continue
-		}
-		if m.proc != nil && m.proc.alive() {
-			p := m.proc
-			m.mu.Unlock()
-			return p, nil
-		}
-		// Background catalog and session reads can also start ACP. Never
-		// wait for accountGate under mu: account retirement needs mu.
-		if !m.accountGate.TryRLock() {
-			m.mu.Unlock()
-			return nil, errors.New("agy: account change in progress")
-		}
-		done := make(chan struct{})
-		m.starting = done
+	m.mu.Lock()
+	if m.stopped {
 		m.mu.Unlock()
-
-		p, err := m.start()
-
-		m.mu.Lock()
-		m.startErr = err
-		m.starting = nil
+		return nil, errors.New("agy is stopped: start it first")
+	}
+	if a := m.starting; a != nil {
 		m.mu.Unlock()
-		close(done)
-		m.accountGate.RUnlock()
-		if err != nil {
-			return nil, err
-		}
-		m.addLog("ready")
+		return a.wait(ctx)
+	}
+	if m.proc != nil && m.proc.alive() {
+		p := m.proc
+		m.mu.Unlock()
 		return p, nil
 	}
+	// Background catalog and session reads can also start ACP. Never
+	// wait for accountGate under mu: account retirement needs mu.
+	if !m.accountGate.TryRLock() {
+		m.mu.Unlock()
+		return nil, errors.New("agy: account change in progress")
+	}
+	a := &startAttempt{done: make(chan struct{})}
+	m.starting = a
+	m.mu.Unlock()
+
+	// Each caller can leave independently. The shared start owns the account
+	// read lock until initialization has settled.
+	go func() {
+		p, err := m.start(a)
+		m.mu.Lock()
+		if a.stopped && err == nil {
+			err = errors.New("agy stopped during startup")
+		}
+		a.proc, a.err = p, err
+		m.starting = nil
+		m.accountGate.RUnlock()
+		close(a.done)
+		m.mu.Unlock()
+		if err == nil {
+			m.addLog("ready")
+		}
+	}()
+	return a.wait(ctx)
 }
 
 // Start clears a user stop and makes sure agy runs.
 func (m *Manager) Start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	m.stopped = false
 	m.mu.Unlock()
@@ -390,7 +403,7 @@ func (m *Manager) StopProcessFlag() {
 	m.mu.Unlock()
 }
 
-func (m *Manager) start() (*process, error) {
+func (m *Manager) start(a *startAttempt) (*process, error) {
 	bin, err := m.binary()
 	if err != nil {
 		return nil, err
@@ -416,12 +429,20 @@ func (m *Manager) start() (*process, error) {
 	if err != nil {
 		return nil, err
 	}
+	m.mu.Lock()
+	if a.stopped || m.stopped {
+		m.mu.Unlock()
+		stdin.Close()
+		stdout.Close()
+		stderr.Close()
+		return nil, errors.New("agy stopped during startup")
+	}
 	if err := cmd.Start(); err != nil {
+		m.mu.Unlock()
 		return nil, fmt.Errorf("starting agy: %w", err)
 	}
 
 	pctx, pcancel := context.WithCancel(context.Background())
-	m.mu.Lock()
 	m.gen++
 	p := &process{
 		gen: m.gen, cmd: cmd, stdin: stdin, exited: make(chan struct{}),
@@ -546,6 +567,9 @@ func (m *Manager) cancelBusy(p *process, wait time.Duration) {
 // Stop ends agy and everything it started. Running turns end with it.
 func (m *Manager) Stop() {
 	m.mu.Lock()
+	if m.starting != nil {
+		m.starting.stopped = true
+	}
 	p := m.proc
 	m.mu.Unlock()
 	m.stopProcess(p)

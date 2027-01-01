@@ -8,7 +8,7 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.*
 
 @Serializable
-internal data class AcpEvent(val seq: Long, val kind: String, val data: JsonElement)
+internal data class AcpEvent(val seq: Long, val kind: String, val data: JsonElement, val historyBefore: Int? = null)
 
 @Serializable
 internal data class AcpPage(
@@ -110,6 +110,9 @@ internal class AcpTranscript(private val id: String) {
         reply = null
         snapshot = null
     }
+
+    var historyBefore: Int? = null
+        private set
     var next = 0L
         private set
 
@@ -126,6 +129,7 @@ internal class AcpTranscript(private val id: String) {
             boundary = true
             next = 0
         }
+        if (next == 0L) historyBefore = page.events.firstOrNull()?.historyBefore
         for (event in page.events) {
             if (event.seq <= next) continue
             when (event.kind) {
@@ -259,13 +263,19 @@ internal class AcpTranscript(private val id: String) {
     }
 }
 
-/** Only prepend text history before an unambiguous user turn shared with the retained event tail. */
-internal fun restoreAcpHistory(id: String, history: List<AgyRemoteMessage>, tail: List<ChatMessage>): List<ChatMessage> {
-    val anchor = tail.indexOfFirst { it.role == MessageRole.USER && it.content.isNotBlank() }
-    if (anchor != 0 && tail.isNotEmpty()) return tail
-    val count = if (anchor < 0) history.size else history.indices.singleOrNull {
-        history[it].role == "user" && history[it].text == tail[anchor].content
-    } ?: return tail
+/** The bridge counts complete text rows. Older bridges need a unique user turn. */
+internal fun restoreAcpHistory(id: String, history: List<AgyRemoteMessage>, tail: List<ChatMessage>,
+                              historyBefore: Int? = null): List<ChatMessage> {
+    val count = if (historyBefore != null) {
+        if (historyBefore !in 0..history.size) return tail
+        historyBefore
+    } else {
+        val anchor = tail.indexOfFirst { it.role == MessageRole.USER && it.content.isNotBlank() }
+        if (anchor != 0 && tail.isNotEmpty()) return tail
+        if (anchor < 0) history.size else history.indices.singleOrNull {
+            history[it].role == "user" && history[it].text == tail[anchor].content
+        } ?: return tail
+    }
     return history.take(count).mapIndexed { i, msg ->
         ChatMessage(id = "agy-$id-history-$i", conversationId = id, content = msg.text,
             createdAt = msg.time, role = if (msg.role == "user") MessageRole.USER else MessageRole.ASSISTANT)

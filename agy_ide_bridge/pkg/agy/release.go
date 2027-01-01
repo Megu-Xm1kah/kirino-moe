@@ -72,6 +72,11 @@ func (m *Manager) explicitBin() bool {
 }
 
 func (m *Manager) binary() (string, error) {
+	return m.resolveBinary(nil)
+}
+
+// Return the digest already computed during verification to status callers.
+func (m *Manager) resolveBinary(digest *string) (string, error) {
 	bin, err := m.discover()
 	want := strings.TrimSpace(os.Getenv("AGY_SHA512"))
 	// A managed receipt wins over auto-discovery and over the legacy default
@@ -97,6 +102,9 @@ func (m *Manager) binary() (string, error) {
 	got, e := fileDigest(path)
 	if e != nil {
 		return "", e
+	}
+	if digest != nil {
+		*digest = got
 	}
 	if m.explicitBin() {
 		if want == "" || strings.EqualFold(got, want) {

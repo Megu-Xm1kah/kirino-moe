@@ -33,11 +33,12 @@ type fakeACP struct {
 	logTo  string
 	writeM sync.Mutex
 
-	mu       sync.Mutex
-	seq      int
-	cancels  map[string]chan struct{}
-	perms    map[string]chan string
-	sessions map[string]bool
+	mu          sync.Mutex
+	seq         int
+	cancels     map[string]chan struct{}
+	perms       map[string]chan string
+	sessions    map[string]bool
+	partialSent bool
 }
 
 func fakeACPMain(in io.Reader, out io.Writer) {
@@ -162,6 +163,15 @@ func (s *fakeACP) handle(line []byte) {
 	s.log("%s %s", msg.Method, string(msg.Params))
 	switch msg.Method {
 	case "initialize":
+		if gate := os.Getenv("AGY_FAKE_INIT_GATE"); gate != "" {
+			deadline := time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, err := os.Stat(gate); err == nil {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}
 		s.reply(id, map[string]interface{}{
 			"protocolVersion": 1,
 			"agentCapabilities": map[string]interface{}{
@@ -215,6 +225,20 @@ func (s *fakeACP) handle(line []byte) {
 			SessionID string `json:"sessionId"`
 		}
 		_ = json.Unmarshal(msg.Params, &p)
+		if p.SessionID == "cancel-once" && !s.partialSent {
+			s.partialSent = true
+			s.reply(id, fakeSessionResult(p.SessionID))
+			s.update(p.SessionID, map[string]interface{}{"sessionUpdate": "user_message_chunk",
+				"content": map[string]string{"type": "text", "text": "interrupted"}})
+			return
+		}
+		if p.SessionID == "partial-once" && !s.partialSent {
+			s.partialSent = true
+			s.update(p.SessionID, map[string]interface{}{"sessionUpdate": "user_message_chunk",
+				"content": map[string]string{"type": "text", "text": "abandoned"}})
+			s.replyErr(id, -32001, "partial replay")
+			return
+		}
 		s.reply(id, fakeSessionResult(p.SessionID))
 		go func() {
 			time.Sleep(30 * time.Millisecond)
