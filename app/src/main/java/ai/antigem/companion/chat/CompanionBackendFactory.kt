@@ -536,11 +536,8 @@ class CompanionBackendFactory(context: Context) {
             exactBinding = exactBinding,
             release = { releaseBackend(backend, backendScope) },
             onResume = { conversationId ->
-                val session = backend.client.session(conversationId).getOrThrow().first
-                check(session?.id == conversationId) { "AGY companion session unavailable" }
-                if (session?.model != model) backend.switchModelOf(conversationId, model).getOrThrow()
-                backend.rememberChatModel(conversationId, model)
-                backend.selectConversation(conversationId)
+                safely { backend.selectConversation(conversationId) }
+                safely { backend.selectModel(model) }
                 applyCompanionEffort(backend, model, effort)
             },
             createFresh = {
@@ -621,8 +618,11 @@ class CompanionBackendFactory(context: Context) {
             exactBinding = exactBinding,
             release = { releaseBackend(backend, backendScope) },
             onResume = { conversationId ->
-                safely { backend.selectConversation(conversationId) }
-                safely { backend.selectModel(model) }
+                val session = backend.client.session(conversationId).getOrThrow().first
+                check(session != null && session.id == conversationId) { "AGY companion session unavailable" }
+                if (session.model != model) backend.switchModelOf(conversationId, model).getOrThrow()
+                backend.rememberChatModel(conversationId, model)
+                backend.selectConversation(conversationId)
                 applyCompanionEffort(backend, model, effort)
             },
             createFresh = {
