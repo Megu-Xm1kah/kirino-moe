@@ -6,6 +6,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CaptureHostTest {
+    @Test fun transientFailureRetriesOnlyOnce() = kotlinx.coroutines.runBlocking {
+        val attempts = mutableListOf<Boolean>()
+        val value = captureWithRecovery({ true }) { retry ->
+            attempts.add(retry)
+            if (!retry) throw CaptureUnavailable("blank")
+            "ready"
+        }
+        assertTrue(value == "ready" && attempts == listOf(false, true))
+    }
+
+    @Test fun changedPageAndCancellationNeverRetry() = kotlinx.coroutines.runBlocking {
+        for (error in listOf(CaptureUnavailable("stale"), kotlinx.coroutines.CancellationException("closed"))) {
+            var attempts = 0
+            val result = runCatching {
+                captureWithRecovery<Unit>({ error !is CaptureUnavailable }) { attempts++; throw error }
+            }
+            assertTrue(result.exceptionOrNull() === error && attempts == 1)
+        }
+    }
+
     @Test fun solidFramesOfAnyColorCountAsBlank() {
         for (color in listOf(0, -1, 0xFF000000.toInt(), 0xFF121212.toInt(), 0xFFFF0000.toInt())) {
             assertTrue("0x${color.toUInt().toString(16)}",
@@ -36,7 +56,7 @@ class CaptureHostTest {
         assertFalse(host.contains("pixel != -1 && pixel != 0"))
         val manager = source("ui/browser/BrowserSessionManager")
         assertTrue(manager.contains("val visibleOnScreen = tab.isVisibleOnScreen()"))
-        assertTrue(manager.contains("frame.looksBlank() && !visibleOnScreen"))
+        assertTrue(manager.contains("captureWithRecovery("))
         assertTrue(manager.contains("The WebView did not draw the page (blank frame)"))
         val mcp = source("ui/browser/mcp/BrowserMcp")
         assertTrue(mcp.contains("val visibleOnScreen = withContext(Dispatchers.Main) { tab.isVisibleOnScreen() }"))
