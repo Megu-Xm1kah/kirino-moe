@@ -162,6 +162,7 @@ type Manager struct {
 	proc      *process
 	gen       int64
 	starting  *startAttempt
+	stopping  chan struct{} // non-nil while a retired process is still exiting
 	versionMu sync.Mutex
 	logs      []string
 	version   cachedVersion
@@ -338,12 +339,25 @@ func (m *Manager) SetSkipPermissions(enabled bool) {
 		a.stale = true
 	}
 	p := m.proc
+	var marker chan struct{}
 	if p != nil {
 		m.proc = nil
+		if m.stopping == nil {
+			marker = make(chan struct{})
+			m.stopping = marker
+		}
 	}
 	m.mu.Unlock()
 	if p != nil && p.alive() {
 		m.stopProcess(p)
+	}
+	if marker != nil {
+		m.mu.Lock()
+		if m.stopping == marker {
+			m.stopping = nil
+		}
+		m.mu.Unlock()
+		close(marker)
 	}
 }
 
@@ -377,9 +391,22 @@ func (m *Manager) Ensure(ctx context.Context) (*process, error) {
 	m.reaperOnce.Do(func() { go m.reaper() })
 	m.touch()
 	m.mu.Lock()
-	if m.stopped {
-		m.mu.Unlock()
-		return nil, errors.New("agy is stopped: start it first")
+	for {
+		if m.stopped {
+			m.mu.Unlock()
+			return nil, errors.New("agy is stopped: start it first")
+		}
+		if wait := m.stopping; wait != nil {
+			m.mu.Unlock()
+			select {
+			case <-wait:
+				m.mu.Lock()
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		break
 	}
 	if a := m.starting; a != nil {
 		m.mu.Unlock()
@@ -915,7 +942,7 @@ func (m *Manager) onServerRequest(p *process, msg wireMessage) {
 func (m *Manager) onNotification(p *process, msg wireMessage) {
 	m.touch()
 	if msg.Method == "session/update" {
-		m.handleSessionUpdate(msg.Params)
+		m.handleSessionUpdateFrom(p.gen, msg.Params)
 	}
 }
 

@@ -1425,6 +1425,8 @@ func (m *Manager) PendingPermissions(id string) []Permission {
 func (m *Manager) Close(ctx context.Context, id string) error {
 	s := m.session(id)
 	if s != nil {
+		s.modeMu.Lock()
+		defer s.modeMu.Unlock()
 		s.mu.Lock()
 		busy := s.busy
 		s.mu.Unlock()
@@ -1461,6 +1463,8 @@ func (m *Manager) Close(ctx context.Context, id string) error {
 		s.forkedUnreplayed = false
 		s.mcpFP = ""
 		s.modes, s.mode = nil, ""
+		s.gen = 0
+		s.modeNotified = false
 		s.openRole = ""
 		if s.loadDone != nil {
 			close(s.loadDone)
@@ -1477,6 +1481,10 @@ func (m *Manager) Close(ctx context.Context, id string) error {
 
 // handleSessionUpdate folds one session/update notification into its session.
 func (m *Manager) handleSessionUpdate(params json.RawMessage) {
+	m.handleSessionUpdateFrom(0, params)
+}
+
+func (m *Manager) handleSessionUpdateFrom(gen int64, params json.RawMessage) {
 	var prm struct {
 		SessionID string          `json:"sessionId"`
 		Update    json.RawMessage `json:"update"`
@@ -1494,6 +1502,11 @@ func (m *Manager) handleSessionUpdate(params json.RawMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	owner := s
+	if gen != 0 && owner.gen != 0 && owner.gen != gen {
+		// A late notification from a retired process must not mutate a
+		// session now owned by a newer process.
+		return
+	}
 	if s.replay != nil {
 		s = s.replay
 	} else if s.retryReplay {

@@ -33,6 +33,7 @@ internal fun CommandsSubScreen(
     skipPermissionsSupported: Boolean = true
 ) {
     val toggle = if (skipPermissionsSupported) onSetSkipPermissions else null
+    val checked = skipPermissionsSupported && skipPermissions
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -43,7 +44,7 @@ internal fun CommandsSubScreen(
             keywords = "AGY auto approve permissions skip dangerous tools"
         ) {
             Row(
-                Modifier.fillMaxWidth().toggleRowSemantics(skipPermissions, toggle, enabled = skipPermissionsSupported),
+                Modifier.fillMaxWidth().toggleRowSemantics(checked, toggle, enabled = skipPermissionsSupported),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -55,7 +56,7 @@ internal fun CommandsSubScreen(
                 }
                 Spacer(Modifier.width(8.dp))
                 Switch(
-                    checked = skipPermissions,
+                    checked = checked,
                     onCheckedChange = toggle,
                     enabled = skipPermissionsSupported,
                     modifier = Modifier.mergedIntoRow()

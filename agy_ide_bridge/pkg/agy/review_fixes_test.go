@@ -2,6 +2,7 @@ package agy
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -216,5 +217,117 @@ func TestSetModeConcurrentCallsAreSerialized(t *testing.T) {
 	}
 	if _, mode := m.SessionModes(sess.ID); mode != "plan" && mode != "default" {
 		t.Fatalf("unexpected final mode %q", mode)
+	}
+}
+
+func TestSetSkipPermissionsWaitsForOldProcessExit(t *testing.T) {
+	m, logPath := newTestManager(t)
+	exitGate := filepath.Join(t.TempDir(), "exit")
+	t.Setenv("AGY_FAKE_EXIT_GATE", exitGate)
+	ctx := context.Background()
+	if _, err := m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old := m.liveProc()
+	if old == nil {
+		t.Fatal("agy did not start")
+	}
+	oldGen := old.gen
+	toggled := make(chan struct{})
+	go func() {
+		m.SetSkipPermissions(true)
+		close(toggled)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.mu.Lock()
+		stopping := m.stopping != nil
+		m.mu.Unlock()
+		if stopping {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("SetSkipPermissions did not mark the old process as stopping")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	type ensureResult struct {
+		p   *process
+		err error
+	}
+	ensured := make(chan ensureResult, 1)
+	go func() {
+		p, err := m.Ensure(ctx)
+		ensured <- ensureResult{p: p, err: err}
+	}()
+	select {
+	case r := <-ensured:
+		t.Fatalf("Ensure returned while the old process was still exiting: %+v, %v", r.p, r.err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if n := logCount(t, logPath, "initialize"); n != 1 {
+		t.Fatalf("initialize calls while old process was exiting = %d, want 1", n)
+	}
+	if err := os.WriteFile(exitGate, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-toggled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SetSkipPermissions did not finish")
+	}
+	var r ensureResult
+	select {
+	case r = <-ensured:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Ensure did not start after the old process exited")
+	}
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	if r.p == nil || r.p.gen == oldGen {
+		t.Fatalf("restarted process = %+v, old gen %d", r.p, oldGen)
+	}
+	if n := logCount(t, logPath, "initialize"); n != 2 {
+		t.Fatalf("initialize calls after restart = %d, want 2", n)
+	}
+}
+
+func TestStaleProcessNotificationIsIgnored(t *testing.T) {
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	s := m.sessionFor("s-1")
+	s.mu.Lock()
+	s.gen = 2
+	s.mode = "default"
+	s.modes = []modeInfo{{ID: "default", Name: "Default"}, {ID: "plan", Name: "Plan"}}
+	s.mu.Unlock()
+	params := json.RawMessage(`{"sessionId":"s-1","update":{"sessionUpdate":"current_mode_update","currentModeId":"plan"}}`)
+	m.handleSessionUpdateFrom(1, params)
+	if _, mode := m.SessionModes("s-1"); mode != "default" {
+		t.Fatalf("stale notification changed mode to %q", mode)
+	}
+	m.handleSessionUpdateFrom(2, params)
+	if _, mode := m.SessionModes("s-1"); mode != "plan" {
+		t.Fatalf("current generation notification mode = %q, want plan", mode)
+	}
+}
+
+func TestCloseResetsSessionProcessState(t *testing.T) {
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	s := m.sessionFor("s-1")
+	s.mu.Lock()
+	s.gen = 7
+	s.modeNotified = true
+	s.modes = []modeInfo{{ID: "default", Name: "Default"}}
+	s.mode = "default"
+	s.mu.Unlock()
+	if err := m.Close(context.Background(), "s-1"); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	gen, notified, modes, mode := s.gen, s.modeNotified, s.modes, s.mode
+	s.mu.Unlock()
+	if gen != 0 || notified || len(modes) != 0 || mode != "" {
+		t.Fatalf("Close left gen=%d notified=%v modes=%v mode=%q", gen, notified, modes, mode)
 	}
 }

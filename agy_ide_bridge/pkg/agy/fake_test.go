@@ -56,6 +56,15 @@ func fakeACPMain(in io.Reader, out io.Writer) {
 			s.handle(line)
 		}
 		if err != nil {
+			if gate := os.Getenv("AGY_FAKE_EXIT_GATE"); gate != "" {
+				deadline := time.Now().Add(5 * time.Second)
+				for time.Now().Before(deadline) {
+					if _, err := os.Stat(gate); err == nil {
+						break
+					}
+					time.Sleep(time.Millisecond)
+				}
+			}
 			return
 		}
 	}
