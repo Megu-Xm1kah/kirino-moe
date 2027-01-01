@@ -217,18 +217,45 @@ internal class AcpTranscript(private val id: String) {
         diffs.forEachIndexed { n, part ->
             files[part.str("path") ?: "#$n"] = part
         }
-        other.joinToString("\n") { part ->
+        val textOut = other.joinToString("\n") { part ->
             (part["content"] as? JsonObject).str("text") ?: part.str("text").orEmpty()
-        }.ifBlank { u["rawOutput"]?.toString().orEmpty() }.takeIf { it.isNotBlank() }?.let { outputs[index] = it }
-        val base = ToolCall(id = u.str("toolCallId") ?: row.id, name = u.str("kind") ?: prev?.name ?: "tool",
-            command = input.str("command") ?: u.str("title") ?: prev?.command ?: path ?: "Tool",
-            toolType = when (u.str("kind")) {
-                "edit", "delete", "move" -> ToolType.EDIT_FILE
-                "execute" -> ToolType.BASH
-                "read", "search" -> ToolType.VIEW_FILE
-                "fetch" -> ToolType.READ_URL
-                else -> prev?.toolType ?: ToolType.UNKNOWN
-            },
+        }.trim()
+        val rawOut = when (val r = u["rawOutput"]) {
+            is JsonPrimitive -> if (r.isString) r.content else r.toString()
+            null -> ""
+            else -> r.toString()
+        }.trim()
+        val partAttachments = parts.mapNotNull { (it["content"] as? JsonObject)?.attachment() }
+        val resourceUri = partAttachments.firstOrNull { !it.isImage && it.path.isNotBlank() }?.path.orEmpty()
+        textOut.ifBlank { rawOut }.ifBlank { resourceUri }.takeIf { it.isNotBlank() }?.let { outputs[index] = it }
+
+        val kind = u.str("kind")
+        val title = u.str("title").orEmpty().trim()
+        val isMcpTitle = title.startsWith("MCP Tool ", ignoreCase = true) || title.equals("MCP Tool", ignoreCase = true)
+        val mcpName = if (isMcpTitle) title.drop("MCP Tool".length).trim().ifBlank { "mcp_tool" } else null
+        val cleanTitle = when {
+            mcpName != null -> if (input != null && input.isNotEmpty()) "$mcpName\n$input" else mcpName
+            kind in listOf("read", "edit", "delete", "move") && title.startsWith("File ") -> title.removePrefix("File ").trim()
+            kind == "other" && title.startsWith("Run ") -> title.removePrefix("Run ").trim()
+            else -> title
+        }.takeIf { it.isNotBlank() }
+        val toolName = when {
+            mcpName != null -> mcpName
+            kind == "other" && title.startsWith("Run ") -> title.removePrefix("Run ").trim().ifBlank { "other" }
+            else -> kind ?: prev?.name ?: "tool"
+        }
+        val toolType = when {
+            isMcpTitle -> ToolType.MCP
+            kind in listOf("edit", "delete", "move") -> ToolType.EDIT_FILE
+            kind == "execute" -> ToolType.BASH
+            kind in listOf("read", "search") -> ToolType.VIEW_FILE
+            kind == "fetch" -> ToolType.READ_URL
+            else -> prev?.toolType ?: ToolType.UNKNOWN
+        }
+        val realImages = partAttachments.filter { it.isImage || it.mimeType?.startsWith("image/", ignoreCase = true) == true }
+        val base = ToolCall(id = u.str("toolCallId") ?: row.id, name = toolName,
+            command = input.str("command") ?: cleanTitle ?: prev?.command ?: path ?: "Tool",
+            toolType = toolType,
             status = when (u.str("status")) {
                 "completed" -> "SUCCESS"
                 "failed" -> "FAILED"
@@ -237,7 +264,7 @@ internal class AcpTranscript(private val id: String) {
             },
             stepIndex = index, filePath = path,
             output = outputs[index].orEmpty(),
-            images = parts.mapNotNull { (it["content"] as? JsonObject)?.attachment() }.ifEmpty { prev?.images.orEmpty() })
+            images = realImages.ifEmpty { prev?.images.orEmpty() })
         if (files.isEmpty()) return listOf(base)
         val cards = files.values.mapIndexed { n, diff ->
             val patch = listOfNotNull(

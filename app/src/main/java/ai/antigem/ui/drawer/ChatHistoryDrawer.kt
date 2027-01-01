@@ -3022,7 +3022,7 @@ private fun ChatHistoryItemRow(
                     // while swiping, cover the hint behind the row so only the revealed edge shows it
                     dismissState.dismissDirection != SwipeToDismissBoxValue.Settled -> Modifier.background(MaterialTheme.colorScheme.surface)
                     // a running chat glows softly in its harness color
-                    isActivelyRunning -> Modifier.background(
+                    isActivelyRunning || activeInst != null -> Modifier.background(
                         Brush.horizontalGradient(
                             listOf(harnessAccent.copy(alpha = 0.12f), harnessAccent.copy(alpha = 0.02f))
                         )
@@ -3130,14 +3130,17 @@ private fun ChatHistoryItemRow(
                         overflow = TextOverflow.Ellipsis,
                         color = if (isSubagent && isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface
                     )
-                    if (pending.isNotEmpty() || (isActivelyRunning && activeInst == null)) {
+                    if (pending.isNotEmpty() || isActivelyRunning || activeInst != null) {
                         Text(
                             text = if (pending.isNotEmpty()) L.drawer.chatHistoryDrawer.needsYou
                             else L.drawer.chatHistoryDrawer.runningChatsFilter,
                             color = if (pending.isNotEmpty()) windowColors.warning else windowColors.success,
                             fontSize = 11.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (pending.isEmpty() && activeInst != null && !preview) {
+                                Modifier.clickable { onTerminateInstance(activeInst, conv.title) }
+                            } else Modifier
                         )
                     }
                     if (subagents.isNotEmpty()) {
@@ -3235,37 +3238,6 @@ private fun ChatHistoryItemRow(
 
         Spacer(modifier = Modifier.width(4.dp))
 
-        if (activeInst != null) {
-            Surface(
-                shape = RoundedCornerShape(4.dp),
-                color = windowColors.success.copy(alpha = 0.15f),
-                border = BorderStroke(1.dp, windowColors.success.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable {
-                        if (!preview) onTerminateInstance(activeInst, conv.title)
-                    }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .background(windowColors.success, CircleShape)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = L.drawer.chatHistoryDrawer.running,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = windowColors.success
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-        }
         if (hasActions && !selectionMode) {
             Box(
                 modifier = Modifier

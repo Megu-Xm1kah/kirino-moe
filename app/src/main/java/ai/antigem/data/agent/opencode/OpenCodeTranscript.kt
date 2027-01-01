@@ -1441,6 +1441,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
             "webfetch", "fetch", "web_fetch" -> ToolType.READ_URL
             "question" -> ToolType.ASK_CHOICE
             "generate_image" -> ToolType.GENERATE_IMAGE
+            "execute" -> ToolType.MCP
             SYSTEM_TOOL -> ToolType.SYSTEM_NOTIFICATION
             else -> if (name.contains("_") && !name.startsWith("todo")) ToolType.MCP else ToolType.UNKNOWN
         }
@@ -1474,8 +1475,15 @@ class OpenCodeTranscript(var sessionId: String = "") {
                     L.agent.openCodeTranscript.todoListValueTodoscountDone(todos.count { it.str("status") == "completed" }, todos.size)
                 }
                 "skill" -> s("name", "id")
+                "execute" -> s("code", "script", "command").ifBlank { s("description") }
                 SYSTEM_TOOL -> s("description")
-                else -> input.entries.firstOrNull { it.value is JsonPrimitive }?.let { (it.value as JsonPrimitive).contentOrNull?.take(80) }.orEmpty()
+                else -> {
+                    val firstArg = input.entries.firstOrNull { it.value is JsonPrimitive }
+                        ?.let { (it.value as JsonPrimitive).contentOrNull?.take(80) }.orEmpty()
+                    if (name.contains("_") && !name.startsWith("todo")) {
+                        if (firstArg.isNotBlank()) "$name($firstArg)" else name
+                    } else firstArg
+                }
             }.ifBlank { name }
         }
 

@@ -149,4 +149,23 @@ class AcpTranscriptTest {
     fun rejectsApplicationError() {
         decodeAcpPage("""{"success":false,"error":"offline"}""")
     }
+
+    @Test fun mcpToolResourceLinkDoesNotLeakIntoImages() {
+        val transcript = AcpTranscript("chat-mcp")
+        val page = decodeAcpPage(
+            """{"success":true,"next":1,"reset":true,"events":[
+                {"seq":1,"update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","kind":"execute",
+                 "title":"MCP Tool fetch_content","status":"completed",
+                 "rawInput":{"url":"https://antigravity.google/terms"},
+                 "rawOutput":"\"file:///tmp/mcp_tool_output.txt\"",
+                 "content":[{"type":"content","content":{"type":"resource_link","name":"mcp_tool_output","uri":"file:///tmp/mcp_tool_output.txt"}}]}}
+            ]}"""
+        )
+        transcript.applyPage(page)
+        val tool = transcript.messages(false).flatMap { it.toolCalls }.single()
+        assertEquals(ai.antigem.domain.model.ToolType.MCP, tool.toolType)
+        assertEquals("fetch_content", tool.name)
+        assertEquals(emptyList<ChatAttachment>(), tool.images)
+        assertEquals("file:///tmp/mcp_tool_output.txt", tool.output.removeSurrounding("\""))
+    }
 }
