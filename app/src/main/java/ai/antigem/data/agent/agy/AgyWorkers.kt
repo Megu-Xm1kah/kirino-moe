@@ -21,8 +21,7 @@ internal fun workerStatus(id: String, status: AgyRemoteSessionStatus?, permissio
 }
 
 internal fun AgyRemotePermission.once(approve: Boolean): String {
-    val kind = if (approve) "allow_once" else "reject_once"
-    return options.firstOrNull { it.kind == kind && it.optionId.isNotBlank() }?.optionId
+    return (if (approve) allowOption() else rejectOption())?.optionId
         ?: if (approve) error("AGY did not offer one-time approval") else "cancelled"
 }
 

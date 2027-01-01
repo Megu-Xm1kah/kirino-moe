@@ -6,6 +6,24 @@ import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.QueuedMessage
 
 class AgyWorkersTest {
+    @Test fun ambiguousOrMisleadingOptionsNeverGrantAccess() {
+        val once = AgyRemotePermissionOption("x", "Run", "allow_once")
+        val persistent = AgyRemotePermissionOption("x", "Allow once", "allow_always")
+        for (options in listOf(
+            listOf(persistent),
+            listOf(once, persistent),
+            listOf(once, once.copy(optionId = "other")),
+            listOf(once.copy(optionId = " ")),
+            listOf(once.copy(optionId = "cancelled")),
+            listOf(once.copy(kind = "unknown", name = "Approve"))
+        )) {
+            val request = AgyRemotePermission(options = options)
+            assertNull(request.allowOption())
+            assertTrue(runCatching { request.once(true) }.isFailure)
+            assertEquals("cancelled", request.once(false))
+        }
+    }
+
     @Test fun existingBoxIdsRequireTheirPersistedOwner() {
         assertTrue(agyOwnerMatches(false, null, "a"))
         assertTrue(agyOwnerMatches(true, "a", "a"))
@@ -93,6 +111,19 @@ class AgyWorkersTest {
         AgyRemotePermissionOption("once", "Approve", "allow_once"),
         AgyRemotePermissionOption("deny", "Reject", "reject_once")
     ))
+
+    @Test fun pendingRequestCannotFollowTheSameKeyToAnotherSessionOrHost() {
+        val call = ai.antigem.domain.model.ToolCall(id = permission.key, command = "test")
+        val phone = ai.antigem.ui.chat.PendingToolApproval(call, "", permission)
+        val box = phone.copy(boxScope = ai.antigem.data.agent.CloudBoxScope("box", 1L))
+        assertTrue(phone.matchesAgy("child", false))
+        assertFalse(phone.matchesAgy("other", false))
+        assertFalse(phone.matchesAgy("child", true))
+        assertTrue(box.matchesAgy("child", true))
+        assertFalse(box.matchesAgy("child", false))
+        assertFalse(box.copy(toolCall = call.copy(id = "8:42")).matchesAgy("child", true))
+        assertNotEquals(box, box.copy(boxScope = ai.antigem.data.agent.CloudBoxScope("box", 2L)))
+    }
 
     @Test fun pendingWinsOverIdleSnapshot() {
         val state = workerStatus("child", session, listOf(permission))

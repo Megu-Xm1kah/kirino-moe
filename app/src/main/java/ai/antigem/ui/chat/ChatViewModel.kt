@@ -45,8 +45,14 @@ import ai.antigem.i18n.L
 
 data class PendingToolApproval(
     val toolCall: ai.antigem.domain.model.ToolCall,
-    val messageId: String
-)
+    val messageId: String,
+    val acp: ai.antigem.data.agent.agy.AgyRemotePermission? = null,
+    val boxScope: ai.antigem.data.agent.CloudBoxScope? = null
+) {
+    internal fun matchesAgy(id: String, remote: Boolean): Boolean =
+        acp != null && acp.key.isNotBlank() && acp.key == toolCall.id && id.isNotBlank() &&
+            acp.session_id == id && remote == (boxScope != null)
+}
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -693,11 +699,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val hasReceivedInitialSync = agyBackend.hasReceivedInitialSync
     val isConversationsLoading = agyBackend.isConversationsLoading
     val pendingApprovals: StateFlow<List<PendingToolApproval>> =
-        combine(routedAgyPendingApprovals, activeAgent) { pending, agent ->
-            // only Antigravity's own pending calls belong to an Antigravity chat; the other harnesses
-            // surface their permissions in their own panels (DeepSeek through their messages)
-            if (agent == AgentKind.AGY) pending else emptyList()
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, routedAgyPendingApprovals.value)
+        combine(routedAgyPendingApprovals, store.currentConversation, activeRemoteTarget) { pending, chat, remote ->
+            if (chat?.agent != AgentKind.AGY || chat.readOnly) emptyList()
+            else pending.filter { it.matchesAgy(chat.id, remote) }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun replyAgyOnce(request: PendingToolApproval, allow: Boolean) {
+        val chat = store.currentConversation.value ?: return
+        if (chat.agent != AgentKind.AGY || chat.readOnly || !request.matchesAgy(chat.id, activeRemoteTarget.value)) return
+        if (request.boxScope == null) agyBackend.replyOnce(request, allow)
+        else remoteAgyBackend.replyOnce(request, allow)
+    }
+
     val isStreaming = byAgent(routedAgyStreaming, claudeBackend.isStreaming, routedOpenCodeStreaming, routedCodexStreaming, localBackend.isStreaming, dshBackend.isStreaming)
     val availableModels = byAgent(routedAgyAvailableModels, claudeBackend.availableModels, routedOpenCodeAvailableModels, routedCodexAvailableModels, localBackend.availableModels, dshBackend.availableModels)
     val enabledModelIds = agyBackend.enabledModelIds

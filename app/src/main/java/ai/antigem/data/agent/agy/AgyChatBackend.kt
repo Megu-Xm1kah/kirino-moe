@@ -1031,7 +1031,8 @@ class AgyChatBackend(
                 stepIndex = index,
                 interactionType = "permission"
             ),
-            messageId = _messages.value.lastOrNull { it.role == MessageRole.ASSISTANT }?.id.orEmpty()
+            messageId = _messages.value.lastOrNull { it.role == MessageRole.ASSISTANT }?.id.orEmpty(),
+            acp = p
         )
     }
 
@@ -1052,20 +1053,25 @@ class AgyChatBackend(
         toolCall: ai.antigem.domain.model.ToolCall,
         allow: Boolean,
         scope: String? = null,
-        reason: String? = null
+        reason: String? = null,
+        expected: AgyRemotePermission? = null
     ): Result<Unit> {
         return runCatching {
-            val pending = client.session(chatId).getOrThrow().second.firstOrNull { it.key == toolCall.id }
-                ?: error("AGY permission is no longer pending.")
-            val option = when {
-                !allow -> pending.once(false)
-                scope != null && scope != "PERMISSION_SCOPE_ONCE" ->
-                    pending.options.firstOrNull { it.kind == "allow_always" }?.optionId
-                        ?: error("AGY did not offer persistent approval.")
-                else -> pending.options.firstOrNull { it.kind == "allow_once" }?.optionId
-                    ?: error("AGY did not offer one-time approval.")
-            }
+            require(!allow || scope == null || scope == "PERMISSION_SCOPE_ONCE")
+            val pending = client.session(chatId).getOrThrow().second.singleOrNull {
+                it.session_id == chatId && it.key.isNotBlank() && it.key == toolCall.id
+            } ?: error("AGY permission is no longer pending.")
+            if (expected != null) check(expected == pending && attached == chatId)
+            val option = pending.once(allow)
             client.permission(chatId, pending.key, option).getOrThrow()
+        }
+    }
+
+    fun replyOnce(request: PendingToolApproval, allow: Boolean) {
+        val expected = request.acp ?: return
+        if (request.boxScope != null || attached != expected.session_id || request !in pendingApprovals.value) return
+        launchOperation {
+            resolvePermissionOf(expected.session_id, request.toolCall, allow, expected = expected).getOrThrow()
         }
     }
 
@@ -1074,16 +1080,15 @@ class AgyChatBackend(
         messageId: String,
         scope: String? = null
     ) {
-        val id = attached ?: return
-        launchOperation { resolvePermissionOf(id, toolCall, true, scope).getOrThrow() }
+        if (scope != null && scope != "PERMISSION_SCOPE_ONCE") return
+        pendingApprovals.value.singleOrNull { it.toolCall === toolCall }?.let { replyOnce(it, true) }
     }
 
     override fun approveTool(toolCall: ToolCall) = approveAndExecuteTerminalTool(toolCall, "")
     override fun rejectTool(toolCall: ToolCall, reason: String?) = rejectTerminalTool(toolCall, "", reason)
 
     fun rejectTerminalTool(toolCall: ToolCall, messageId: String, reason: String? = null) {
-        val id = attached ?: return
-        launchOperation { resolvePermissionOf(id, toolCall, false, reason = reason).getOrThrow() }
+        pendingApprovals.value.singleOrNull { it.toolCall === toolCall }?.let { replyOnce(it, false) }
     }
 
     fun approveAllPendingTools(list: List<PendingToolApproval>) = list.forEach { approveTool(it.toolCall) }

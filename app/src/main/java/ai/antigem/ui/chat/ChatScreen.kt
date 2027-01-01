@@ -926,12 +926,6 @@ fun ChatScreen(
         isInitialGracePeriod = false
     }
 
-    LaunchedEffect(showSettingsDialog) {
-        if (showSettingsDialog) {
-            viewModel.loadSecurityAndProjectSettings()
-        }
-    }
-
     // a settings page another screen asked for
     var requestedSettingsSection by remember { mutableStateOf<ai.antigem.ui.settings.SettingsSection?>(null) }
     if (showSettingsDialog) {
@@ -3598,11 +3592,7 @@ fun ChatScreen(
                     } else if (isClaudeChat) {
                         ai.antigem.ui.claude.claudeApprovalItems(claudePending, viewModel.claudeBackend)
                     } else {
-                        ai.antigem.ui.agents.agyApprovalItems(
-                            pendingApprovals,
-                            onApprove = { toolCall, msgId, scope -> viewModel.approveAndExecuteTerminalTool(toolCall, msgId, scope) },
-                            onReject = { toolCall, msgId, reason -> viewModel.rejectTerminalTool(toolCall, msgId, reason) }
-                        )
+                        ai.antigem.ui.agents.agyApprovalItems(pendingApprovals, viewModel::replyAgyOnce)
                     }
                 }
                 // keep the last requests on screen while the panel animates away
@@ -3623,9 +3613,7 @@ fun ChatScreen(
                             { openCodePending.forEach { openCodeBackend.replyPermission(it.id, "once") } }
                         } else if (isClaudeChat) {
                             { claudePending.filter { it.toolName != "ExitPlanMode" }.forEach { viewModel.claudeBackend.approveToolAlways(it.toolUseId, -1) } }
-                        } else {
-                            { viewModel.approveAllPendingTools(pendingApprovals) }
-                        },
+                        } else null,
                         onDenyAll = if (dshOnScreen) {
                             { dshPendingNow.forEach { viewModel.dshBackend.deny(it.key) } }
                         } else if (isCodexChat) {
@@ -3634,9 +3622,7 @@ fun ChatScreen(
                             { openCodePending.forEach { openCodeBackend.replyPermission(it.id, "reject") } }
                         } else if (isClaudeChat) {
                             { claudePending.forEach { viewModel.claudeBackend.rejectToolById(it.toolUseId, null) } }
-                        } else {
-                            { viewModel.rejectAllPendingTools(pendingApprovals) }
-                        }
+                        } else null
                     )
                 }
 

@@ -97,6 +97,7 @@ class ApprovalItem(
     val always: List<ApprovalChoice> = emptyList(),
     val denyLabel: String = L.agents.agentApproval.deny,
     val denyPlaceholder: String = L.agents.agentApproval.tellTheAgentWhatToDo,
+    val canApprove: Boolean = true,
     val onDeny: (feedback: String?) -> Unit
 )
 
@@ -294,7 +295,7 @@ private fun ApprovalBody(item: ApprovalItem, count: Int, onAllowAll: (() -> Unit
             }
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { denying = true }, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                TextButton(onClick = { if (item.agent == AgentKind.AGY) item.onDeny(null) else denying = true }, contentPadding = PaddingValues(horizontal = 10.dp)) {
                     Icon(Icons.Outlined.Close, null, tint = windowColors.danger, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(item.denyLabel, color = windowColors.danger, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -331,7 +332,7 @@ private fun ApprovalBody(item: ApprovalItem, count: Int, onAllowAll: (() -> Unit
                     }
                     Spacer(Modifier.width(8.dp))
                 }
-                Button(
+                if (item.canApprove) Button(
                     onClick = item.primary.onClick,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = windowColors.success),

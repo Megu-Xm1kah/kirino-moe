@@ -9,21 +9,15 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.TravelExplore
-import ai.antigem.data.remote.dto.PermissionScopes
 import ai.antigem.domain.model.AgentKind
-import ai.antigem.domain.model.ToolCall
 import ai.antigem.domain.model.ToolType
 import ai.antigem.ui.chat.PendingToolApproval
 import ai.antigem.i18n.L
 
-/**
- * Antigravity's pending tool approvals as approval-panel items: allow once, always allow (conversation /
- * workspace / everywhere), or deny with a reason.
- */
+/** Only explicit, one-time ACP decisions are available here. */
 fun agyApprovalItems(
     pending: List<PendingToolApproval>,
-    onApprove: (toolCall: ToolCall, messageId: String, scope: String) -> Unit,
-    onReject: (toolCall: ToolCall, messageId: String, reason: String?) -> Unit
+    reply: (PendingToolApproval, Boolean) -> Unit
 ): List<ApprovalItem> = pending.map { approval ->
     val call = approval.toolCall
     val (icon, title) = when (call.toolType) {
@@ -37,22 +31,17 @@ fun agyApprovalItems(
         else -> Icons.Outlined.Shield to L.agents.agyApprovals.allowName(call.name)
     }
     val body = call.command.ifBlank { call.output }
-    fun scope(label: String, description: String, value: String) =
-        ApprovalChoice(label, description) { onApprove(call, approval.messageId, value) }
+    val request = requireNotNull(approval.acp)
     ApprovalItem(
-        key = call.id,
+        key = "${approval.boxScope}:${request.session_id}:${request.key}",
         agent = AgentKind.AGY,
         icon = icon,
         title = title,
         subtitle = call.name,
         preview = if (call.toolType == ToolType.BASH) "$ $body" else body,
-        primary = ApprovalChoice(L.common.allow) { onApprove(call, approval.messageId, PermissionScopes.ONCE) },
-        always = listOf(
-            scope(L.agents.agyApprovals.forThisConversation, L.agents.agyApprovals.dontAskAgainInThisChat, PermissionScopes.CONVERSATION),
-            scope(L.agents.agyApprovals.inThisWorkspace, L.agents.agyApprovals.dontAskAgainInThisProject, PermissionScopes.PROJECT),
-            scope(L.agents.agyApprovals.everywhere, L.agents.agyApprovals.dontAskAgainAnywhere, PermissionScopes.GLOBAL)
-        ),
-        denyPlaceholder = L.agents.agyApprovals.tellAntigravityWhatToDoInstead,
-        onDeny = { onReject(call, approval.messageId, it) }
+        primary = ApprovalChoice(L.agents.agyApprovals.allowOnce) { reply(approval, true) },
+        canApprove = request.allowOption() != null,
+        denyLabel = if (request.rejectOption() == null) L.common.cancel else L.agents.agentApproval.deny,
+        onDeny = { reply(approval, false) }
     )
 }

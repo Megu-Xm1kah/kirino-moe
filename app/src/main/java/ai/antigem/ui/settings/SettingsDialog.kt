@@ -143,7 +143,7 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     BACKUPS({ L.settings.dialog.backupsRestore }, { L.settings.dialog.backUpTheLinuxEnvironmentAgent }),
     DATA_PROTECTION({ L.settings.dialog.dataLossProtection }, { L.settings.dialog.uninstallShieldAppInfoClearData }),
     PROJECT_CHECKPOINTS({ L.settings.dialog.projectCheckpoints }, { L.settings.dialog.goBackToBeforeAnyChat }),
-    COMMANDS({ L.settings.dialog.commandsPermissions }, { L.settings.dialog.autoRunPolicySandboxModeAnd }),
+    COMMANDS({ L.settings.dialog.commandsPermissions }, { L.settings.dialog.acpPermissionsHint }),
     ANTIGRAVITY({ L.common.antigravity }, { L.settings.dialog.accountCliMcpServersSkillsPlugins }),
     AGY_CLI({ L.common.accountCli }, { L.settings.dialog.googleSignInAgyVersionAnd }),
     AGY_CLOUD({ L.settings.dialog.cloudAgents }, { L.settings.dialog.antigravityChatsOnAGoogleCloud }),
@@ -761,34 +761,7 @@ internal fun SettingsDialog(
                         cardBorder = cardBorder
                     )
 
-                    SettingsSection.COMMANDS -> CommandsSubScreen(
-                        commandAutoExecutionPolicy = deps.commandAutoExecutionPolicy,
-                        commandSandboxEnabled = deps.commandSandboxEnabled,
-                        requireApprovalForFileEdits = deps.requireApprovalForFileEdits,
-                        defaultApprovalScope = deps.defaultApprovalScope,
-                        globalSecuritySettings = deps.globalSecuritySettings,
-                        globalSettingsError = deps.globalSettingsError,
-                        isGlobalSettingsLoading = deps.isGlobalSettingsLoading,
-                        projectsList = deps.projectsList,
-                        isProjectsLoading = deps.isProjectsLoading,
-                        cardBg = cardBg,
-                        cardBorder = cardBorder,
-                        onSetGlobalArtifactReviewMode = deps.onSetGlobalArtifactReviewMode,
-                        onSetGlobalSecurityPreset = deps.onSetGlobalSecurityPreset,
-                        onSetGlobalCustomTerminalPolicy = deps.onSetGlobalCustomTerminalPolicy,
-                        onSetGlobalCustomFileAccessPolicy = deps.onSetGlobalCustomFileAccessPolicy,
-                        onSetGlobalTerminalSandbox = deps.onSetGlobalTerminalSandbox,
-                        onSetProjectInheritGlobal = deps.onSetProjectInheritGlobal,
-                        onSetProjectPreset = deps.onSetProjectPreset,
-                        onRefreshSecurityAndProjects = deps.onRefreshSecurityAndProjects,
-                        onSetCommandAutoExecutionPolicy = deps.onSetCommandAutoExecutionPolicy,
-                        onSetCommandSandboxEnabled = deps.onSetCommandSandboxEnabled,
-                        onSetRequireApprovalForFileEdits = deps.onSetRequireApprovalForFileEdits,
-                        onSetDefaultApprovalScope = deps.onSetDefaultApprovalScope,
-                        onAddPermissionRule = deps.onAddPermissionRule,
-                        onRemovePermissionRule = deps.onRemovePermissionRule,
-                        onChangePermissionRuleDecision = deps.onChangePermissionRuleDecision
-                    )
+                    SettingsSection.COMMANDS -> CommandsSubScreen(deps.agyPending, deps.onAgyReply)
 
                     SettingsSection.DIAGNOSTICS -> DiagnosticsSubScreen(
                         isFloatingDiagnosticsEnabled = deps.isFloatingDiagnosticsEnabled,
@@ -827,7 +800,6 @@ internal fun SettingsDialog(
                         mcpServers = deps.mcpServers,
                         allSkills = deps.allSkills,
                         installedPlugins = deps.installedPlugins,
-                        commandAutoExecutionPolicy = deps.commandAutoExecutionPolicy,
                         cardBg = cardBg,
                         onNavigate = { openSection(it) }
                     )
@@ -2002,7 +1974,6 @@ private fun AntigravitySettingsMenu(
     mcpServers: List<ai.antigem.domain.model.McpServerState>,
     allSkills: List<ai.antigem.data.remote.dto.SkillDefinitionDto>,
     installedPlugins: List<ai.antigem.data.remote.dto.InstalledPluginDto>,
-    commandAutoExecutionPolicy: String,
     cardBg: Color,
     onNavigate: (SettingsSection) -> Unit
 ) {
@@ -2012,11 +1983,6 @@ private fun AntigravitySettingsMenu(
         mcpServers.isEmpty() -> L.settings.dialog.none to null
         activeMcp > 0 -> L.settings.dialog.countActive(activeMcp) to c.success
         else -> L.settings.dialog.allOff to c.warning
-    }
-    val (policyValue, policyColor) = when {
-        commandAutoExecutionPolicy.contains("EAGER", ignoreCase = true) -> L.settings.dialog.autoRun to c.success
-        commandAutoExecutionPolicy.contains("AUTO", ignoreCase = true) -> L.settings.dialog.smartSafety to c.accentTeal
-        else -> L.common.askFirst to c.warning
     }
     // the CLI row shows the installed version (like Claude Code's Account & CLI row)
     val cli by ai.antigem.data.remote.BridgeInfo.agyCli.collectAsState()
@@ -2057,7 +2023,7 @@ private fun AntigravitySettingsMenu(
                     SettingsRowItem(Icons.Outlined.Hub, c.info, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) },
                     SettingsRowItem(Icons.Outlined.AutoAwesome, c.accentAlt, SettingsSection.SKILLS_PLUGINS.title,
                         L.settings.dialog.allskillscountSkills(allSkills.size, installedPlugins.size)) { onNavigate(SettingsSection.SKILLS_PLUGINS) },
-                    SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) }
+                    SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, "ACP", c.info) { onNavigate(SettingsSection.COMMANDS) }
                 )
             )
         )

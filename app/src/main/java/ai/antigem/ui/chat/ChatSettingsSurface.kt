@@ -41,10 +41,8 @@ internal fun ChatSettingsSurface(
     val chatHeaderItems by vm.chatHeaderItems.collectAsState()
     val chatHeaderHidden by vm.chatHeaderHidden.collectAsState()
     val chatHeaderLabels by vm.chatHeaderLabels.collectAsState()
-    val commandAutoExecutionPolicy by vm.commandAutoExecutionPolicy.collectAsState(initial = "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER")
-    val commandSandboxEnabled by vm.commandSandboxEnabled.collectAsState(initial = false)
+    val agyPending by vm.pendingApprovals.collectAsState()
     val contextWindowLimit by vm.contextWindowLimit.collectAsState()
-    val defaultApprovalScope by vm.defaultApprovalScope.collectAsState(initial = "PERMISSION_SCOPE_ONCE")
     val deletingPluginId by vm.deletingPluginId.collectAsState()
     val enabledAgents by vm.enabledAgents.collectAsState()
     val enabledModelIds by vm.enabledModelIds.collectAsState()
@@ -55,8 +53,6 @@ internal fun ChatSettingsSurface(
     val floatingSwitcherItems by vm.floatingSwitcherItems.collectAsState()
     val switcherDocked by vm.switcherDocked.collectAsState()
     val floatingSwitcherOrientation by vm.floatingSwitcherOrientation.collectAsState()
-    val globalSecuritySettings by vm.globalSecuritySettings.collectAsState()
-    val globalSettingsError by vm.globalSettingsError.collectAsState()
     val googlePluginsCatalog by vm.googlePluginsCatalog.collectAsState()
     val groupConsecutiveTools by vm.groupConsecutiveTools.collectAsState()
     val groupAgentSteps by vm.groupAgentSteps.collectAsState()
@@ -69,7 +65,6 @@ internal fun ChatSettingsSurface(
     val isDevModeEnabled by vm.isDevModeEnabled.collectAsState()
     val isFloatingDiagnosticsEnabled by vm.isFloatingDiagnosticsEnabled.collectAsState()
     val isFloatingNetworkInspectorEnabled by vm.isFloatingNetworkInspectorEnabled.collectAsState()
-    val isGlobalSettingsLoading by vm.isGlobalSettingsLoading.collectAsState()
     val isGooglePluginsLoading by vm.isGooglePluginsLoading.collectAsState()
     val isInstalledPluginsLoading by vm.isInstalledPluginsLoading.collectAsState()
     val isLocalToolsEnabled by vm.isLocalToolsEnabled.collectAsState(initial = false)
@@ -77,7 +72,6 @@ internal fun ChatSettingsSurface(
     val isMcpLoading by vm.isMcpLoading.collectAsState()
     val isMcpRefreshing by vm.isMcpRefreshing.collectAsState()
     val isNetworkInspectorEnabled by vm.isNetworkInspectorEnabled.collectAsState()
-    val isProjectsLoading by vm.isProjectsLoading.collectAsState()
     val isSkillsLoading by vm.isSkillsLoading.collectAsState()
     val mcpErrorMessage by vm.mcpErrorMessage.collectAsState()
     val mcpServers by vm.mcpServers.collectAsState()
@@ -85,10 +79,8 @@ internal fun ChatSettingsSurface(
     val pluginActionErrorMessage by vm.pluginActionErrorMessage.collectAsState()
     val pluginActionStatusMessage by vm.pluginActionStatusMessage.collectAsState()
     val projectId by vm.projectId.collectAsState()
-    val projectsList by vm.projectsList.collectAsState()
     val quotas by vm.quotas.collectAsState()
     val refreshingMcpServer by vm.refreshingMcpServer.collectAsState()
-    val requireApprovalForFileEdits by vm.requireApprovalForFileEdits.collectAsState(initial = false)
     val showMessageStats by vm.showMessageStats.collectAsState()
     val skillsFilterScope by vm.skillsFilterScope.collectAsState()
     val sshHost by vm.termuxSshHost.collectAsState(initial = "127.0.0.1")
@@ -229,30 +221,8 @@ internal fun ChatSettingsSurface(
                     onSetChatHeaderHidden = { vm.setChatHeaderHidden(it) },
                     chatHeaderLabels = chatHeaderLabels,
                     onSetChatHeaderLabels = { vm.setChatHeaderLabels(it) },
-                    commandAutoExecutionPolicy = commandAutoExecutionPolicy,
-                    commandSandboxEnabled = commandSandboxEnabled,
-                    requireApprovalForFileEdits = requireApprovalForFileEdits,
-                    defaultApprovalScope = defaultApprovalScope,
-                    globalSecuritySettings = globalSecuritySettings,
-                    globalSettingsError = globalSettingsError,
-                    isGlobalSettingsLoading = isGlobalSettingsLoading,
-                    projectsList = projectsList,
-                    isProjectsLoading = isProjectsLoading,
-                    onSetGlobalArtifactReviewMode = { vm.updateGlobalArtifactReviewMode(it) },
-                    onSetGlobalSecurityPreset = { autoExec, fileAccess -> vm.updateGlobalSecurityPreset(autoExec, fileAccess) },
-                    onSetGlobalCustomTerminalPolicy = { vm.updateGlobalCustomTerminalPolicy(it) },
-                    onSetGlobalCustomFileAccessPolicy = { vm.updateGlobalCustomFileAccessPolicy(it) },
-                    onSetGlobalTerminalSandbox = { vm.updateGlobalTerminalSandbox(it) },
-                    onSetProjectInheritGlobal = { vm.setProjectInheritGlobal(it) },
-                    onSetProjectPreset = { proj, autoExec, fileAccess -> vm.updateProjectPreset(proj, autoExec, fileAccess) },
-                    onRefreshSecurityAndProjects = { vm.loadSecurityAndProjectSettings() },
-                    onSetCommandAutoExecutionPolicy = { vm.setCommandAutoExecutionPolicy(it) },
-                    onSetCommandSandboxEnabled = { vm.setCommandSandboxEnabled(it) },
-                    onSetRequireApprovalForFileEdits = { vm.setRequireApprovalForFileEdits(it) },
-                    onSetDefaultApprovalScope = { vm.setDefaultApprovalScope(it) },
-                    onAddPermissionRule = { action, pattern, decision -> vm.addGlobalPermissionGrant(action, pattern, decision) },
-                    onRemovePermissionRule = { rawRule -> vm.removeGlobalPermissionGrant(rawRule) },
-                    onChangePermissionRuleDecision = { rawRule, newDecision -> vm.changeGlobalPermissionGrantDecision(rawRule, newDecision) },
+                    agyPending = agyPending,
+                    onAgyReply = vm::replyAgyOnce,
                     groupConsecutiveTools = groupConsecutiveTools,
                     onToggleGroupConsecutiveTools = { vm.setGroupConsecutiveTools(it) },
                     groupAgentSteps = groupAgentSteps,

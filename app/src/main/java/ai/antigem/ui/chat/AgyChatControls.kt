@@ -16,14 +16,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.DataUsage
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Tune
 import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -33,7 +30,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,17 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
 import ai.antigem.i18n.L
 import ai.antigem.theme.LocalWindowColors
-import ai.antigem.theme.ThemeColors
 import ai.antigem.ui.claude.ClaudePickerSheet
 import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.PickerOption
@@ -65,57 +58,6 @@ import ai.antigem.ui.components.rememberHarnessContext
 import ai.antigem.ui.components.ContextDisplay
 import ai.antigem.ui.components.HarnessContext
 import exa.language_server_pb.ContextWindowUsage
-
-/** Antigravity's command permission presets, as Settings → Commands & Permissions sets them. */
-private enum class AgyPreset { DEFAULT, FULL_MACHINE, TURBO, CUSTOM }
-
-private fun presetOf(s: AgyHubClient.GlobalUserSettings): AgyPreset {
-    val exec = s.autoExecutionPolicy
-    val files = s.nonWorkspaceFileAccessPolicy
-    return when {
-        exec.contains("OFF", ignoreCase = true) && files.contains("ASK", ignoreCase = true) -> AgyPreset.DEFAULT
-        exec.contains("OFF", ignoreCase = true) && files.contains("ALLOW", ignoreCase = true) -> AgyPreset.FULL_MACHINE
-        exec.contains("EAGER", ignoreCase = true) && files.contains("ALLOW", ignoreCase = true) -> AgyPreset.TURBO
-        else -> AgyPreset.CUSTOM
-    }
-}
-
-private fun presetLabel(p: AgyPreset): String = when (p) {
-    AgyPreset.DEFAULT -> L.common.default
-    AgyPreset.FULL_MACHINE -> L.chat.agyChatControls.fullMachine
-    AgyPreset.TURBO -> L.chat.agyChatControls.turbo
-    AgyPreset.CUSTOM -> L.settings.dialog.custom
-}
-
-private fun presetDescription(p: AgyPreset): String = when (p) {
-    AgyPreset.DEFAULT -> L.settings.dialog.terminalCommandsRequireConfirmationFiles
-    AgyPreset.FULL_MACHINE -> L.settings.dialog.terminalCommandsRequireConfirmationFull
-    AgyPreset.TURBO -> L.settings.dialog.fullAutoRunTerminalCommandsExecute
-    AgyPreset.CUSTOM -> L.settings.dialog.configureTerminalCommandExecutionAnd
-}
-
-private fun presetIcon(p: AgyPreset): ImageVector = when (p) {
-    AgyPreset.DEFAULT -> Icons.Outlined.Shield
-    AgyPreset.FULL_MACHINE -> Icons.Outlined.FolderOpen
-    AgyPreset.TURBO -> Icons.Outlined.Bolt
-    AgyPreset.CUSTOM -> Icons.Outlined.Tune
-}
-
-// the colours of the presets' badges in Settings
-private fun presetColor(p: AgyPreset, colors: ThemeColors): Color = when (p) {
-    AgyPreset.DEFAULT -> colors.accentTeal
-    AgyPreset.FULL_MACHINE -> colors.warning
-    AgyPreset.TURBO -> colors.success
-    AgyPreset.CUSTOM -> colors.accentAlt
-}
-
-/** (auto-execution policy, file access policy) of a preset, the values Settings writes. */
-private fun presetValues(p: AgyPreset): Pair<String, String>? = when (p) {
-    AgyPreset.DEFAULT -> "CASCADE_COMMANDS_AUTO_EXECUTION_OFF" to "AGENT_SETTING_POLICY_ASK"
-    AgyPreset.FULL_MACHINE -> "CASCADE_COMMANDS_AUTO_EXECUTION_OFF" to "AGENT_SETTING_POLICY_ALLOW"
-    AgyPreset.TURBO -> "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER" to "AGENT_SETTING_POLICY_ALLOW"
-    AgyPreset.CUSTOM -> null
-}
 
 // thinking levels low to high; one the app doesn't know goes last
 private fun levelRank(m: AiModel): Int = when (m.levelKey.lowercase()) {
@@ -134,16 +76,7 @@ private fun tokens(n: Int): String = when {
     else -> n.toString()
 }
 
-/**
- * Antigravity chat controls above the input, like Claude Code's strip: the command permission preset, the model's
- * thinking level and the context window. Each chip shows what the hub reported, and one it has not reported yet is
- * left out: the preset once the hub's settings are read, the level only for a model the hub groups by level (Gemini 4
- * Hydrogen: Low … Extra High), the context once the chat has a reading.
- *
- * [isCloud]: a cloud chat runs in Google's cloud, where the hub's command presets don't apply (no preset chip).
- * [hubOnline]: the hub answers; the presets are read once it does.
- * [onCompact]: sends `/compact` (null when the hub has no such command or the chat is busy).
- */
+/** AGY session permissions, model level and context usage. */
 @Composable
 fun AgyControlsStrip(
     viewModel: ChatViewModel,
@@ -154,24 +87,12 @@ fun AgyControlsStrip(
     modifier: Modifier = Modifier
 ) {
     val windowColors = LocalWindowColors.current
-    val security by viewModel.globalSecuritySettings.collectAsState()
-    val projects by viewModel.projectsList.collectAsState()
+    val pending by viewModel.pendingApprovals.collectAsState()
     val models by viewModel.enabledModels.collectAsState()
     val selectedId by viewModel.selectedModelId.collectAsState()
     val remote by viewModel.activeRemoteTarget.collectAsState()
     val window = rememberAgyContext(viewModel)
-    // the presets are the hub's settings: read here once the hub answers (the Settings page reads them again when it
-    // opens). A hub that just started can miss the first read, so it is tried a few times.
     val studio = LocalStudioReadOnly.current
-    if (!studio && ai.antigem.data.agent.agy.AgyHubFeatures.available) LaunchedEffect(hubOnline) {
-        if (!hubOnline) return@LaunchedEffect
-        repeat(3) {
-            if (viewModel.globalSecuritySettings.value != null) return@LaunchedEffect
-            viewModel.loadSecurityAndProjectSettings()
-            kotlinx.coroutines.delay(10_000)
-        }
-    }
-    var presetSheet by remember { mutableStateOf(false) }
     var levelSheet by remember { mutableStateOf(false) }
     var contextDialog by remember { mutableStateOf(false) }
     var browserDialog by remember { mutableStateOf(false) }
@@ -181,7 +102,6 @@ fun AgyControlsStrip(
     val levels = remember(models, model?.groupKey) {
         model?.groupKey?.takeIf { it.isNotBlank() }?.let { g -> models.filter { it.groupKey == g }.sortedBy(::levelRank) }.orEmpty()
     }
-    val preset = if (isCloud) null else security?.let(::presetOf)
     val usage = window.live
     // the chosen model's own limit: switching models changes it at once (the hub's reading follows with the next reply)
     val maxTokens = model?.contextLimit?.takeIf { !remote && it > 0 } ?: usage?.max_context_tokens ?: 0
@@ -209,13 +129,13 @@ fun AgyControlsStrip(
             }
         }
         if (contextFirst) usageChip()
-        preset?.let { p ->
+        if (!studio) {
             ControlChip(
-                text = presetLabel(p),
-                icon = presetIcon(p),
-                color = presetColor(p, windowColors),
-                highlighted = p != AgyPreset.DEFAULT,
-                onClick = { presetSheet = true }
+                text = if (pending.isEmpty()) L.common.permissions else "${L.common.permissions} (${pending.size})",
+                icon = Icons.Outlined.Shield,
+                color = if (pending.isEmpty()) windowColors.accentTeal else windowColors.warning,
+                highlighted = pending.isNotEmpty(),
+                onClick = onOpenPermissionSettings
             )
         }
         if (model != null && levels.size > 1) {
@@ -236,33 +156,6 @@ fun AgyControlsStrip(
                     text = { Text(L.chat.agyChatControls.browser) },
                     onClick = { showMore = false; browserDialog = true }
                 )
-            }
-        }
-    }
-
-    if (presetSheet) {
-        val current = preset ?: AgyPreset.DEFAULT
-        ClaudePickerSheet(L.settings.dialog.commandsPermissions, L.chat.agyChatControls.commandsAndFilesOutsideTheProject, { presetSheet = false }, agent = AgentKind.AGY) {
-            listOf(AgyPreset.DEFAULT, AgyPreset.FULL_MACHINE, AgyPreset.TURBO, AgyPreset.CUSTOM).forEach { p ->
-                PickerOption(
-                    title = presetLabel(p),
-                    description = presetDescription(p),
-                    color = presetColor(p, windowColors),
-                    selected = p == current,
-                    icon = presetIcon(p),
-                    onClick = {
-                        presetSheet = false
-                        val values = presetValues(p)
-                        if (values != null) viewModel.updateGlobalSecurityPreset(values.first, values.second) else onOpenPermissionSettings()
-                    }
-                )
-            }
-            // the presets are the hub's own settings: every Antigravity chat follows them, a project with its own wins
-            val note = if (projects.any { !it.isInheritingGlobal }) L.chat.agyChatControls.forEveryAntigravityChatProjectsWith else L.chat.agyChatControls.forEveryAntigravityChat
-            Row(Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.Top) {
-                Icon(Icons.Outlined.Info, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(note, fontSize = 11.5.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
             }
         }
     }

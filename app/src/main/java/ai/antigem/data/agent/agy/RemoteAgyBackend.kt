@@ -131,17 +131,14 @@ data class AgyRemotePermission(
     val title: String = "",
     val options: List<AgyRemotePermissionOption> = emptyList()
 ) {
-    /** The option to allow the request once (the first allow option otherwise). */
-    fun allowOption(): AgyRemotePermissionOption? =
-        options.firstOrNull { it.kind == "allow_once" }
-            ?: options.firstOrNull { it.kind.startsWith("allow") }
-            ?: options.firstOrNull { it.name.contains("allow", true) || it.name.contains("approve", true) || it.name.equals("yes", true) }
+    private fun singleOption(kind: String): AgyRemotePermissionOption? =
+        options.singleOrNull { it.kind == kind }?.takeIf { option ->
+            option.optionId.isNotBlank() && option.optionId != "cancelled" &&
+                options.count { it.optionId == option.optionId } == 1
+        }
 
-    /** The option to reject the request (the bridge's "cancelled" when it offers none). */
-    fun rejectOption(): AgyRemotePermissionOption? =
-        options.firstOrNull { it.kind == "reject_once" }
-            ?: options.firstOrNull { it.kind.startsWith("reject") }
-            ?: options.firstOrNull { it.name.contains("reject", true) || it.name.contains("deny", true) || it.name.equals("no", true) }
+    fun allowOption() = singleOption("allow_once")
+    fun rejectOption() = singleOption("reject_once")
 }
 
 /** One transcript entry (`GET /api/agy/sessions/{id}/messages`): text only. */
@@ -1423,7 +1420,9 @@ class RemoteAgyBackend(
                 stepIndex = index,
                 interactionType = "permission"
             ),
-            messageId = _messages.value.lastOrNull { it.role == MessageRole.ASSISTANT }?.id.orEmpty()
+            messageId = _messages.value.lastOrNull { it.role == MessageRole.ASSISTANT }?.id.orEmpty(),
+            acp = p,
+            boxScope = attachedScope
         )
     }
 
@@ -1559,21 +1558,22 @@ class RemoteAgyBackend(
 
     // ------------------------------------------------------------------ permissions
 
-    /** Answers the permission with an allow option ([scope] only picks allow-once vs allow-always). */
     fun approve(toolCall: ToolCall, scope: String? = null) {
-        val perm = _permissions.value.firstOrNull { it.key == toolCall.id } ?: return
-        val always = scope != null && scope != "PERMISSION_SCOPE_ONCE"
-        val option = perm.options.firstOrNull { it.kind == if (always) "allow_always" else "allow_once" }
-        if (option == null || option.optionId.isBlank()) {
-            store.conversationError.value = "AGY did not offer this approval scope."
-            return
-        }
-        answerPermission(perm, option.optionId)
+        if (scope != null && scope != "PERMISSION_SCOPE_ONCE") return
+        val request = pendingApprovals.value.singleOrNull { it.toolCall === toolCall } ?: return
+        replyOnce(request, true)
     }
 
     fun reject(toolCall: ToolCall, reason: String? = null) {
-        val perm = _permissions.value.firstOrNull { it.key == toolCall.id } ?: return
-        answerPermission(perm, perm.once(false))
+        val request = pendingApprovals.value.singleOrNull { it.toolCall === toolCall } ?: return
+        replyOnce(request, false)
+    }
+
+    fun replyOnce(request: PendingToolApproval, allow: Boolean) {
+        val perm = request.acp ?: return
+        if (request.boxScope == null || request.boxScope != attachedScope || request !in pendingApprovals.value) return
+        if (allow && perm.allowOption() == null) return
+        answerPermission(perm, perm.once(allow))
     }
 
     private val answering = java.util.concurrent.ConcurrentHashMap.newKeySet<Triple<String, String, String>>()
