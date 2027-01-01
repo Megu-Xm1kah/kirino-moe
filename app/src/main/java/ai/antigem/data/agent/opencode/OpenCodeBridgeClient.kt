@@ -428,7 +428,7 @@ class OpenCodeBridgeClient(
                 val schemaElement = tool["inputSchema"]
                 val schema = when (schemaElement) {
                     null, is JsonNull -> "{}"
-                    is kotlinx.serialization.json.JsonPrimitive -> tool.str("inputSchema") ?: "{}"
+                    is kotlinx.serialization.json.JsonPrimitive -> tool.str("inputSchema")?.takeIf { it.isNotBlank() } ?: "{}"
                     else -> schemaElement.toString()
                 }
                 McpToolInfo(name = name, description = tool.str("description").orEmpty(), inputSchema = schema)

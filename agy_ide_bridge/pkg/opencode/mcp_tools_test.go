@@ -43,6 +43,7 @@ func createOpenCodeToolsDB(t *testing.T, home string, key, value string) {
 }
 
 func TestOpenCodeMcpToolsReadsSQLiteCache(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
 	home := t.TempDir()
 	m := NewManager(home, home, "")
 	config := json.RawMessage(`{"type":"remote","url":"https://example.com/mcp","headers":{"X-Api-Key":"test"}}`)
@@ -83,6 +84,7 @@ func TestOpenCodeMcpToolsReadsSQLiteCache(t *testing.T) {
 }
 
 func TestOpenCodeMcpToolsToleratesMissingAndMalformedDatabase(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
 	home := t.TempDir()
 	m := NewManager(home, home, "")
 	config := json.RawMessage(`{"type":"local","command":["/bin/echo","hi"]}`)
@@ -171,5 +173,58 @@ func TestParseOpenCodeConfigServersMergesLayers(t *testing.T) {
 	}
 	if string(servers["antigem_team"]) != `{"type":"local","command":["/bin/echo"]}` {
 		t.Fatalf("antigem_team = %s", servers["antigem_team"])
+	}
+}
+
+func TestOpenCodeDBPathAndXDG(t *testing.T) {
+	home := t.TempDir()
+	xdg := t.TempDir()
+	m := NewManager(home, home, "")
+
+	// Empty XDG_DATA_HOME falls back to HomeDir/.local/share/opencode/opencode.db.
+	t.Setenv("XDG_DATA_HOME", "")
+	wantFallback := filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+	if got := m.openCodeDBPath(); got != wantFallback {
+		t.Fatalf("fallback dbPath = %q, want %q", got, wantFallback)
+	}
+
+	// Non-empty XDG_DATA_HOME overrides HomeDir and is used by mcpTools().
+	t.Setenv("XDG_DATA_HOME", xdg)
+	wantXDG := filepath.Join(xdg, "opencode", "opencode.db")
+	if got := m.openCodeDBPath(); got != wantXDG {
+		t.Fatalf("XDG dbPath = %q, want %q", got, wantXDG)
+	}
+
+	config := json.RawMessage(`{"type":"remote","url":"https://example.com/mcp"}`)
+	if err := os.MkdirAll(filepath.Dir(m.configPath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.configPath(), []byte(`{"mcp":{"servers":{"xdg_srv":`+string(config)+`}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	key, ok := openCodeMcpToolsKey(config)
+	if !ok {
+		t.Fatal("could not compute key")
+	}
+	if err := os.MkdirAll(filepath.Dir(wantXDG), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", wantXDG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO kv (key, value) VALUES (?, ?)`, key, `{"tools":[{"name":"ping","description":"P","inputSchema":{}}]}`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+
+	got := m.mcpTools()
+	if len(got["xdg_srv"]) != 1 || got["xdg_srv"][0].Name != "ping" {
+		t.Fatalf("XDG mcpTools = %+v", got)
 	}
 }

@@ -405,7 +405,7 @@ fun CodexMcpPage(backend: CodexChatBackend) {
                                             tint = windowColors.info
                                         )
                                         Text(
-                                            text = L.settings.dialog.headersValue(headers?.keys?.joinToString(", ").orEmpty()),
+                                            text = L.settings.dialog.headersValue(headers.keys.joinToString(", ")),
                                             fontSize = 11.sp,
                                             fontFamily = FontFamily.Monospace,
                                             color = windowColors.info
