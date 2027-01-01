@@ -2715,6 +2715,13 @@ private fun subtreeHasActiveChat(
 
 private const val MAX_RAIL_DEPTH = 4
 
+internal fun visibleHistoryGuides(guides: List<Boolean>): List<Boolean> {
+    if (guides.size <= MAX_RAIL_DEPTH) return guides
+    // Deeper branches share the last rail until every folded ancestor ends.
+    val shared = MAX_RAIL_DEPTH - 1
+    return guides.take(shared) + guides.subList(shared, guides.size).any { it }
+}
+
 internal fun historyIndent(level: Int) =
     if (level == 0) 0.dp else (12 + level.coerceAtMost(MAX_RAIL_DEPTH) * 21).dp
 
@@ -2731,8 +2738,7 @@ private fun Modifier.historyRails(
     val mid = size.height / 2f
     val stroke = 1.dp.toPx()
     fun axis(level: Int) = x(historyIndent(level) + if (level == 0) 18.dp else 16.dp)
-    // Keep the nearest ancestors when deeper branches share the same indentation.
-    val visibleGuides = guides.takeLast(MAX_RAIL_DEPTH)
+    val visibleGuides = visibleHistoryGuides(guides)
     visibleGuides.forEachIndexed { level, continues ->
         val last = level == visibleGuides.lastIndex
         if (continues || last) {
