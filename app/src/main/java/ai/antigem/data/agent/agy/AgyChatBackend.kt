@@ -899,10 +899,7 @@ class AgyChatBackend(
         if (sending?.id == row.id || queue.state.value.any { it.matches(host, row.id) } ||
             !_isStreaming.compareAndSet(false, true)) {
             if (row.id.startsWith("draft-") || attached != row.id) return false
-            val entry = QueuedMessage(UUID.randomUUID().toString(), content, attachments.size, canSendNow = false)
-            val item = AgyQueue.Item(host, row.id, entry, attachments.toList())
-            queue.enqueue(item)
-            pollQueued(item)
+            enqueuePrompt(host, row.id, content, attachments)
             return true
         }
         val model = selectedModelId.value
@@ -1117,6 +1114,23 @@ class AgyChatBackend(
     override fun compact() = unsupported("Manual compaction")
     override fun compactNow() = compact()
     private val queue = AgyQueue()
+    internal fun hasQueued(host: String, id: String) = queue.state.value.any { it.matches(host, id) }
+
+    internal fun queueWorker(host: String, id: String, text: String, files: List<ChatAttachment>): String {
+        backendScope.coroutineContext.ensureActive()
+        check(host == AuthPreferences.currentBridgeHttpUrl && id.isNotBlank() &&
+            !id.startsWith("draft-") && !isSavedHistory(id)) { "AGY queue requires a writable session on the same host" }
+        return enqueuePrompt(host, id, text, files)
+    }
+
+    private fun enqueuePrompt(host: String, id: String, text: String, files: List<ChatAttachment>): String {
+        val entry = QueuedMessage(UUID.randomUUID().toString(), text, files.size, canSendNow = false)
+        val item = AgyQueue.Item(host, id, entry, files.toList())
+        queue.enqueue(item)
+        pollQueued(item)
+        return entry.id
+    }
+
     override val queuedMessages = combine(queue.state, currentConversation) { items, chat ->
         items.filter { chat != null && it.matches(AuthPreferences.currentBridgeHttpUrl, chat.id) }.mapIndexed { index, item ->
             item.entry.copy(canSendNow = index == 0 && item.phase == AgyQueue.Phase.HELD,

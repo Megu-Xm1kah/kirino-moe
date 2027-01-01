@@ -172,6 +172,8 @@ object JarvisDriver {
         id: String,
         text: String,
         attachments: List<ChatAttachment>? = null,
+        onAgyQueued: ((String) -> Unit)? = null,
+        expectsCallback: Boolean = false,
         beforeSend: (suspend (AgentChatBackend) -> Unit)? = null
     ): Result<Unit> = runCatching {
         val agent = agentOf(id)
@@ -225,7 +227,7 @@ object JarvisDriver {
                 beforeSend?.invoke(b)
                 deliver(b)
             }
-            AgentKind.AGY -> vm.agyWorkers.send(id, identified(id, text), atts)
+            AgentKind.AGY -> vm.agyWorkers.send(id, identified(id, text), atts, onAgyQueued, expectsCallback)
             AgentKind.CODEX -> if (screenFree) {
                 beforeSend?.invoke(vm.codexBackendFor(id))
                 deliver(vm.codexBackendFor(id))

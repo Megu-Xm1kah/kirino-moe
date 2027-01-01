@@ -8,6 +8,14 @@ import ai.antigem.ui.chat.ChatViewModel
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
 
+internal fun shouldQueueAgy(busy: Boolean, optedIn: Boolean, box: Boolean, callback: Boolean): Boolean {
+    if (!busy) return false
+    check(optedIn) { "AGY is busy. Wait for the turn to finish." }
+    check(!box) { "Busy cloud AGY chats do not support queueing." }
+    check(!callback) { "Queued AGY prompts cannot guarantee reply_to for the queued turn. Wait for idle or omit reply_to." }
+    return true
+}
+
 internal data class WorkerStatus(val state: String, val pending: List<AgyRemotePermission>, val updatedAt: Long = 0) {
     val busy get() = state == "running" || state == "waiting"
 }
@@ -178,9 +186,17 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
         return child
     }
 
-    suspend fun send(id: String, prompt: String, files: List<ChatAttachment>) {
+    suspend fun send(id: String, prompt: String, files: List<ChatAttachment>,
+                     onQueued: ((String) -> Unit)? = null, callback: Boolean = false) {
         val t = writableTarget(id)
-        check(!refresh(t).busy) { "AGY is busy. Wait for the turn to finish." }
+        val busy = refresh(t).busy
+        val pending = onQueued != null && !t.box && vm.agyBackend.hasQueued(t.host, id)
+        if (shouldQueueAgy(busy || pending, onQueued != null, t.box, callback)) {
+            currentCoroutineContext().ensureActive()
+            check(t == writableTarget(id)) { "AGY session target changed" }
+            checkNotNull(onQueued).invoke(vm.agyBackend.queueWorker(t.host, id, prompt, files))
+            return
+        }
         val client = t.client()
         client.prompt(id, prompt, files) {
             t == target(id) && (!t.box || vm.remoteAgyBackend.ownsBox(id, client.boxKey))

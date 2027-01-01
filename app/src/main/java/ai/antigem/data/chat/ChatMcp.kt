@@ -168,6 +168,7 @@ object ChatMcp {
                 "never touches the attachments the user has in the input box. Without an id, the chat on screen.",
             listOf("from"),
             "text" to prop("string", "What to send (needed unless images is given)"),
+            "queue_if_busy" to prop("boolean", "Phone AGY only. If busy or already queued, append in memory and return sent=false, queued=true and queue_id. Queued prompts cannot use reply_to. Stop holds the queue for manual retry or deletion. Idle chats send immediately."),
             "images" to JSONObject().put("type", "array")
                 .put("description", "Absolute paths of local image files to send with the prompt (at most $MAX_IMAGES); each is checked and shrunk first")
                 .put("items", JSONObject().put("type", "string")),
@@ -1474,8 +1475,17 @@ object ChatMcp {
                 }
             }
         )
+        val queueIfBusy = when (args.opt("queue_if_busy")) {
+            null, false -> false
+            true -> true
+            else -> return error("queue_if_busy must be a boolean.")
+        }
+        if (queueIfBusy && conv.agent != AgentKind.AGY) return error("queue_if_busy requires AGY.")
+        var queueId: String? = null
         val sent = JarvisDriver.send(
             conv.id, outgoing, attachments,
+            onAgyQueued = if (queueIfBusy) ({ id -> queueId = id }) else null,
+            expectsCallback = replyTo != null,
             beforeSend = { backend ->
                 // Restore the actual sending backend, which may be independent of the visible chat.
                 if (backend is ai.antigem.data.agent.opencode.OpenCodeChatBackend && isUnstartedDraft(conv.id)) {
@@ -1492,19 +1502,21 @@ object ChatMcp {
         val failure = sent.exceptionOrNull()
         if (failure != null) return error("Could not send: ${failure.message ?: failure.javaClass.simpleName}")
         // only a send that went through gives the chat a session; a refused one stays unstarted
-        prompted.add(conv.id)
+        if (queueId == null) prompted.add(conv.id)
         // read-only never blocks the orchestrator: it is a viewer lock for the human, set or cleared only when asked
         if (args.has("read_only")) {
             ChatReadOnly.init(vm.getApplication())
             ChatReadOnly.setReadOnly(conv.id, args.optBoolean("read_only"))
         }
         // the agent answers in that chat, whether or not the user is looking at it
-        await(1_500) { JarvisDriver.isBusy(conv.id) }
+        if (queueId == null) await(1_500) { JarvisDriver.isBusy(conv.id) }
         val dispatch = (config ?: WorkerConfig()).asDispatch("chat_prompt")
-        if (replyTo != null) watchCallback(vm, conv.id, replyTo, WatchedDispatch(dispatch, checkNotNull(boundary)))
+        if (queueId == null && replyTo != null) watchCallback(vm, conv.id, replyTo, WatchedDispatch(dispatch, checkNotNull(boundary)))
         return json(row(vm, conv).apply {
-            put("dispatch", dispatch)
-            put("sent", true)
+            if (queueId == null) put("dispatch", dispatch)
+            put("sent", queueId == null)
+            if (queueIfBusy) put("queued", queueId != null)
+            queueId?.let { put("queue_id", it) }
             put("busy", JarvisDriver.isBusy(conv.id))
             put("on_screen", conv.id == vm.currentConversation.value?.id)
             if (attachments.isNotEmpty()) put("images", attachments.size)
