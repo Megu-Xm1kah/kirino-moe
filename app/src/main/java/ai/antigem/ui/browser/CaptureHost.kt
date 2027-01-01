@@ -201,9 +201,9 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(
     block: suspend (Boolean, suspend (Bitmap) -> Boolean) -> T
 ): T {
     if (isVisibleOnScreen()) {
-        val ready = awaitVisualFrame(view)
-        if (!ready || !isVisibleOnScreen() || webView !== view)
-            throw CaptureUnavailable("Visible browser frame was not confirmed.")
+        awaitVisualFrame(view)
+        if (!isVisibleOnScreen() || webView !== view)
+            throw CaptureUnavailable("Visible browser window changed during capture.")
         return block(true) { false }
     }
     val width = view.width
@@ -272,10 +272,10 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(
         withTimeoutOrNull(500L) {
             while (!attached()) delay(16)
         } ?: throw CaptureUnavailable("Browser window did not become visible.")
-        val ready = awaitVisualFrame(view)
+        awaitVisualFrame(view, if (retry && privateWindow != null) 1800L else 800L)
         if (!attached() || host.width != width || host.height != hostHeight)
             throw CaptureUnavailable("Browser window changed during capture.")
-        return block(ready) { target ->
+        return block(true) { target ->
             privateWindow?.copyViewport(host, view, target) == true && attached()
         }
     } finally {
@@ -296,13 +296,17 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(
     }
 }
 
-private suspend fun awaitVisualFrame(view: WebView): Boolean {
+private fun requireVisualFrame(ready: Boolean) {
+    if (!ready) throw CaptureUnavailable("WebView did not confirm a fresh frame before timeout.")
+}
+
+private suspend fun awaitVisualFrame(view: WebView, timeoutMs: Long = 800L) {
     val ready = CompletableDeferred<Unit>()
     view.invalidate()
     view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
         override fun onComplete(requestId: Long) { ready.complete(Unit) }
     })
-    return withTimeoutOrNull(800L) { ready.await() } != null
+    requireVisualFrame(withTimeoutOrNull(timeoutMs) { ready.await() } != null)
 }
 
 private fun removeCaptureWindow(windowManager: WindowManager?, host: CaptureHost, activityRoot: ViewGroup?) {
@@ -339,10 +343,9 @@ internal suspend fun freshCapture(
     draw: suspend () -> Boolean,
     copyViewport: suspend () -> Boolean
 ): Boolean {
-    if (ready && draw()) return true
-    if (!fullPage && copyViewport()) return true
-    if (!ready) throw CaptureUnavailable("No fresh browser frame was confirmed.")
-    return false
+    // The private host marker identifies a buffer, never Chromium readiness.
+    requireVisualFrame(ready)
+    return draw() || (!fullPage && copyViewport())
 }
 
 internal fun matchesSolidBackground(pixel: Int, evidence: String?): Boolean =
@@ -354,13 +357,36 @@ internal fun solidBackgroundScript(fullPage: Boolean) = """
     (() => {
       const body = document.body, root = document.documentElement;
       if (!body || document.readyState !== 'complete') return null;
-      const vp = visualViewport;
-      const intersects = r => r.width && r.height && ($fullPage ||
-        (r.bottom > vp.offsetTop && r.top < vp.offsetTop + vp.height &&
-         r.right > vp.offsetLeft && r.left < vp.offsetLeft + vp.width));
+      const vp = window.visualViewport;
+      const full = $fullPage;
+      const left = full ? -window.scrollX : vp.offsetLeft;
+      const top = full ? -window.scrollY : vp.offsetTop;
+      const right = left + (full ? Math.max(root.scrollWidth, body.scrollWidth, innerWidth) : vp.width);
+      const bottom = top + (full ? Math.max(root.scrollHeight, body.scrollHeight, innerHeight) : vp.height);
+      if (!(right > left && bottom > top)) return null;
+      const intersects = r => r.width && r.height && (full ||
+        (r.bottom > top && r.top < bottom && r.right > left && r.left < right));
+      const covers = r => r.left <= left && r.top <= top && r.right >= right && r.bottom >= bottom;
+      const transparent = 'rgba(0, 0, 0, 0)';
+      const complex = s => s.transform !== 'none' || s.clipPath !== 'none' ||
+        (s.clip && s.clip !== 'auto') || (s.maskImage || s.webkitMaskImage || 'none') !== 'none' ||
+        s.mixBlendMode !== 'normal' || s.filter !== 'none' || s.opacity !== '1' ||
+        s.borderRadius !== '0px' || s.perspective !== 'none' ||
+        [s.rotate, s.scale, s.translate].some(v => v && v !== 'none');
+      function paintsCapture(n, s) {
+        const rects = n.getClientRects();
+        if (rects.length !== 1 || !covers(rects[0]) || s.backgroundClip !== 'border-box' ||
+            parseInt(s.zIndex, 10) < 0) return false;
+        for (let p = n.parentElement; p; p = p.parentElement) {
+          const a = getComputedStyle(p);
+          if (complex(a) || a.contain !== 'none' || parseInt(a.zIndex, 10) < 0 ||
+              (p !== root && (a.overflowX !== 'visible' || a.overflowY !== 'visible'))) return false;
+        }
+        return true;
+      }
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
       const range = document.createRange();
-      let background = 'rgb(255, 255, 255)', count = 0;
+      let background = 'rgb(255, 255, 255)', count = 0, painted = false;
       for (let n = root; n; n = walker.nextNode()) {
         if (++count > 2500) return null;
         if (n.nodeType === 3) {
@@ -374,13 +400,20 @@ internal fun solidBackgroundScript(fullPage: Boolean) = """
         if (s.display === 'none' || s.visibility === 'hidden') continue;
         if (n.matches('img,video,iframe,canvas,svg,object,embed,input,button,select,textarea,hr') ||
             n.shadowRoot || s.backgroundImage !== 'none' || s.boxShadow !== 'none' ||
-            s.filter !== 'none' || s.opacity !== '1' ||
+            complex(s) || s.outlineStyle !== 'none' || s.display === 'list-item' ||
             ['Top','Right','Bottom','Left'].some(side => parseFloat(s['border'+side+'Width'])) ||
             ['::before','::after'].some(p => getComputedStyle(n,p).content !== 'none')) return null;
-        if (s.backgroundColor !== 'rgba(0, 0, 0, 0)') {
-          if (n !== root && n !== body && s.backgroundColor !== background) return null;
-          background = s.backgroundColor;
+        if (s.backgroundColor === transparent) continue;
+        if (!s.backgroundColor.startsWith('rgb(')) return null;
+        // HTML propagates the body's background to a transparent document canvas.
+        const canvas = n === root || (n === body && getComputedStyle(root).backgroundColor === transparent &&
+          s.contain === 'none' && getComputedStyle(root).contain === 'none');
+        if (!canvas) {
+          // Never let a later covering box erase evidence of another painted layer.
+          if (s.backgroundColor !== background && (painted || !paintsCapture(n, s))) return null;
+          painted = true;
         }
+        background = s.backgroundColor;
       }
       if (!background.startsWith('rgb(')) return null;
       return background.match(/[0-9]+/g).reduce((a,b) => a*256 + Number(b), 0);
