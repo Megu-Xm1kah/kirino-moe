@@ -11,10 +11,15 @@ import (
 )
 
 func TestAccountAdmission(t *testing.T) {
-	m := &Manager{}
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	defer m.StopAll()
 	m.accountGate.Lock()
 	err := m.Prompt(context.Background(), "s", "hello")
+	_, startErr := m.Ensure(context.Background())
 	m.accountGate.Unlock()
+	if startErr == nil || !strings.Contains(startErr.Error(), "account change") {
+		t.Fatalf("startup during login: %v", startErr)
+	}
 	if err == nil || !strings.Contains(err.Error(), "account change") {
 		t.Fatalf("prompt during login: %v", err)
 	}

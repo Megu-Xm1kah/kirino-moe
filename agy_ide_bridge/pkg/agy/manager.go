@@ -347,6 +347,12 @@ func (m *Manager) Ensure(ctx context.Context) (*process, error) {
 			m.mu.Unlock()
 			return p, nil
 		}
+		// Background catalog and session reads can also start ACP. Never
+		// wait for accountGate under mu: account retirement needs mu.
+		if !m.accountGate.TryRLock() {
+			m.mu.Unlock()
+			return nil, errors.New("agy: account change in progress")
+		}
 		done := make(chan struct{})
 		m.starting = done
 		m.mu.Unlock()
@@ -358,6 +364,7 @@ func (m *Manager) Ensure(ctx context.Context) (*process, error) {
 		m.starting = nil
 		m.mu.Unlock()
 		close(done)
+		m.accountGate.RUnlock()
 		if err != nil {
 			return nil, err
 		}
