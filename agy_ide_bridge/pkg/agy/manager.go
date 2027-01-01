@@ -156,6 +156,11 @@ type Manager struct {
 	// process serves every session.
 	Args                     []string
 	DisableProcessPerSession bool
+	// last CLI status snapshot (guarded by cliMu)
+	cliKnown     bool
+	cliInstalled bool
+	cliPath      string
+	cliVersion   string
 	// IdleTimeout stops the process after it has been idle this long; <= 0
 	// keeps it until Stop.
 	IdleTimeout time.Duration

@@ -107,6 +107,8 @@ object ChatMcp {
     private const val CALLBACK_TIMEOUT_MS = 2 * 60 * 60_000L
     /** Characters of the watched chat's latest reply kept in a callback. */
     private const val CALLBACK_REPLY_CHARS = 700
+    /** A callback delivering into a busy parent waits this long for it to go idle. */
+    private const val CALLBACK_BUSY_WAIT_MS = 10 * 60_000L
     /** A callback that just prompted a chat is not answered by a callback back into it within this window (ping-pong). */
     private const val CALLBACK_LOOP_WINDOW_MS = 5 * 60_000L
     /** How many temporary-id aliases are kept at most: the map is a session cache, not a store. */
@@ -2398,7 +2400,7 @@ object ChatMcp {
             if (waitedForIdle) return
             waitedForIdle = true
             // replyTo may be mid-turn with no queue: wait for it to go idle (no lock held), re-resolving every poll
-            val deadline = System.currentTimeMillis() + 60_000
+            val deadline = System.currentTimeMillis() + CALLBACK_BUSY_WAIT_MS
             while (System.currentTimeMillis() < deadline) {
                 val replyTo = synchronized(aliasLock) {
                     val target = resolveIdLocked(rawTarget)

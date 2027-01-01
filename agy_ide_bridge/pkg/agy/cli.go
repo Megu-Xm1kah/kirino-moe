@@ -21,6 +21,7 @@ type cliJob struct {
 	Error    string `json:"error,omitempty"`
 	URL      string `json:"loginUrl,omitempty"`
 	ExitCode int    `json:"exitCode"`
+	Message  string `json:"message,omitempty"`
 }
 
 func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
@@ -70,22 +71,39 @@ func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
 	if path == "/cli" && r.Method == "GET" {
 		m.cliMu.Lock()
 		job := m.job
+		known := m.cliKnown
+		snapInstalled, snapPath, snapVersion := m.cliInstalled, m.cliPath, m.cliVersion
 		m.cliMu.Unlock()
 		if job.ID != r.URL.Query().Get("id") {
 			job.URL = ""
 		}
-		// Polling an active login must not hash the executable or run --version each second.
-		if job.Kind == "login" && job.ID != "" && job.ID == r.URL.Query().Get("id") {
-			writeJSON(w, 200, map[string]any{"success": true, "job": job})
+		// Polling an active CLI job must not hash the executable or run --version each second.
+		if job.Running {
+			result := map[string]any{"success": true, "job": job, "installSupported": m.installSupported()}
+			if known {
+				result["installed"] = snapInstalled
+				result["verified"] = snapInstalled
+				result["path"] = snapPath
+				result["version"] = snapVersion
+			}
+			writeJSON(w, 200, result)
 			return
 		}
 		var digest string
 		bin, err := m.resolveBinary(&digest)
-		result := map[string]any{"success": true, "installed": err == nil, "verified": err == nil, "installSupported": m.installSupported(), "path": bin, "job": job, "version": ""}
+		version := ""
+		if err == nil {
+			version = m.versionFor(bin, digest)
+		}
+		m.cliMu.Lock()
+		m.cliKnown = true
+		m.cliInstalled = err == nil
+		m.cliPath = bin
+		m.cliVersion = version
+		m.cliMu.Unlock()
+		result := map[string]any{"success": true, "installed": err == nil, "verified": err == nil, "installSupported": m.installSupported(), "path": bin, "job": job, "version": version}
 		if err != nil {
 			result["error"] = err.Error()
-		} else {
-			result["version"] = m.versionFor(bin, digest)
 		}
 		writeJSON(w, 200, result)
 		return
@@ -159,6 +177,7 @@ func (m *Manager) runJob(ctx context.Context, cancel context.CancelFunc, kind st
 		}
 	}()
 	var err error
+	var changed bool
 	if kind == "login" || kind == "logout" {
 		var bin string
 		bin, err = m.binary()
@@ -181,10 +200,11 @@ func (m *Manager) runJob(ctx context.Context, cancel context.CancelFunc, kind st
 				err = cmd.Run()
 			}
 		}
+		changed = err == nil
 	} else {
-		err = runAgyInstallJob(ctx, m)
+		changed, err = runAgyInstallJob(ctx, m)
 	}
-	if err == nil {
+	if err == nil && changed {
 		m.usageMu.Lock()
 		m.usageAt = time.Time{}
 		m.usageMu.Unlock()
@@ -201,16 +221,23 @@ func (m *Manager) runJob(ctx context.Context, cancel context.CancelFunc, kind st
 	m.job.Running = false
 	m.job.URL = ""
 	m.job.ExitCode = 0
+	m.job.Message = ""
 	if err != nil {
 		m.job.ExitCode = 1
 		m.job.Error = "AGY " + kind + " failed"
+	} else if kind == "install" || kind == "update" {
+		if changed {
+			m.job.Message = "updated"
+		} else {
+			m.job.Message = "up_to_date"
+		}
 	}
 }
 
 var loginCode = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]+$`)
 
 // runAgyInstallJob is a variable so tests can fake install/update completion.
-var runAgyInstallJob = func(ctx context.Context, m *Manager) error {
+var runAgyInstallJob = func(ctx context.Context, m *Manager) (bool, error) {
 	return m.install(ctx)
 }
 

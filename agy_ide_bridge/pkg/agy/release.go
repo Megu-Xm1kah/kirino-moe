@@ -127,7 +127,7 @@ func (m *Manager) installSupported() bool {
 
 const manifestBase = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/"
 
-func releaseGET(ctx context.Context, url string) (io.ReadCloser, error) {
+var releaseGET = func(ctx context.Context, url string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -169,49 +169,56 @@ func allowedReleaseURL(rawurl string) bool {
 		u.EscapedPath() == u.Path && !strings.Contains(u.Path, "..")
 }
 
-func (m *Manager) install(ctx context.Context) error {
+func (m *Manager) install(ctx context.Context) (bool, error) {
 	if !m.installSupported() {
-		return errors.New("agy: use an externally installed release with a trusted AGY_SHA512 on this configuration")
+		return false, errors.New("agy: use an externally installed release with a trusted AGY_SHA512 on this configuration")
 	}
 	body, err := releaseGET(ctx, manifestBase+releasePlatform()+".json")
 	if err != nil {
-		return err
+		return false, err
 	}
 	var manifest struct{ URL, SHA512 string }
 	err = json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&manifest)
 	body.Close()
 	if _, e := hex.DecodeString(manifest.SHA512); err != nil || e != nil || len(manifest.SHA512) != 128 {
-		return errors.New("agy: invalid release manifest")
+		return false, errors.New("agy: invalid release manifest")
 	}
 	if !allowedReleaseURL(manifest.URL) {
-		return errors.New("agy: untrusted release archive location")
+		return false, errors.New("agy: untrusted release archive location")
+	}
+	if receipt, e := os.ReadFile(filepath.Join(m.storeDir(), "current")); e == nil &&
+		strings.EqualFold(strings.TrimSpace(string(receipt)), manifest.SHA512) {
+		return false, nil
 	}
 	archive, err := releaseGET(ctx, manifest.URL)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer archive.Close()
 	dir := m.storeDir()
 	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
+		return false, err
 	}
 	tmp, err := os.CreateTemp(dir, "archive-")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 	h := sha512.New()
 	if _, err = io.Copy(io.MultiWriter(tmp, h), io.LimitReader(archive, 512<<20)); err != nil {
-		return err
+		return false, err
 	}
 	if !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), manifest.SHA512) {
-		return errors.New("agy: release archive checksum mismatch")
+		return false, errors.New("agy: release archive checksum mismatch")
 	}
 	if _, err = tmp.Seek(0, 0); err != nil {
-		return err
+		return false, err
 	}
-	return publishRelease(dir, tmp)
+	if err = publishRelease(dir, tmp); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func publishRelease(dir string, archive io.Reader) error {

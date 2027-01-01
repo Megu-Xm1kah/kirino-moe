@@ -172,12 +172,7 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
     val checking by BridgeInfo.checking.collectAsState()
     val remote = AuthPreferences.currentRemoteMode
     val subtle = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-    LaunchedEffect(job?.running) {
-        do {
-            BridgeInfo.refreshAgyCli()
-            kotlinx.coroutines.delay(2000)
-        } while (BridgeInfo.job.value?.running == true)
-    }
+    val running = job?.running == true
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -187,15 +182,15 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(L.agents.bridgeUi.antigravityCliAgy, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f).semantics { heading() })
-                if (checking) CircularProgressIndicator(Modifier.size(18.dp).semantics { contentDescription = L.common.checking }, strokeWidth = 2.dp)
-                else IconButton(onClick = { BridgeInfo.refreshAgyCli() }) { Icon(Icons.Outlined.Refresh, L.common.refresh) }
+                if (checking && !running) CircularProgressIndicator(Modifier.size(18.dp).semantics { contentDescription = L.common.checking }, strokeWidth = 2.dp)
+                else IconButton(onClick = { BridgeInfo.refreshAgyCli() }, enabled = !running) { Icon(Icons.Outlined.Refresh, L.common.refresh) }
             }
-            val running = job?.running == true
             when {
                 error != null -> Text(error!!, fontSize = 12.sp, color = Color.Red, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 cli == null -> Text(L.common.checking, fontSize = 12.5.sp, color = subtle)
                 cli!!.installed -> {
                     Text(cli!!.version.ifBlank { L.agents.bridgeUi.installedVersionUnknown }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(L.agents.bridgeUi.officialGoogleReleaseVerified, fontSize = 11.sp, color = subtle)
                     Text(cli!!.path, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = subtle)
                 }
                 else -> {
@@ -209,7 +204,9 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
             if (cli?.installed == false && error == null) {
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { BridgeInfo.installAgy() }, enabled = !running) { Text(L.agents.bridgeUi.installAgy) }
+                    Button(onClick = { BridgeInfo.installAgy() }, enabled = !running) {
+                        Text(if (running && job?.kind == "install") L.common.installing else L.agents.bridgeUi.installAgy)
+                    }
                     if (running) {
                         Spacer(Modifier.width(10.dp))
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -221,7 +218,7 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = { BridgeInfo.updateAgy(context) }, enabled = !running) {
-                        Text(if (running && job?.kind == "update") L.common.checking else L.common.checkForUpdates)
+                        Text(if (running && job?.kind == "update") L.common.updating else L.common.checkForUpdates)
                     }
                     if (running) {
                         Spacer(Modifier.width(10.dp))
@@ -231,8 +228,15 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
             }
             job?.let { j ->
                 Spacer(Modifier.height(8.dp))
+                val status = when {
+                    j.running -> if (j.kind == "update") L.common.updating else L.common.installing
+                    j.exitCode != 0 -> L.agents.bridgeUi.finishedExitExitcode(j.exitCode)
+                    j.message == "up_to_date" -> L.agents.bridgeUi.upToDate
+                    j.message == "updated" -> L.agents.bridgeUi.updated
+                    else -> L.agents.bridgeUi.finishedExitExitcode(j.exitCode)
+                }
                 Text(
-                    "${j.kind}: " + if (j.running) L.agents.bridgeUi.running else L.agents.bridgeUi.finishedExitExitcode(j.exitCode),
+                    status,
                     fontSize = 12.sp,
                     color = if (!j.running && j.exitCode != 0) Color.Red else subtle,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }

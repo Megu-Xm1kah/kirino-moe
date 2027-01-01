@@ -33,7 +33,14 @@ object BridgeInfo {
         /** False when the bridge cannot run its verified install here (Windows, externally pinned, or an operator-configured binary). */
         val installSupported: Boolean = true
     )
-    data class Job(val kind: String, val running: Boolean, val exitCode: Int?, val id: String)
+    data class Job(
+        val kind: String,
+        val running: Boolean,
+        val exitCode: Int?,
+        val id: String,
+        /** "updated", "up_to_date", or empty on older bridges / account jobs. */
+        val message: String = ""
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -59,6 +66,8 @@ object BridgeInfo {
 
     /** Forget what was learned (the bridge went away or is about to restart). */
     fun reset() {
+        jobWatch?.cancel()
+        jobWatch = null
         _version.value = null
         _agyCli.value = null
         _job.value = null
@@ -84,13 +93,15 @@ object BridgeInfo {
 
     private val client by lazy { RemoteAgyClient() }
     private val updating = AtomicBoolean()
+    private var jobWatch: kotlinx.coroutines.Job? = null
     private val _changes = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val changes: kotlinx.coroutines.flow.SharedFlow<Unit> = _changes
 
     internal fun parseJob(snapshot: JsonObject): Job? {
         val job = snapshot["job"] as? JsonObject ?: return null
         val kind = job.str("kind")?.takeIf { it == "install" || it == "update" } ?: return null
-        return Job(kind, job.str("running") == "true", job.str("exitCode")?.toIntOrNull(), job.str("id").orEmpty())
+        return Job(kind, job.str("running") == "true", job.str("exitCode")?.toIntOrNull(), job.str("id").orEmpty(),
+            job.str("message").orEmpty())
     }
 
     private val versionRe = Regex("""^v?\d+(\.\d+)+\S*$""")
@@ -109,8 +120,8 @@ object BridgeInfo {
     private const val INSTALL_MANUALLY =
         "Install a verified AGY release manually on the bridge host, set AGY_SHA512 from that trusted executable, then restart the bridge."
 
-    fun refreshAgyCli(replaceRunningJob: Boolean = false) {
-        if (!_checking.compareAndSet(false, true)) return
+    fun refreshAgyCli(replaceRunningJob: Boolean = false, silent: Boolean = false) {
+        if (!silent && !_checking.compareAndSet(false, true)) return
         scope.launch {
             val host = base()
             try {
@@ -123,11 +134,34 @@ object BridgeInfo {
                     !cli.installSupported && !cli.installed -> INSTALL_MANUALLY
                     else -> null
                 }
-                if (replaceRunningJob || !updating.get()) _job.value = parseJob(snapshot)
+                if (replaceRunningJob || !updating.get()) {
+                    val job = parseJob(snapshot)
+                    _job.value = job
+                    if (job?.running == true && !updating.get()) watchAgyJob(host)
+                }
             } catch (_: Exception) {
                 _agyError.value = "Cannot check the verified AGY installation."
             } finally {
-                _checking.value = false
+                if (!silent) _checking.value = false
+            }
+        }
+    }
+
+    /** One silent poll loop for a job already running when this app started (local jobs poll in [runAgyJob]). */
+    private fun watchAgyJob(host: String) {
+        if (jobWatch?.isActive == true) return
+        jobWatch = scope.launch {
+            while (true) {
+                delay(2_000)
+                if (host != base() || updating.get()) return@launch
+                val snapshot = runCatching {
+                    client.pinned(AuthPreferences.currentBridgeHttpUrl).cli()
+                }.getOrNull() ?: continue
+                if (host != base() || updating.get()) return@launch
+                _agyCli.value = parseCli(snapshot)
+                val job = parseJob(snapshot)
+                _job.value = job
+                if (job?.running != true) return@launch
             }
         }
     }
@@ -151,12 +185,15 @@ object BridgeInfo {
                 // Legacy bridges expose the same install route but modify the old executable.
                 val snapshot = client.cli()
                 check("verified" in snapshot && host == base())
+                val beforeVersion = parseCli(snapshot).version
                 if (!parseCli(snapshot).installSupported) {
                     // Never start a job the bridge will only refuse (Windows,
                     // externally pinned, or an operator-configured binary).
                     if (host == base()) _agyError.value = INSTALL_MANUALLY
                     return@launch
                 }
+                jobWatch?.cancel()
+                jobWatch = null
                 val started = requireNotNull(parseJob(client.cliAction(action)))
                 check(started.id.isNotBlank() && started.kind == action)
                 _job.value = started
@@ -169,15 +206,17 @@ object BridgeInfo {
                         check(host == base())
                         val job = requireNotNull(parseJob(snapshot))
                         check(job.id == started.id)
-                        _job.value = job
                         if (!job.running) {
                             val cli = parseCli(snapshot)
                             _agyCli.value = cli
                             check(job.exitCode == 0 && cli.installed)
+                            val noVersionChange = beforeVersion.isNotBlank() && cli.version == beforeVersion
+                            _job.value = if (job.message.isBlank() && noVersionChange) job.copy(message = "up_to_date") else job
                             success = true
                             _changes.tryEmit(Unit)
                             break
                         }
+                        _job.value = job
                     }
                 }
             } catch (_: Exception) {

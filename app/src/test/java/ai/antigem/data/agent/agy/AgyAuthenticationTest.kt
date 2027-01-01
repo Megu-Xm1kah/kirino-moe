@@ -15,9 +15,9 @@ class AgyAuthenticationTest {
         assertFalse(BridgeInfo.parseCli(snapshot("""{"installed":true}""")).installed)
         assertFalse(BridgeInfo.parseCli(snapshot("""{"installed":true,"verified":false}""")).installed)
         val cli = snapshot("""{"installed":true,"verified":true,"version":"1.2.3",
-            "job":{"kind":"update","running":false,"exitCode":0,"id":"a"}}""")
+            "job":{"kind":"update","running":false,"exitCode":0,"id":"a","message":"up_to_date"}}""")
         assertTrue(BridgeInfo.parseCli(cli).installed)
-        assertEquals(BridgeInfo.Job("update", false, 0, "a"), BridgeInfo.parseJob(cli))
+        assertEquals(BridgeInfo.Job("update", false, 0, "a", "up_to_date"), BridgeInfo.parseJob(cli))
         assertNull(BridgeInfo.parseJob(snapshot("""{"job":{"kind":"login","running":true}}""")))
     }
 

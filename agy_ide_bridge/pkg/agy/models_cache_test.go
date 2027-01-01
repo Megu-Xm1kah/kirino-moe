@@ -177,20 +177,29 @@ func TestSuccessfulInstallAndUpdateClearModelsCache(t *testing.T) {
 	t.Cleanup(func() { runAgyInstallJob = oldInstall })
 	for _, kind := range []string{"install", "update"} {
 		t.Run(kind, func(t *testing.T) {
-			m := NewManager(t.TempDir(), t.TempDir(), "")
-			t.Cleanup(m.StopAll)
+			m, _ := newTestManager(t)
+			ctx := context.Background()
+			if _, err := m.Ensure(ctx); err != nil {
+				t.Fatal(err)
+			}
 			m.rememberModels([]modelInfo{{ModelID: "cached-model", Name: "Cached Model"}}, "cached-model")
 			if _, err := os.Stat(m.modelsCachePath()); err != nil {
 				t.Fatalf("cache file missing before %s: %v", kind, err)
 			}
-			runAgyInstallJob = func(context.Context, *Manager) error { return nil }
-			ctx, cancel := context.WithCancel(context.Background())
-			m.runJob(ctx, cancel, kind)
+			runAgyInstallJob = func(context.Context, *Manager) (bool, error) { return true, nil }
+			cancelCtx, cancel := context.WithCancel(ctx)
+			m.runJob(cancelCtx, cancel, kind)
+			if m.Running() {
+				t.Fatalf("%s did not stop AGY after a real change", kind)
+			}
 			if models, current := m.AvailableModels(); len(models) != 0 || current != "" {
 				t.Fatalf("%s left memory cache: %+v %q", kind, models, current)
 			}
 			if _, err := os.Stat(m.modelsCachePath()); !os.IsNotExist(err) {
 				t.Fatalf("%s left disk cache: %v", kind, err)
+			}
+			if m.job.Message != "updated" {
+				t.Fatalf("%s job message = %q, want updated", kind, m.job.Message)
 			}
 		})
 	}
