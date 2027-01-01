@@ -83,6 +83,7 @@ class AgyMcpManager(
                 val configRaw = requireNotNull(ai.antigem.data.daemon.IdeApiClient.getMcpConfig()) {
                     "Could not read AGY MCP configuration"
                 }
+                val toolsByServer = ai.antigem.data.daemon.IdeApiClient.getAgyMcpTools()
                 if (!configRaw.isNullOrBlank()) {
                     try {
                         val cfgJson = org.json.JSONObject(configRaw)
@@ -129,11 +130,15 @@ class AgyMcpManager(
                                     cwd = cwd
                                 )
 
+                                val serverTools = toolsByServer[serverName]
+                                    ?: toolsByServer.entries.firstOrNull { it.key.equals(serverName, ignoreCase = true) }?.value
+                                    ?: emptyList()
                                 liveList.add(
                                         ai.antigem.domain.model.McpServerState(
                                             name = serverName,
                                             spec = parsedSpec,
                                             status = if (disabled) "DISABLED" else "CONFIGURED",
+                                            tools = serverTools,
                                             isEnabled = !disabled
                                         )
                                     )

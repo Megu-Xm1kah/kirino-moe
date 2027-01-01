@@ -425,6 +425,7 @@ object McpManagerMcp {
         val raw = IdeApiClient.getMcpConfig()
         val servers = agyServers(raw?.let { parseAgyConfig(it) } ?: JSONObject())
         if (raw == null) error("AGY's mcp_config.json could not be read (is the IDE daemon running?)")
+        val toolsByServer = IdeApiClient.getAgyMcpTools()
         val names = LinkedHashSet<String>()
         val keys = servers.keys()
         while (keys.hasNext()) names += keys.next()
@@ -438,13 +439,15 @@ object McpManagerMcp {
                     ?: entry?.optString("url").orEmpty()
                 val headers = stringMap(entry?.optJSONObject("headers"))
                 val enabled = entry?.optBoolean("disabled") != true && entry?.optBoolean("enabled", true) != false
+                val serverTools = toolsByServer[name]
+                    ?: toolsByServer.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
                 put(server(
                     name = name,
                     transport = if (url.isNotBlank()) "sse" else "stdio",
                     enabled = enabled,
                     status = if (!enabled) "disabled" else "configured",
                     command = command, args = args, env = env, url = url, headers = headers,
-                    toolsCount = null,
+                    toolsCount = serverTools?.size,
                     error = null
                 ))
             }

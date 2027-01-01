@@ -520,6 +520,7 @@ func main() {
 	mux.HandleFunc("/api/search", h.FileSearchHandler)
 	mux.HandleFunc("/api/upload", h.UploadHandler)
 	mux.HandleFunc("/api/mcp/config", h.McpConfigHandler)
+	mux.HandleFunc("/api/mcp/agy-tools", h.AgyMcpToolsHandler)
 
 	// Git Source Control Endpoints
 	mux.HandleFunc("/api/git/status", h.GitStatusHandler)
