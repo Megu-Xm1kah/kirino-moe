@@ -48,6 +48,16 @@ type configOptionValue struct {
 	Name  string `json:"name"`
 }
 
+type modesResult struct {
+	CurrentModeID  string     `json:"currentModeId"`
+	AvailableModes []modeInfo `json:"availableModes"`
+}
+
+type modeInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type modelsResult struct {
 	CurrentModelID  string      `json:"currentModelId"`
 	AvailableModels []modelInfo `json:"availableModels"`
@@ -56,6 +66,7 @@ type modelsResult struct {
 // sessionResult is what session/new, session/resume and session/load answer.
 type sessionResult struct {
 	SessionID     string         `json:"sessionId"`
+	Modes         modesResult    `json:"modes"`
 	Models        modelsResult   `json:"models"`
 	ConfigOptions []configOption `json:"configOptions"`
 }
@@ -100,6 +111,8 @@ type session struct {
 	gen        int64 // process generation that loaded it
 	modelMu    sync.Mutex
 	choices    modelChoices
+	modes      []modeInfo
+	mode       string
 	busy       bool
 	lastErr    string
 	stopReason string
@@ -133,6 +146,7 @@ func (s *session) processGone(gen int64) {
 	s.gen = 0
 	s.info.Model, s.info.Effort = "", ""
 	s.choices = modelChoices{}
+	s.modes, s.mode = nil, ""
 	s.contextUsed, s.contextLimit = 0, 0
 	if s.busy {
 		s.lastErr = "agy exited"
@@ -205,6 +219,26 @@ func (s *session) applyOptionsLocked(res sessionResult) {
 		s.setModelLocked(res.Models.CurrentModelID)
 	}
 	s.applyConfigLocked(res.ConfigOptions)
+	s.applyModesLocked(res)
+}
+
+func (s *session) applyModesLocked(res sessionResult) {
+	seen := map[string]bool{}
+	modes := make([]modeInfo, 0, len(res.Modes.AvailableModes))
+	for _, md := range res.Modes.AvailableModes {
+		id := strings.TrimSpace(md.ID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		name := strings.TrimSpace(md.Name)
+		if name == "" {
+			name = id
+		}
+		modes = append(modes, modeInfo{ID: id, Name: name})
+	}
+	s.modes = modes
+	s.mode = strings.TrimSpace(res.Modes.CurrentModeID)
 }
 
 func (s *session) setModelLocked(id string) {
@@ -298,6 +332,17 @@ func (m *Manager) AvailableModels() ([]modelInfo, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]modelInfo(nil), m.models...), m.currentModel
+}
+
+// SessionModes returns the modes a session advertised and its current mode.
+func (m *Manager) SessionModes(id string) ([]modeInfo, string) {
+	s := m.session(id)
+	if s == nil {
+		return []modeInfo{}, ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]modeInfo{}, s.modes...), s.mode
 }
 
 // modelsFromSessionResult reads a session answer's model catalog: the models
@@ -598,6 +643,9 @@ func (m *Manager) acpArgs() []string {
 	args := []string{acpSubcommand}
 	if !m.DisableProcessPerSession {
 		args = append(args, "--process-per-session")
+	}
+	if m.skipPermissions.Load() {
+		args = append(args, "--dangerously-skip-permissions")
 	}
 	return args
 }
@@ -1186,6 +1234,45 @@ func (m *Manager) Model(ctx context.Context, id, model, effort string) (cloudmcp
 	return res, nil
 }
 
+// SetMode switches a session's ACP mode through session/set_mode.
+func (m *Manager) SetMode(ctx context.Context, id, modeID string) (string, error) {
+	id, modeID = strings.TrimSpace(id), strings.TrimSpace(modeID)
+	if id == "" {
+		return "", errors.New("agy: session id is required")
+	}
+	if modeID == "" {
+		return "", errors.New("agy: mode id is required")
+	}
+	p, err := m.Ensure(ctx)
+	if err != nil {
+		return "", err
+	}
+	s, err := m.ensureActive(ctx, p, id)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	known := len(s.modes) > 0
+	valid := false
+	for _, md := range s.modes {
+		if md.ID == modeID {
+			valid = true
+			break
+		}
+	}
+	s.mu.Unlock()
+	if known && !valid {
+		return "", fmt.Errorf("agy: unknown mode %q", modeID)
+	}
+	if _, err := m.call(ctx, p, "session/set_mode", map[string]string{"sessionId": id, "modeId": modeID}); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	s.mode = modeID
+	s.mu.Unlock()
+	return modeID, nil
+}
+
 // Cancel asks a running turn to stop (session/cancel); agy answers the prompt
 // with stopReason "cancelled". It never kills the shared process.
 func (m *Manager) Cancel(ctx context.Context, id string) error {
@@ -1341,6 +1428,7 @@ func (m *Manager) Close(ctx context.Context, id string) error {
 		s.replay = nil
 		s.forkedUnreplayed = false
 		s.mcpFP = ""
+		s.modes, s.mode = nil, ""
 		s.openRole = ""
 		if s.loadDone != nil {
 			close(s.loadDone)

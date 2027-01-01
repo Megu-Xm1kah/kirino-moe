@@ -34,6 +34,8 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.cli(w, r, path)
 	case path == "/status" && r.Method == http.MethodGet:
 		m.handleStatus(w)
+	case path == "/permissions" && r.Method == http.MethodPost:
+		m.handlePermissions(w, r)
 	case path == "/start" && r.Method == http.MethodPost:
 		ctx, cancel := context.WithTimeout(r.Context(), opTimeout)
 		defer cancel()
@@ -87,11 +89,27 @@ func (m *Manager) handleStatus(w http.ResponseWriter) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"success":   true,
 		"installed": installed, "verified": installed, "error": problem,
-		"running": running,
-		"stopped": stopped,
-		"version": version,
-		"logs":    m.recentLogs(20),
+		"running":         running,
+		"stopped":         stopped,
+		"skipPermissions": m.SkipPermissions(),
+		"version":         version,
+		"logs":            m.recentLogs(20),
 	})
+}
+
+func (m *Manager) handlePermissions(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		SkipPermissions *bool `json:"skipPermissions"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.SkipPermissions == nil {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": "skipPermissions is required"})
+		return
+	}
+	m.SetSkipPermissions(*body.SkipPermissions)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "skipPermissions": m.SkipPermissions()})
 }
 
 // usageTimeout bounds one usage fetch: two short CLI calls.
@@ -379,7 +397,8 @@ func (m *Manager) handleSession(w http.ResponseWriter, r *http.Request, rest str
 			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "status": st, "permissions": m.PendingPermissions(id)})
+		modes, mode := m.SessionModes(id)
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "status": st, "permissions": m.PendingPermissions(id), "modes": modes, "mode": mode})
 	case action == "fork" && r.Method == http.MethodPost:
 		fork, err := m.Fork(ctx, id)
 		if err != nil {
@@ -442,6 +461,19 @@ func (m *Manager) handleSession(w http.ResponseWriter, r *http.Request, rest str
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "result": res})
+	case action == "mode" && r.Method == http.MethodPost:
+		var body struct {
+			ModeID string `json:"modeId"`
+		}
+		if !readJSON(w, r, &body) {
+			return
+		}
+		mode, err := m.SetMode(ctx, id, body.ModeID)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "mode": mode})
 	case action == "permission" && r.Method == http.MethodPost:
 		var body struct {
 			Key      string `json:"key"`

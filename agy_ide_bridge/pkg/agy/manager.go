@@ -152,6 +152,8 @@ type Manager struct {
 	// Tests run a fake ACP server through it.
 	Args                     []string
 	DisableProcessPerSession bool
+	// skipPermissions appends --dangerously-skip-permissions to acpArgs.
+	skipPermissions atomic.Bool
 	// IdleTimeout stops the process after it has been idle this long; <= 0
 	// keeps it until Stop.
 	IdleTimeout time.Duration
@@ -309,6 +311,24 @@ func (m *Manager) liveProc() *process {
 
 // Running reports whether agy is up and initialized.
 func (m *Manager) Running() bool { return m.liveProc() != nil }
+
+// SkipPermissions reports whether agy starts with --dangerously-skip-permissions.
+func (m *Manager) SkipPermissions() bool { return m.skipPermissions.Load() }
+
+// SetSkipPermissions updates the process-wide auto-approve setting. A running
+// agy is stopped (without the user-stop latch) so its next start uses the new
+// argv.
+func (m *Manager) SetSkipPermissions(enabled bool) {
+	if m.skipPermissions.Swap(enabled) == enabled {
+		return
+	}
+	m.mu.Lock()
+	p := m.proc
+	m.mu.Unlock()
+	if p != nil && p.alive() {
+		m.stopProcess(p)
+	}
+}
 
 func (m *Manager) touch() { m.lastUse.Store(time.Now().UnixNano()) }
 

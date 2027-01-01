@@ -105,6 +105,16 @@ func fakeModels() map[string]interface{} {
 	}
 }
 
+func fakeModes() map[string]interface{} {
+	return map[string]interface{}{
+		"currentModeId": "default",
+		"availableModes": []map[string]string{
+			{"id": "default", "name": "Default"},
+			{"id": "plan", "name": "Plan"},
+		},
+	}
+}
+
 func fakeConfigOptions() []map[string]interface{} {
 	return []map[string]interface{}{
 		{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fake-model",
@@ -120,6 +130,9 @@ func fakeSessionResult(sid string) map[string]interface{} {
 	res := map[string]interface{}{"sessionId": sid, "configOptions": fakeConfigOptions()}
 	if os.Getenv("AGY_FAKE_NO_MODEL_STATE") != "1" {
 		res["models"] = fakeModels()
+	}
+	if os.Getenv("AGY_FAKE_NO_MODES") != "1" {
+		res["modes"] = fakeModes()
 	}
 	return res
 }
@@ -295,6 +308,13 @@ func (s *fakeACP) handle(line []byte) {
 		_ = json.Unmarshal(msg.Params, &p)
 		s.reply(id, map[string]interface{}{})
 		s.update("", map[string]interface{}{"sessionUpdate": "config_option_update", "configOptions": fakeConfigOptions()})
+	case "session/set_mode":
+		var p struct {
+			SessionID string `json:"sessionId"`
+			ModeID    string `json:"modeId"`
+		}
+		_ = json.Unmarshal(msg.Params, &p)
+		s.reply(id, map[string]interface{}{})
 	case "session/set_config_option":
 		var choice struct{ ConfigID, Value string }
 		_ = json.Unmarshal(msg.Params, &choice)
