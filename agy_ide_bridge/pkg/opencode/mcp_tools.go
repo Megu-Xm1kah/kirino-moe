@@ -7,12 +7,14 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	_ "modernc.org/sqlite"
 )
@@ -30,7 +32,7 @@ func openCodeMcpToolsKey(raw json.RawMessage) (string, bool) {
 		URL         string                 `json:"url"`
 		Headers     map[string]interface{} `json:"headers"`
 		Command     []string               `json:"command"`
-		Cwd         string                 `json:"cwd"`
+		Cwd         *string                `json:"cwd"`
 		Environment map[string]interface{} `json:"environment"`
 		Codemode    *bool                  `json:"codemode"`
 	}
@@ -62,8 +64,8 @@ func openCodeMcpToolsKey(raw json.RawMessage) (string, bool) {
 		}
 	} else {
 		var cwd, environment interface{}
-		if cfg.Cwd != "" {
-			cwd = cfg.Cwd
+		if cfg.Cwd != nil {
+			cwd = *cfg.Cwd
 		}
 		if len(cfg.Environment) > 0 {
 			environment = cfg.Environment
@@ -89,14 +91,134 @@ func openCodeMcpToolsKey(raw json.RawMessage) (string, bool) {
 	return "mcp/tools/" + hex.EncodeToString(sum[:]), true
 }
 
+func lessUTF16(a, b string) bool {
+	ua := utf16.Encode([]rune(a))
+	ub := utf16.Encode([]rune(b))
+	n := len(ua)
+	if len(ub) < n {
+		n = len(ub)
+	}
+	for i := 0; i < n; i++ {
+		if ua[i] != ub[i] {
+			return ua[i] < ub[i]
+		}
+	}
+	return len(ua) < len(ub)
+}
+
+func jsQuoteString(buf *bytes.Buffer, s string) {
+	buf.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			buf.WriteString(`\"`)
+		case '\\':
+			buf.WriteString(`\\`)
+		case '\b':
+			buf.WriteString(`\b`)
+		case '\f':
+			buf.WriteString(`\f`)
+		case '\n':
+			buf.WriteString(`\n`)
+		case '\r':
+			buf.WriteString(`\r`)
+		case '\t':
+			buf.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				fmt.Fprintf(buf, `\u%04x`, r)
+			} else {
+				buf.WriteRune(r)
+			}
+		}
+	}
+	buf.WriteByte('"')
+}
+
+func writeCanonicalJSON(buf *bytes.Buffer, v interface{}) bool {
+	switch val := v.(type) {
+	case nil:
+		buf.WriteString("null")
+		return true
+	case bool:
+		if val {
+			buf.WriteString("true")
+		} else {
+			buf.WriteString("false")
+		}
+		return true
+	case string:
+		jsQuoteString(buf, val)
+		return true
+	case []string:
+		if val == nil {
+			buf.WriteString("null")
+			return true
+		}
+		buf.WriteByte('[')
+		for i, item := range val {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			jsQuoteString(buf, item)
+		}
+		buf.WriteByte(']')
+		return true
+	case []interface{}:
+		if val == nil {
+			buf.WriteString("null")
+			return true
+		}
+		buf.WriteByte('[')
+		for i, item := range val {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			if !writeCanonicalJSON(buf, item) {
+				return false
+			}
+		}
+		buf.WriteByte(']')
+		return true
+	case map[string]interface{}:
+		if val == nil {
+			buf.WriteString("null")
+			return true
+		}
+		keys := make([]string, 0, len(val))
+		for k := range val {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool { return lessUTF16(keys[i], keys[j]) })
+		buf.WriteByte('{')
+		for i, k := range keys {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			jsQuoteString(buf, k)
+			buf.WriteByte(':')
+			if !writeCanonicalJSON(buf, val[k]) {
+				return false
+			}
+		}
+		buf.WriteByte('}')
+		return true
+	default:
+		b, err := json.Marshal(val)
+		if err != nil {
+			return false
+		}
+		buf.Write(b)
+		return true
+	}
+}
+
 func canonicalJSON(v interface{}) (string, bool) {
 	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
+	if !writeCanonicalJSON(&buf, v) {
 		return "", false
 	}
-	return strings.TrimSuffix(buf.String(), "\n"), true
+	return buf.String(), true
 }
 
 func compactSchema(raw json.RawMessage) string {
@@ -137,7 +259,47 @@ func parseOpenCodeTools(value []byte) ([]openCodeMcpTool, bool) {
 	return tools, true
 }
 
+type openCodeConfigEntry struct {
+	Type string `json:"type"`
+	Info struct {
+		Mcp struct {
+			Servers map[string]json.RawMessage `json:"servers"`
+		} `json:"mcp"`
+	} `json:"info"`
+}
+
+func parseOpenCodeConfigServers(data []byte) map[string]json.RawMessage {
+	var entries []openCodeConfigEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil
+	}
+	merged := map[string]json.RawMessage{}
+	for _, entry := range entries {
+		if entry.Type != "document" {
+			continue
+		}
+		for name, raw := range entry.Info.Mcp.Servers {
+			if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+				continue
+			}
+			merged[name] = raw
+		}
+	}
+	return merged
+}
+
 func (m *Manager) mcpServersForTools() map[string]json.RawMessage {
+	if m.Running() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		var raw json.RawMessage
+		err := m.callLive(ctx, "GET", "/api/config", nil, &raw)
+		cancel()
+		if err == nil && len(raw) > 0 {
+			if live := parseOpenCodeConfigServers(raw); len(live) > 0 {
+				return live
+			}
+		}
+	}
 	if data, err := os.ReadFile(m.configPath()); err == nil {
 		var cfg struct {
 			Mcp struct {
@@ -154,6 +316,16 @@ func (m *Manager) mcpServersForTools() map[string]json.RawMessage {
 	return map[string]json.RawMessage{}
 }
 
+func (m *Manager) openCodeDBPath() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		return filepath.Join(xdg, "opencode", "opencode.db")
+	}
+	if strings.TrimSpace(m.HomeDir) == "" {
+		return ""
+	}
+	return filepath.Join(m.HomeDir, ".local", "share", "opencode", "opencode.db")
+}
+
 func openCodeReadOnlyDSN(path string) string {
 	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
 	q := u.Query()
@@ -166,10 +338,10 @@ func openCodeReadOnlyDSN(path string) string {
 func (m *Manager) mcpTools() map[string][]openCodeMcpTool {
 	result := map[string][]openCodeMcpTool{}
 	servers := m.mcpServersForTools()
-	if len(servers) == 0 || strings.TrimSpace(m.HomeDir) == "" {
+	dbPath := m.openCodeDBPath()
+	if len(servers) == 0 || dbPath == "" {
 		return result
 	}
-	dbPath := filepath.Join(m.HomeDir, ".local", "share", "opencode", "opencode.db")
 	if fi, err := os.Stat(dbPath); err != nil || fi.IsDir() {
 		return result
 	}

@@ -426,7 +426,11 @@ class OpenCodeBridgeClient(
                 val tool = element.obj() ?: return@mapNotNull null
                 val name = tool.str("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 val schemaElement = tool["inputSchema"]
-                val schema = if (schemaElement == null || schemaElement is JsonNull) "{}" else schemaElement.toString()
+                val schema = when (schemaElement) {
+                    null, is JsonNull -> "{}"
+                    is kotlinx.serialization.json.JsonPrimitive -> tool.str("inputSchema") ?: "{}"
+                    else -> schemaElement.toString()
+                }
                 McpToolInfo(name = name, description = tool.str("description").orEmpty(), inputSchema = schema)
             }.sortedBy { it.name }.distinctBy { it.name }
             server to tools
