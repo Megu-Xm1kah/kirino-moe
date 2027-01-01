@@ -130,6 +130,10 @@ func (s *session) processGone(gen int64) {
 	if s.gen != gen {
 		return
 	}
+	s.gen = 0
+	s.info.Model, s.info.Effort = "", ""
+	s.choices = modelChoices{}
+	s.contextUsed, s.contextLimit = 0, 0
 	if s.busy {
 		s.lastErr = "agy exited"
 		s.tracking.active = 0
@@ -1154,7 +1158,9 @@ func (m *Manager) Model(ctx context.Context, id, model, effort string) (cloudmcp
 				return cloudmcp.ModelResult{}, err
 			}
 		}
-		s.recordChoice(raw, model, "")
+		if !s.recordChoice(p.gen, raw, model, "") {
+			return cloudmcp.ModelResult{}, errors.New("agy: session changed during model switch")
+		}
 		m.rememberModels(nil, model)
 	}
 	if effort != "" {
@@ -1162,11 +1168,17 @@ func (m *Manager) Model(ctx context.Context, id, model, effort string) (cloudmcp
 		if err != nil {
 			return cloudmcp.ModelResult{}, err
 		}
-		s.recordChoice(raw, "", effort)
+		if !s.recordChoice(p.gen, raw, "", effort) {
+			return cloudmcp.ModelResult{}, errors.New("agy: session changed during effort switch")
+		}
 	}
 	s.mu.Lock()
 	info := s.snapshotLocked()
+	current := s.gen == p.gen
 	s.mu.Unlock()
+	if !current {
+		return cloudmcp.ModelResult{}, errors.New("agy: session changed during model switch")
+	}
 	if effort != "" && info.Effort != effort {
 		return cloudmcp.ModelResult{}, fmt.Errorf("agy: requested effort %q, session reports %q", effort, info.Effort)
 	}

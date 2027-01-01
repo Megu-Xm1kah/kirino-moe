@@ -35,9 +35,9 @@ func (c modelChoices) listed(id string) bool {
 }
 
 func (c modelChoices) split(id string) (string, string) {
-	if i := strings.LastIndexByte(id, '-'); i > 0 && c.listed(id) {
+	if i := strings.LastIndexByte(id, '-'); i > 0 {
 		base, level := id[:i], id[i+1:]
-		if base != "" && hasChoice(c.levels, level) {
+		if (c.listed(id) || c.listed(base)) && hasChoice(c.levels, level) {
 			return base, level
 		}
 	}
@@ -51,7 +51,7 @@ func (c modelChoices) request(model, effort string) (string, string, error) {
 			return "", "", fmt.Errorf("agy: model %q conflicts with effort %q", model, effort)
 		}
 		effort = level
-		if hasChoice(c.config, base) && !hasChoice(c.config, model) {
+		if (hasChoice(c.config, base) && !hasChoice(c.config, model)) || !c.listed(model) {
 			model = base
 		}
 	}
@@ -72,11 +72,14 @@ func (s *session) snapshotLocked() cloudmcp.Session {
 
 // Empty setter results acknowledge the requested value. Returned ACP
 // configuration takes precedence, including a normalized model ID.
-func (s *session) recordChoice(raw json.RawMessage, model, effort string) {
+func (s *session) recordChoice(gen int64, raw json.RawMessage, model, effort string) bool {
 	var result sessionResult
 	_ = json.Unmarshal(raw, &result)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.gen != gen {
+		return false
+	}
 	if model != "" {
 		s.setModelLocked(model)
 	}
@@ -87,4 +90,5 @@ func (s *session) recordChoice(raw json.RawMessage, model, effort string) {
 		s.setModelLocked(result.Models.CurrentModelID)
 	}
 	s.applyConfigLocked(result.ConfigOptions)
+	return true
 }

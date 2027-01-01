@@ -21,7 +21,7 @@ func TestSessionChoice(t *testing.T) {
 	if _, _, err := s.choices.request("neon-medium", "low"); err == nil {
 		t.Fatal("conflicting request accepted")
 	}
-	s.recordChoice([]byte(`{"configOptions":[{"id":"thought_level","currentValue":"medium"}]}`), "", "low")
+	s.recordChoice(s.gen, []byte(`{"configOptions":[{"id":"thought_level","currentValue":"medium"}]}`), "", "low")
 	if got := s.snapshotLocked(); got.Model != "neon-medium" || got.Effort != "medium" {
 		t.Fatal(got)
 	}
@@ -31,5 +31,23 @@ func TestSessionChoice(t *testing.T) {
 	}
 	if model, level, _ := s.choices.request("other-medium", ""); model != "other-medium" || level != "" {
 		t.Fatal("invented a level for an unknown model")
+	}
+}
+
+func TestChoiceGeneration(t *testing.T) {
+	s := &session{gen: 3, contextUsed: 16, contextLimit: 100}
+	s.choices.config = []configOptionValue{{Value: "neon"}}
+	s.choices.levels = []configOptionValue{{Value: "medium"}}
+	if model, level, err := s.choices.request("neon-medium", ""); err != nil || model != "neon" || level != "medium" {
+		t.Fatal(model, level, err)
+	}
+	s.recordChoice(3, nil, "neon", "medium")
+	s.processGone(2)
+	if s.info.Model != "neon" || s.info.Effort != "medium" {
+		t.Fatal("old exit cleared current session")
+	}
+	s.processGone(3)
+	if s.recordChoice(3, nil, "neon", "low") || s.info.Model != "" || s.info.Effort != "" || s.contextLimit != 0 {
+		t.Fatal("dead process retained session identity")
 	}
 }
