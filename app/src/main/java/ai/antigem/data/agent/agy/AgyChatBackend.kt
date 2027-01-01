@@ -79,6 +79,20 @@ private const val CLOUD_ORCH_FORGOTTEN_KEY = "forgotten"
 internal fun MemoryBridgeClient.HistoryChat.isSavedAgyCandidate(excluded: Set<String>) =
     agent == "agy" && chatId.isNotBlank() && chatId !in excluded
 
+internal data class AgyRefreshTarget(val host: String, val local: Boolean) {
+    fun needsReconnect(previous: AgyRefreshTarget?, online: Boolean?) =
+        previous != this || online != true
+}
+
+internal data class AgyBanner(val visible: Boolean = false, val connecting: Boolean = false) {
+    // Keep the outgoing content until AnimatedVisibility finishes shrinking it.
+    fun finish(online: Boolean?) = if (online == false) AgyBanner(visible = true) else copy(visible = false)
+}
+
+internal data class AgyCatalogOwner(val target: AgyRefreshTarget, val email: String?) {
+    fun retainCatalog(previous: AgyCatalogOwner?, empty: Boolean) = empty && this == previous
+}
+
 class AgyChatBackend(
     private val application: Application,
     private val backendScope: CoroutineScope,
@@ -225,6 +239,10 @@ class AgyChatBackend(
 
     private val _isReconnecting = MutableStateFlow(false)
     val isReconnecting: StateFlow<Boolean> = _isReconnecting.asStateFlow()
+    private val _banner = MutableStateFlow(AgyBanner())
+    internal val banner = _banner.asStateFlow()
+    private var onlineTarget: AgyRefreshTarget? = null
+    @Volatile private var catalogOwner: AgyCatalogOwner? = null
 
     private val _isBridgeOnline = MutableStateFlow<Boolean?>(null)
     val isBridgeOnline: StateFlow<Boolean?> = _isBridgeOnline.asStateFlow()
@@ -382,7 +400,11 @@ class AgyChatBackend(
         val host = AuthPreferences.currentBridgeHttpUrl
         val local = !AuthPreferences.currentRemoteMode
         fun current() = host == AuthPreferences.currentBridgeHttpUrl && local == !AuthPreferences.currentRemoteMode
-        _isReconnecting.value = true
+        val target = AgyRefreshTarget(host, local)
+        if (target.needsReconnect(onlineTarget, _isServerOnline.value)) {
+            _isReconnecting.value = true
+            _banner.value = AgyBanner(visible = true, connecting = true)
+        }
         try {
             val connection = client.pinned(host)
             var result = connection.status()
@@ -404,6 +426,8 @@ class AgyChatBackend(
             _isBridgeOnline.value = true
             val ready = status.verified && status.installed && !status.stopped
             _isServerOnline.value = ready && status.running
+            if (_isServerOnline.value == true) onlineTarget = target
+            else if (!_isReconnecting.value) _banner.value = AgyBanner(visible = true)
             hubStatus.value = AgyHubStatus(
                 status = when {
                     status.stopped -> "stopped"
@@ -438,14 +462,21 @@ class AgyChatBackend(
                     started.error ?: "AGY stopped during startup"
                 }
                 _isServerOnline.value = true
+                onlineTarget = target
                 hubStatus.value = hubStatus.value.copy(status = "online", logs = started.logs)
             }
             syncAgyConversations()
             refreshActiveInstances()
             _isRefreshingModels.value = true
-            val (models, currentModel) = connection.models().getOrThrow()
-            if (!current()) return
-            _availableModels.value = models.mapNotNull {
+            val account = _agyAuthInfo.value
+            val owner = AgyCatalogOwner(target, account.email)
+            val (models, currentModel) = connection.models().getOrElse {
+                if (it is CancellationException || it is java.io.IOException) throw it
+                if (current()) _bridgeStatusMessage.value = it.message
+                return
+            }
+            if (!current() || account !== _agyAuthInfo.value) return
+            val catalog = models.mapNotNull {
                 val id = it.modelId.trim()
                 if (id.isEmpty()) return@mapNotNull null
                 val effort = effortVariantOf(id)
@@ -461,6 +492,10 @@ class AgyChatBackend(
                     supportsThinking = effort != null
                 )
             }.distinctBy { it.id }
+            // Both effort choices and per-model quotas derive from this list.
+            if (owner.retainCatalog(catalogOwner, catalog.isEmpty())) return
+            catalogOwner = owner
+            _availableModels.value = catalog
             recomputeEnabledModels()
             recomputeQuotas()
             val saved = authPrefs.preferredModelId.first()
@@ -476,6 +511,7 @@ class AgyChatBackend(
             _bridgeStatusMessage.value = e.message
             hubStatus.value = AgyHubStatus(status = "error", error = e.message)
         } finally {
+            if (current()) _banner.value = _banner.value.finish(_isServerOnline.value)
             _isReconnecting.value = false
             _isRefreshingModels.value = false
             _isConversationsLoading.value = false
@@ -648,6 +684,7 @@ class AgyChatBackend(
     }
 
     fun resetQuotaState() {
+        catalogOwner = null
         _quotas.value = emptyList()
         _quotaSummary.value = null
     }

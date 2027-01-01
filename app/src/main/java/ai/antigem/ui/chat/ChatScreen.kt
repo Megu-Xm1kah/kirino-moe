@@ -789,8 +789,7 @@ fun ChatScreen(
     var showOpenCodeContext by remember { mutableStateOf(false) }
     var openCodeSideQuestion by remember { mutableStateOf<String?>(null) }
     val bridgeStatusMessage by viewModel.bridgeStatusMessage.collectAsStateWithLifecycle()
-    val isServerOnline by viewModel.isServerOnline.collectAsStateWithLifecycle()
-    val isReconnecting by viewModel.isReconnecting.collectAsStateWithLifecycle()
+    val agyBanner by viewModel.agyBackend.banner.collectAsStateWithLifecycle()
     val isBridgeOnline by viewModel.isBridgeOnline.collectAsStateWithLifecycle()
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
     val conversationError by viewModel.conversationError.collectAsStateWithLifecycle()
@@ -3508,10 +3507,11 @@ fun ChatScreen(
 
                 // Disconnection / Reconnecting Inline Banner (Compact, non-intrusive with Reconnect action)
                 AnimatedVisibility(
-                    visible = isAgyChat && (isServerOnline == false || isReconnecting) && messages.isNotEmpty() && !inputExpanded,
+                    visible = isAgyChat && agyBanner.visible && messages.isNotEmpty() && !inputExpanded,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
+                    val isReconnecting = agyBanner.connecting
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
