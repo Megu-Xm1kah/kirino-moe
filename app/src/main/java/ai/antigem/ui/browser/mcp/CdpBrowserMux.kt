@@ -33,7 +33,6 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
@@ -284,13 +283,19 @@ internal object CdpTabs {
         val clip = params.optJSONObject("clip")
         val fullPage = params.optBoolean("captureBeyondViewport", false)
         val generation = tab.navGeneration.get()
-        val metrics = if (clip == null) null else manager.evaluateJs(tab.id,
-            "JSON.stringify(window.visualViewport ? [visualViewport.width,visualViewport.pageLeft,visualViewport.pageTop] : [innerWidth,scrollX,scrollY])"
-        ).getOrThrow().let { raw -> JSONArray(if (raw.startsWith("\"")) JSONArray("[$raw]").getString(0) else raw) }
+        suspend fun readMetrics(): JSONArray? {
+            if (clip == null) return null
+            val raw = manager.evaluateJs(tab.id,
+                "JSON.stringify(window.visualViewport ? [visualViewport.width,visualViewport.pageLeft,visualViewport.pageTop,visualViewport.height] : [innerWidth,scrollX,scrollY,innerHeight])"
+            ).getOrThrow()
+            return JSONArray(if (raw.startsWith("\"")) JSONArray("[$raw]").getString(0) else raw)
+        }
+        val metrics = readMetrics()
         val bitmap = manager.captureScreenshot(tab.id, fullPage, 100).getOrThrow()
-        return withContext(Dispatchers.Default) {
-            var shot = bitmap
-            try {
+        var shot = bitmap
+        try {
+            check(metrics?.toString() == readMetrics()?.toString()) { "Viewport changed during screenshot" }
+            return withContext(Dispatchers.Default) {
                 check(tab.navGeneration.get() == generation) { "Navigation during screenshot" }
                 if (clip != null && metrics != null) {
                     val ratio = bitmap.width / metrics.getDouble(0)
@@ -317,10 +322,10 @@ internal object CdpTabs {
                     else -> shot.compress(Bitmap.CompressFormat.PNG, 100, out)
                 }
                 Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-            } finally {
-                if (shot !== bitmap) shot.recycle()
-                bitmap.recycle()
             }
+        } finally {
+            if (shot !== bitmap) shot.recycle()
+            bitmap.recycle()
         }
     }
 }
@@ -337,8 +342,7 @@ internal object CdpTabs {
  *   closeTarget and activateTarget are done here; browser contexts are refused (WebView has one profile).
  * - Messages for a page session go to that tab's own page socket (sessionId removed) and its answers and events come
  *   back with it. Sessions a page opens itself (workers) keep their ids and are routed to the same socket.
- * - Page.captureScreenshot of a tab that is not on screen (or that DevTools does not answer in time) is drawn by the
- *   WebView itself.
+ * - Page.captureScreenshot uses the same validated drawing path for visible and hidden tabs.
  * - Browser.getVersion is answered here; the Storage quota query, SystemInfo.* and a few Browser.* commands go to
  *   the WebView's browser socket, which is never asked for targets (cookie Storage calls are refused: the jar is
  *   every account's, not only the browser's tabs).
@@ -357,7 +361,6 @@ internal class CdpBrowserMux(
         private const val TAG = "CdpBrowserMux"
         const val DEFAULT_CONTEXT = "ANTIGEM-DEFAULT-CONTEXT"
         private const val MAX_MESSAGE = 256L shl 20
-        private const val SCREENSHOT_WAIT_MS = 5_000L
         private const val WATCH_MS = 500L
         private const val NO_CONTEXTS = "Kirino's browser has one profile, so separate browser contexts (incognito) are not " +
             "available. Use the default context: browser.contexts()[0] in Playwright, the browser itself in Puppeteer."
@@ -388,7 +391,6 @@ internal class CdpBrowserMux(
         private fun urlOf(tab: BrowserTabSession) = tab.url.ifBlank { "about:blank" }
 
         private val SESSION_SUFFIX = Regex(",\"sessionId\":\"([0-9A-Za-z_-]{6,80})\"\\}$")
-        private val ID_PREFIX = Regex("^\\{\"id\":(\\d+)")
     }
 
     private class Target(val tab: BrowserTabSession, val pageId: String, val tabTargetId: String) {
@@ -403,10 +405,8 @@ internal class CdpBrowserMux(
         @Volatile var child: String? = null
     }
 
-    private class PageSession(id: String, target: Target, parent: String?, val socket: UpstreamSocket) : Session(id, target, parent) {
-        /** Screenshot requests waiting for DevTools: 0 waiting, 1 answered by DevTools, 2 answered with the WebView's drawing. */
-        val pending = ConcurrentHashMap<Int, AtomicInteger>()
-    }
+    private class PageSession(id: String, target: Target, parent: String?, val socket: UpstreamSocket) :
+        Session(id, target, parent)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val ops = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -524,12 +524,6 @@ internal class CdpBrowserMux(
                 }
             }
         }
-        if (child == null && session.pending.isNotEmpty()) {
-            val id = ID_PREFIX.find(head)?.groupValues?.get(1)?.toIntOrNull()
-            val wait = id?.let { session.pending.remove(it) }
-            // The WebView's drawing already answered this screenshot: drop DevTools' late answer
-            if (wait != null && !wait.compareAndSet(0, 1)) return
-        }
         try {
             if (child != null || data.isEmpty() || data.last() != '}'.code.toByte()) {
                 write(0x1, data)
@@ -584,16 +578,8 @@ internal class CdpBrowserMux(
         if (method == "Page.captureScreenshot" && requestId != null) {
             val params = msg.optJSONObject("params") ?: JSONObject()
             onActivity(L.browser.cdp.screenshotOfValue(s.target.url.ifBlank { s.target.title }))
-            if (!s.target.tab.isOnScreen) {
-                scope.launch { answerWithDrawing(s, requestId, params) }
-                return
-            }
-            val wait = AtomicInteger(0)
-            s.pending[requestId] = wait
-            scope.launch {
-                delay(SCREENSHOT_WAIT_MS)
-                if (wait.compareAndSet(0, 2)) answerWithDrawing(s, requestId, params)
-            }
+            scope.launch { answerWithDrawing(s, requestId, params) }
+            return
         }
         try {
             s.socket.send(msg.toString().toByteArray(Charsets.UTF_8))

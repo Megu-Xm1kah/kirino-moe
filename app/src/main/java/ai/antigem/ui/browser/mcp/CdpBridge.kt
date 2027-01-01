@@ -45,14 +45,12 @@ import ai.antigem.i18n.L
  * ([CdpEndpoint], browser ⋮ menu). Any app on the phone can reach a loopback port, so nothing is served without the
  * endpoint's token: a path prefix /<token>/, ?token= or Authorization: Bearer. It serves page sockets and
  * /json/version, /json/list, /json/new, /json/close, /json/activate on top of the browser socket of [CdpBrowserMux],
- * which shows only the browser's tabs (never the chat, mini apps or Google sign-in pages) and draws screenshots of
- * tabs that are not on screen itself. Requests from web pages (Origin header, non-loopback Host) are refused.
+ * which shows only browser tabs and validates screenshots before replying.
+ * Requests from web pages (Origin header, non-loopback Host) are refused.
  */
 object CdpBridge {
     private const val TAG = "CdpBridge"
     const val DEFAULT_PORT = 9222
-    /** How long DevTools may take to draw an on-screen tab before the WebView's own drawing answers instead. */
-    private const val SCREENSHOT_WAIT_MS = 5000L
     /** Client messages up to this size are read whole (to spot screenshot requests); bigger ones are streamed. */
     private const val INSPECT_LIMIT = 1 shl 20
 
@@ -456,16 +454,6 @@ object CdpBridge {
         }
     }
 
-    private fun skip(input: InputStream, count: Long) {
-        val buf = ByteArray(64 * 1024)
-        var left = count
-        while (left > 0) {
-            val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
-            if (n < 0) throw EOFException("connection closed in a frame")
-            left -= n
-        }
-    }
-
     /** One unmasked text frame from the server side. */
     private fun textFrame(text: String): ByteArray {
         val payload = text.toByteArray(Charsets.UTF_8)
@@ -479,9 +467,6 @@ object CdpBridge {
         out.write(payload)
         return out.toByteArray()
     }
-
-    /** A screenshot request waiting for DevTools: 0 waiting, 1 answered by DevTools, 2 answered by the bridge. */
-    private class Pending(val state: AtomicInteger = AtomicInteger(0))
 
     /**
      * A client's WebSocket to one browser tab (a token client's when [token]), forwarded frame by frame to the
@@ -517,7 +502,6 @@ object CdpBridge {
 
             val clientIn = client.getInputStream()
             val clientLock = Any()
-            val pending = ConcurrentHashMap<Int, Pending>()
             fun send(bytes: ByteArray) = synchronized(clientLock) { out.write(bytes); out.flush() }
 
             fun answerWithDrawing(id: Int, params: JSONObject) = scope.launch {
@@ -531,21 +515,7 @@ object CdpBridge {
                 try {
                     while (true) {
                         val f = readFrame(upIn) ?: break
-                        if (f.opcode == 1 && pending.isNotEmpty() && f.length > 0) {
-                            val prefix = readExactly(upIn, minOf(f.length, 48L).toInt())
-                            val id = Regex("^\\{\"id\":(\\d+)").find(String(prefix, Charsets.ISO_8859_1))?.groupValues?.get(1)?.toIntOrNull()
-                            val wait = id?.let { pending[it] }
-                            if (wait != null && !wait.state.compareAndSet(0, 1)) {
-                                // The bridge already answered this screenshot: drop DevTools' late answer
-                                pending.remove(id)
-                                skip(upIn, f.length - prefix.size)
-                                continue
-                            }
-                            if (wait != null) pending.remove(id)
-                            synchronized(clientLock) { out.write(f.raw); out.write(prefix); copy(upIn, out, f.length - prefix.size); out.flush() }
-                        } else {
-                            synchronized(clientLock) { out.write(f.raw); copy(upIn, out, f.length); out.flush() }
-                        }
+                        synchronized(clientLock) { out.write(f.raw); copy(upIn, out, f.length); out.flush() }
                         if (f.opcode == 8) break
                     }
                 } catch (_: IOException) {
@@ -568,17 +538,8 @@ object CdpBridge {
                             val id = message.getInt("id")
                             val params = message.optJSONObject("params") ?: JSONObject()
                             activity(L.browser.cdp.screenshotOfValue(tab.url.ifBlank { tab.title }))
-                            if (!tab.isOnScreen) {
-                                // DevTools only draws what is on screen: the WebView draws background tabs itself
-                                answerWithDrawing(id, params)
-                                continue
-                            }
-                            val wait = Pending()
-                            pending[id] = wait
-                            scope.launch {
-                                kotlinx.coroutines.delay(SCREENSHOT_WAIT_MS)
-                                if (wait.state.compareAndSet(0, 2)) answerWithDrawing(id, params)
-                            }
+                            answerWithDrawing(id, params)
+                            continue
                         }
                         upOut.write(f.raw); upOut.write(payload); upOut.flush()
                     } else {

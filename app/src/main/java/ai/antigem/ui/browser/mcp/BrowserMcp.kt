@@ -1287,30 +1287,35 @@ object BrowserMcp {
         val pw = vp.optDouble("pw", vp.optDouble("w", 1.0))
         val ph = vp.optDouble("ph", vp.optDouble("h", 1.0))
         var truncated = false
-        suspend fun surface(timeout: Long): Bitmap? = withTimeoutOrNull(timeout) {
+        suspend fun surface(timeout: Long): Bitmap? {
+            var owned: Bitmap? = null
             try {
-                if (fullPage && pw * min(ph, MAX_FULL_PAGE_CSS_PX) * viewport.density * viewport.density > 16_000_000)
-                    return@withTimeoutOrNull null
-                val cdp = BrowserCdp.session(tab) ?: return@withTimeoutOrNull null
-                withContext(Dispatchers.Default) {
-                    val r = cdp.send("Page.captureScreenshot", JSONObject().put("format", "jpeg").put("quality", 90)
-                        .put("fromSurface", true).put("captureBeyondViewport", fullPage).apply {
-                            if (fullPage) put("clip", JSONObject().put("x", 0).put("y", 0)
-                                .put("width", max(1.0, pw)).put("height", min(ph, MAX_FULL_PAGE_CSS_PX)).put("scale", 1))
-                        }, timeout)
-                    val data = r.getString("data")
-                    if (data.length > 24_000_000) return@withContext null
-                    val bytes = Base64.decode(data, Base64.DEFAULT)
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    if (bounds.outWidth <= 0 || bounds.outHeight !in 1..8000 ||
-                        bounds.outWidth.toLong() * bounds.outHeight > 16_000_000) return@withContext null
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                }
+                return withTimeoutOrNull(timeout) {
+                    withContext(Dispatchers.Default) {
+                        if (fullPage && pw * min(ph, MAX_FULL_PAGE_CSS_PX) * viewport.density * viewport.density > 16_000_000)
+                            return@withContext null
+                        val cdp = BrowserCdp.session(tab) ?: return@withContext null
+                        val r = cdp.send("Page.captureScreenshot", JSONObject().put("format", "jpeg").put("quality", 90)
+                            .put("fromSurface", true).put("captureBeyondViewport", fullPage).apply {
+                                if (fullPage) put("clip", JSONObject().put("x", 0).put("y", 0)
+                                    .put("width", max(1.0, pw)).put("height", min(ph, MAX_FULL_PAGE_CSS_PX)).put("scale", 1))
+                            }, timeout)
+                        val data = r.getString("data")
+                        if (data.length > 24_000_000) return@withContext null
+                        val bytes = Base64.decode(data, Base64.DEFAULT)
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        if (bounds.outWidth <= 0 || bounds.outHeight !in 1..8000 ||
+                            bounds.outWidth.toLong() * bounds.outHeight > 16_000_000) return@withContext null
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { owned = it }?.takeUnless { it.looksBlank() }
+                    }
+                }?.also { owned = null }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                null
+                return null
+            } finally {
+                owned?.recycle()
             }
         }
         fun validate() {
@@ -1320,14 +1325,13 @@ object BrowserMcp {
         validate()
         // DevTools only draws a tab whose window is really visible; isOnScreen stays true in the background.
         val visibleOnScreen = withContext(Dispatchers.Main) { tab.isVisibleOnScreen() }
-        val direct = if (visibleOnScreen) surface(6000) else null
-        val bitmap = if (direct != null && !direct.looksBlank()) {
+        val direct = if (visibleOnScreen) surface(1800) else null
+        val bitmap = if (direct != null) {
             truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX
             direct
         } else {
-            direct?.recycle()
             manager.captureScreenshot(tab.id, fullPage, if (fullPage) 85 else 90, alternate = {
-                surface(1800)?.also { truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX }
+                if (visibleOnScreen) null else surface(1800)?.also { truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX }
             }) { truncated = true }.getOrElse { throw ToolError("Could not capture the page: ${it.message}") }
         }
         try {

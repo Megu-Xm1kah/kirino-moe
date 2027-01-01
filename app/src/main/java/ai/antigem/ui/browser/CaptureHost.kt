@@ -4,6 +4,7 @@ import android.content.Context
 import android.app.Presentation
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
 import android.os.Looper
@@ -20,6 +21,8 @@ import ai.antigem.ui.overlay.overlayParams
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * A window for capturing a WebView that is not on screen.
@@ -33,7 +36,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 // ViewGroupOverlay participates in drawing but receives no input. Keep the view
 // in window coordinates and discard the layer only at compositing time.
-internal class CaptureHost(view: WebView, private var original: ViewGroup?, context: Context = view.context) : FrameLayout(context) {
+internal class CaptureHost(
+    private var original: ViewGroup?,
+    context: Context,
+    private val privateDisplay: Boolean
+) : FrameLayout(context) {
     fun release(container: ViewGroup) {
         if (original === container) original = null
     }
@@ -47,6 +54,7 @@ internal class CaptureHost(view: WebView, private var original: ViewGroup?, cont
     }
 
     override fun dispatchDraw(canvas: Canvas) {
+        if (privateDisplay) return super.dispatchDraw(canvas)
         val save = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), 0)
         try {
             super.dispatchDraw(canvas)
@@ -66,13 +74,6 @@ internal fun BrowserTabSession.isVisibleOnScreen(): Boolean {
     return isOnScreen && view.isAttachedToWindow && view.isShown && view.windowVisibility == View.VISIBLE
 }
 
-/**
- * Runs [block] with [view] attached to a window Chromium can draw into.
- *
- * Nothing is moved when the view is already visible on screen. Otherwise the view is
- * briefly hosted (and resumed) for the draw, then restored to its original container and
- * playback state.
- */
 internal class CaptureUnavailable(message: String) : IllegalStateException(message)
 
 /** Retry once, after the first host has restored the view and released its window. */
@@ -89,6 +90,7 @@ internal suspend fun <T> captureWithRecovery(current: () -> Boolean, attempt: su
 /** Own-content display only. Drain the compositor queue while WebView.draw reads the page. */
 private class PrivateWindow {
     private var reader: ImageReader? = null
+    private var waiting: CompletableDeferred<Image>? = null
     private var display: VirtualDisplay? = null
     private var presentation: Presentation? = null
 
@@ -96,7 +98,10 @@ private class PrivateWindow {
         val output = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         reader = output
         output.setOnImageAvailableListener({ source ->
-            if (reader === source) source.acquireLatestImage()?.close()
+            if (reader === source) {
+                val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+                if (waiting?.complete(image) != true) image.close()
+            }
         }, Handler(Looper.getMainLooper()))
         val screen = context.getSystemService(DisplayManager::class.java)?.createVirtualDisplay(
             "Kirino page capture", width, height, context.resources.displayMetrics.densityDpi,
@@ -109,7 +114,46 @@ private class PrivateWindow {
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         dialog.setContentView(host)
+        dialog.window?.setLayout(width, height)
         dialog.show()
+    }
+
+    // Read only this display's own content, never the activity or a device screen.
+    suspend fun copyViewport(view: WebView, target: Bitmap): Boolean {
+        val position = IntArray(2)
+        view.getLocationOnScreen(position)
+        if (position.any { it != 0 } || view.width != target.width || view.height != target.height) return false
+        val next = CompletableDeferred<Image>()
+        waiting = next
+        try {
+            view.invalidate()
+            val image = withTimeoutOrNull(350L) { next.await() } ?: return false
+            return withContext(Dispatchers.Default) {
+                val plane = image.planes.singleOrNull() ?: return@withContext false
+                val bytes = plane.buffer
+                val row = target.rowBytes
+                if (image.width != target.width || image.height != target.height ||
+                    plane.pixelStride != 4 || plane.rowStride < row) return@withContext false
+                if (plane.rowStride == row) {
+                    target.copyPixelsFromBuffer(bytes)
+                } else {
+                    val packed = java.nio.ByteBuffer.allocate(target.byteCount)
+                    for (y in 0 until target.height) {
+                        val start = y * plane.rowStride
+                        bytes.limit(start + row)
+                        bytes.position(start)
+                        packed.put(bytes)
+                    }
+                    packed.rewind()
+                    target.copyPixelsFromBuffer(packed)
+                }
+                true
+            }
+        } finally {
+            waiting = null
+            // A timeout can win the race after the listener transferred ownership.
+            if (next.isCompleted) next.await().close()
+        }
     }
 
     fun close() {
@@ -121,11 +165,19 @@ private class PrivateWindow {
     }
 }
 
-internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, retry: Boolean, block: suspend () -> T): T {
-    if (isVisibleOnScreen()) return block()
+/** Keep the host attached until drawing and validation finish. */
+internal suspend fun <T> BrowserTabSession.withCaptureHost(
+    view: WebView,
+    retry: Boolean,
+    block: suspend (suspend (Bitmap) -> Boolean) -> T
+): T {
+    if (isVisibleOnScreen()) {
+        if (retry) awaitVisualFrame(view)
+        return block { false }
+    }
     val width = view.width
     val height = view.height
-    if (width <= 0 || height <= 0) return block()
+    if (width <= 0 || height <= 0) throw CaptureUnavailable("Empty browser viewport.")
     val parent = view.parent as? ViewGroup
     val root = parent?.rootView as? ViewGroup
     val activityRoot = root?.takeIf { it.isAttachedToWindow && it.windowVisibility == View.VISIBLE }
@@ -133,7 +185,7 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, retry:
     val useOverlay = activityRoot == null
     val privateWindow = if (retry || (useOverlay && !appContext.canOverlay())) PrivateWindow() else null
 
-    val host = CaptureHost(view, parent, if (useOverlay) appContext else view.context)
+    val host = CaptureHost(parent, if (useOverlay) appContext else view.context, privateWindow != null)
     val index = if (parent != null) parent.indexOfChild(view) else -1
     val params = view.layoutParams
     var windowManager: WindowManager? = null
@@ -188,15 +240,10 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, retry:
         withTimeoutOrNull(500L) {
             while (!attached()) delay(16)
         } ?: throw CaptureUnavailable("Browser window did not become visible.")
-        val ready = CompletableDeferred<Unit>()
-        view.invalidate()
-        view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
-            override fun onComplete(requestId: Long) { ready.complete(Unit) }
-        })
-        withTimeoutOrNull(if (retry) 1800L else 900L) { ready.await() }
-            ?: throw CaptureUnavailable("WebView did not confirm a rendered frame. Bring Kirino to the front and retry.")
-        if (!attached()) throw CaptureUnavailable("Browser window changed during capture.")
-        return block()
+        awaitVisualFrame(view)
+        if (!attached() || host.width != width || host.height != height)
+            throw CaptureUnavailable("Browser window changed during capture.")
+        return block { target -> privateWindow?.copyViewport(view, target) == true }
     } finally {
         try {
             if (view.parent === host) host.removeView(view)
@@ -215,15 +262,24 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, retry:
     }
 }
 
+private suspend fun awaitVisualFrame(view: WebView) {
+    val ready = CompletableDeferred<Unit>()
+    view.invalidate()
+    view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+        override fun onComplete(requestId: Long) { ready.complete(Unit) }
+    })
+    // Background renderers can omit the callback. Validate the actual pixels either way.
+    withTimeoutOrNull(800L) { ready.await() }
+}
+
 private fun removeCaptureWindow(windowManager: WindowManager?, host: CaptureHost, activityRoot: ViewGroup?) {
-            val wm = windowManager
-            if (wm != null) {
-                if (runCatching { wm.removeViewImmediate(host) }.isFailure) {
-                    runCatching { wm.removeView(host) }
-                }
-            } else {
-                runCatching { activityRoot?.overlay?.remove(host) }
-            }
+    if (windowManager != null) {
+        if (runCatching { windowManager.removeViewImmediate(host) }.isFailure) {
+            runCatching { windowManager.removeView(host) }
+        }
+    } else {
+        runCatching { activityRoot?.overlay?.remove(host) }
+    }
 }
 
 /**
@@ -244,7 +300,9 @@ internal fun uniformPixels(width: Int, height: Int, readRow: (y: Int, out: IntAr
     return true
 }
 
-// A retry/failure hint only. Solid pages (including about:blank) are valid results when on screen.
+internal fun acceptSolidFrame(url: String?, emptyDocument: String?) =
+    url == "about:blank" && emptyDocument == "true"
+
 internal fun Bitmap.looksBlank(): Boolean {
     if (width <= 0 || height <= 0) return true
     return uniformPixels(width, height) { y, out -> getPixels(out, 0, width, 0, y, width, 1) }
