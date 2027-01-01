@@ -702,7 +702,7 @@ func (m *Manager) handleMcp(w http.ResponseWriter, r *http.Request, name string)
 		}
 		sort.Strings(off)
 		// a turned-off server is left out of OpenCode's live list: "off" tells the app it is there, but off
-		resp := map[string]interface{}{"success": true, "servers": servers, "off": off}
+		resp := map[string]interface{}{"success": true, "servers": servers, "off": off, "tools": m.mcpTools()}
 		if m.Running() {
 			var live json.RawMessage
 			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)

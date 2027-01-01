@@ -472,7 +472,8 @@ object McpManagerMcp {
                     status = s.status ?: if (s.saved) "configured" else null,
                     command = command.firstOrNull().orEmpty(), args = command.drop(1),
                     env = config.jobj("environment").stringMap(), url = url,
-                    headers = config.jobj("headers").stringMap(), error = s.error
+                    headers = config.jobj("headers").stringMap(),
+                    toolsCount = s.tools.size.takeIf { it > 0 }, error = s.error
                 ))
             }
         }
