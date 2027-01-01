@@ -172,7 +172,7 @@ class BrowserTabSession(
     /** Runs the page during a capture even when the app's lifecycle paused it; [endCapturePlayback] restores the pause. */
     internal fun beginCapturePlayback() {
         playback.capturing = true
-        webView?.onResume()
+        applyPlayback()
     }
 
     internal fun endCapturePlayback() {
@@ -1825,7 +1825,8 @@ class BrowserSessionManager private constructor() {
                 validate()
                 // isOnScreen is Compose state and stays true while the whole app is in the background.
                 val visibleOnScreen = tab.isVisibleOnScreen()
-                tab.withCaptureHost(wv) {
+                captureWithRecovery({ getTab(tab.id) === tab && tab.webView === wv && tab.navGeneration.get() == generation }) { retryHost ->
+                tab.withCaptureHost(wv, retryHost) {
                     validate()
                     val pixels = (wv.contentHeight * wv.scale).toInt().coerceAtLeast(height)
                     val rows = if (fullPage) minOf(pixels, 8000, 16_000_000 / width) else height
@@ -1841,7 +1842,15 @@ class BrowserSessionManager private constructor() {
                         return bmp
                     }
                     var frame = draw()
-                    if (frame.looksBlank() && !visibleOnScreen) {
+                    suspend fun blank(bitmap: Bitmap): Boolean = try {
+                        val result = withContext(Dispatchers.Default) { bitmap.looksBlank() }
+                        validate()
+                        result
+                    } catch (failure: Throwable) {
+                        bitmap.recycle()
+                        throw failure
+                    }
+                    if ((!visibleOnScreen || !tab.isVisibleOnScreen()) && blank(frame)) {
                         frame.recycle()
                         wv.invalidate()
                         kotlinx.coroutines.delay(80)
@@ -1849,21 +1858,22 @@ class BrowserSessionManager private constructor() {
                         val retry = alternate?.invoke()
                         try {
                             validate()
-                            if (retry != null && !retry.looksBlank()) return@withCaptureHost retry
+                            if (retry != null && !blank(retry)) return@withCaptureHost retry
                         } catch (failure: Throwable) {
-                            retry?.recycle()
+                            if (retry != null && !retry.isRecycled) retry.recycle()
                             throw failure
                         }
                         retry?.recycle()
                         validate()
                         frame = draw()
-                        if (frame.looksBlank()) {
+                        if (blank(frame)) {
                             frame.recycle()
-                            throw IllegalStateException("The WebView did not draw the page (blank frame). Bring Kirino to the front and try again.")
+                            throw CaptureUnavailable("The WebView did not draw the page (blank frame). Bring Kirino to the front and try again.")
                         }
                     }
                     if (fullPage && pixels > rows) onTruncated?.invoke()
                     frame
+                }
                 }
             }
             Result.success(bitmap)

@@ -1,6 +1,12 @@
 package ai.antigem.ui.browser
 
 import android.content.Context
+import android.app.Presentation
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.os.Handler
+import android.os.Looper
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.PixelFormat
@@ -67,7 +73,55 @@ internal fun BrowserTabSession.isVisibleOnScreen(): Boolean {
  * briefly hosted (and resumed) for the draw, then restored to its original container and
  * playback state.
  */
-internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, block: suspend () -> T): T {
+internal class CaptureUnavailable(message: String) : IllegalStateException(message)
+
+/** Retry once, after the first host has restored the view and released its window. */
+internal suspend fun <T> captureWithRecovery(current: () -> Boolean, attempt: suspend (Boolean) -> T): T {
+    return try {
+        attempt(false)
+    } catch (failure: CaptureUnavailable) {
+        delay(120)
+        if (!current()) throw failure
+        attempt(true)
+    }
+}
+
+/** Own-content display only. Drain the compositor queue while WebView.draw reads the page. */
+private class PrivateWindow {
+    private var reader: ImageReader? = null
+    private var display: VirtualDisplay? = null
+    private var presentation: Presentation? = null
+
+    fun show(context: Context, host: CaptureHost, width: Int, height: Int) {
+        val output = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        reader = output
+        output.setOnImageAvailableListener({ source ->
+            if (reader === source) source.acquireLatestImage()?.close()
+        }, Handler(Looper.getMainLooper()))
+        val screen = context.getSystemService(DisplayManager::class.java)?.createVirtualDisplay(
+            "Kirino page capture", width, height, context.resources.displayMetrics.densityDpi,
+            output.surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
+        ) ?: throw CaptureUnavailable("Android could not create a private browser display.")
+        display = screen
+        val dialog = Presentation(context, screen.display, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+        presentation = dialog
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        dialog.setContentView(host)
+        dialog.show()
+    }
+
+    fun close() {
+        runCatching { presentation?.dismiss() }
+        runCatching { display?.release() }
+        val output = reader
+        reader = null
+        output?.close()
+    }
+}
+
+internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, retry: Boolean, block: suspend () -> T): T {
     if (isVisibleOnScreen()) return block()
     val width = view.width
     val height = view.height
@@ -77,7 +131,7 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, block:
     val activityRoot = root?.takeIf { it.isAttachedToWindow && it.windowVisibility == View.VISIBLE }
     val appContext = view.context.applicationContext ?: view.context
     val useOverlay = activityRoot == null
-    if (useOverlay && !appContext.canOverlay()) return block()
+    val privateWindow = if (retry || (useOverlay && !appContext.canOverlay())) PrivateWindow() else null
 
     val host = CaptureHost(view, parent, if (useOverlay) appContext else view.context)
     val index = if (parent != null) parent.indexOfChild(view) else -1
@@ -86,8 +140,16 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, block:
     var captureStarted = false
     captureOwnsView = true
     try {
-        if (useOverlay) {
-            val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return block()
+        if (privateWindow != null) {
+            try {
+                privateWindow.show(appContext, host, width, height)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                throw CaptureUnavailable("Private browser display unavailable. Bring Kirino to the front and retry.")
+            }
+        } else if (useOverlay) {
+            val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                ?: throw CaptureUnavailable("No browser window manager.")
             val overlay = overlayParams(
                 width, height,
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -101,14 +163,14 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, block:
             }
             if (runCatching { wm.addView(host, overlay) }.isFailure) {
                 runCatching { wm.removeView(host) }
-                return block()
+                throw CaptureUnavailable("Browser overlay unavailable.")
             }
             windowManager = wm
         } else {
             try {
                 activityRoot!!.overlay.add(host)
             } catch (_: Throwable) {
-                return block()
+                throw CaptureUnavailable("Browser activity window unavailable.")
             }
         }
         parent?.removeView(view)
@@ -121,23 +183,19 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, block:
         captureStarted = true
         beginCapturePlayback()
         // A WebView moved into a window is attached on the next traversal.
-        withTimeoutOrNull(300L) {
-            while (webView !== view || view.parent !== host || !view.isAttachedToWindow) delay(8)
-        }
+        fun attached() = webView === view && view.parent === host && view.isAttachedToWindow &&
+            view.isShown && view.windowVisibility == View.VISIBLE
+        withTimeoutOrNull(500L) {
+            while (!attached()) delay(16)
+        } ?: throw CaptureUnavailable("Browser window did not become visible.")
         val ready = CompletableDeferred<Unit>()
         view.invalidate()
-        withTimeoutOrNull(900L) {
-            delay(64)
-            if (webView === view && view.parent === host && view.isAttachedToWindow) {
-                runCatching {
-                    view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
-                        override fun onComplete(requestId: Long) { ready.complete(Unit) }
-                    })
-                }.onFailure { ready.complete(Unit) }
-                ready.await()
-                delay(32)
-            }
-        }
+        view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) { ready.complete(Unit) }
+        })
+        withTimeoutOrNull(if (retry) 1800L else 900L) { ready.await() }
+            ?: throw CaptureUnavailable("WebView did not confirm a rendered frame. Bring Kirino to the front and retry.")
+        if (!attached()) throw CaptureUnavailable("Browser window changed during capture.")
         return block()
     } finally {
         try {
@@ -146,8 +204,18 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, block:
                 parent.addView(view, index.coerceIn(0, parent.childCount), params)
             }
         } finally {
-            if (captureStarted) endCapturePlayback()
-            captureOwnsView = false
+            try {
+                if (captureStarted) endCapturePlayback()
+            } finally {
+                captureOwnsView = false
+                privateWindow?.close()
+                removeCaptureWindow(windowManager, host, activityRoot)
+            }
+        }
+    }
+}
+
+private fun removeCaptureWindow(windowManager: WindowManager?, host: CaptureHost, activityRoot: ViewGroup?) {
             val wm = windowManager
             if (wm != null) {
                 if (runCatching { wm.removeViewImmediate(host) }.isFailure) {
@@ -156,8 +224,6 @@ internal suspend fun <T> BrowserTabSession.withCaptureHost(view: WebView, block:
             } else {
                 runCatching { activityRoot?.overlay?.remove(host) }
             }
-        }
-    }
 }
 
 /**

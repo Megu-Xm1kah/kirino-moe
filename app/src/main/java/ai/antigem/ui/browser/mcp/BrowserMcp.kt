@@ -1262,7 +1262,24 @@ object BrowserMcp {
         } finally { bitmap.recycle() }
     }
 
+    private class ViewportShift : Exception()
+
     private suspend fun captureRaw(context: Context, tab: BrowserTabSession, fullPage: Boolean = false): Raw {
+        val generation = tab.navGeneration.get()
+        val view = tab.webView
+        repeat(2) { attempt ->
+            if (manager.getTab(tab.id) !== tab || tab.webView !== view || tab.navGeneration.get() != generation)
+                throw ToolError("Tab changed during capture. Try again.")
+            try {
+                return captureAttempt(context, tab, fullPage)
+            } catch (_: ViewportShift) {
+                if (attempt == 0) delay(150)
+            }
+        }
+        throw ToolError("Viewport changed during capture. Try again.")
+    }
+
+    private suspend fun captureAttempt(context: Context, tab: BrowserTabSession, fullPage: Boolean): Raw {
         val generation = tab.navGeneration.get()
         val view = tab.webView
         val vp = agent(context, tab, "viewport")
@@ -1310,7 +1327,7 @@ object BrowserMcp {
         } else {
             direct?.recycle()
             manager.captureScreenshot(tab.id, fullPage, if (fullPage) 85 else 90, alternate = {
-                surface(1800)?.also { if (!it.looksBlank()) truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX }
+                surface(1800)?.also { truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX }
             }) { truncated = true }.getOrElse { throw ToolError("Could not capture the page: ${it.message}") }
         }
         try {
@@ -1318,7 +1335,7 @@ object BrowserMcp {
             val after = agent(context, tab, "viewport")
             validate()
             if (Viewport(generation, after) != viewport)
-                throw ToolError("Viewport changed during capture. Try again.")
+                throw ViewportShift()
             return Raw(bitmap, vp, truncated, viewport)
         } catch (e: Throwable) {
             bitmap.recycle()
