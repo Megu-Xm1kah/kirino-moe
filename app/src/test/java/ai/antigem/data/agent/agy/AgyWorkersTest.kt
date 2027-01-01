@@ -2,8 +2,65 @@ package ai.antigem.data.agent.agy
 
 import org.junit.Assert.*
 import org.junit.Test
+import ai.antigem.domain.model.ChatAttachment
+import ai.antigem.domain.model.QueuedMessage
 
 class AgyWorkersTest {
+    @Test fun watchBudgetResetsOnlyAfterSuccess() {
+        val failures = WatchFailures()
+        repeat(19) { assertTrue(failures.retry()) }
+        failures.reset()
+        repeat(19) { assertTrue(failures.retry()) }
+        assertFalse(failures.retry())
+    }
+
+    private fun queued(id: String, host: String = "one") = AgyQueue.Item(
+        host, "chat", QueuedMessage(id, "original text", 1, canSendNow = false),
+        listOf(ChatAttachment(name = "image", path = "attachment.png"))
+    )
+
+    @Test fun terminalFailureRequiresExplicitRetryForEachItem() {
+        val queue = AgyQueue()
+        val first = queued("first")
+        val second = queued("second")
+        val failed = WorkerStatus("error", emptyList())
+        val busy = WorkerStatus("running", emptyList())
+        queue.enqueue(first)
+        queue.enqueue(second)
+        assertEquals(AgyQueue.Decision.WAIT, first.decide(busy))
+        assertEquals(AgyQueue.Decision.HOLD, first.decide(failed))
+        queue.hold("one", "chat", first)
+        val (held, tail) = queue.state.value
+        assertEquals(AgyQueue.Decision.HOLD, held.decide(WorkerStatus("idle", emptyList())))
+        assertNull(queue.claim(tail, AgyQueue.Phase.RETRY))
+        val retry = requireNotNull(queue.claim(held, AgyQueue.Phase.RETRY))
+        assertNull(queue.claim(held, AgyQueue.Phase.RETRY))
+        assertSame(first.entry, retry.entry)
+        assertSame(first.files, retry.files)
+        assertEquals(AgyQueue.Decision.HOLD, retry.decide(busy))
+        assertEquals(AgyQueue.Decision.SEND, retry.decide(failed))
+        val sent = requireNotNull(queue.claim(retry, AgyQueue.Phase.SENDING))
+        assertNull(queue.claim(retry, AgyQueue.Phase.SENDING))
+        queue.remove(sent)
+        assertEquals(AgyQueue.Phase.HELD, queue.state.value.single().phase)
+    }
+
+    @Test fun cancelledDeletedAndStalePollsCannotClaimOrPauseAnotherAttempt() {
+        val queue = AgyQueue()
+        val old = queued("a")
+        val other = queued("b", "two")
+        queue.enqueue(old)
+        queue.enqueue(other)
+        queue.hold("one", "chat")
+        val retry = requireNotNull(queue.claim(queue.state.value.first(), AgyQueue.Phase.RETRY))
+        queue.hold("one", "chat", old)
+        assertNull(queue.claim(old, AgyQueue.Phase.SENDING))
+        assertTrue(queue.head(retry))
+        queue.remove(retry)
+        assertNull(queue.claim(retry, AgyQueue.Phase.SENDING))
+        assertSame(other, queue.state.value.single())
+    }
+
     private val session = AgyRemoteSessionStatus(id = "child", state = "idle")
     private val permission = AgyRemotePermission(key = "7:42", session_id = "child", options = listOf(
         AgyRemotePermissionOption("persist", "Allow", "allow_always"),

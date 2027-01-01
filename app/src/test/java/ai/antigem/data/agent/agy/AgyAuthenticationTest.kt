@@ -9,6 +9,9 @@ import org.junit.Test
 class AgyAuthenticationTest {
     @Test fun requiresVerifiedInstallationAndReadsOfficialJobFields() {
         fun snapshot(json: String) = Json.parseToJsonElement(json).jsonObject
+        assertFalse(BridgeInfo.parseCli(snapshot("""{"verified":false,"installSupported":false}""")).installSupported)
+        assertTrue(BridgeInfo.parseCli(snapshot("""{"verified":true,"installSupported":true}""")).installSupported)
+        assertTrue(BridgeInfo.parseCli(snapshot("""{"verified":true}""")).installSupported)
         assertFalse(BridgeInfo.parseCli(snapshot("""{"installed":true}""")).installed)
         assertFalse(BridgeInfo.parseCli(snapshot("""{"installed":true,"verified":false}""")).installed)
         val cli = snapshot("""{"installed":true,"verified":true,"version":"1.2.3",

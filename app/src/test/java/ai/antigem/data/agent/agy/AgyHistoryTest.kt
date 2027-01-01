@@ -8,6 +8,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgyHistoryTest {
+    @Test fun onlyLiveMatchingBoxHistoryReopensTheChat() {
+        val cached = ai.antigem.domain.model.Conversation(id = "chat", readOnly = true)
+        assertTrue(cached.afterBoxSnapshot("chat", false, true).readOnly)
+        assertTrue(cached.afterBoxSnapshot("chat", true, false).readOnly)
+        assertTrue(cached.afterBoxSnapshot("other", true, true).readOnly)
+        assertTrue(cached.copy(agent = AgentKind.CODEX).afterBoxSnapshot("chat", true, true).readOnly)
+        assertFalse(cached.afterBoxSnapshot("chat", true, true).readOnly)
+    }
+
     @Test fun savedHistoryCannotShadowLiveSessionsOrBoxPins() {
         val excluded = setOf("live", "box", "worker")
         val saved = HistoryChat(chatId = "old", agent = "agy")

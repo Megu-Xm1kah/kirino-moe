@@ -118,12 +118,19 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
     }
 
     /** Listens to an existing member chat again (after an app restart) with the current [s]. */
-    fun attach(agent: AgentKind, nativeId: String, s: Setup): EngineSession = when (agent) {
+    suspend fun attach(agent: AgentKind, nativeId: String, s: Setup): EngineSession = when (agent) {
         AgentKind.CLAUDE -> newClaude().also { it.teamSetup = claudeSetup(s); it.selectConversation(nativeId) }.let { ClaudeSession(it, nativeId) }
         AgentKind.CODEX -> newCodex().also { it.teamSetup = codexSetup(s); it.selectConversation(nativeId) }.let { CodexSession(it, nativeId) }
         AgentKind.OPENCODE -> newOpenCode().also { it.teamAgent = openCodeAgentId(s.sessionId); it.selectConversation(nativeId) }.let { OpenCodeSession(it, nativeId) }
         AgentKind.DSH -> newDsh().also { it.selectConversation(nativeId) }.let { DshSession(it, nativeId) }
-        AgentKind.AGY -> AgySession(vm, nativeId)
+        AgentKind.AGY -> {
+            // AGY reads its MCP servers from the bridge config when a session
+            // loads, so the Teams grant must be synced (awaited) before this
+            // session's next prompt; the bridge then close+resumes sessions
+            // whose MCP set changed, dropping a revoked antigem_team.
+            syncGlobalTools(AgentKind.AGY)
+            AgySession(vm, nativeId)
+        }
         AgentKind.LOCAL -> error("On-device chats can't be team members")
     }
 

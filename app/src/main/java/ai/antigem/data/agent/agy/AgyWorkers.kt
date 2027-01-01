@@ -26,6 +26,13 @@ internal fun AgyRemotePermission.once(approve: Boolean): String {
         ?: if (approve) error("AGY did not offer one-time approval") else "cancelled"
 }
 
+/** Consecutive refresh failures after which a watch poller gives up (~4 min at the retry delay). */
+internal class WatchFailures {
+    private var count = 0
+    fun retry() = ++count < 20
+    fun reset() { count = 0 }
+}
+
 /** Independent of the shared screen store. A host switch invalidates in-flight observations. */
 internal class AgyWorkers(private val vm: ChatViewModel, private val scope: CoroutineScope) {
     private data class Target(val box: Boolean, val host: String, val id: String)
@@ -38,7 +45,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
 
     private fun Target.client(): RemoteAgyClient {
         check(this == target(id, box)) { "AGY host changed" }
-        return if (box) vm.remoteAgyBackend.client else vm.agyBackend.client
+        return (if (box) vm.remoteAgyBackend.client else vm.agyBackend.client).pinned(host)
     }
 
     private val states = ConcurrentHashMap<Target, WorkerStatus>()
@@ -74,12 +81,16 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
         return workerStatus(t.id, status, pending).also { publish(t, it) }
     }
 
-    suspend fun status(id: String) = refresh(target(id)).also { if (it.busy) watch(target(id)) }
+    suspend fun status(id: String): WorkerStatus {
+        val t = target(id)
+        return refresh(t).also { if (it.busy) watch(t) }
+    }
 
     private fun watch(t: Target) {
         if (!watching.add(t)) return
         scope.launch {
             try {
+                val failures = WatchFailures()
                 while (isActive && t == target(t.id)) {
                     delay(2000)
                     val state = try {
@@ -87,9 +98,18 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
+                        // Bound the retry: a deleted or dead session must not
+                        // leak a poller forever. The next status/send re-arms.
+                        if (t != target(t.id)) break
+                        if (!failures.retry()) {
+                            states.remove(t)
+                            active.edit().remove(t.toString()).apply()
+                            break
+                        }
                         delay(10000)
                         continue
                     }
+                    failures.reset()
                     if (!state.busy) break
                 }
             } finally {
@@ -120,8 +140,15 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
 
     suspend fun create(box: Boolean, path: String, title: String, model: String, effort: String, parent: String): String {
         val t = target("", box)
-        val session = t.client().newSession(path, title, model, effort, parent).getOrThrow()
-        t.client()
+        val client = t.client()
+        val session = client.newSession(path, title, model, effort, parent).getOrThrow()
+        // Check the host against the captured target before registering: on a
+        // switch the created session is closed on its own host, not orphaned.
+        val now = target("", box)
+        if (t.box != now.box || t.host != now.host) {
+            if (session.id.isNotBlank() && session.id != parent) client.close(session.id).getOrThrow()
+            error("AGY host changed")
+        }
         register(session, box, parent)
         return session.id
     }
@@ -140,8 +167,12 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
 
     suspend fun fork(id: String): String {
         val t = writableTarget(id)
-        val child = t.client().forkSession(id).getOrThrow()
-        t.client()
+        val client = t.client()
+        val child = client.forkSession(id).getOrThrow()
+        if (t != target(id)) {
+            if (child.isNotBlank() && child != id) client.close(child).getOrThrow()
+            error("AGY host changed")
+        }
         register(AgyRemoteSession(id = child, model = model(id)), t.box, id)
         if (t.box) vm.remoteAgyBackend.refreshSessions() else vm.agyBackend.syncAgyConversations()
         return child
@@ -157,7 +188,7 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
 
     suspend fun cancel(id: String) {
         val t = writableTarget(id)
-        if (!t.box) vm.agyBackend.clearQueue(id)
+        if (!t.box) vm.agyBackend.holdQueue(id, t.host)
         t.client().cancel(id).getOrThrow()
         watch(t)
     }

@@ -26,7 +26,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object BridgeInfo {
 
-    data class AgyCli(val installed: Boolean, val path: String, val version: String)
+    data class AgyCli(
+        val installed: Boolean,
+        val path: String,
+        val version: String,
+        /** False when the bridge cannot run its verified install here (Windows, externally pinned, or an operator-configured binary). */
+        val installSupported: Boolean = true
+    )
     data class Job(val kind: String, val running: Boolean, val exitCode: Int?, val id: String)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -95,18 +101,28 @@ object BridgeInfo {
 
     internal fun parseCli(snapshot: JsonObject) = AgyCli(
         snapshot.str("installed") == "true" && snapshot.str("verified") == "true",
-        snapshot.str("path").orEmpty(), agyVersionOf(snapshot.str("version").orEmpty())
+        snapshot.str("path").orEmpty(), agyVersionOf(snapshot.str("version").orEmpty()),
+        // Older bridges omit the field: they are gated by the "verified" check instead.
+        snapshot.str("installSupported") != "false"
     )
+
+    private const val INSTALL_MANUALLY =
+        "Install a verified AGY release manually on the bridge host, set AGY_SHA512 from that trusted executable, then restart the bridge."
 
     fun refreshAgyCli(replaceRunningJob: Boolean = false) {
         if (!_checking.compareAndSet(false, true)) return
         scope.launch {
             val host = base()
             try {
-                val snapshot = client.cli()
+                val snapshot = client.pinned(AuthPreferences.currentBridgeHttpUrl).cli()
                 if (host != base()) return@launch
-                _agyCli.value = parseCli(snapshot)
-                _agyError.value = if ("verified" in snapshot) null else "Update the bridge to install verified AGY releases."
+                val cli = parseCli(snapshot)
+                _agyCli.value = cli
+                _agyError.value = when {
+                    "verified" !in snapshot -> "Update the bridge to install verified AGY releases."
+                    !cli.installSupported && !cli.installed -> INSTALL_MANUALLY
+                    else -> null
+                }
                 if (replaceRunningJob || !updating.get()) _job.value = parseJob(snapshot)
             } catch (_: Exception) {
                 _agyError.value = "Cannot check the verified AGY installation."
@@ -130,9 +146,17 @@ object BridgeInfo {
             }
             var success = false
             try {
+                val client = client.pinned(AuthPreferences.currentBridgeHttpUrl)
                 check(host == base())
                 // Legacy bridges expose the same install route but modify the old executable.
-                check("verified" in client.cli() && host == base())
+                val snapshot = client.cli()
+                check("verified" in snapshot && host == base())
+                if (!parseCli(snapshot).installSupported) {
+                    // Never start a job the bridge will only refuse (Windows,
+                    // externally pinned, or an operator-configured binary).
+                    if (host == base()) _agyError.value = INSTALL_MANUALLY
+                    return@launch
+                }
                 val started = requireNotNull(parseJob(client.cliAction(action)))
                 check(started.id.isNotBlank() && started.kind == action)
                 _job.value = started

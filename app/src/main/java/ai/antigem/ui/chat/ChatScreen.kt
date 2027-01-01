@@ -225,7 +225,9 @@ internal fun AgyLoginDialog(viewModel: ChatViewModel) {
                     sending = true
                     scope.launch {
                         rejected = !viewModel.agyBackend.submitLoginCode(code)
-                        code = ""
+                        // Keep the entered code on failure so it can be retried
+                        // against the still-waiting sign-in.
+                        if (!rejected) code = ""
                         sending = false
                     }
                 }) { Text(L.chat.screen.finish) }
