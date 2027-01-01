@@ -506,6 +506,7 @@ fun ChatHistoryDrawer(
         filtered.filter { conv ->
             effectiveParentById[conv.id]?.let { it in allFilteredIds } == true
         }.groupBy { effectiveParentById.getValue(it.id) }
+            .mapValues { (_, list) -> list.sortedByDescending { it.updatedAt } }
     }
 
     // Top-level conversations (conversations without a valid parent in the list)
