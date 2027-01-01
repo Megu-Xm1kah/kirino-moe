@@ -1,10 +1,31 @@
 package ai.antigem.ui.drawer
 
+import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DescendantCountsTest {
+    @Test fun offlineHubSuppressesOnlyRunningAgyWorkers() {
+        val tree = mapOf(
+            "root" to listOf(Conversation(id = "agy", agent = AgentKind.AGY, isRunning = true)),
+            "agy" to listOf(
+                Conversation(id = "codex", agent = AgentKind.CODEX, isRunning = true),
+                Conversation(id = "waiting", agent = AgentKind.AGY, isRunning = true)
+            )
+        )
+        val waiting = setOf("waiting")
+        assertEquals(WorkerCounts(3, 1, 1), descendantCounts("root", tree, waiting, isHubOnline = false))
+        assertEquals(WorkerCounts(3, 2, 1), descendantCounts("root", tree, waiting, isHubOnline = true))
+    }
+
+    @Test fun deepBranchesKeepIndentWithinFourLevels() {
+        assertEquals(0.dp, historyIndent(0))
+        assertEquals(96.dp, historyIndent(4))
+        assertEquals(historyIndent(4), historyIndent(2000))
+    }
+
     @Test fun excludesRootAndRepeatedWorkers() {
         val root = Conversation(id = "root", isRunning = true)
         val a = Conversation(id = "a")
