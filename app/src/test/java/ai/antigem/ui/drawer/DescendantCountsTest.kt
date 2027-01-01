@@ -20,6 +20,29 @@ class DescendantCountsTest {
         assertEquals(WorkerCounts(3, 2, 1), descendantCounts("root", tree, waiting, isHubOnline = true))
     }
 
+    @Test fun shallowGuidesStayUnchangedThroughTheDepthLimit() {
+        val guides = listOf(false, true, false, true)
+        for (depth in 0..4) {
+            val shallow = guides.take(depth)
+            assertEquals(shallow, visibleHistoryGuides(shallow))
+        }
+    }
+
+    @Test fun deepBranchesKeepOuterRailsInTheirOriginalColumns() {
+        val guides = listOf(true, false, true, false, true)
+        assertEquals(listOf(true, false, true, true), visibleHistoryGuides(guides))
+    }
+
+    @Test fun lastChildKeepsSharedRailForContinuingAncestor() {
+        val guides = listOf(false, false, false, true, false, false)
+        assertEquals(listOf(false, false, false, true), visibleHistoryGuides(guides))
+    }
+
+    @Test fun sharedRailEndsWhenAllFoldedGuidesAreFalse() {
+        val guides = listOf(false, true, true, false, false, false)
+        assertEquals(listOf(false, true, true, false), visibleHistoryGuides(guides))
+    }
+
     @Test fun deepBranchesKeepIndentWithinFourLevels() {
         assertEquals(0.dp, historyIndent(0))
         assertEquals(96.dp, historyIndent(4))
