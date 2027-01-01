@@ -947,6 +947,13 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
             verticalAlignment = Alignment.Top
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ai.antigem.ui.chat.WorkerTimelineBadge(true, surface)
+                match?.turn?.durationMs?.takeIf { it > 0 }?.let {
+                    Text(formatDuration(it), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                        color = colors.onSurfaceVariant.readableAccentOn(surface))
+                }
+              }
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 view.agent?.let {
                     AgentMark(it, modifier = Modifier.semantics { contentDescription = view.agentName }, size = 12.dp)
@@ -955,10 +962,6 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
                     view.title.ifBlank { view.agentName }, Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium, color = colors.onSurface.readableAccentOn(surface), maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
-                match?.turn?.durationMs?.takeIf { it > 0 }?.let {
-                    Text(formatDuration(it), style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                        color = colors.onSurfaceVariant.readableAccentOn(surface))
-                }
               }
               val config = view.dispatch?.config ?: ai.antigem.data.chat.WorkerConfig(
                   model = view.workerModel ?: match?.model
@@ -967,13 +970,17 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
                   verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ai.antigem.ui.chat.WorkerIdentity(config, view.title, surface, compact = true)
               }
+              // Keep the preview within the delivered excerpt, even when Details resolved a longer reply.
+              if (interactive && outcome == CallbackState.DONE && match != null && view.waiting.isBlank()) {
+                  Text(view.latestReply.trim().take(240), style = MaterialTheme.typography.bodySmall,
+                      color = colors.onSurface.readableAccentOn(surface), maxLines = 2, overflow = TextOverflow.Ellipsis)
+              }
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FlowRow(
                     Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    ai.antigem.ui.chat.WorkerTimelineBadge(true, surface)
                     match?.turn?.let { turn ->
                         val style = MaterialTheme.typography.labelSmall.copy(
                             color = colors.onSurfaceVariant.readableAccentOn(surface))
