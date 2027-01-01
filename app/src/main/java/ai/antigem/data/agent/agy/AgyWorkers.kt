@@ -8,11 +8,21 @@ import ai.antigem.ui.chat.ChatViewModel
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.*
 
-internal fun shouldQueueAgy(busy: Boolean, optedIn: Boolean, box: Boolean, callback: Boolean): Boolean {
-    if (!busy) return false
-    check(optedIn) { "AGY is busy. Wait for the turn to finish." }
+// A false result selects the ordinary immediate path. Refusal must never fall through to it.
+internal inline fun queueAgyIfNeeded(
+    busy: Boolean, pending: Boolean, box: Boolean, callback: Boolean,
+    noinline onQueued: ((String) -> Unit)?, enqueue: () -> String
+): Boolean {
+    if (!busy && (onQueued == null || !pending)) return false
+    checkNotNull(onQueued) { "AGY is busy. Wait for the turn to finish." }
     check(!box) { "Busy cloud AGY chats do not support queueing." }
-    check(!callback) { "Queued AGY prompts cannot guarantee reply_to for the queued turn. Wait for idle or omit reply_to." }
+    // The bridge emits prompt and done separately. A transcript cursor plus matching text
+    // cannot distinguish a competing identical send between the cursor read and POST.
+    check(!callback) {
+        "Cannot queue reply_to: the phone AGY prompt acknowledgement lacks the accepted prompt event sequence. " +
+            "Nothing queued or sent. Wait for idle and an empty queue, or omit reply_to."
+    }
+    onQueued(enqueue())
     return true
 }
 
@@ -191,12 +201,12 @@ internal class AgyWorkers(private val vm: ChatViewModel, private val scope: Coro
         val t = writableTarget(id)
         val busy = refresh(t).busy
         val pending = onQueued != null && !t.box && vm.agyBackend.hasQueued(t.host, id)
-        if (shouldQueueAgy(busy || pending, onQueued != null, t.box, callback)) {
+        val queued = queueAgyIfNeeded(busy, pending, t.box, callback, onQueued) {
             currentCoroutineContext().ensureActive()
             check(t == writableTarget(id)) { "AGY session target changed" }
-            checkNotNull(onQueued).invoke(vm.agyBackend.queueWorker(t.host, id, prompt, files))
-            return
+            vm.agyBackend.queueWorker(t.host, id, prompt, files)
         }
+        if (queued) return
         val client = t.client()
         client.prompt(id, prompt, files) {
             t == target(id) && (!t.box || vm.remoteAgyBackend.ownsBox(id, client.boxKey))

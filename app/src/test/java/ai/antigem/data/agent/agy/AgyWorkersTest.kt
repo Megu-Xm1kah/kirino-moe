@@ -6,15 +6,41 @@ import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.QueuedMessage
 
 class AgyWorkersTest {
-    @Test fun busyQueueRequiresExplicitPhoneRequestWithoutCallback() {
-        assertTrue(shouldQueueAgy(true, true, false, false))
-        assertFalse(shouldQueueAgy(false, true, false, true))
-        assertFalse(shouldQueueAgy(false, false, true, false))
-        for (failure in listOf(
-            runCatching { shouldQueueAgy(true, false, false, false) },
-            runCatching { shouldQueueAgy(true, true, true, false) },
-            runCatching { shouldQueueAgy(true, true, false, true) }
-        )) assertTrue(failure.exceptionOrNull() is IllegalStateException)
+    @Test fun unownedCallbackNeverEnqueuesOrFallsThroughEvenBehindHeldIdenticalPrompt() {
+        val queue = AgyQueue()
+        var immediate = 0
+        val receipts = mutableListOf<String>()
+        for (busy in listOf(true, false)) {
+            if (!busy) {
+                queue.enqueue(queued("prior"))
+                queue.hold("one", "chat")
+            }
+            val before = queue.state.value
+            val failure = runCatching {
+                if (!queueAgyIfNeeded(busy, before.isNotEmpty(), false, true, { receipts.add(it) }) {
+                    queue.enqueue(queued("new"))
+                    "new"
+                }) immediate++
+            }.exceptionOrNull()
+            assertTrue(failure is IllegalStateException)
+            assertTrue(failure?.message.orEmpty().contains("prompt event sequence"))
+            assertSame(before, queue.state.value)
+        }
+        assertEquals(0, immediate)
+        assertTrue(receipts.isEmpty())
+    }
+
+    @Test fun queueReceiptOnlyFollowsAcceptedPhoneEnqueue() {
+        val calls = mutableListOf<String>()
+        val receipt: (String) -> Unit = { calls.add(it) }
+        val insert = { calls.add("insert"); "item" }
+        assertFalse(queueAgyIfNeeded(false, false, false, true, receipt, insert))
+        assertFalse(queueAgyIfNeeded(false, true, false, true, null, insert))
+        assertTrue(runCatching { queueAgyIfNeeded(true, false, false, false, null, insert) }.isFailure)
+        assertTrue(runCatching { queueAgyIfNeeded(true, false, true, false, receipt, insert) }.isFailure)
+        assertTrue(calls.isEmpty())
+        assertTrue(queueAgyIfNeeded(true, false, false, false, receipt, insert))
+        assertEquals(listOf("insert", "item"), calls)
     }
 
     @Test fun ambiguousOrMisleadingOptionsNeverGrantAccess() {

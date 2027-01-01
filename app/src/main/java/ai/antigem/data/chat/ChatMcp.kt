@@ -168,7 +168,7 @@ object ChatMcp {
                 "never touches the attachments the user has in the input box. Without an id, the chat on screen.",
             listOf("from"),
             "text" to prop("string", "What to send (needed unless images is given)"),
-            "queue_if_busy" to prop("boolean", "Phone AGY only. If busy or already queued, append in memory and return sent=false, queued=true and queue_id. Queued prompts cannot use reply_to. Stop holds the queue for manual retry or deletion. Idle chats send immediately."),
+            "queue_if_busy" to prop("boolean", "Phone AGY only. If busy or already queued, append in memory and return sent=false, queued=true and queue_id. With reply_to this fails before enqueue because the bridge does not acknowledge a turn ID. Stop holds the queue for manual retry or deletion. Idle chats with an empty queue send immediately."),
             "images" to JSONObject().put("type", "array")
                 .put("description", "Absolute paths of local image files to send with the prompt (at most $MAX_IMAGES); each is checked and shrunk first")
                 .put("items", JSONObject().put("type", "string")),
