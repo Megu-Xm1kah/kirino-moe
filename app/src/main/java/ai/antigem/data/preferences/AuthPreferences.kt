@@ -141,6 +141,7 @@ class AuthPreferences(private val context: Context) {
         val SECURITY_TOKEN = stringPreferencesKey("security_token")
         val AGY_BRIDGE_BINARY_PATH = stringPreferencesKey("agy_bridge_binary_path")
         val AGY_BINARY_PATH = stringPreferencesKey("agy_binary_path")
+        val AGY_SKIP_PERMISSIONS = androidx.datastore.preferences.core.booleanPreferencesKey("agy_skip_permissions")
         val CLAUDE_BINARY_PATH = stringPreferencesKey("claude_binary_path")
         val TERMINAL_LAUNCHER_STYLE = stringPreferencesKey("terminal_launcher_style") // "ANTITERM" or "TERMUX"
         val IS_TERMINAL_LAUNCHER_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_terminal_launcher_enabled")
@@ -582,6 +583,15 @@ class AuthPreferences(private val context: Context) {
         } catch (_: Exception) {}
 
         return "DARK"
+    }
+
+    /** AGY starts with --dangerously-skip-permissions (process-wide auto-approve). Off by default. */
+    val agySkipPermissions: Flow<Boolean> = context.dataStore.data.map { it[AGY_SKIP_PERMISSIONS] ?: false }
+
+    suspend fun setAgySkipPermissions(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[AGY_SKIP_PERMISSIONS] = enabled
+        }
     }
 
     val enabledModelIds: Flow<Set<String>?> = context.dataStore.data.map { it[ENABLED_MODELS] }

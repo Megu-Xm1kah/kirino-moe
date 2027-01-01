@@ -761,7 +761,18 @@ internal fun SettingsDialog(
                         cardBorder = cardBorder
                     )
 
-                    SettingsSection.COMMANDS -> CommandsSubScreen(deps.agyPending, deps.onAgyReply)
+                    SettingsSection.COMMANDS -> {
+                        val vm = ai.antigem.ui.chat.ChatViewModelHolder.get(
+                            LocalContext.current.applicationContext as android.app.Application
+                        )
+                        val agySkip by vm.agyBackend.skipPermissions.collectAsState()
+                        CommandsSubScreen(
+                            deps.agyPending,
+                            deps.onAgyReply,
+                            skipPermissions = deps.agySkipPermissions ?: agySkip,
+                            onSetSkipPermissions = deps.onSetAgySkipPermissions ?: vm.agyBackend::setSkipPermissions
+                        )
+                    }
 
                     SettingsSection.DIAGNOSTICS -> DiagnosticsSubScreen(
                         isFloatingDiagnosticsEnabled = deps.isFloatingDiagnosticsEnabled,

@@ -77,7 +77,8 @@ data class AgyRemoteStatus(
     val version: String = "",
     val logs: List<String> = emptyList(),
     val error: String? = null,
-    val verified: Boolean = false
+    val verified: Boolean = false,
+    val skipPermissions: Boolean = false
 )
 
 internal val AgyRemoteStatus.acpReady: Boolean
@@ -196,6 +197,13 @@ private data class UsageAnswer(
 
 @Serializable
 private data class SimpleAnswer(val success: Boolean = false, val error: String? = null)
+
+@Serializable
+private data class PermissionsAnswer(
+    val success: Boolean = false,
+    val error: String? = null,
+    val skipPermissions: Boolean = false
+)
 
 /**
  * Talks to the remote dsh-bridge's `/api/agy/` surface (the AGY manager over ACP): status, start/stop, models,
@@ -376,6 +384,15 @@ class RemoteAgyClient private constructor(
     suspend fun stop(): Result<Unit> = runCatching {
         checked(answer(post("/stop")), "AGY did not stop on the server")
         Unit
+    }
+
+    /** `POST /api/agy/permissions`: process-wide AGY auto-approve. */
+    suspend fun setSkipPermissions(enabled: Boolean): Result<Boolean> = runCatching {
+        val a = DshJson.decodeFromString<PermissionsAnswer>(execute(post("/permissions", buildJsonObject {
+            put("skipPermissions", enabled)
+        })))
+        if (!a.success) error(a.error ?: "AGY did not update auto-approve")
+        a.skipPermissions
     }
 
     suspend fun models(): Result<Pair<List<AgyRemoteModel>, String>> = runCatching {

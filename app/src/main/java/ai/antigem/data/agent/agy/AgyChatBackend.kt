@@ -153,6 +153,13 @@ class AgyChatBackend(
 
     val client = RemoteAgyClient()
     val processStatus = MutableStateFlow<AgyRemoteStatus?>(null)
+    /** Effective auto-approve state persisted for AGY and pushed to the active bridge. */
+    val skipPermissions: StateFlow<Boolean> = authPrefs.agySkipPermissions
+        .stateIn(backendScope, SharingStarted.Eagerly, false)
+    private val skipReconcileLock = Any()
+    private val skipPushMutex = Mutex()
+    /** The last saved value attempted for one host/generation, so a mismatched or old bridge is not spammed. */
+    private var skipPushKey: Triple<String, Long, Boolean>? = null
     private var unsupportedCloud = false
     val trajectoryEngine = ai.antigem.domain.chat.TrajectoryEngine(toolPreviews)
     private val _hasReceivedInitialSync = MutableStateFlow(false)
@@ -481,6 +488,7 @@ class AgyChatBackend(
                 BridgeInfo.refreshAgyCli()
                 return
             }
+            reconcileSkipPermissions(status, connection, host, generation)
             if (_isAuthBusy.value) return
             if (!readAccount() || !ready || !current()) return
             refreshQuotas(force = false)
@@ -568,6 +576,68 @@ class AgyChatBackend(
 
     fun startServer() { launchOperation { client.start().getOrThrow(); refresh() } }
     fun stopServer() { launchOperation { client.stop().getOrThrow(); detach(); refresh() } }
+
+    /** Persists AGY auto-approve and pushes it to the active bridge. */
+    fun setSkipPermissions(enabled: Boolean) {
+        backendScope.launch {
+            authPrefs.setAgySkipPermissions(enabled)
+            val host = AuthPreferences.currentBridgeHttpUrl
+            val generation = AuthPreferences.bridgeHostGeneration
+            synchronized(skipReconcileLock) { skipPushKey = Triple(host, generation, enabled) }
+            skipPushMutex.withLock {
+                if (authPrefs.agySkipPermissions.first() != enabled) return@withLock
+                pushSkipPermissions(enabled)
+            }
+        }
+    }
+
+    private suspend fun pushSkipPermissions(enabled: Boolean): Result<Boolean> {
+        val host = AuthPreferences.currentBridgeHttpUrl
+        val generation = AuthPreferences.bridgeHostGeneration
+        val key = Triple(host, generation, enabled)
+        return client.pinned(host).setSkipPermissions(enabled)
+            .onSuccess { saved ->
+                synchronized(skipReconcileLock) { if (skipPushKey == key) skipPushKey = null }
+                if (host == AuthPreferences.currentBridgeHttpUrl && generation == AuthPreferences.bridgeHostGeneration) {
+                    processStatus.value = processStatus.value?.copy(skipPermissions = saved)
+                }
+            }
+            .onFailure { e ->
+                if (host == AuthPreferences.currentBridgeHttpUrl && generation == AuthPreferences.bridgeHostGeneration) {
+                    _bridgeStatusMessage.value = e.message
+                }
+            }
+    }
+
+    private suspend fun reconcileSkipPermissions(status: AgyRemoteStatus, connection: RemoteAgyClient, host: String, generation: Long) {
+        val desired = authPrefs.agySkipPermissions.first()
+        if (status.skipPermissions == desired) {
+            synchronized(skipReconcileLock) { skipPushKey = null }
+            return
+        }
+        val key = Triple(host, generation, desired)
+        synchronized(skipReconcileLock) {
+            if (skipPushKey == key) return
+            skipPushKey = key
+        }
+        skipPushMutex.withLock {
+            val current = synchronized(skipReconcileLock) { skipPushKey == key }
+            if (!current || host != AuthPreferences.currentBridgeHttpUrl ||
+                generation != AuthPreferences.bridgeHostGeneration || authPrefs.agySkipPermissions.first() != desired) return
+            connection.setSkipPermissions(desired)
+                .onSuccess { saved ->
+                    synchronized(skipReconcileLock) { if (skipPushKey == key) skipPushKey = null }
+                    if (host == AuthPreferences.currentBridgeHttpUrl && generation == AuthPreferences.bridgeHostGeneration) {
+                        processStatus.value = processStatus.value?.copy(skipPermissions = saved)
+                    }
+                }
+                .onFailure { e ->
+                    if (host == AuthPreferences.currentBridgeHttpUrl && generation == AuthPreferences.bridgeHostGeneration) {
+                        _bridgeStatusMessage.value = e.message
+                    }
+                }
+        }
+    }
     override fun retryConnections() { launchOperation { refresh() } }
     override fun onAppForegrounded() = retryConnections()
     fun checkBridgeHealth() = retryConnections()
