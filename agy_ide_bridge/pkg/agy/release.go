@@ -127,11 +127,10 @@ func releaseGET(ctx context.Context, url string) (io.ReadCloser, error) {
 	if req.URL.Scheme != "https" {
 		return nil, errors.New("agy: expected HTTPS release URL")
 	}
-	// Redirects must stay on the original HTTPS host: the manifest's own
-	// host is the only publisher identity an unsigned manifest has.
+	// Keep redirects on the original host and within the allowed release paths.
 	initialHost := req.URL.Host
 	client := http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if r.URL.Scheme != "https" || r.URL.User != nil || !strings.EqualFold(r.URL.Host, initialHost) || len(via) > 5 {
+		if !allowedReleaseURL(r.URL.String()) || !strings.EqualFold(r.URL.Host, initialHost) || len(via) > 5 {
 			return errors.New("agy: invalid release redirect")
 		}
 		return nil
@@ -147,16 +146,19 @@ func releaseGET(ctx context.Context, url string) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
-// archiveOnManifestHost reports whether rawurl is an HTTPS URL on the
-// manifest host. The archive URL and its SHA512 both come from the manifest,
-// so without this check integrity would be self-referential.
-func archiveOnManifestHost(rawurl string) bool {
+// Google publishes manifests on Cloud Run and archives in a public GCS bucket.
+func allowedReleaseURL(rawurl string) bool {
 	u, err := url.Parse(rawurl)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" {
 		return false
 	}
 	base, err := url.Parse(manifestBase)
-	return err == nil && strings.EqualFold(u.Host, base.Host)
+	if err == nil && strings.EqualFold(u.Host, base.Host) {
+		return true
+	}
+	return strings.EqualFold(u.Host, "storage.googleapis.com") &&
+		strings.HasPrefix(u.Path, "/antigravity-public/antigravity-cli/") &&
+		u.EscapedPath() == u.Path && !strings.Contains(u.Path, "..")
 }
 
 func (m *Manager) install(ctx context.Context) error {
@@ -173,8 +175,8 @@ func (m *Manager) install(ctx context.Context) error {
 	if _, e := hex.DecodeString(manifest.SHA512); err != nil || e != nil || len(manifest.SHA512) != 128 {
 		return errors.New("agy: invalid release manifest")
 	}
-	if !archiveOnManifestHost(manifest.URL) {
-		return errors.New("agy: release archive is not on the manifest host")
+	if !allowedReleaseURL(manifest.URL) {
+		return errors.New("agy: untrusted release archive location")
 	}
 	archive, err := releaseGET(ctx, manifest.URL)
 	if err != nil {

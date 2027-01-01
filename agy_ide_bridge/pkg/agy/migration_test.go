@@ -82,15 +82,21 @@ func TestReleaseIsolation(t *testing.T) {
 	}
 }
 
-func TestArchiveMustStayOnManifestHost(t *testing.T) {
+func TestAllowedReleaseURL(t *testing.T) {
 	base := strings.SplitN(strings.TrimPrefix(manifestBase, "https://"), "/", 2)[0]
 	if base == "" {
 		t.Fatal("empty manifest host")
 	}
-	if !archiveOnManifestHost("https://" + base + "/release.tar.gz") {
+	if !allowedReleaseURL("https://" + base + "/release.tar.gz") {
 		t.Fatal("same-host archive rejected")
 	}
+	if !allowedReleaseURL("https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.7-6098544143237120/android-arm/cli_android_arm64.tar.gz") {
+		t.Fatal("official Android archive rejected")
+	}
 	for _, bad := range []string{
+		"https://storage.googleapis.com/other/antigravity-cli/archive",
+		"https://storage.googleapis.com/antigravity-public/antigravity-cli/../../other/archive",
+		"https://storage.googleapis.com/antigravity-public/antigravity-cli/%2e%2e/archive",
 		"https://example.com/release.tar.gz",
 		"http://" + base + "/release.tar.gz",
 		"https://user@" + base + "/release.tar.gz",
@@ -98,7 +104,7 @@ func TestArchiveMustStayOnManifestHost(t *testing.T) {
 		"",
 		"not a url",
 	} {
-		if archiveOnManifestHost(bad) {
+		if allowedReleaseURL(bad) {
 			t.Fatalf("off-host archive accepted: %q", bad)
 		}
 	}
