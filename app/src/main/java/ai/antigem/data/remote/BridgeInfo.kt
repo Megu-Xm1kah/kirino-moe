@@ -120,6 +120,21 @@ object BridgeInfo {
     private const val INSTALL_MANUALLY =
         "Install a verified AGY release manually on the bridge host, set AGY_SHA512 from that trusted executable, then restart the bridge."
 
+    private fun applyAgySnapshot(snapshot: JsonObject): Job? {
+        val job = parseJob(snapshot)
+        val cli = parseCli(snapshot)
+        val keepExisting = job?.running == true && "verified" !in snapshot && _agyCli.value != null
+        if (!keepExisting) _agyCli.value = cli
+        val shown = _agyCli.value ?: cli
+        _agyError.value = when {
+            "verified" !in snapshot && job?.running != true ->
+                "Update the bridge to install verified AGY releases."
+            !shown.installSupported && !shown.installed -> INSTALL_MANUALLY
+            else -> null
+        }
+        return job
+    }
+
     fun refreshAgyCli(replaceRunningJob: Boolean = false, silent: Boolean = false) {
         if (!silent && !_checking.compareAndSet(false, true)) return
         scope.launch {
@@ -127,15 +142,8 @@ object BridgeInfo {
             try {
                 val snapshot = client.pinned(AuthPreferences.currentBridgeHttpUrl).cli()
                 if (host != base()) return@launch
-                val cli = parseCli(snapshot)
-                _agyCli.value = cli
-                _agyError.value = when {
-                    "verified" !in snapshot -> "Update the bridge to install verified AGY releases."
-                    !cli.installSupported && !cli.installed -> INSTALL_MANUALLY
-                    else -> null
-                }
+                val job = applyAgySnapshot(snapshot)
                 if (replaceRunningJob || !updating.get()) {
-                    val job = parseJob(snapshot)
                     _job.value = job
                     if (job?.running == true && !updating.get()) watchAgyJob(host)
                 }
@@ -158,8 +166,7 @@ object BridgeInfo {
                     client.pinned(AuthPreferences.currentBridgeHttpUrl).cli()
                 }.getOrNull() ?: continue
                 if (host != base() || updating.get()) return@launch
-                _agyCli.value = parseCli(snapshot)
-                val job = parseJob(snapshot)
+                val job = applyAgySnapshot(snapshot)
                 _job.value = job
                 if (job?.running != true) return@launch
             }

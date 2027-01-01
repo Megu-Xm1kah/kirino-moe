@@ -79,12 +79,17 @@ func (m *Manager) cli(w http.ResponseWriter, r *http.Request, path string) {
 		}
 		// Polling an active CLI job must not hash the executable or run --version each second.
 		if job.Running {
-			result := map[string]any{"success": true, "job": job, "installSupported": m.installSupported()}
-			if known {
-				result["installed"] = snapInstalled
-				result["verified"] = snapInstalled
-				result["path"] = snapPath
-				result["version"] = snapVersion
+			if !known {
+				m.versionMu.Lock()
+				cached := m.version
+				m.versionMu.Unlock()
+				if cached.version != "" {
+					snapInstalled, snapPath, snapVersion = true, cached.path, cached.version
+				}
+			}
+			result := map[string]any{
+				"success": true, "job": job, "installSupported": m.installSupported(),
+				"installed": snapInstalled, "verified": snapInstalled, "path": snapPath, "version": snapVersion,
 			}
 			writeJSON(w, 200, result)
 			return

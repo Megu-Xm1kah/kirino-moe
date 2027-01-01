@@ -173,6 +173,9 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
     val remote = AuthPreferences.currentRemoteMode
     val subtle = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
     val running = job?.running == true
+    LaunchedEffect(Unit) {
+        if (BridgeInfo.agyCli.value == null) BridgeInfo.refreshAgyCli()
+    }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -190,7 +193,7 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
                 cli == null -> Text(L.common.checking, fontSize = 12.5.sp, color = subtle)
                 cli!!.installed -> {
                     Text(cli!!.version.ifBlank { L.agents.bridgeUi.installedVersionUnknown }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text(L.agents.bridgeUi.officialGoogleReleaseVerified, fontSize = 11.sp, color = subtle)
+                    Text(L.agents.bridgeUi.verifiedExecutable, fontSize = 11.sp, color = subtle)
                     Text(cli!!.path, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = subtle)
                 }
                 else -> {

@@ -902,7 +902,7 @@
     "agents.bridgeUi.installedVersionUnknown": "Installed (version unknown)",
     "agents.bridgeUi.installAgy": "Install agy",
     "agents.bridgeUi.updatedToAgyValueTheServer": "Updated to agy {value}. The server restarted to use it.",
-    "agents.bridgeUi.officialGoogleReleaseVerified": "Official Google release, verified",
+    "agents.bridgeUi.verifiedExecutable": "Verified executable",
     "agents.bridgeUi.upToDate": "Up to date",
     "agents.bridgeUi.updated": "Updated",
     "agents.bridgeUi.updateAntigravityCli": "Update Antigravity CLI",

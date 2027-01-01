@@ -177,7 +177,7 @@ func (m *Manager) install(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var manifest struct{ URL, SHA512 string }
+	var manifest struct{ URL, SHA512, Version string }
 	err = json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&manifest)
 	body.Close()
 	if _, e := hex.DecodeString(manifest.SHA512); err != nil || e != nil || len(manifest.SHA512) != 128 {
@@ -186,8 +186,8 @@ func (m *Manager) install(ctx context.Context) (bool, error) {
 	if !allowedReleaseURL(manifest.URL) {
 		return false, errors.New("agy: untrusted release archive location")
 	}
-	if receipt, e := os.ReadFile(filepath.Join(m.storeDir(), "current")); e == nil &&
-		strings.EqualFold(strings.TrimSpace(string(receipt)), manifest.SHA512) {
+	if version := strings.TrimSpace(manifest.Version); version != "" &&
+		strings.TrimSpace(m.currentManagedVersion()) == version {
 		return false, nil
 	}
 	archive, err := releaseGET(ctx, manifest.URL)
@@ -219,6 +219,32 @@ func (m *Manager) install(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// currentManagedVersion returns the verified installation's version when it is
+// a managed release (storeDir receipt), else "". It reuses the cached version
+// for the same verified digest before hashing/running the binary.
+func (m *Manager) currentManagedVersion() string {
+	receipt, err := os.ReadFile(filepath.Join(m.storeDir(), "current"))
+	if err != nil {
+		return ""
+	}
+	digest := strings.TrimSpace(string(receipt))
+	if _, err := hex.DecodeString(digest); err != nil || len(digest) != 128 {
+		return ""
+	}
+	path := filepath.Join(m.storeDir(), digest, "agy")
+	m.versionMu.Lock()
+	cached := m.version
+	m.versionMu.Unlock()
+	if cached.version != "" && cached.path == path && strings.EqualFold(cached.digest, digest) {
+		return cached.version
+	}
+	got, err := fileDigest(path)
+	if err != nil || !strings.EqualFold(got, digest) {
+		return ""
+	}
+	return m.versionFor(path, digest)
 }
 
 func publishRelease(dir string, archive io.Reader) error {

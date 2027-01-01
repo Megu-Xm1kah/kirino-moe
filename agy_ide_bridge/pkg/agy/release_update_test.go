@@ -38,7 +38,7 @@ func testReleaseArchive(t *testing.T, binary string) ([]byte, string) {
 	return data.Bytes(), hex.EncodeToString(sum[:])
 }
 
-func TestInstallSkipsArchiveWhenReceiptMatchesManifest(t *testing.T) {
+func TestInstallSkipsArchiveWhenVersionMatches(t *testing.T) {
 	t.Setenv("AGY_SHA512", "")
 	m := NewManager(t.TempDir(), t.TempDir(), "")
 	if err := os.MkdirAll(m.storeDir(), 0700); err != nil {
@@ -48,13 +48,16 @@ func TestInstallSkipsArchiveWhenReceiptMatchesManifest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(m.storeDir(), "current"), []byte(current), 0600); err != nil {
 		t.Fatal(err)
 	}
+	installedPath := filepath.Join(m.storeDir(), current, "agy")
+	m.version = cachedVersion{path: installedPath, digest: current, version: "1.6.7"}
 	manifestURL := manifestBase + releasePlatform() + ".json"
 	archiveURL := "https://storage.googleapis.com/antigravity-public/antigravity-cli/test.tar.gz"
 	archiveCalls := 0
 	oldGET := releaseGET
 	releaseGET = func(_ context.Context, url string) (io.ReadCloser, error) {
 		if url == manifestURL {
-			return io.NopCloser(strings.NewReader(fmt.Sprintf(`{"URL":%q,"SHA512":%q}`, archiveURL, current))), nil
+			return io.NopCloser(strings.NewReader(fmt.Sprintf(
+				`{"version":"1.6.7","URL":%q,"SHA512":%q}`, archiveURL, strings.Repeat("c", 128)))), nil
 		}
 		archiveCalls++
 		return nil, errors.New("archive must not be downloaded when current")
@@ -67,15 +70,18 @@ func TestInstallSkipsArchiveWhenReceiptMatchesManifest(t *testing.T) {
 	}
 }
 
-func TestInstallDownloadsWhenReceiptDiffersFromManifest(t *testing.T) {
+func TestInstallDownloadsWhenInstalledVersionDiffers(t *testing.T) {
 	t.Setenv("AGY_SHA512", "")
 	m := NewManager(t.TempDir(), t.TempDir(), "")
 	if err := os.MkdirAll(m.storeDir(), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(m.storeDir(), "current"), []byte(strings.Repeat("b", 128)), 0600); err != nil {
+	oldDigest := strings.Repeat("b", 128)
+	if err := os.WriteFile(filepath.Join(m.storeDir(), "current"), []byte(oldDigest), 0600); err != nil {
 		t.Fatal(err)
 	}
+	installedPath := filepath.Join(m.storeDir(), oldDigest, "agy")
+	m.version = cachedVersion{path: installedPath, digest: oldDigest, version: "1.6.6"}
 	archive, archiveDigest := testReleaseArchive(t, "newbinary")
 	manifestURL := manifestBase + releasePlatform() + ".json"
 	archiveURL := "https://storage.googleapis.com/antigravity-public/antigravity-cli/test.tar.gz"
@@ -84,7 +90,8 @@ func TestInstallDownloadsWhenReceiptDiffersFromManifest(t *testing.T) {
 	releaseGET = func(_ context.Context, url string) (io.ReadCloser, error) {
 		switch url {
 		case manifestURL:
-			return io.NopCloser(strings.NewReader(fmt.Sprintf(`{"URL":%q,"SHA512":%q}`, archiveURL, archiveDigest))), nil
+			return io.NopCloser(strings.NewReader(fmt.Sprintf(
+				`{"version":"1.6.7","URL":%q,"SHA512":%q}`, archiveURL, archiveDigest))), nil
 		case archiveURL:
 			archiveCalls++
 			return io.NopCloser(bytes.NewReader(archive)), nil
@@ -106,6 +113,21 @@ func TestInstallDownloadsWhenReceiptDiffersFromManifest(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(m.storeDir(), binaryDigest, "agy")); err != nil || string(data) != "newbinary" {
 		t.Fatalf("installed binary = %q, %v", data, err)
+	}
+}
+
+func TestInstallDoesNotNoOpUnsupportedExternalConfig(t *testing.T) {
+	t.Setenv("AGY_SHA512", strings.Repeat("a", 128))
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	oldGET := releaseGET
+	releaseGET = func(context.Context, string) (io.ReadCloser, error) {
+		t.Fatal("unsupported install fetched the manifest")
+		return nil, nil
+	}
+	t.Cleanup(func() { releaseGET = oldGET })
+	changed, err := m.install(context.Background())
+	if err == nil || changed {
+		t.Fatalf("unsupported install = changed %v, err %v", changed, err)
 	}
 }
 
