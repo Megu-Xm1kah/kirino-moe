@@ -3014,6 +3014,8 @@
     "components.projectPickerBottom.addFolder": "Add folder",
     "components.projectPickerBottom.defaultForNewChats": "New chats start here",
     "components.projectPickerBottom.clearDefaultForNewChats": "Clear default workspace",
+    "components.queuedMessagesCard.messages": "Messages",
+    "components.queuedMessagesCard.callbacks": "Callbacks",
     "components.queuedMessagesCard.callbacksPending": "Callbacks awaiting delivery · {count}",
     "components.queuedMessagesCard.n1QueuedMessage": "1 queued message",
     "components.queuedMessagesCard.messagescountQueuedMessages": "{messagesCount} queued messages",
