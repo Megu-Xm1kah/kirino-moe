@@ -108,8 +108,6 @@ object ChatMcp {
     private const val CALLBACK_TIMEOUT_MS = 2 * 60 * 60_000L
     /** Characters of the watched chat's latest reply kept in a callback. */
     private const val CALLBACK_REPLY_CHARS = 700
-    /** A callback delivering into a busy parent waits this long for it to go idle. */
-    private const val CALLBACK_BUSY_WAIT_MS = 10 * 60_000L
     /** A callback that just prompted a chat is not answered by a callback back into it within this window (ping-pong). */
     private const val CALLBACK_LOOP_WINDOW_MS = 5 * 60_000L
     /** How many temporary-id aliases are kept at most: the map is a session cache, not a store. */
@@ -1532,6 +1530,9 @@ object ChatMcp {
         if (failure != null) return error("Could not send: ${failure.message ?: failure.javaClass.simpleName}")
         // only a send that went through gives the chat a session; a refused one stays unstarted
         if (queueId == null) prompted.add(conv.id)
+        bumpTargetGeneration(conv.id)
+        clearLoopGuardForExplicitDispatch(conv.id, fromId)
+        if (replyTo != null && replyTo != fromId) clearLoopGuardForExplicitDispatch(conv.id, replyTo)
         // read-only never blocks the orchestrator: it is a viewer lock for the human, set or cleared only when asked
         if (args.has("read_only")) {
             ChatReadOnly.init(vm.getApplication())
@@ -1540,9 +1541,6 @@ object ChatMcp {
         // the agent answers in that chat, whether or not the user is looking at it
         if (queueId == null) await(1_500) { JarvisDriver.isBusy(conv.id) }
         val dispatch = (config ?: WorkerConfig()).asDispatch("chat_prompt")
-        bumpTargetGeneration(conv.id)
-        clearLoopGuardForExplicitDispatch(conv.id, fromId)
-        if (replyTo != null && replyTo != fromId) clearLoopGuardForExplicitDispatch(conv.id, replyTo)
         if (!tracked && queueId == null && replyTo != null) watchCallback(vm, conv.id, replyTo, WatchedDispatch(dispatch, checkNotNull(boundary)))
         return json(row(vm, conv).apply {
             if (queueId == null) put("dispatch", dispatch)
@@ -2468,6 +2466,10 @@ object ChatMcp {
                     deliverCallback(vm, target, replyTo, timedOut = false, token, gen, guard, dispatch)
                     return
                 }
+                if (conv != null && elapsed >= CALLBACK_START_MS) {
+                    deliverCallback(vm, target, replyTo, timedOut = false, token, gen, guard, dispatch)
+                    return
+                }
             }
             if (elapsed >= CALLBACK_TIMEOUT_MS) {
                 deliverCallback(vm, target, replyTo, timedOut = true, token, gen, guard, dispatch)
@@ -2510,6 +2512,7 @@ object ChatMcp {
                 if (watches[key] != token || currentTargetGenerationLocked(rawTarget) != gen) return
                 Delivery(target, replyTo, callbackGuards[key] ?: guard)
             }
+            if (waitingNotice && stateOf(vm, start.target).optString("state") != "waiting") return
             val prompt = callbackPrompt(vm, start.target, start.replyTo, timedOut, dispatch, waitingNotice)
             // take the canonical guard first, then validate the pair and check delivery rules in one aliasLock section
             val outcome = start.guard.lock.withLock {
