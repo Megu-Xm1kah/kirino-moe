@@ -129,10 +129,10 @@ internal object ChatTails {
             waitingNow = false
             val s = showing
             if (s != null && loading && msgs.none { it.id in s.ids }) {
-                // the agent has only what was sent while it loads the chat (a prompt), not its history yet: shown
-                // under the tail until the history comes (it is not kept as the chat's tail either)
                 s.sawLoading = true
-                return s.messages + msgs
+                // Only append an optimistic user prompt sent while the history is still loading;
+                // never glue partial live assistant steps onto the cached tail.
+                return if (msgs.first().role == MessageRole.USER) s.messages + msgs else s.messages
             }
             lastSeen = msgs
             if (showing != null) {

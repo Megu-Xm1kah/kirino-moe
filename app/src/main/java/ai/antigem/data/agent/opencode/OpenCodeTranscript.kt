@@ -189,14 +189,28 @@ class OpenCodeTranscript(var sessionId: String = "") {
         it.liveStep && (active || isTurnActive || it.error != null || it.parts.any { p -> p.kind == Part.Kind.REASONING })
     }
 
+    private fun clearLiveSteps() {
+        for (m in messages.values) m.liveStep = false
+    }
+
     private fun restoreSteps(steps: List<Msg>, active: Boolean, preserveMissing: Boolean) {
+        val loadedFrom = messages.values.firstOrNull { !it.local && !it.pending }?.created
+        val lastStoredUserCreated = messages.values.lastOrNull { it.role == "user" && !it.local && !it.pending }?.created
+        var appended = false
         for (old in steps) {
             val stored = messages[old.id]
             if (stored == null) {
-                // Once history has acknowledged a message, its disappearance can mean a revert.
-                val pendingFinal = preserveMissing && !old.seenInHistory &&
+                // Once history has acknowledged a message, its disappearance means it was paginated out or reverted.
+                if (old.seenInHistory) continue
+                // Never append live steps from turns older than the loaded window or before the latest stored prompt.
+                if (loadedFrom != null && old.created < loadedFrom) continue
+                if (lastStoredUserCreated != null && old.created < lastStoredUserCreated) continue
+                val pendingFinal = preserveMissing &&
                     (old.error != null || old.parts.any { it.kind == Part.Kind.REASONING })
-                if ((active && isTurnActive) || pendingFinal) messages[old.id] = old
+                if ((active && isTurnActive) || pendingFinal) {
+                    messages[old.id] = old
+                    appended = true
+                }
                 continue
             }
             if (stored === old || stored.role != "assistant") continue
@@ -213,9 +227,36 @@ class OpenCodeTranscript(var sessionId: String = "") {
                 else {
                     val saved = stored.parts[pos]
                     if (!part.text.startsWith(saved.text)) continue
+                    if (stored.completed != null) part.streaming = false
                     stored.parts[pos] = part
                 }
                 stored.liveStep = true
+            }
+        }
+        if (appended) {
+            val ordered = messages.values.sortedBy { it.created }
+            messages.clear()
+            for (m in ordered) messages[m.id] = m
+        }
+    }
+
+    private fun settleFinishedParts(active: Boolean) {
+        if (!active) {
+            waitingNotice = null
+            retryNotice = null
+            for (msg in messages.values) for (part in msg.parts) {
+                part.streaming = false
+                if (part.kind == Part.Kind.TOOL && part.toolStatus == "RUNNING") part.toolStatus = "TERMINATED"
+            }
+            return
+        }
+        val list = messages.values.toList()
+        val lastUserIndex = list.indexOfLast { it.role == "user" }
+        if (lastUserIndex <= 0) return
+        for (i in 0 until lastUserIndex) {
+            for (part in list[i].parts) {
+                part.streaming = false
+                if (part.kind == Part.Kind.TOOL && part.toolStatus == "RUNNING") part.toolStatus = "TERMINATED"
             }
         }
     }
@@ -240,14 +281,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
         }
         restoreSteps(live, active, preserveMissing)
         isTurnActive = active
-        if (!active) {
-            waitingNotice = null
-            retryNotice = null
-            for (msg in messages.values) for (part in msg.parts) {
-                part.streaming = false
-                if (part.kind == Part.Kind.TOOL && part.toolStatus == "RUNNING") part.toolStatus = "TERMINATED"
-            }
-        }
+        settleFinishedParts(active)
     }
 
     /**
@@ -287,14 +321,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
         for (m in ordered) messages[m.id] = m
         restoreSteps(live, active, preserveMissing)
         isTurnActive = active
-        if (!active) {
-            waitingNotice = null
-            retryNotice = null
-            for (msg in messages.values) for (part in msg.parts) {
-                part.streaming = false
-                if (part.kind == Part.Kind.TOOL && part.toolStatus == "RUNNING") part.toolStatus = "TERMINATED"
-            }
-        }
+        settleFinishedParts(active)
     }
 
     private fun applyStored(m: JsonObject) {
@@ -397,6 +424,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
 
     /** The prompt was sent from the app: shown at once (OpenCode confirms it with the same id). */
     fun addLocalPrompt(id: String, text: String, attachmentNames: List<String>, images: List<ai.antigem.domain.model.ChatAttachment> = emptyList()) {
+        if (!isTurnActive) clearLiveSteps()
         val msg = Msg(id, "user", System.currentTimeMillis())
         msg.text = text
         msg.attachmentNames = attachmentNames
@@ -450,7 +478,10 @@ class OpenCodeTranscript(var sessionId: String = "") {
     fun apply(type: String, d: JsonObject): Boolean {
         if (sessionId.isNotEmpty() && d.str("sessionID")?.let { it != sessionId } == true) return false
         when (type) {
-            "session.execution.started" -> { isTurnActive = true; retryNotice = null; retries = 0 }
+            "session.execution.started" -> {
+                if (!isTurnActive) clearLiveSteps()
+                isTurnActive = true; retryNotice = null; retries = 0
+            }
             "session.execution.succeeded", "session.idle", "session.execution.interrupted",
             "session.execution.failed" -> endTurn(failure(d, type == "session.execution.failed"))
             "session.inbox.enqueued" -> {

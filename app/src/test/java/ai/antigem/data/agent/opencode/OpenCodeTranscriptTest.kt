@@ -548,5 +548,66 @@ class OpenCodeTranscriptTest {
         assertEquals("▸ src/A.kt\n@@ -1 +1 @@\n-old\n+new\n▸ src/B.kt\n@@ -2 +2 @@\n-x\n+y", multiMeta.diff)
     }
 
+    @Test
+    fun paginatedActiveReloadDoesNotResurrectEarlierRepliesAtTail() {
+        val t = OpenCodeTranscript("ses_page")
+        // Turn 1 ran live (never reloaded from history, or paginated out later)
+        t.apply("session.execution.started", obj("""{"sessionID":"ses_page"}"""))
+        t.apply("session.step.started", obj("""{"sessionID":"ses_page","assistantMessageID":"msg_a1","started":100}"""))
+        t.apply("session.text.delta", obj("""{"sessionID":"ses_page","assistantMessageID":"msg_a1","ordinal":0,"delta":"Hey, what do you need?"}"""))
+        t.apply("session.step.ended", obj("""{"sessionID":"ses_page","assistantMessageID":"msg_a1","finish":"stop"}"""))
+        t.apply("session.execution.succeeded", obj("""{"sessionID":"ses_page"}"""))
+
+        // Turn 2 ran live and was seen in history
+        t.apply("session.execution.started", obj("""{"sessionID":"ses_page"}"""))
+        t.apply("session.step.started", obj("""{"sessionID":"ses_page","assistantMessageID":"msg_a2","started":200}"""))
+        t.apply("session.text.delta", obj("""{"sessionID":"ses_page","assistantMessageID":"msg_a2","ordinal":0,"delta":"Old reply 2"}"""))
+        t.apply("session.execution.succeeded", obj("""{"sessionID":"ses_page"}"""))
+        t.loadHistory(listOf(
+            obj("""{"id":"msg_u2","type":"user","text":"Prompt 2","time":{"created":150}}"""),
+            obj("""{"id":"msg_a2","type":"assistant","time":{"created":200,"completed":210},"content":[{"type":"text","text":"Old reply 2"}]}""")
+        ), active = false)
+
+        // Turn 3 is running now
+        t.apply("session.execution.started", obj("""{"sessionID":"ses_page"}"""))
+        t.apply("session.step.started", obj("""{"sessionID":"ses_page","assistantMessageID":"msg_a3","started":350}"""))
+        t.apply("session.tool.input.started", obj("""{"sessionID":"ses_page","assistantMessageID":"msg_a3","id":"call_live","name":"shell"}"""))
+
+        // User re-opens chat: paginated reload returns only Turn 3's prompt and first stored step
+        t.loadHistory(listOf(
+            obj("""{"id":"msg_u3","type":"user","text":"Prompt 3","time":{"created":300}}"""),
+            obj("""{"id":"msg_a3_stored","type":"assistant","time":{"created":310,"completed":320},"content":[{"type":"text","text":"Step 1 of turn 3"}]}""")
+        ), active = true)
+
+        val msgs = t.toChatMessages("ses_page")
+        assertEquals(2, msgs.size)
+        assertEquals("Prompt 3", msgs[0].content)
+        val reply = msgs[1]
+        assertTrue(reply.isStreaming)
+        assertTrue(reply.content.contains("Step 1 of turn 3"))
+        assertFalse(reply.content.contains("Hey, what do you need?"))
+        assertFalse(reply.content.contains("Old reply 2"))
+        assertEquals(listOf("call_live"), reply.toolCalls.map { it.id })
+        assertEquals("RUNNING", reply.toolCalls.single().status)
+    }
+
+    @Test
+    fun activeReloadSettlesRunningToolsOnEarlierTurnsOnly() {
+        val t = OpenCodeTranscript("ses_settle")
+        t.loadHistory(listOf(
+            obj("""{"id":"msg_u1","type":"user","text":"First","time":{"created":10}}"""),
+            obj("""{"id":"msg_a1","type":"assistant","time":{"created":20},"content":[{"type":"tool","id":"old_call","name":"shell","state":{"status":"running","input":{"command":"ls"}}}]}"""),
+            obj("""{"id":"msg_u2","type":"user","text":"Second","time":{"created":30}}"""),
+            obj("""{"id":"msg_a2","type":"assistant","time":{"created":40},"content":[{"type":"tool","id":"new_call","name":"shell","state":{"status":"running","input":{"command":"node jest.js"}}}]}""")
+        ), active = true)
+
+        val msgs = t.toChatMessages("ses_settle")
+        assertEquals(4, msgs.size)
+        assertEquals("TERMINATED", msgs[1].toolCalls.single().status)
+        assertFalse(msgs[1].isStreaming)
+        assertEquals("RUNNING", msgs[3].toolCalls.single().status)
+        assertTrue(msgs[3].isStreaming)
+    }
+
     private fun obj(json: String) = OpenCodeJson.parseToJsonElement(json).jsonObject
 }
