@@ -2,6 +2,9 @@ package ai.antigem.data.remote
 
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -16,8 +19,43 @@ import org.junit.Test
  * ([CloudOrchRegistryClient.snapshot]) - it needs a bridge.
  */
 class CloudOrchRegistryClientTest {
-    private var remote = "http://box-a:4196" to "token"
+    private var remote = RegistryTarget("http://box-a:4196", "token", "")
     private val client = CloudOrchRegistryClient(remote = { remote })
+
+    @Test fun sameHostSwitchDiscardsSuspendedPullBeforeInboxMergeOrPin() = runBlocking {
+        val url = "http://shared:4196"
+        val origin = RegistryTarget(url, "token", "a")
+        remote = origin
+        val started = CompletableDeferred<RegistryTarget>()
+        val response = CompletableDeferred<CloudOrchSnapshot>()
+        val pins = mutableListOf<Pair<String, String>>()
+        var rows = emptyList<Conversation>()
+        var merges = 0
+        val merge: (List<RegistryChat>, RegistryTarget) -> Unit = { registry, target ->
+            merges++
+            rows = client.mergeConversations(rows, registry, target = target,
+                pin = { pins.add(it.id to target.key) })
+        }
+        val pull = launch {
+            client.pullOnce(fetch = {
+                started.complete(it)
+                response.await()
+            }, mergeRegistry = merge)
+        }
+        assertSame(origin, started.await())
+        remote = RegistryTarget(url, "token", "b")
+        val stale = listOf(chat("old", agent = "agy"))
+        response.complete(CloudOrchSnapshot(registry = stale, inbox = listOf(inbox("old"))))
+        pull.join()
+        assertTrue(client.inbox.value.isEmpty())
+        assertEquals(0, merges)
+        assertTrue(client.mergeConversations(rows, stale, target = origin, pin = { error("stale pin") }).isEmpty())
+        client.pullOnce(fetch = {
+            CloudOrchSnapshot(registry = listOf(chat("new", agent = "agy")))
+        }, mergeRegistry = merge)
+        assertEquals(listOf("new" to "b@$url"), pins)
+        assertEquals(listOf("new"), rows.map { it.id })
+    }
 
     private fun chat(
         id: String,
@@ -107,7 +145,7 @@ class CloudOrchRegistryClientTest {
         assertEquals(1, old.size)
 
         // the active box switched: the old host's merged rows are not this host's chats
-        remote = "http://box-b:4196" to "token"
+        remote = RegistryTarget("http://box-b:4196", "token", "")
         assertEquals(emptyList<Conversation>(), client.mergeConversations(old, emptyList()))
     }
 
@@ -282,7 +320,7 @@ class CloudOrchRegistryClientTest {
         val snapshot = listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery"))
         val old = client.mergeConversations(emptyList(), snapshot)
         assertEquals(2, old.size)
-        remote = "http://box-b:4196" to "token"
+        remote = RegistryTarget("http://box-b:4196", "token", "")
         assertTrue(client.mergeConversations(old, emptyList()).isEmpty())
     }
 
