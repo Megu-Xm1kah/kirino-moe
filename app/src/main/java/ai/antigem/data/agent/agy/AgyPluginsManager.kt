@@ -95,17 +95,21 @@ class AgyPluginsManager(
     fun loadAllSkills(scope: String = _skillsFilterScope.value) {
         if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
             skillsLoadJob?.cancel()
-            val job = backendScope.launch {
+            _pluginActionErrorMessage.value = null
+            if (!AgyLocalSkillsStore.isLocalHostAvailable()) {
+                skillsLoadJob = null
+                _allSkills.value = emptyList()
+                _isSkillsLoading.value = false
+                return
+            }
+            val job = backendScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                 _isSkillsLoading.value = true
-                _pluginActionErrorMessage.value = null
                 try {
-                    val discovered = if (AgyLocalSkillsStore.isLocalHostAvailable()) {
-                        val currentWs = ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path
-                            ?: _currentConversation.value?.workspaceUri
-                        withContext(Dispatchers.IO) {
-                            AgyLocalSkillsStore.discoverSkills(scope = scope, workspacePath = currentWs)
-                        }
-                    } else emptyList()
+                    val currentWs = ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path
+                        ?: _currentConversation.value?.workspaceUri
+                    val discovered = withContext(Dispatchers.IO) {
+                        AgyLocalSkillsStore.discoverSkills(scope = scope, workspacePath = currentWs)
+                    }
                     if (isActive && scope == _skillsFilterScope.value) {
                         _allSkills.value = discovered
                     }
@@ -118,6 +122,7 @@ class AgyPluginsManager(
                 }
             }
             skillsLoadJob = job
+            job.start()
             return
         }
         backendScope.launch {
