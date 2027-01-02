@@ -472,6 +472,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
                 isTurnActive = true
                 retryNotice = null
                 val msg = assistant(d.str("assistantMessageID") ?: return false, d.long("started"))
+                clearTransientInterrupted(msg)
                 msg.model = modelRef(d.o("model")) ?: msg.model
                 msg.agent = d.str("agent") ?: msg.agent
             }
@@ -491,6 +492,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
             "session.text.started", "session.text.delta", "session.text.ended",
             "session.reasoning.started", "session.reasoning.delta", "session.reasoning.ended" -> {
                 val msg = assistant(d.str("assistantMessageID") ?: return false, null)
+                clearTransientInterrupted(msg)
                 waitingNotice = null
                 retryNotice = null
                 val reasoning = type.startsWith("session.reasoning")
@@ -803,6 +805,15 @@ class OpenCodeTranscript(var sessionId: String = "") {
         msg.errorTitle = errorTitle(err)
         msg.error = err.str("message") ?: err.toString()
         msg.errorAuth = isAuthError(err)
+    }
+
+    private fun clearTransientInterrupted(msg: Msg) {
+        val text = msg.error?.lowercase() ?: return
+        if (text.contains("step interrupted") || text == "interrupted") {
+            msg.error = null
+            msg.errorTitle = null
+            msg.errorAuth = false
+        }
     }
 
     private fun isAuthError(err: JsonObject): Boolean {
@@ -1441,6 +1452,7 @@ class OpenCodeTranscript(var sessionId: String = "") {
             "webfetch", "fetch", "web_fetch" -> ToolType.READ_URL
             "question" -> ToolType.ASK_CHOICE
             "generate_image" -> ToolType.GENERATE_IMAGE
+            "execute" -> ToolType.MCP
             SYSTEM_TOOL -> ToolType.SYSTEM_NOTIFICATION
             else -> if (name.contains("_") && !name.startsWith("todo")) ToolType.MCP else ToolType.UNKNOWN
         }
@@ -1474,8 +1486,15 @@ class OpenCodeTranscript(var sessionId: String = "") {
                     L.agent.openCodeTranscript.todoListValueTodoscountDone(todos.count { it.str("status") == "completed" }, todos.size)
                 }
                 "skill" -> s("name", "id")
+                "execute" -> s("code", "script", "command").ifBlank { s("description") }
                 SYSTEM_TOOL -> s("description")
-                else -> input.entries.firstOrNull { it.value is JsonPrimitive }?.let { (it.value as JsonPrimitive).contentOrNull?.take(80) }.orEmpty()
+                else -> {
+                    val firstArg = input.entries.firstOrNull { it.value is JsonPrimitive }
+                        ?.let { (it.value as JsonPrimitive).contentOrNull?.take(80) }.orEmpty()
+                    if (name.contains("_") && !name.startsWith("todo")) {
+                        if (firstArg.isNotBlank()) "$name($firstArg)" else name
+                    } else firstArg
+                }
             }.ifBlank { name }
         }
 

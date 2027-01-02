@@ -275,4 +275,36 @@ class ToolCardTextTest {
         assertEquals("$0.000345", formatCostFull(0.000345))
         assertEquals("$0.00000041", formatCostFull(0.00000041))
     }
+
+    @Test
+    fun mcpAndExecuteLabelsSummarizeWithoutRawBoilerplate() {
+        assertEquals(
+            "git status",
+            shellCardLabel("""cd ~/projects/kirino && echo "HEAD=$(git rev-parse --short HEAD)"; git status --short""")
+        )
+        assertEquals(
+            "kirino · chat_messages",
+            mcpCardLabel(ToolCall(name = "execute", toolType = ToolType.MCP, command = """const r = await tools.kirino.chat_messages({ id: "abc" });"""))
+        )
+        assertEquals(
+            "chat_new, chat_prompt +1",
+            mcpCardLabel(
+                ToolCall(
+                    name = "execute",
+                    toolType = ToolType.MCP,
+                    command = """const id = "1"; await tools.kirino.chat_new({}); await tools.kirino.chat_prompt({}); await tools.kirino.chat_status({});"""
+                )
+            )
+        )
+        assertEquals(
+            "fetch_content · antigravity.google",
+            mcpCardLabel(
+                ToolCall(
+                    name = "fetch_content",
+                    toolType = ToolType.MCP,
+                    command = """fetch_content\n{"url":"https://antigravity.google/terms"}"""
+                )
+            )
+        )
+    }
 }
