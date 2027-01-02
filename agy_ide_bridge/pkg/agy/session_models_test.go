@@ -15,7 +15,7 @@ import (
 
 func TestSessionModelsPersistenceRoundTrip(t *testing.T) {
 	home := t.TempDir()
-	m1 := NewManager(Options{HomeDir: home})
+	m1 := NewManager(home, "", "")
 
 	m1.saveSessionModel("", "gemini-helium-low", "low")
 	m1.saveSessionModel("empty-both", "", "")
@@ -26,7 +26,7 @@ func TestSessionModelsPersistenceRoundTrip(t *testing.T) {
 		t.Fatal("expected empty model and effort not to be persisted")
 	}
 
-	m2 := NewManager(Options{HomeDir: home})
+	m2 := NewManager(home, "", "")
 	model, effort, ok := m2.savedSessionModel("sess-1")
 	if !ok {
 		t.Fatal("expected sess-1 to be restored from disk")
@@ -89,52 +89,36 @@ func TestLoadHistoryRestoresModelFromTranscript(t *testing.T) {
 
 	clientR, serverW := io.Pipe()
 	serverR, clientW := io.Pipe()
-	t.Cleanup(func() {
-		_ = clientR.Close()
-		_ = clientW.Close()
-		_ = serverR.Close()
-		_ = serverW.Close()
-	})
-
 	var mu sync.Mutex
 	var setModelCalls []string
 	var currentModel = "gemini-4-neon-high"
 
+	var exitOnce sync.Once
+	procCtx, procCancel := context.WithCancel(context.Background())
 	p := &process{
-		gen:     1,
-		stdin:   clientW,
-		done:    make(chan struct{}),
-		pending: map[int64]chan rpcResponse{},
-		loaded:  map[string]bool{},
+		gen:    1,
+		stdin:  clientW,
+		exited: make(chan struct{}),
+		ctx:    procCtx,
+		cancel: procCancel,
+		calls:  map[int64]chan rpcResult{},
+		loaded: map[string]bool{},
 	}
-	m := NewManager(Options{HomeDir: home, WorkspaceDir: home})
+	m := NewManager(home, home, "")
 	m.proc = p
 
-	// Client reader loop forwarding RPC responses into p.pending.
-	go func() {
-		rd := bufio.NewReader(clientR)
-		for {
-			line, err := rd.ReadBytes('\n')
-			if err != nil {
-				return
-			}
-			var msg struct {
-				ID     *int64          `json:"id"`
-				Result json.RawMessage `json:"result"`
-				Error  *RPCError       `json:"error"`
-			}
-			if json.Unmarshal(line, &msg) != nil || msg.ID == nil {
-				continue
-			}
-			p.mu.Lock()
-			ch := p.pending[*msg.ID]
-			delete(p.pending, *msg.ID)
-			p.mu.Unlock()
-			if ch != nil {
-				ch <- rpcResponse{result: msg.Result, err: msg.Error}
-			}
-		}
-	}()
+	t.Cleanup(func() {
+		procCancel()
+		exitOnce.Do(func() { close(p.exited) })
+		_ = clientR.Close()
+		_ = clientW.Close()
+		_ = serverR.Close()
+		_ = serverW.Close()
+		m.closeOnce.Do(func() { close(m.done) })
+	})
+
+	// Use Manager's real readLoop so responses and notifications are handled identically.
+	go m.readLoop(p, clientR)
 
 	// Stub ACP server loop.
 	go func() {

@@ -1149,6 +1149,7 @@ func (m *Manager) ensureActive(ctx context.Context, p *process, id string) (*ses
 	}
 	s.mu.Unlock()
 	m.rememberModels(modelsFromSessionResult(res))
+	m.restoreSessionModel(ctx, p, s, id)
 	return s, nil
 }
 
@@ -1356,42 +1357,50 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	s.mu.Unlock()
 	p.markLoaded(id)
 	m.rememberModels(modelsFromSessionResult(res))
+	m.restoreSessionModel(ctx, p, s, id)
+	return nil
+}
 
+// restoreSessionModel restores a session's persisted or transcript-derived
+// model/effort after session/load or session/resume. Must be called without s.mu held.
+func (m *Manager) restoreSessionModel(ctx context.Context, p *process, s *session, id string) {
 	wantModel, wantEffort, ok := m.savedSessionModel(id)
 	if !ok {
 		wantModel = transcriptLastModel(m.HomeDir, id)
 		wantEffort = ""
 	}
-	if wantModel != "" || wantEffort != "" {
-		s.mu.Lock()
-		curModel, curEffort := s.info.Model, s.info.Effort
-		s.mu.Unlock()
-		if (wantModel != "" && wantModel != curModel) || (wantEffort != "" && wantEffort != curEffort) {
-			s.modelMu.Lock()
-			s.mu.Lock()
-			reqModel, reqEffort, reqErr := s.choices.request(wantModel, wantEffort)
-			s.mu.Unlock()
-			if reqErr == nil {
-				if reqModel != "" {
-					rawModel, setErr := m.call(ctx, p, "session/set_model", map[string]string{"sessionId": id, "modelId": reqModel})
-					if setErr != nil {
-						rawModel, setErr = m.call(ctx, p, "session/set_config_option", map[string]string{"sessionId": id, "configId": "model", "value": reqModel})
-					}
-					if setErr == nil {
-						s.recordChoice(p.gen, rawModel, reqModel, "")
-					}
-				}
-				if reqEffort != "" {
-					rawEffort, setErr := m.call(ctx, p, "session/set_config_option", map[string]string{"sessionId": id, "configId": "thought_level", "value": reqEffort})
-					if setErr == nil {
-						s.recordChoice(p.gen, rawEffort, "", reqEffort)
-					}
-				}
-			}
-			s.modelMu.Unlock()
+	if wantModel == "" && wantEffort == "" {
+		return
+	}
+	s.mu.Lock()
+	curModel, curEffort := s.info.Model, s.info.Effort
+	s.mu.Unlock()
+	if (wantModel == "" || wantModel == curModel) && (wantEffort == "" || wantEffort == curEffort) {
+		return
+	}
+	s.modelMu.Lock()
+	defer s.modelMu.Unlock()
+	s.mu.Lock()
+	reqModel, reqEffort, reqErr := s.choices.request(wantModel, wantEffort)
+	s.mu.Unlock()
+	if reqErr != nil {
+		return
+	}
+	if reqModel != "" {
+		rawModel, setErr := m.call(ctx, p, "session/set_model", map[string]string{"sessionId": id, "modelId": reqModel})
+		if setErr != nil {
+			rawModel, setErr = m.call(ctx, p, "session/set_config_option", map[string]string{"sessionId": id, "configId": "model", "value": reqModel})
+		}
+		if setErr == nil {
+			s.recordChoice(p.gen, rawModel, reqModel, "")
 		}
 	}
-	return nil
+	if reqEffort != "" {
+		rawEffort, setErr := m.call(ctx, p, "session/set_config_option", map[string]string{"sessionId": id, "configId": "thought_level", "value": reqEffort})
+		if setErr == nil {
+			s.recordChoice(p.gen, rawEffort, "", reqEffort)
+		}
+	}
 }
 
 // Servers without usage_update get a full idle interval after the latest

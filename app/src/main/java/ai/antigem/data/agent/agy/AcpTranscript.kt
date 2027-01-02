@@ -195,7 +195,7 @@ internal class AcpTranscript(private val id: String) {
 
     private fun row(event: AcpEvent, role: MessageRole, separate: Boolean = false): Int {
         if (boundary || separate || rows.lastOrNull()?.role != role || rows.last().toolCalls.isNotEmpty()) {
-            if (role == MessageRole.USER) clearTurn()
+            if (role == MessageRole.USER || role == MessageRole.SUMMARY) clearTurn()
             if (rows.isEmpty() && beforeFirstMessage.isNotEmpty()) {
                 raw[0] = beforeFirstMessage.toMutableList()
                 beforeFirstMessage.clear()
