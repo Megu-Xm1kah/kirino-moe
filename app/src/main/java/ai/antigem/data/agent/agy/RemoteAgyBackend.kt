@@ -1405,6 +1405,9 @@ class RemoteAgyBackend(
         pollJob = backendScope.launch {
             val transcript = AcpTranscript(id)
             var history: List<AgyRemoteMessage>? = null
+            var knownUsageRows: List<ChatMessage> = withContext(Dispatchers.IO) {
+                ai.antigem.ui.chat.ChatTails.cachedMessages(AgentKind.AGY, id)
+            }
             var permissionSince = 0L
             var failures = 0
             var more = false
@@ -1423,7 +1426,10 @@ class RemoteAgyBackend(
                             more = page.more
                             if (!page.more) {
                                 val tail = transcript.messages(page.busy)
-                                publishMessages(id, scope, history?.let { restoreAcpHistory(id, it, tail, transcript.historyBefore) } ?: tail,
+                                val rawRows = history?.let { restoreAcpHistory(id, it, tail, transcript.historyBefore) } ?: tail
+                                val rows = preserveAcpTokenUsage(knownUsageRows, rawRows)
+                                if (rows.any { it.tokenUsage != null }) knownUsageRows = rows
+                                publishMessages(id, scope, rows,
                                     tail.isNotEmpty() || !history.isNullOrEmpty())
                                 _permissions.value = page.permissions
                                 _pendingApprovals.value = approvalsOf(page.permissions)

@@ -94,6 +94,39 @@ private fun JsonObject.acpUsage(): TokenUsage? {
     )
 }
 
+/**
+ * ACP `session/load` replays conversation chunks without per-turn `turnUsage`.
+ * Restore previously observed [TokenUsage] onto replayed assistant text rows that lack usage,
+ * without overwriting any live usage reported by ACP.
+ */
+internal fun preserveAcpTokenUsage(
+    previous: List<ChatMessage>,
+    incoming: List<ChatMessage>
+): List<ChatMessage> {
+    if (previous.isEmpty() || incoming.isEmpty()) return incoming
+    val byText = HashMap<String, ArrayDeque<TokenUsage>>()
+    for (m in previous) {
+        val usage = m.tokenUsage ?: continue
+        if (m.role != MessageRole.ASSISTANT || m.content.isBlank()) continue
+        byText.getOrPut(m.content.trim()) { ArrayDeque() }.addLast(usage)
+    }
+    if (byText.isEmpty()) return incoming
+    var changed = false
+    val merged = incoming.map { m ->
+        if (m.role != MessageRole.ASSISTANT || m.content.isBlank() || m.tokenUsage != null) {
+            m
+        } else {
+            val queue = byText[m.content.trim()]
+            val saved = if (queue != null && queue.isNotEmpty()) queue.removeFirst() else null
+            if (saved != null) {
+                changed = true
+                m.copy(tokenUsage = saved)
+            } else m
+        }
+    }
+    return if (changed) merged else incoming
+}
+
 internal class AcpTranscript(private val id: String) {
     private val rows = mutableListOf<ChatMessage>()
     private val tools = mutableMapOf<String, Int>()

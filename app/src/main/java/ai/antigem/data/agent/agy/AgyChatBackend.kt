@@ -1074,6 +1074,11 @@ class AgyChatBackend(
             }
             val transcript = AcpTranscript(id)
             var history: List<AgyRemoteMessage>? = null
+            var knownUsageRows: List<ChatMessage> = if (historyRows.lastOrNull()?.conversationId == id) {
+                historyRows
+            } else {
+                withContext(Dispatchers.IO) { ai.antigem.ui.chat.ChatTails.cachedMessages(AgentKind.AGY, id) }
+            }
             var wait = 0
             var first = true
             var retriedOpen = false
@@ -1089,13 +1094,15 @@ class AgyChatBackend(
                         transcript.applyPage(page)
                         if (page.more) emptyList() else {
                             val tail = transcript.messages(page.busy)
-                            history?.let { restoreAcpHistory(id, it, tail, transcript.historyBefore) } ?: tail
+                            val rawRows = history?.let { restoreAcpHistory(id, it, tail, transcript.historyBefore) } ?: tail
+                            preserveAcpTokenUsage(knownUsageRows, rawRows)
                         }
                     }
                     wait = if (page.more) 0 else 25
                     if (page.more) continue
                     val finished = isStreaming.value && !page.busy
                     if (attached != id || !sameHost()) break
+                    if (rows.any { it.tokenUsage != null }) knownUsageRows = rows
                     publishHistory(rows)
                     if (rememberChoices) ai.antigem.data.attention.AttentionHub.onAcpPermissions(id, page.permissions)
                     pendingApprovals.value = approvalsOf(page.permissions)

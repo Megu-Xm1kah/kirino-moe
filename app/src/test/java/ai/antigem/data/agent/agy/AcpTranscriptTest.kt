@@ -61,6 +61,23 @@ class AcpTranscriptTest {
         assertTrue(transcript.messages(false).all { it.tokenUsage == null })
     }
 
+    @Test fun preserveAcpTokenUsageRestoresSavedTelemetryAcrossReplay() {
+        val u1 = ai.antigem.domain.model.TokenUsage(promptTokens = 1000, outputTokens = 50, isAcpTurn = true)
+        val u2 = ai.antigem.domain.model.TokenUsage(promptTokens = 2000, outputTokens = 80, cachedTokens = 900, isAcpTurn = true)
+        val live = ai.antigem.domain.model.TokenUsage(promptTokens = 500, outputTokens = 20, isAcpTurn = true)
+        val saved = listOf(
+            ai.antigem.domain.model.ChatMessage(conversationId = "s", role = MessageRole.ASSISTANT, content = "ok", tokenUsage = u1),
+            ai.antigem.domain.model.ChatMessage(conversationId = "s", role = MessageRole.ASSISTANT, content = "ok", tokenUsage = u2)
+        )
+        val replayed = listOf(
+            ai.antigem.domain.model.ChatMessage(conversationId = "s", role = MessageRole.ASSISTANT, content = "ok", tokenUsage = null),
+            ai.antigem.domain.model.ChatMessage(conversationId = "s", role = MessageRole.ASSISTANT, content = "ok", tokenUsage = null),
+            ai.antigem.domain.model.ChatMessage(conversationId = "s", role = MessageRole.ASSISTANT, content = "fresh", tokenUsage = live)
+        )
+        val merged = preserveAcpTokenUsage(saved, replayed)
+        assertEquals(listOf(u1, u2, live), merged.map { it.tokenUsage })
+    }
+
     @Test fun fileEditsSurviveLaterOutput() {
         val transcript = AcpTranscript("s")
         transcript.applyPage(decodeAcpPage("""{"success":true,"events":[
