@@ -239,7 +239,8 @@ internal fun AgyContextDialog(
     onDismiss: () -> Unit
 ) {
     var confirmCompact by remember { mutableStateOf(false) }
-    if (confirmCompact && onCompact != null && usage != null) {
+    val canCompact = onCompact != null && (usage != null || restored != null)
+    if (confirmCompact && canCompact) {
         AlertDialog(
             onDismissRequest = { confirmCompact = false },
             title = { Text(L.chat.agyChatControls.compactThisChat, fontWeight = FontWeight.Bold) },
@@ -256,6 +257,14 @@ internal fun AgyContextDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (restored != null) {
                     RestoredContextText(restored)
+                    if (onCompact != null) {
+                        Text(
+                            L.claude.chatControls.sendCompactToSummarizeTheConversation,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
                 } else if (usage == null || usage.estimated_tokens_used < 0) {
                     val capacity = modelLimit.takeIf { it > 0 } ?: usage?.max_context_tokens ?: 0
                     if (capacity > 0) Text(L.dsh.chatUi.tokensTokens(java.text.NumberFormat.getIntegerInstance().format(capacity)))
@@ -298,7 +307,7 @@ internal fun AgyContextDialog(
             }
         },
         confirmButton = {
-            if (onCompact != null && usage != null) {
+            if (canCompact) {
                 TextButton(onClick = { confirmCompact = true }) { Text(L.chat.agyChatControls.compactNow) }
             }
         },
