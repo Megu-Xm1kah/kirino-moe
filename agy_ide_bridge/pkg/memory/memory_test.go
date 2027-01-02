@@ -553,7 +553,7 @@ func TestHistoryNotesShowUndo(t *testing.T) {
 	if !strings.Contains(read2, "[Memory change undone by the user: pet.md. Do not save it again unless the user asks]") || strings.Contains(read2, "[Saved to memory: pet.md]") {
 		t.Fatalf("history should note the undo:\n%s", read2)
 	}
-	if text := m.Context(ContextRequest{Project: project, History: true}).Text; !strings.Contains(text, "search all of history/") || !strings.Contains(text, "was removed on purpose") {
+	if text := m.Context(ContextRequest{Project: project, History: true}).Text; !strings.Contains(text, "search all of history/") || !strings.Contains(text, "Never restore missing memories from old chats unless asked.") {
 		t.Fatalf("new rules missing:\n%s", text)
 	}
 }
