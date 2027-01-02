@@ -957,6 +957,9 @@ func (m *Manager) New(ctx context.Context, p cloudmcp.NewParams) (cloudmcp.Sessi
 	s.mu.Lock()
 	out := s.snapshotLocked()
 	s.mu.Unlock()
+	if out.Model != "" || out.Effort != "" {
+		m.saveSessionModel(res.SessionID, out.Model, out.Effort)
+	}
 	return out, nil
 }
 
@@ -1353,6 +1356,41 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 	s.mu.Unlock()
 	p.markLoaded(id)
 	m.rememberModels(modelsFromSessionResult(res))
+
+	wantModel, wantEffort, ok := m.savedSessionModel(id)
+	if !ok {
+		wantModel = transcriptLastModel(m.HomeDir, id)
+		wantEffort = ""
+	}
+	if wantModel != "" || wantEffort != "" {
+		s.mu.Lock()
+		curModel, curEffort := s.info.Model, s.info.Effort
+		s.mu.Unlock()
+		if (wantModel != "" && wantModel != curModel) || (wantEffort != "" && wantEffort != curEffort) {
+			s.modelMu.Lock()
+			s.mu.Lock()
+			reqModel, reqEffort, reqErr := s.choices.request(wantModel, wantEffort)
+			s.mu.Unlock()
+			if reqErr == nil {
+				if reqModel != "" {
+					rawModel, setErr := m.call(ctx, p, "session/set_model", map[string]string{"sessionId": id, "modelId": reqModel})
+					if setErr != nil {
+						rawModel, setErr = m.call(ctx, p, "session/set_config_option", map[string]string{"sessionId": id, "configId": "model", "value": reqModel})
+					}
+					if setErr == nil {
+						s.recordChoice(p.gen, rawModel, reqModel, "")
+					}
+				}
+				if reqEffort != "" {
+					rawEffort, setErr := m.call(ctx, p, "session/set_config_option", map[string]string{"sessionId": id, "configId": "thought_level", "value": reqEffort})
+					if setErr == nil {
+						s.recordChoice(p.gen, rawEffort, "", reqEffort)
+					}
+				}
+			}
+			s.modelMu.Unlock()
+		}
+	}
 	return nil
 }
 
@@ -1445,6 +1483,7 @@ func (m *Manager) Model(ctx context.Context, id, model, effort string) (cloudmcp
 		return cloudmcp.ModelResult{}, fmt.Errorf("agy: requested effort %q, session reports %q", effort, info.Effort)
 	}
 	res := cloudmcp.ModelResult{ID: id, Model: info.Model, Effort: info.Effort}
+	m.saveSessionModel(id, res.Model, res.Effort)
 	return res, nil
 }
 
