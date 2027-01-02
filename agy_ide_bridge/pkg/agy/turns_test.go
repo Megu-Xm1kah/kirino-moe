@@ -202,3 +202,44 @@ func TestTrackedCompletionRequiresAnUnbrokenLiveInterval(t *testing.T) {
 		})
 	}
 }
+
+func TestTrackedTerminalErrorAndCancel(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		done       map[string]string
+		wantReason string
+		wantErr    string
+	}{
+		{
+			name:       "cancelled",
+			done:       map[string]string{"stopReason": "cancelled"},
+			wantReason: "cancelled",
+		},
+		{
+			name:       "error",
+			done:       map[string]string{"stopReason": "error", "error": "quota exceeded"},
+			wantReason: "error",
+			wantErr:    "quota exceeded",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Manager{sessions: map[string]*session{}}
+			s := m.sessionFor("chat")
+			r, err := s.ticket("chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.emitLocked("prompt", "hello")
+			s.trackPrompt(&r)
+			s.emitLocked("done", tc.done)
+			s.trackDone()
+			got, err := s.turnResult(r)
+			if err != nil {
+				t.Fatalf("turnResult(%s) err = %v", tc.name, err)
+			}
+			if got.Done <= r.Prompt || got.StopReason != tc.wantReason || got.Error != tc.wantErr {
+				t.Fatalf("got = %+v, want reason=%q err=%q", got, tc.wantReason, tc.wantErr)
+			}
+		})
+	}
+}

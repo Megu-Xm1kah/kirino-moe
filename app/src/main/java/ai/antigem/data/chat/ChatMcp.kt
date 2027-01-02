@@ -2279,10 +2279,17 @@ object ChatMcp {
         }
         try {
             guard.lock.withLock {
-                val receipt = turn.copy(done = 0, reply = "", replySeq = 0)
+                val receipt = turn.copy(done = 0, reply = "", replySeq = 0, stopReason = "", error = "")
                 val details = JSONObject(dispatch.toString()).put("prompt_seq", turn.prompt)
                 if (turn.done > 0) details.put("done_seq", turn.done)
                 if (turn.replySeq > 0) details.put("reply_seq", turn.replySeq)
+                if (turn.stopReason.isNotBlank()) details.put("stop_reason", turn.stopReason)
+                val terminalStatus = when {
+                    turn.stopReason.equals("cancelled", ignoreCase = true) -> "cancelled"
+                    turn.error.isNotBlank() || (turn.stopReason.isNotBlank() && turn.stopReason != "end_turn") -> "failed"
+                    else -> "completed"
+                }
+                if (terminalStatus != "completed") details.put("error_kind", turn.stopReason.ifBlank { terminalStatus })
                 val metadata = JSONObject().put("dispatch", details)
                 val reply = JarvisText.reply(turn.reply).text.trim()
                 while (valid()) {
@@ -2310,8 +2317,9 @@ object ChatMcp {
                     val text = buildString {
                         append(senderTag(AgentKind.AGY, target)).append(" [callback] settled: ").append(chat.title)
                         append("\nchat: ").append(target).append("\nstatus: ")
-                        append(if (pending.isEmpty()) "completed" else "waiting (busy)")
+                        append(if (pending.isEmpty()) terminalStatus else "waiting (busy)")
                         append("\nworker: ").append(metadata)
+                        if (turn.error.isNotBlank()) append("\nerror: ").append(turn.error.take(300))
                         for (request in pending) append("\nwaiting: approval ").append(request.key)
                             .append(" ").append(request.title.ifBlank { request.tool }.take(200))
                         if (reply.isNotBlank()) append("\nlatest reply: ").append(replyPreview(reply))

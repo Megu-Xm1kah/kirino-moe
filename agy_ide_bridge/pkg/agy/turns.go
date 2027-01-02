@@ -17,13 +17,15 @@ type turnTracking struct {
 	next, active, floor int64
 }
 type turnReceipt struct {
-	ID       string `json:"id"`
-	Scope    string `json:"scope"`
-	Ticket   int64  `json:"ticket"`
-	Prompt   int64  `json:"prompt"`
-	Done     int64  `json:"done"`
-	Reply    string `json:"reply,omitempty"`
-	ReplySeq int64  `json:"replySeq,omitempty"`
+	ID         string `json:"id"`
+	Scope      string `json:"scope"`
+	Ticket     int64  `json:"ticket"`
+	Prompt     int64  `json:"prompt"`
+	Done       int64  `json:"done"`
+	Reply      string `json:"reply,omitempty"`
+	ReplySeq   int64  `json:"replySeq,omitempty"`
+	StopReason string `json:"stopReason,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 var errTurn = errors.New("AGY turn unavailable, cancelled or no longer owned")
@@ -121,11 +123,13 @@ func (s *session) turnResult(r turnReceipt) (turnReceipt, error) {
 			}
 		case "done":
 			var d struct{ StopReason, Error string }
-			if json.Unmarshal(e.Data, &d) != nil || d.Error != "" || d.StopReason != "end_turn" {
+			if json.Unmarshal(e.Data, &d) != nil {
 				return turnReceipt{}, errTurn
 			}
 			r.Done = e.Seq
 			r.Reply = reply.String()
+			r.StopReason = d.StopReason
+			r.Error = d.Error
 			return r, nil
 		}
 	}

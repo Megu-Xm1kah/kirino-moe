@@ -6,11 +6,13 @@ import kotlinx.coroutines.ensureActive
 @Serializable
 internal data class AgyTurn(
     val id: String, val scope: String, val ticket: Long,
-    val prompt: Long, val done: Long, val reply: String = "", val replySeq: Long = 0
+    val prompt: Long, val done: Long, val reply: String = "", val replySeq: Long = 0,
+    val stopReason: String = "", val error: String = ""
 ) {
     fun ticketFor(chat: String): AgyTurn = apply {
         check(id == chat && scope.matches(Regex("[a-f0-9]{32}")) && ticket > 0 &&
-            prompt == 0L && done == 0L && reply.isEmpty() && replySeq == 0L) { "Invalid AGY turn ticket" }
+            prompt == 0L && done == 0L && reply.isEmpty() && replySeq == 0L &&
+            stopReason.isEmpty() && error.isEmpty()) { "Invalid AGY turn ticket" }
     }
 
     fun acceptedBy(receipt: AgyTurn): AgyTurn {
@@ -19,7 +21,7 @@ internal data class AgyTurn(
     }
 
     fun completion(result: AgyTurn): AgyTurn? {
-        check(prompt > 0 && done == 0L && result.copy(done = 0, reply = "", replySeq = 0) == this) {
+        check(prompt > 0 && done == 0L && result.copy(done = 0, reply = "", replySeq = 0, stopReason = "", error = "") == this) {
             "AGY turn identity changed"
         }
         if (result == this) return null
