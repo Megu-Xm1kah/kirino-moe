@@ -3,8 +3,6 @@ package ai.antigem.data.agent.agy
 import android.content.Context
 import android.content.SharedPreferences
 import ai.antigem.data.local.LocalEnvironmentManager
-import ai.antigem.data.remote.HostFileUri
-import exa.language_server_pb.AgentScriptConfigPath
 import exa.language_server_pb.AgentScriptItem
 import exa.language_server_pb.BuiltinAgentConfig
 import exa.language_server_pb.CustomAgentSpec
@@ -156,7 +154,9 @@ object AgyProfiles {
 
     /**
      * Materializes the hidden `agent.md` file under `~/.gemini/config/agents/<agentName>/agent.md`
-     * and returns the `AgentScriptItem` referencing it by `config_path` for `StartCascade`.
+     * and returns a name-only `AgentScriptItem` for `StartCascade`. Leaving `config_path` and
+     * `config` unset makes AGY's local backend resolve the Markdown agent by name through its
+     * customization manager instead of passing the path to the protobuf config parser.
      */
     fun agentScript(
         id: String,
@@ -188,9 +188,6 @@ object AgyProfiles {
                 }
             }
         }
-        return AgentScriptItem(
-            name = profile.agentName,
-            config_path = AgentScriptConfigPath(config_path_uri = HostFileUri.of(agentFile.absolutePath))
-        )
+        return AgentScriptItem(name = profile.agentName)
     }
 }
