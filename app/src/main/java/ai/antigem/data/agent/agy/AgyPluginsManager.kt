@@ -53,6 +53,8 @@ class AgyPluginsManager(
     private val _isSkillsLoading = MutableStateFlow(false)
     val isSkillsLoading: StateFlow<Boolean> = _isSkillsLoading.asStateFlow()
 
+    private var skillsLoadJob: Job? = null
+
     private val _skillsFilterScope = MutableStateFlow("GLOBAL") // "GLOBAL", "WORKSPACE", "ALL"
     val skillsFilterScope: StateFlow<String> = _skillsFilterScope.asStateFlow()
 
@@ -92,21 +94,30 @@ class AgyPluginsManager(
 
     fun loadAllSkills(scope: String = _skillsFilterScope.value) {
         if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            backendScope.launch {
+            skillsLoadJob?.cancel()
+            val job = backendScope.launch {
                 _isSkillsLoading.value = true
                 _pluginActionErrorMessage.value = null
                 try {
-                    val currentWs = ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path
-                        ?: _currentConversation.value?.workspaceUri
-                    _allSkills.value = withContext(Dispatchers.IO) {
-                        AgyLocalSkillsStore.discoverSkills(scope = scope, workspacePath = currentWs)
+                    val discovered = if (AgyLocalSkillsStore.isLocalHostAvailable()) {
+                        val currentWs = ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path
+                            ?: _currentConversation.value?.workspaceUri
+                        withContext(Dispatchers.IO) {
+                            AgyLocalSkillsStore.discoverSkills(scope = scope, workspacePath = currentWs)
+                        }
+                    } else emptyList()
+                    if (isActive && scope == _skillsFilterScope.value) {
+                        _allSkills.value = discovered
                     }
                 } catch (e: Exception) {
-                    _pluginActionErrorMessage.value = e.message
+                    if (isActive) _pluginActionErrorMessage.value = e.message
                 } finally {
-                    _isSkillsLoading.value = false
+                    if (skillsLoadJob === currentCoroutineContext()[Job]) {
+                        _isSkillsLoading.value = false
+                    }
                 }
             }
+            skillsLoadJob = job
             return
         }
         backendScope.launch {
@@ -148,9 +159,11 @@ class AgyPluginsManager(
             backendScope.launch {
                 _isInstalledPluginsLoading.value = true
                 try {
-                    _installedPlugins.value = withContext(Dispatchers.IO) {
-                        AgyLocalSkillsStore.discoverInstalledPlugins()
-                    }
+                    _installedPlugins.value = if (AgyLocalSkillsStore.isLocalHostAvailable()) {
+                        withContext(Dispatchers.IO) {
+                            AgyLocalSkillsStore.discoverInstalledPlugins()
+                        }
+                    } else emptyList()
                 } catch (e: Exception) {
                     Log.e("ChatViewModel", "loadAllInstalledPlugins local error: ${e.message}", e)
                 } finally {
@@ -232,6 +245,10 @@ class AgyPluginsManager(
 
     fun deleteInstalledPlugin(pluginId: String, pluginName: String = pluginId) {
         if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
+            if (!AgyLocalSkillsStore.isLocalHostAvailable()) {
+                _pluginActionErrorMessage.value = "Local plugin removal is only available on the phone host."
+                return
+            }
             backendScope.launch {
                 _deletingPluginId.value = pluginId
                 _pluginActionErrorMessage.value = null
@@ -244,6 +261,7 @@ class AgyPluginsManager(
                         _pluginActionStatusMessage.value = L.agent.agyPluginsManager.uninstalledPluginnameSuccessfully(pluginName)
                         loadAllInstalledPlugins()
                         loadAllSkills()
+                        loadMcpServers()
                         ai.antigem.data.remote.SlashCommandsCache.refresh()
                     } else {
                         _pluginActionErrorMessage.value = res.exceptionOrNull()?.message ?: L.agent.agyPluginsManager.failedToDeletePluginname(pluginName)

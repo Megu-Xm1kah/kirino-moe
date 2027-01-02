@@ -280,9 +280,10 @@ object GlobalContext {
     }
 
     private fun persistSent() {
+        val p = sp ?: return
         val o = JSONObject()
         synchronized(sent) { sent.forEach { (k, v) -> o.put(k, v) } }
-        sp?.edit()?.putString("sent", o.toString())?.apply()
+        p.edit().putString("sent", o.toString()).apply()
     }
 
     // ------------------------------------------------------------------ Jarvis

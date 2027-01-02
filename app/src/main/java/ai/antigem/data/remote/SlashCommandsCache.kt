@@ -51,6 +51,8 @@ object SlashCommandsCache {
     private var loadedFor: Request? = null
     @Volatile
     private var loaded = false
+    @Volatile
+    private var localLoadedKey: String? = null
 
     private val appItems
         get() = listOf(SlashCommandItem(APP_CONTEXT, "/$APP_CONTEXT", L.remote.slashCommandsCache.contextWindowUsageWhatFills, "app"))
@@ -70,30 +72,39 @@ object SlashCommandsCache {
         forceRefresh: Boolean = false
     ): List<SlashCommandItem> {
         if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            val ws = requestProvider?.invoke()?.workspaceUri
-            val localSkills = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                ai.antigem.data.agent.agy.AgyLocalSkillsStore.discoverSkills(scope = "ALL", workspacePath = ws)
-            }
-            val items = buildList {
-                addAll(appItems)
-                val seen = mutableSetOf(APP_CONTEXT)
-                for (s in localSkills) {
-                    if (seen.add(s.name.lowercase())) {
-                        add(
-                            SlashCommandItem(
-                                name = s.name,
-                                command = "/${s.name}",
-                                description = s.description.trim().lines().firstOrNull { it.isNotBlank() }?.trim().orEmpty(),
-                                type = "skill",
-                                pluginName = s.pluginName,
-                                path = s.path
-                            )
-                        )
+            val ws = requestProvider?.invoke()?.workspaceUri.orEmpty()
+            val localAvailable = ai.antigem.data.agent.agy.AgyLocalSkillsStore.isLocalHostAvailable()
+            val cacheKey = "${if (localAvailable) "local" else "remote"}|$ws"
+            if (!forceRefresh && localLoadedKey == cacheKey) return _commands.value
+            return mutex.withLock {
+                if (!forceRefresh && localLoadedKey == cacheKey) return@withLock _commands.value
+                val localSkills = if (localAvailable) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        ai.antigem.data.agent.agy.AgyLocalSkillsStore.discoverSkills(scope = "ALL", workspacePath = ws)
                     }
-                }
-            }.sortedBy { it.name.lowercase() }
-            _commands.value = items
-            return items
+                } else emptyList()
+                val items = buildList {
+                    addAll(appItems)
+                    val seen = mutableSetOf(APP_CONTEXT)
+                    for (s in localSkills) {
+                        if (seen.add(s.name.lowercase())) {
+                            add(
+                                SlashCommandItem(
+                                    name = s.name,
+                                    command = "/${s.name}",
+                                    description = s.description.trim().lines().firstOrNull { it.isNotBlank() }?.trim().orEmpty(),
+                                    type = "skill",
+                                    pluginName = s.pluginName,
+                                    path = s.path
+                                )
+                            )
+                        }
+                    }
+                }.sortedBy { it.name.lowercase() }
+                localLoadedKey = cacheKey
+                _commands.value = items
+                items
+            }
         }
         val request = requestProvider?.invoke()
         if (!forceRefresh && loaded && request == loadedFor) return _commands.value

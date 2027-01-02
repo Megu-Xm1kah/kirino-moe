@@ -1386,6 +1386,10 @@ class RemoteAgyBackend(
         localConversations.remove(conv.id)
         localConversations[row.id] = row
         publishConversations()
+        if (conv.id != row.id) {
+            ai.antigem.data.context.GlobalContext.rename(conv.id, row.id)
+            ai.antigem.data.memory.AgentMemory.rename(conv.id, row.id)
+        }
         if (store.currentConversation.value?.id == conv.id) store.currentConversation.value = row
         // the new session's answer carried the model catalog: fill the picker
         if (_availableModels.value.isEmpty()) refreshModels()

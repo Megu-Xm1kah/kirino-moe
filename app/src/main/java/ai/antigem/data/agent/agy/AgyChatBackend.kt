@@ -1200,22 +1200,31 @@ class AgyChatBackend(
                     if (request.cancelled) return@withLock
                     val ready = if (row.id.startsWith("draft-")) create(row.workspaceUri, model, PromptExpansion.cleanTitle(content).take(80), host) else row
                     request.id = ready.id
-                    if (row.id != ready.id) {
-                        ai.antigem.data.context.GlobalContext.rename(row.id, ready.id)
-                    }
                     check(host == AuthPreferences.currentBridgeHttpUrl) { "AGY host changed" }
+                    val promoted = row.id != ready.id
+                    if (promoted) {
+                        ai.antigem.data.context.GlobalContext.rename(row.id, ready.id)
+                        ai.antigem.data.memory.AgentMemory.rename(row.id, ready.id)
+                    }
                     if (currentConversation.value?.id == row.id) {
                         attached = ready.id
                         attachedHost = host
                         _selectedModelId.value = ready.modelId
                         _currentConversation.value = ready
                     }
-                    if (request.cancelled) return@withLock
+                    if (request.cancelled) {
+                        if (promoted) ai.antigem.data.context.GlobalContext.forget(ready.id)
+                        return@withLock
+                    }
                     val identity = PromptExpansion.chatIdentity(row.id)
-                    val prompt = if (identity != null && row.id != ready.id && content.endsWith(identity))
+                    val prompt = if (identity != null && promoted && content.endsWith(identity))
                         content.removeSuffix(identity) + PromptExpansion.chatIdentity(ready.id).orEmpty()
                     else content
-                    connection.prompt(ready.id, prompt, attachments) { !request.cancelled }.getOrThrow()
+                    val promptResult = connection.prompt(ready.id, prompt, attachments) { !request.cancelled }
+                    if (promptResult.isFailure && promoted) {
+                        ai.antigem.data.context.GlobalContext.forget(ready.id)
+                    }
+                    promptResult.getOrThrow()
                     if (host != AuthPreferences.currentBridgeHttpUrl) return@withLock
                     recordBusy(ready.id, true)
                     if (request.cancelled) connection.cancel(ready.id).getOrThrow()

@@ -114,9 +114,25 @@ object AgentMemory {
         if (removed) persistResend()
     }
 
+    /** Move a held-back resend entry when a draft chat ID is promoted to its real session ID. */
+    fun rename(oldId: String?, newId: String?) {
+        if (oldId.isNullOrBlank() || newId.isNullOrBlank() || oldId == newId) return
+        val moved = synchronized(resend) {
+            if (!resend.remove(oldId)) return@synchronized false
+            resend.remove(newId)
+            resend.add(newId)
+            while (resend.size > MAX_RESEND) resend.remove(resend.first())
+            true
+        }
+        if (moved) persistResend()
+    }
+
+    internal fun needsResend(chatId: String): Boolean = synchronized(resend) { chatId in resend }
+
     private fun persistResend() {
+        val p = sp ?: return
         val copy = synchronized(resend) { resend.toSet() }
-        sp?.edit()?.putStringSet("resend", copy)?.apply()
+        p.edit().putStringSet("resend", copy).apply()
     }
 
     /** How long a first message waits for the memory text before it goes without it. */

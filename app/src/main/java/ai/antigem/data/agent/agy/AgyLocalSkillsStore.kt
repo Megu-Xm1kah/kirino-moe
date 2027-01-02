@@ -1,6 +1,7 @@
 package ai.antigem.data.agent.agy
 
 import ai.antigem.data.context.GlobalContext
+import ai.antigem.data.remote.HostFileUri
 import ai.antigem.data.remote.dto.GlobalScopeDto
 import ai.antigem.data.remote.dto.InstalledPluginDto
 import ai.antigem.data.remote.dto.InstalledSkillDto
@@ -12,24 +13,39 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.io.File
+import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Local filesystem discovery for Antigravity skills and plugins under ACP.
  * Reads ~/.gemini/skills, ~/.gemini/config/plugins, ~/.gemini/antigravity-cli/builtin/skills,
- * and workspace skill directories directly without needing the Cascade hub.
+ * and workspace skill directories directly when running on the phone's built-in environment.
  */
 internal object AgyLocalSkillsStore {
 
+    private val BLOCK_SCALAR_HEADER = Regex("^[|>][+-]?\\d*$|^[|>]\\d*[+-]?$")
+
+    /** True only when the active host is the phone's built-in Termux environment (not remote/PC/chroot). */
+    fun isLocalHostAvailable(): Boolean = GlobalContext.canReadAppFiles
+
     fun defaultHomeDir(): File {
         val envHome = System.getenv("HOME")?.takeIf { it.isNotBlank() }?.let(::File)
-        if (envHome != null && File(envHome, ".gemini").isDirectory) return envHome
-        return File(GlobalContext.appFilesDir, "home")
+        val raw = if (envHome != null && File(envHome, ".gemini").isDirectory) envHome else File(GlobalContext.appFilesDir, "home")
+        return runCatching { raw.canonicalFile }.getOrDefault(raw)
     }
 
     fun discoverInstalledPlugins(homeDir: File = defaultHomeDir()): List<InstalledPluginDto> {
-        val pluginsRoot = File(homeDir, ".gemini/config/plugins")
+        val home = runCatching { homeDir.canonicalFile }.getOrDefault(homeDir)
+        val pluginsRoot = File(home, ".gemini/config/plugins")
         if (!pluginsRoot.isDirectory) return emptyList()
-        val dirs = pluginsRoot.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name.lowercase() } ?: return emptyList()
+        val dirs = pluginsRoot.listFiles()
+            ?.filter { it.isDirectory && !it.name.startsWith(".") }
+            ?.sortedBy { it.name.lowercase() }
+            ?: return emptyList()
         return dirs.mapNotNull { dir -> parsePluginDir(dir) }
     }
 
@@ -38,23 +54,25 @@ internal object AgyLocalSkillsStore {
         workspacePath: String? = null,
         homeDir: File = defaultHomeDir()
     ): List<SkillDefinitionDto> {
+        val home = runCatching { homeDir.canonicalFile }.getOrDefault(homeDir)
         val all = mutableListOf<SkillDefinitionDto>()
-        val wsPath = workspacePath?.removePrefix("file://")?.takeIf { it.isNotBlank() }
+        val wsPath = workspacePath?.takeIf { it.isNotBlank() }?.let { HostFileUri.toPath(it) }?.takeIf { it.isNotBlank() }
 
         if (scope == "WORKSPACE" || scope == "ALL") {
             if (wsPath != null) {
                 val wsDir = File(wsPath)
                 listOf(File(wsDir, ".gemini/skills"), File(wsDir, ".agents/skills")).forEach { root ->
                     findSkillFiles(root).forEach { file ->
-                        val parsed = parseSkillFile(file)
+                        val canonical = runCatching { file.canonicalFile }.getOrDefault(file)
+                        val parsed = parseSkillFile(canonical)
                         all += SkillDefinitionDto(
-                            path = file.absolutePath,
+                            path = canonical.absolutePath,
                             name = parsed.name,
                             displayName = parsed.name,
                             description = parsed.description,
                             content = parsed.content,
                             isBuiltin = false,
-                            baseDir = file.parentFile?.absolutePath.orEmpty(),
+                            baseDir = canonical.parentFile?.absolutePath.orEmpty(),
                             discoveredIn = root.absolutePath,
                             discoveryCategory = "DISCOVERY_CATEGORY_WORKSPACE",
                             scope = SkillScopeDto(workspaceScope = WorkspaceScopeDto(workspaceUri = wsPath))
@@ -65,24 +83,25 @@ internal object AgyLocalSkillsStore {
         }
 
         if (scope == "GLOBAL" || scope == "ALL") {
-            val userSkillsRoot = File(homeDir, ".gemini/skills")
+            val userSkillsRoot = File(home, ".gemini/skills")
             findSkillFiles(userSkillsRoot).forEach { file ->
-                val parsed = parseSkillFile(file)
+                val canonical = runCatching { file.canonicalFile }.getOrDefault(file)
+                val parsed = parseSkillFile(canonical)
                 all += SkillDefinitionDto(
-                    path = file.absolutePath,
+                    path = canonical.absolutePath,
                     name = parsed.name,
                     displayName = parsed.name,
                     description = parsed.description,
                     content = parsed.content,
                     isBuiltin = false,
-                    baseDir = file.parentFile?.absolutePath.orEmpty(),
+                    baseDir = canonical.parentFile?.absolutePath.orEmpty(),
                     discoveredIn = userSkillsRoot.absolutePath,
                     discoveryCategory = "DISCOVERY_CATEGORY_GLOBAL",
                     scope = SkillScopeDto(globalScope = GlobalScopeDto())
                 )
             }
 
-            discoverInstalledPlugins(homeDir).forEach { plugin ->
+            discoverInstalledPlugins(home).forEach { plugin ->
                 val pluginLabel = plugin.displayName.ifBlank { plugin.name }
                 plugin.skills.forEach { skill ->
                     all += SkillDefinitionDto(
@@ -102,17 +121,18 @@ internal object AgyLocalSkillsStore {
                 }
             }
 
-            val builtinRoot = File(homeDir, ".gemini/antigravity-cli/builtin/skills")
+            val builtinRoot = File(home, ".gemini/antigravity-cli/builtin/skills")
             findSkillFiles(builtinRoot).forEach { file ->
-                val parsed = parseSkillFile(file)
+                val canonical = runCatching { file.canonicalFile }.getOrDefault(file)
+                val parsed = parseSkillFile(canonical)
                 all += SkillDefinitionDto(
-                    path = file.absolutePath,
+                    path = canonical.absolutePath,
                     name = parsed.name,
                     displayName = parsed.name,
                     description = parsed.description,
                     content = parsed.content,
                     isBuiltin = true,
-                    baseDir = file.parentFile?.absolutePath.orEmpty(),
+                    baseDir = canonical.parentFile?.absolutePath.orEmpty(),
                     discoveredIn = builtinRoot.absolutePath,
                     discoveryCategory = "DISCOVERY_CATEGORY_BUILTIN",
                     scope = SkillScopeDto(globalScope = GlobalScopeDto())
@@ -128,15 +148,41 @@ internal object AgyLocalSkillsStore {
     }
 
     fun deleteInstalledPlugin(pluginId: String, homeDir: File = defaultHomeDir()): Result<Unit> = runCatching {
-        val pluginsRoot = File(homeDir, ".gemini/config/plugins").canonicalFile
+        val home = runCatching { homeDir.canonicalFile }.getOrDefault(homeDir)
+        val pluginsRoot = File(home, ".gemini/config/plugins").canonicalFile
         require(pluginsRoot.isDirectory) { "Plugins directory not found." }
-        val dirs = pluginsRoot.listFiles()?.filter { it.isDirectory }.orEmpty()
-        val match = dirs.firstOrNull { dir ->
-            dir.name == pluginId || parsePluginJson(dir)?.str("name") == pluginId
-        } ?: error("Plugin not found: $pluginId")
+        val dirs = pluginsRoot.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }.orEmpty()
+        val match = dirs.firstOrNull { it.name == pluginId }
+            ?: dirs.firstOrNull { parsePluginJson(it)?.str("name") == pluginId }
+            ?: error("Plugin not found: $pluginId")
+        val targetPath = match.toPath()
+        if (Files.isSymbolicLink(targetPath)) {
+            require(targetPath.parent?.toRealPath() == pluginsRoot.toPath()) {
+                "Refusing to delete symlink outside plugins directory."
+            }
+            Files.delete(targetPath)
+            return@runCatching
+        }
         val target = match.canonicalFile
         require(target.parentFile == pluginsRoot) { "Refusing to delete path outside plugins directory." }
-        check(target.deleteRecursively()) { "Failed to delete plugin directory: ${target.name}" }
+        deleteTreeNoFollow(target.toPath())
+        check(!target.exists()) { "Failed to delete plugin directory: ${target.name}" }
+    }
+
+    /** Deletes a directory tree without following symbolic links inside it. */
+    private fun deleteTreeNoFollow(root: Path) {
+        Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                Files.deleteIfExists(file)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                if (exc != null) throw exc
+                Files.deleteIfExists(dir)
+                return FileVisitResult.CONTINUE
+            }
+        })
     }
 
     private fun parsePluginJson(dir: File): JsonObject? {
@@ -148,28 +194,33 @@ internal object AgyLocalSkillsStore {
     private fun JsonObject.str(key: String): String = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
 
     private fun parsePluginDir(dir: File): InstalledPluginDto? {
-        val json = parsePluginJson(dir)
-        val skillsRoot = File(dir, "skills")
+        val canonicalDir = runCatching { dir.canonicalFile }.getOrDefault(dir)
+        val json = parsePluginJson(canonicalDir)
+        val skillsRoot = File(canonicalDir, "skills")
         val skillFiles = findSkillFiles(skillsRoot)
         if (json == null && skillFiles.isEmpty()) return null
-        val name = json?.str("name")?.takeIf { it.isNotBlank() } ?: dir.name
+        val name = json?.str("name")?.takeIf { it.isNotBlank() } ?: canonicalDir.name
         val displayName = json?.str("displayName")?.takeIf { it.isNotBlank() } ?: name
         val description = json?.str("description").orEmpty()
         val version = json?.str("version").orEmpty()
         val rawLogo = json?.str("logo").orEmpty()
         val logo = when {
             rawLogo.isBlank() -> ""
-            rawLogo.startsWith("http://") || rawLogo.startsWith("https://") || rawLogo.startsWith("/") -> rawLogo
-            else -> File(dir, rawLogo).takeIf { it.isFile }?.absolutePath.orEmpty()
+            rawLogo.startsWith("http://") || rawLogo.startsWith("https://") -> rawLogo
+            else -> runCatching {
+                val candidate = if (rawLogo.startsWith("/")) File(rawLogo).canonicalFile else File(canonicalDir, rawLogo).canonicalFile
+                if (candidate.isFile && candidate.toPath().startsWith(canonicalDir.toPath())) candidate.absolutePath else ""
+            }.getOrDefault("")
         }
         val skills = skillFiles.map { file ->
-            val parsed = parseSkillFile(file)
+            val canonical = runCatching { file.canonicalFile }.getOrDefault(file)
+            val parsed = parseSkillFile(canonical)
             InstalledSkillDto(
                 name = parsed.name,
                 description = parsed.description,
-                path = file.absolutePath,
+                path = canonical.absolutePath,
                 content = parsed.content,
-                baseDir = file.parentFile?.absolutePath.orEmpty(),
+                baseDir = canonical.parentFile?.absolutePath.orEmpty(),
                 scope = SkillScopeDto(globalScope = GlobalScopeDto())
             )
         }
@@ -179,7 +230,7 @@ internal object AgyLocalSkillsStore {
             description = description,
             version = version,
             logo = logo,
-            path = dir.absolutePath,
+            path = canonicalDir.absolutePath,
             isGlobal = true,
             skills = skills
         )
@@ -208,10 +259,12 @@ internal object AgyLocalSkillsStore {
         val content = runCatching { file.readText() }.getOrDefault("")
         var name = ""
         var description = ""
+        var bodyStartIndex = 0
         val lines = content.lines()
         if (lines.firstOrNull()?.trim() == "---") {
             val end = lines.drop(1).indexOfFirst { it.trim() == "---" }
             if (end >= 0) {
+                bodyStartIndex = end + 2
                 val fm = lines.subList(1, end + 1)
                 var i = 0
                 while (i < fm.size) {
@@ -220,7 +273,7 @@ internal object AgyLocalSkillsStore {
                     if (colon > 0 && !line.startsWith(" ") && !line.startsWith("\t")) {
                         val key = line.substring(0, colon).trim().lowercase()
                         var value = line.substring(colon + 1).trim()
-                        if (value == "|" || value == ">" || value == "|-" || value == ">-") {
+                        if (BLOCK_SCALAR_HEADER.matches(value)) {
                             val block = mutableListOf<String>()
                             i++
                             while (i < fm.size && (fm[i].startsWith(" ") || fm[i].startsWith("\t") || fm[i].isBlank())) {
@@ -241,7 +294,10 @@ internal object AgyLocalSkillsStore {
         }
         if (name.isBlank()) name = file.parentFile?.name?.takeIf { it.isNotBlank() && it != "skills" } ?: file.nameWithoutExtension
         if (description.isBlank()) {
-            description = lines.firstOrNull { it.isNotBlank() && !it.trim().startsWith("#") && it.trim() != "---" }?.trim().orEmpty()
+            description = lines.drop(bodyStartIndex)
+                .firstOrNull { it.isNotBlank() && !it.trim().startsWith("#") && it.trim() != "---" }
+                ?.trim()
+                .orEmpty()
         }
         return ParsedSkill(name = name, description = description, content = content)
     }
