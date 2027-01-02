@@ -125,9 +125,10 @@ func isNull(raw json.RawMessage) bool {
 
 // mergeCrew adds the crew agents, servers and deny rules to the config writeConfig is building.
 func mergeCrew(cfg map[string]interface{}, servers map[string]json.RawMessage, doc crewDoc) {
-	if len(doc.Agents) > 0 {
-		cfg["agents"] = doc.Agents
+	if len(doc.Agents) == 0 {
+		return
 	}
+	cfg["agents"] = doc.Agents
 	for name, raw := range doc.Servers {
 		// the user's own server of that name stays
 		if _, taken := servers[name]; !taken {
