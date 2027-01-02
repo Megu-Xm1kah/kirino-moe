@@ -114,9 +114,9 @@ private fun workerInfo(vm: ChatViewModel, chat: Conversation): WorkerInfo {
             effort = entry?.levelKey?.takeIf { it.isNotBlank() } ?: effort
             if (ready && matchesModel(vm.selectedModelId.collectAsState().value)) {
                 val window = rememberAgyContext(vm)
-                val limit = entry?.contextLimit?.takeIf { it > 0 && !vm.remoteAgyBackend.isBoxChat(id) }
+                val limit = entry?.contextLimit?.takeIf { it > 0 && !vm.remoteAgyBackend.isBoxChat(id) } ?: AGY_CONTEXT_WINDOW
                 contextLabel(window.live?.estimated_tokens_used?.toLong(),
-                    limit?.toLong() ?: window.live?.max_context_tokens?.toLong(), window.restored?.fraction)
+                    limit.toLong(), window.restored?.fraction)
             } else null
         }
     }

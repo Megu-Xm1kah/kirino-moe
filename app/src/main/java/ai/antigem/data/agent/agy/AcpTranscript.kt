@@ -3,6 +3,7 @@ package ai.antigem.data.agent.agy
 import ai.antigem.data.agent.dsh.DshJson
 import ai.antigem.data.agent.str
 import ai.antigem.domain.model.*
+import ai.antigem.i18n.L
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.*
@@ -127,6 +128,9 @@ internal fun preserveAcpTokenUsage(
     return if (changed) merged else incoming
 }
 
+private fun isCompactCommand(text: String, hasAttachments: Boolean) =
+    !hasAttachments && text.trim().equals("/compact", ignoreCase = true)
+
 internal class AcpTranscript(private val id: String) {
     private val rows = mutableListOf<ChatMessage>()
     private val tools = mutableMapOf<String, Int>()
@@ -168,9 +172,16 @@ internal class AcpTranscript(private val id: String) {
             when (event.kind) {
                 "prompt" -> {
                     val blocks = (event.data as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-                    val i = row(event, MessageRole.USER, true)
-                    rows[i] = rows[i].copy(content = blocks.joinToString("") { it.str("text").orEmpty() },
-                        attachments = blocks.mapNotNull { it.attachment() })
+                    val text = blocks.joinToString("") { it.str("text").orEmpty() }
+                    val attachments = blocks.mapNotNull { it.attachment() }
+                    if (isCompactCommand(text, attachments.isNotEmpty())) {
+                        val i = row(event, MessageRole.SUMMARY, true)
+                        val compacted = L.agent.codexTranscript.theConversationWasCompacted
+                        rows[i] = rows[i].copy(content = compacted, contextSummary = compacted)
+                    } else {
+                        val i = row(event, MessageRole.USER, true)
+                        rows[i] = rows[i].copy(content = text, attachments = attachments)
+                    }
                 }
                 "update" -> update(event, event.data as? JsonObject ?: continue)
                 "exit", "error", "done" -> {
@@ -316,9 +327,14 @@ internal class AcpTranscript(private val id: String) {
     fun messages(busy: Boolean): List<ChatMessage> {
         for (i in dirty) rows[i] = rows[i].copy(rawPayload = raw[i]?.let { JsonArray(it).toString() })
         dirty.clear()
+        val compacted = L.agent.codexTranscript.theConversationWasCompacted
         return rows.mapIndexed { i, row ->
-            if (busy && i == rows.lastIndex && row.role == MessageRole.ASSISTANT) row.copy(isStreaming = true)
-            else row
+            when {
+                row.role == MessageRole.USER && isCompactCommand(row.content, row.attachments.isNotEmpty()) ->
+                    row.copy(role = MessageRole.SUMMARY, content = compacted, contextSummary = compacted)
+                busy && i == rows.lastIndex && row.role == MessageRole.ASSISTANT -> row.copy(isStreaming = true)
+                else -> row
+            }
         }
     }
 }
@@ -336,8 +352,14 @@ internal fun restoreAcpHistory(id: String, history: List<AgyRemoteMessage>, tail
             history[it].role == "user" && history[it].text == tail[anchor].content
         } ?: return tail
     }
+    val compacted = L.agent.codexTranscript.theConversationWasCompacted
     return history.take(count).mapIndexed { i, msg ->
-        ChatMessage(id = "agy-$id-history-$i", conversationId = id, content = msg.text,
-            createdAt = msg.time, role = if (msg.role == "user") MessageRole.USER else MessageRole.ASSISTANT)
+        if (msg.role == "user" && isCompactCommand(msg.text, false)) {
+            ChatMessage(id = "agy-$id-history-$i", conversationId = id, content = compacted,
+                contextSummary = compacted, createdAt = msg.time, role = MessageRole.SUMMARY)
+        } else {
+            ChatMessage(id = "agy-$id-history-$i", conversationId = id, content = msg.text,
+                createdAt = msg.time, role = if (msg.role == "user") MessageRole.USER else MessageRole.ASSISTANT)
+        }
     } + tail
 }

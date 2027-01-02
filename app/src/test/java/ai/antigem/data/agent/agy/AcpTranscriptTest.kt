@@ -185,4 +185,38 @@ class AcpTranscriptTest {
         assertEquals(emptyList<ChatAttachment>(), tool.images)
         assertEquals("file:///tmp/mcp_tool_output.txt", tool.output.removeSurrounding("\""))
     }
+
+    @Test fun liveCompactPromptBecomesSummaryPill() {
+        val transcript = AcpTranscript("chat-compact")
+        transcript.applyPage(decodeAcpPage("""{"success":true,"next":1,"events":[
+            {"seq":1,"kind":"prompt","data":[{"type":"text","text":"/compact"}]}
+        ]}"""))
+        val row = transcript.messages(false).single()
+        assertEquals(MessageRole.SUMMARY, row.role)
+        assertEquals(ai.antigem.i18n.L.agent.codexTranscript.theConversationWasCompacted, row.content)
+        assertEquals(ai.antigem.i18n.L.agent.codexTranscript.theConversationWasCompacted, row.contextSummary)
+    }
+
+    @Test fun replayedChunkedCompactCommandBecomesSummaryPill() {
+        val transcript = AcpTranscript("chat-compact-replay")
+        transcript.applyPage(decodeAcpPage("""{"success":true,"next":2,"events":[
+            {"seq":1,"kind":"update","data":{"sessionUpdate":"user_message_chunk","content":{"text":"/com"}}},
+            {"seq":2,"kind":"update","data":{"sessionUpdate":"user_message_chunk","content":{"text":"pact"}}}
+        ]}"""))
+        val row = transcript.messages(false).single()
+        assertEquals(MessageRole.SUMMARY, row.role)
+        assertEquals(ai.antigem.i18n.L.agent.codexTranscript.theConversationWasCompacted, row.content)
+        assertEquals(ai.antigem.i18n.L.agent.codexTranscript.theConversationWasCompacted, row.contextSummary)
+    }
+
+    @Test fun regularPromptsRemainUserMessages() {
+        val transcript = AcpTranscript("chat-regular")
+        transcript.applyPage(decodeAcpPage("""{"success":true,"next":2,"events":[
+            {"seq":1,"kind":"prompt","data":[{"type":"text","text":"/compact the readme"}]},
+            {"seq":2,"kind":"prompt","data":[{"type":"text","text":"hello"}]}
+        ]}"""))
+        val rows = transcript.messages(false)
+        assertEquals(listOf(MessageRole.USER, MessageRole.USER), rows.map { it.role })
+        assertEquals(listOf("/compact the readme", "hello"), rows.map { it.content })
+    }
 }

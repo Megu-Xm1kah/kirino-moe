@@ -4026,7 +4026,7 @@ fun ChatScreen(
     if (showAgyContext) {
         val window = rememberAgyContext(viewModel)
         val usage = window.live
-        val limit = if (agyOnBox) usage?.max_context_tokens ?: 0 else currentModel.contextLimit
+        val limit = currentModel.contextLimit.takeIf { !agyOnBox && it > 0 } ?: AGY_CONTEXT_WINDOW
         AgyContextDialog(usage, limit, agyCompact, window.restored) { showAgyContext = false }
     }
     if (showOpenCodeContext) {

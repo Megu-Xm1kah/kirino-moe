@@ -59,6 +59,8 @@ import ai.antigem.ui.components.ContextDisplay
 import ai.antigem.ui.components.HarnessContext
 import exa.language_server_pb.ContextWindowUsage
 
+internal const val AGY_CONTEXT_WINDOW = 256_000
+
 // thinking levels low to high; one the app doesn't know goes last
 private fun levelRank(m: AiModel): Int = when (m.levelKey.lowercase()) {
     "minimal" -> 0
@@ -103,8 +105,8 @@ fun AgyControlsStrip(
         model?.groupKey?.takeIf { it.isNotBlank() }?.let { g -> models.filter { it.groupKey == g }.sortedBy(::levelRank) }.orEmpty()
     }
     val usage = window.live
-    // the chosen model's own limit: switching models changes it at once (the hub's reading follows with the next reply)
-    val maxTokens = model?.contextLimit?.takeIf { !remote && it > 0 } ?: usage?.max_context_tokens ?: 0
+    // the chosen model's own limit: switching models changes it at once (fallback to hardcoded 256k window)
+    val maxTokens = model?.contextLimit?.takeIf { !remote && it > 0 } ?: AGY_CONTEXT_WINDOW
     // an agy older than AntiGem needs: asks to update it (Settings → Account & CLI), before the strip may leave early
     if (!studio) ai.antigem.ui.agents.AgyUpdateDialog(hubOnline) { viewModel.requestSettingsSection("AGY_CLI") }
     // Browser chip: agy's own web page for local chats (a cloud chat runs in Google's cloud)
@@ -228,7 +230,7 @@ internal fun rememberAgyContext(viewModel: ChatViewModel): HarnessContext<Contex
     }
     val feed = if (remote) viewModel.remoteAgyBackend.contextFeed else viewModel.agyBackend.contextFeed
     return rememberHarnessContext(scope, feed) {
-        it.estimated_tokens_used.toLong() to (capacity.takeIf { n -> n > 0 } ?: it.max_context_tokens).toLong()
+        it.estimated_tokens_used.toLong() to (capacity.takeIf { n -> n > 0 } ?: AGY_CONTEXT_WINDOW).toLong()
     }
 }
 
@@ -266,11 +268,11 @@ internal fun AgyContextDialog(
                         )
                     }
                 } else if (usage == null || usage.estimated_tokens_used < 0) {
-                    val capacity = modelLimit.takeIf { it > 0 } ?: usage?.max_context_tokens ?: 0
+                    val capacity = modelLimit.takeIf { it > 0 } ?: AGY_CONTEXT_WINDOW
                     if (capacity > 0) Text(L.dsh.chatUi.tokensTokens(java.text.NumberFormat.getIntegerInstance().format(capacity)))
                     Text(L.claude.chatControls.contextUsageShowsOnceThisChat, fontSize = 13.sp)
                 } else {
-                    val max = modelLimit.takeIf { it > 0 } ?: usage.max_context_tokens
+                    val max = modelLimit.takeIf { it > 0 } ?: AGY_CONTEXT_WINDOW
                     if (max <= 0) {
                         Text(L.claude.chatControls.used + " " + L.dsh.chatUi.tokensTokens(tokens(usage.estimated_tokens_used)))
                         return@Column
@@ -281,6 +283,13 @@ internal fun AgyContextDialog(
                         fontSize = 13.sp
                     )
                     UsageBar(L.claude.chatControls.used, fraction, null)
+                    if (usage.max_context_tokens > max) {
+                        Text(
+                            "Model window: ${tokens(usage.max_context_tokens)}",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                        )
+                    }
                     if (usage.estimated_after_compaction) {
                         Text(
                             L.chat.agyChatControls.estimatedAfterTheLastCompactionExact,
@@ -288,11 +297,14 @@ internal fun AgyContextDialog(
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                         )
                     }
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    usage.token_groups.filter { it.num_tokens > 0 }.sortedByDescending { it.num_tokens }.forEach { g ->
-                        TokenRow(g.name, g.num_tokens, nested = false)
-                        g.children.filter { it.num_tokens > 0 }.sortedByDescending { it.num_tokens }.forEach { c ->
-                            TokenRow(c.name, c.num_tokens, nested = true)
+                    val nonEmptyGroups = usage.token_groups.filter { it.num_tokens > 0 }
+                    if (nonEmptyGroups.isNotEmpty()) {
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        nonEmptyGroups.sortedByDescending { it.num_tokens }.forEach { g ->
+                            TokenRow(g.name, g.num_tokens, nested = false)
+                            g.children.filter { it.num_tokens > 0 }.sortedByDescending { it.num_tokens }.forEach { c ->
+                                TokenRow(c.name, c.num_tokens, nested = true)
+                            }
                         }
                     }
                     if (onCompact != null) {
