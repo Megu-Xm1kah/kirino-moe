@@ -259,21 +259,29 @@ func parseOpenCodeTools(value []byte) ([]openCodeMcpTool, bool) {
 	return tools, true
 }
 
+type openCodePermissionRule struct {
+	Action   string `json:"action"`
+	Resource string `json:"resource"`
+	Effect   string `json:"effect"`
+}
+
 type openCodeConfigEntry struct {
 	Type string `json:"type"`
 	Info struct {
 		Mcp struct {
 			Servers map[string]json.RawMessage `json:"servers"`
 		} `json:"mcp"`
+		Permissions []openCodePermissionRule `json:"permissions"`
 	} `json:"info"`
 }
 
-func parseOpenCodeConfigServers(data []byte) map[string]json.RawMessage {
+func parseOpenCodeConfig(data []byte) (map[string]json.RawMessage, []openCodePermissionRule) {
 	var entries []openCodeConfigEntry
 	if err := json.Unmarshal(data, &entries); err != nil {
-		return nil
+		return nil, nil
 	}
 	merged := map[string]json.RawMessage{}
+	var rules []openCodePermissionRule
 	for _, entry := range entries {
 		if entry.Type != "document" {
 			continue
@@ -284,36 +292,138 @@ func parseOpenCodeConfigServers(data []byte) map[string]json.RawMessage {
 			}
 			merged[name] = raw
 		}
+		rules = append(rules, entry.Info.Permissions...)
 	}
-	return merged
+	return merged, rules
 }
 
-func (m *Manager) mcpServersForTools() map[string]json.RawMessage {
+func parseOpenCodeConfigServers(data []byte) map[string]json.RawMessage {
+	servers, _ := parseOpenCodeConfig(data)
+	return servers
+}
+
+func parseOpenCodeConfigFile(data []byte, isJSONC bool) (map[string]json.RawMessage, []openCodePermissionRule) {
+	if isJSONC {
+		data = stripJSONC(data)
+	}
+	var cfg struct {
+		Mcp struct {
+			Servers map[string]json.RawMessage `json:"servers"`
+		} `json:"mcp"`
+		Permissions []openCodePermissionRule `json:"permissions"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return nil, nil
+	}
+	return cfg.Mcp.Servers, cfg.Permissions
+}
+
+func (m *Manager) mcpConfigForTools() (map[string]json.RawMessage, []openCodePermissionRule) {
 	if m.Running() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		var raw json.RawMessage
 		err := m.callLive(ctx, "GET", "/api/config", nil, &raw)
 		cancel()
 		if err == nil && len(raw) > 0 {
-			if live := parseOpenCodeConfigServers(raw); len(live) > 0 {
-				return live
+			if live, rules := parseOpenCodeConfig(raw); len(live) > 0 {
+				return live, rules
 			}
 		}
 	}
+	merged := map[string]json.RawMessage{}
+	var rules []openCodePermissionRule
+	if strings.TrimSpace(m.HomeDir) != "" {
+		jsoncPath := filepath.Join(m.HomeDir, ".config", "opencode", "opencode.jsonc")
+		if data, err := os.ReadFile(jsoncPath); err == nil {
+			servers, r := parseOpenCodeConfigFile(data, true)
+			for name, raw := range servers {
+				if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+					continue
+				}
+				merged[name] = raw
+			}
+			rules = append(rules, r...)
+		}
+	}
 	if data, err := os.ReadFile(m.configPath()); err == nil {
-		var cfg struct {
-			Mcp struct {
-				Servers map[string]json.RawMessage `json:"servers"`
-			} `json:"mcp"`
+		servers, r := parseOpenCodeConfigFile(data, false)
+		for name, raw := range servers {
+			if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+				continue
+			}
+			merged[name] = raw
 		}
-		if json.Unmarshal(data, &cfg) == nil && cfg.Mcp.Servers != nil {
-			return cfg.Mcp.Servers
+		rules = append(rules, r...)
+	}
+	if len(merged) == 0 {
+		if servers, err := m.loadMcp(); err == nil && servers != nil {
+			return servers, rules
 		}
 	}
-	if servers, err := m.loadMcp(); err == nil && servers != nil {
-		return servers
+	return merged, rules
+}
+
+func normalizeOpenCodeMcpSegment(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
 	}
-	return map[string]json.RawMessage{}
+	return b.String()
+}
+
+func wildcardMatch(pattern, value string) bool {
+	p := []rune(pattern)
+	v := []rune(value)
+	pi, vi := 0, 0
+	starIdx := -1
+	matchIdx := 0
+	for vi < len(v) {
+		if pi < len(p) && (p[pi] == '?' || p[pi] == v[vi]) {
+			pi++
+			vi++
+		} else if pi < len(p) && p[pi] == '*' {
+			starIdx = pi
+			matchIdx = vi
+			pi++
+		} else if starIdx != -1 {
+			pi = starIdx + 1
+			matchIdx++
+			vi = matchIdx
+		} else {
+			return false
+		}
+	}
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
+}
+
+func filterOpenCodeToolsByPermissions(server string, tools []openCodeMcpTool, rules []openCodePermissionRule) []openCodeMcpTool {
+	if len(rules) == 0 || len(tools) == 0 {
+		return tools
+	}
+	prefix := normalizeOpenCodeMcpSegment(server) + "_"
+	out := make([]openCodeMcpTool, 0, len(tools))
+	for _, t := range tools {
+		action := prefix + normalizeOpenCodeMcpSegment(t.Name)
+		lastEffect := ""
+		for _, rule := range rules {
+			if wildcardMatch(rule.Action, action) && wildcardMatch(rule.Resource, "*") {
+				lastEffect = strings.ToLower(strings.TrimSpace(rule.Effect))
+			}
+		}
+		if lastEffect == "deny" {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 func (m *Manager) openCodeDBPath() string {
@@ -337,7 +447,8 @@ func openCodeReadOnlyDSN(path string) string {
 
 func (m *Manager) mcpTools() map[string][]openCodeMcpTool {
 	result := map[string][]openCodeMcpTool{}
-	servers := m.mcpServersForTools()
+	servers, rules := m.mcpConfigForTools()
+	off := m.turnedOff("mcp")
 	dbPath := m.openCodeDBPath()
 	if len(servers) == 0 || dbPath == "" {
 		return result
@@ -357,6 +468,9 @@ func (m *Manager) mcpTools() map[string][]openCodeMcpTool {
 	_, _ = db.ExecContext(ctx, "PRAGMA query_only=ON")
 
 	for name, raw := range servers {
+		if off[name] {
+			continue
+		}
 		key, ok := openCodeMcpToolsKey(raw)
 		if !ok {
 			continue
@@ -369,7 +483,10 @@ func (m *Manager) mcpTools() map[string][]openCodeMcpTool {
 		if !ok {
 			continue
 		}
-		result[name] = tools
+		tools = filterOpenCodeToolsByPermissions(name, tools, rules)
+		if len(tools) > 0 {
+			result[name] = tools
+		}
 	}
 	return result
 }
