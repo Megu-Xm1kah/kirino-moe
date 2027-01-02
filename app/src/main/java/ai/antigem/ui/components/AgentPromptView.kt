@@ -104,6 +104,7 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
     var at = 0
     val head = lines.getOrNull(at).orEmpty().trim().also { at++ }
     val timedOut = head.startsWith("still busy after ")
+    val waitingForInput = head.startsWith("waiting for input: ")
     var truncated = false
     if (strictCallback) {
         // Only the sender ID can be a navigation target. Reply text may quote other chats.
@@ -113,7 +114,7 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
         truncated = details == prefix + "; chat_messages with id $chatId for the full reply" + suffix
         val validDetails = details == prefix + suffix || truncated
         if (!validDetails || agent == null ||
-            !(head.startsWith("settled: ") || (timedOut && head.contains(": "))) ||
+            !(head.startsWith("settled: ") || waitingForInput || (timedOut && head.contains(": "))) ||
             lines.getOrNull(1) != "chat: $chatId" ||
             lines.getOrNull(2)?.startsWith("status: ") != true ||
             lines[2].removePrefix("status: ").isBlank()
@@ -121,6 +122,7 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
     }
     val title = when {
         head.startsWith("settled: ") -> head.removePrefix("settled: ")
+        waitingForInput -> head.removePrefix("waiting for input: ")
         timedOut -> head.substringAfter(": ", "")
         else -> head
     }.trim().takeUnless { it.isBlank() || it == chatId || UUID.matches(it) }.orEmpty()

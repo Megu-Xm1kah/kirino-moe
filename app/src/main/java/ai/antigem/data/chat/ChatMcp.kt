@@ -1484,6 +1484,9 @@ object ChatMcp {
         if (failure != null) return error("Could not send: ${failure.message ?: failure.javaClass.simpleName}")
         // only a send that went through gives the chat a session; a refused one stays unstarted
         prompted.add(conv.id)
+        bumpTargetGeneration(conv.id)
+        clearLoopGuardForExplicitDispatch(conv.id, fromId)
+        if (replyTo != null && replyTo != fromId) clearLoopGuardForExplicitDispatch(conv.id, replyTo)
         // read-only never blocks the orchestrator: it is a viewer lock for the human, set or cleared only when asked
         if (args.has("read_only")) {
             ChatReadOnly.init(vm.getApplication())
@@ -1492,9 +1495,6 @@ object ChatMcp {
         // the agent answers in that chat, whether or not the user is looking at it
         await(1_500) { JarvisDriver.isBusy(conv.id) }
         val dispatch = (config ?: WorkerConfig()).asDispatch("chat_prompt")
-        bumpTargetGeneration(conv.id)
-        clearLoopGuardForExplicitDispatch(conv.id, fromId)
-        if (replyTo != null && replyTo != fromId) clearLoopGuardForExplicitDispatch(conv.id, replyTo)
         if (replyTo != null) watchCallback(vm, conv.id, replyTo, WatchedDispatch(dispatch, checkNotNull(boundary)))
         return json(row(vm, conv).apply {
             put("dispatch", dispatch)
@@ -2258,6 +2258,10 @@ object ChatMcp {
                     deliverCallback(vm, target, replyTo, timedOut = false, token, gen, guard, dispatch)
                     return
                 }
+                if (conv != null && elapsed >= CALLBACK_START_MS) {
+                    deliverCallback(vm, target, replyTo, timedOut = false, token, gen, guard, dispatch)
+                    return
+                }
             }
             if (elapsed >= CALLBACK_TIMEOUT_MS) {
                 deliverCallback(vm, target, replyTo, timedOut = true, token, gen, guard, dispatch)
@@ -2300,6 +2304,7 @@ object ChatMcp {
                 if (watches[key] != token || currentTargetGenerationLocked(rawTarget) != gen) return
                 Delivery(target, replyTo, callbackGuards[key] ?: guard)
             }
+            if (waitingNotice && stateOf(vm, start.target).optString("state") != "waiting") return
             val prompt = callbackPrompt(vm, start.target, start.replyTo, timedOut, dispatch, waitingNotice)
             // take the canonical guard first, then validate the pair and check delivery rules in one aliasLock section
             val outcome = start.guard.lock.withLock {
