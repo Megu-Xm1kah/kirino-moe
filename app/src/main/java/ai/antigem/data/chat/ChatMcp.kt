@@ -2568,13 +2568,14 @@ object ChatMcp {
                 watches[key] == token && currentTargetGenerationLocked(rawTarget) == gen
             }
         }
-        val sent = JarvisDriver.send(sendTo!!, prompt.text, attachments = emptyList(), callbackValid = valid)
+        if (!valid()) return DeliveryOutcome.STOP
+        val sent = JarvisDriver.send(sendTo!!, prompt.text, attachments = emptyList())
         val failure = sent.exceptionOrNull()
         if (failure != null) {
             if (!valid()) return DeliveryOutcome.STOP
-            val agyBusy = failure is IllegalStateException && JarvisDriver.agentOf(sendTo!!) == AgentKind.AGY &&
-                (failure.receiverBusy(sendTo!!) || failure.message == "AGY is busy. Wait for the turn to finish.")
-            return if (failure is JarvisDriver.ReceiverBusy || agyBusy) DeliveryOutcome.BUSY else DeliveryOutcome.RETRY
+            val busy = JarvisDriver.isBusy(sendTo!!) ||
+                (failure.message?.contains("busy", ignoreCase = true) == true)
+            return if (busy) DeliveryOutcome.BUSY else DeliveryOutcome.RETRY
         }
         synchronized(aliasLock) {
             val liveTarget = resolveIdLocked(rawTarget)
