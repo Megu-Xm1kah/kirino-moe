@@ -304,7 +304,7 @@ func parseOpenCodeConfigServers(data []byte) map[string]json.RawMessage {
 
 func parseOpenCodeConfigFile(data []byte, isJSONC bool) (map[string]json.RawMessage, []openCodePermissionRule) {
 	if isJSONC {
-		data = stripJSONC(data)
+		data = []byte(stripJSONC(string(data)))
 	}
 	var cfg struct {
 		Mcp struct {
@@ -333,7 +333,7 @@ func (m *Manager) mcpConfigForTools() (map[string]json.RawMessage, []openCodePer
 	merged := map[string]json.RawMessage{}
 	var rules []openCodePermissionRule
 	if strings.TrimSpace(m.HomeDir) != "" {
-		jsoncPath := filepath.Join(m.HomeDir, ".config", "opencode", "opencode.jsonc")
+		jsoncPath := m.userOpencodeConfigPath()
 		if data, err := os.ReadFile(jsoncPath); err == nil {
 			servers, r := parseOpenCodeConfigFile(data, true)
 			for name, raw := range servers {
