@@ -265,7 +265,7 @@ object JarvisDriver {
      * [title] names it before the first turn (so auto-titling keeps it), [mode] starts it in a chat mode (OpenCode
      * agent, Codex plan, Claude plan), and the backend is released after it has been idle for a while.
      */
-    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null, title: String? = null, mode: String? = null, remote: Boolean = false): String {
+    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null, title: String? = null, mode: String? = null, remote: Boolean = false, agyProfile: ai.antigem.data.agent.agy.AgyProfile? = null): String {
         val level = effort?.trim()?.takeIf { it.isNotBlank() }
         val name = title?.trim()?.takeIf { it.isNotBlank() }
         val chatMode = mode?.trim()?.takeIf { it.isNotBlank() }
@@ -294,6 +294,7 @@ object JarvisDriver {
                     }
                 }
                 hub.startCascade(chatId, enum, ws).getOrThrow()
+                ai.antigem.data.agent.agy.AgyProfiles.select(chatId, agyProfile ?: ai.antigem.data.agent.agy.AgyProfiles.default)
                 vm.agyBackend.rememberChatModel(chatId, chosen)
                 name?.let { vm.agyBackend.renameConversation(chatId, it) }
                 if (!prompt.isNullOrBlank()) hub.sendUserPrompt(chatId, identified(chatId, prompt), enum).getOrThrow()

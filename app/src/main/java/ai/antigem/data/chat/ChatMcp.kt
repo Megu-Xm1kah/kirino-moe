@@ -267,6 +267,7 @@ object ChatMcp {
             "project" to prop("string", "The project folder (optional)"),
             "model" to prop("string", "The model for that chat (optional)"),
             "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, opencode (its thinking variants), or an Antigravity thinking level (agy picks that level's model) (optional)"),
+            "profile" to prop("string", "Phone AGY only: full, chat (text), read (files), code (files and shell), image, orchestrate (Kirino ChatMCP + Agents MCP). Defaults to the user's new-chat profile. Independent of model and effort."),
             "mode" to prop("string", "Chat mode for the new chat: OpenCode agent (build, plan…), Codex plan or default, Claude plan or default (DeepSeek Harness: use chat_mode after creating it) (optional)"),
             "reply_to" to prop("string", "Chat id to call back once the new chat settles; needs text, since a chat with no turn has nothing to watch (optional)"),
             "target" to prop("string", "Where to run opencode or codex: phone or cloud (optional; defaults to cloud when parent is a cloud chat and the remote host is configured, otherwise phone; dsh always runs on cloud)"),
@@ -1381,6 +1382,7 @@ object ChatMcp {
             effort = effort?.takeIf { it.isNotBlank() } ?: effortFallback,
             display = agy?.displayName ?: backend?.availableModels?.value?.firstOrNull { it.id == model }?.displayName,
             mode = mode?.takeIf { it.isNotBlank() },
+            profile = if (kind == AgentKind.AGY && !vm.isBoxChatId(id, kind)) ai.antigem.data.agent.agy.AgyProfiles.of(id).key else null,
             target = if (kind == AgentKind.DSH || vm.isBoxChatId(id, kind)) "cloud" else "phone"
         )
     }
@@ -1403,7 +1405,8 @@ object ChatMcp {
         fun current() = workerConfig(vm, id, worker.agent, backend, worker.modelId,
             if (worker.agent == AgentKind.CODEX && backend == null) vm.codexPrefs.effortOf(id) else null)
         if (backend == null) return if (worker.agent == AgentKind.AGY)
-            vm.agyBackend.enabledModels.map { current() } else flowOf(current())
+            combine(vm.agyBackend.enabledModels, ai.antigem.data.agent.agy.AgyProfiles.revision) { _, _ -> current() }
+        else flowOf(current())
         val effort = when (backend) {
             is ai.antigem.data.agent.claude.ClaudeChatBackend -> backend.effort
             is ai.antigem.data.agent.codex.CodexChatBackend -> backend.effort
@@ -1520,6 +1523,11 @@ object ChatMcp {
         if (agent !in vm.enabledAgents.value) {
             return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
         }
+        val agyProfile = if (args.has("profile")) {
+            if (agent != AgentKind.AGY) return error("profile is only supported for Antigravity.")
+            ai.antigem.data.agent.agy.AgyProfile.parse(args.optString("profile"))
+                ?: return error("Unknown AGY profile. Choose full, chat, read, code, image or orchestrate.")
+        } else null
         val profile = args.optString("model").trim().takeIf { it.isNotBlank() }?.let {
             ai.antigem.data.agent.ModelProfile.read(vm.getApplication<Application>(), agent, it)
         }
@@ -1610,6 +1618,7 @@ object ChatMcp {
                     effort = effort,
                     title = title,
                     mode = mode,
+                    agyProfile = agyProfile,
                     remote = remote
                 )
             }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
@@ -2666,6 +2675,9 @@ object ChatMcp {
         put("id", c.id)
         put("title", c.title)
         put("agent", c.agent.name.lowercase())
+        if (c.agent == AgentKind.AGY && !c.isCloud && !vm.isBoxChatId(c.id, c.agent)) {
+            put("profile", ai.antigem.data.agent.agy.AgyProfiles.of(c.id).key)
+        }
         put("target", if (c.agent == AgentKind.DSH || vm.isBoxChatId(c.id, c.agent)) "cloud" else "phone")
         put("running", c.isRunning)
         if (c.workspaceUri.isNotBlank()) {

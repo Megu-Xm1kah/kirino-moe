@@ -1,5 +1,7 @@
 package ai.antigem.data.remote.services
 
+import ai.antigem.data.agent.agy.AgyProfile
+import ai.antigem.data.agent.agy.AgyProfiles
 import android.util.Log
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyHubClient.AgyMediaItem
@@ -26,7 +28,6 @@ import exa.language_server_pb.AskQuestionEntry
 import exa.language_server_pb.AskQuestionInteraction
 import exa.language_server_pb.AskQuestionOption
 import exa.language_server_pb.AutoCommandConfig
-import exa.language_server_pb.BuiltinAgentConfig
 import exa.language_server_pb.CancelCascadeInvocationRequest
 import exa.language_server_pb.CancelCascadeStepsRequest
 import exa.language_server_pb.CascadeBrowserActionInteraction
@@ -40,8 +41,6 @@ import exa.language_server_pb.CascadeToolConfig
 import exa.language_server_pb.CascadeUserInteraction
 import exa.language_server_pb.ConversationHistoryConfig
 import exa.language_server_pb.CortexTrajectorySource
-import exa.language_server_pb.CustomAgentSpec
-import exa.language_server_pb.DefaultAgentConfig
 import exa.language_server_pb.DeleteAgentMessageRequest
 import exa.language_server_pb.HandleCascadeUserInteractionRequest
 import exa.language_server_pb.Media
@@ -121,6 +120,7 @@ class AgyChatService {
                 )
             }
         )
+        if (normalizedUri.isNotBlank()) AgyProfiles.workspace(cid, normalizedUri)
 
         AgyLanguageService.StartCascade().executeSafely(req).map { cid }
     }
@@ -177,6 +177,14 @@ class AgyChatService {
             )
         }
 
+        val profile = if (cloud) AgyProfile.FULL else AgyProfiles.of(cascadeId)
+        val selected = AgyProfiles.spec(cascadeId, profile)
+        val agent = if (profile == AgyProfile.ORCHESTRATE) {
+            val server = AgyOrchestration.server() ?: return@withContext Result.failure(
+                IllegalStateException("Orchestrate requires Kirino Ultra Max with ChatMCP and Agents MCP. Check AGY MCP settings and refresh.")
+            )
+            selected.copy(mcp_servers = listOf(server))
+        } else selected
         val req = SendUserCascadeMessageRequest(
             cascade_id = cascadeId,
             // a bare command goes alone: any text after it is a message the agent answers once the command ran
@@ -200,14 +208,7 @@ class AgyChatService {
                 executor_config = CascadeExecutorConfig(use_core_direct = true),
                 conversation_history_config = ConversationHistoryConfig()
             ),
-            custom_agent_spec = CustomAgentSpec(
-                builtin_agent = BuiltinAgentConfig(
-                    default_agent = DefaultAgentConfig(
-                        is_google = false,
-                        is_interactive = true
-                    )
-                )
-            ),
+            custom_agent_spec = agent,
             delivery_strategy = deliveryStrategy,
             tags = if (clientMessageId.isNullOrBlank()) emptyList() else listOf(clientMsgTag(clientMessageId)),
             client_message_id = clientMessageId.orEmpty()
@@ -235,9 +236,7 @@ class AgyChatService {
             ),
             workspace_uris = listOfNotNull(uri),
             // the agent the app's messages run as, so the list matches what a sent command reaches
-            custom_agent_spec = CustomAgentSpec(
-                builtin_agent = BuiltinAgentConfig(default_agent = DefaultAgentConfig(is_google = false, is_interactive = true))
-            )
+            custom_agent_spec = AgyProfiles.spec(cascadeId, workspace = workspaceUri)
         )
         AgyLanguageService.GetSlashCommands().executeSafely(req).map { it.commands }
     }

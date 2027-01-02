@@ -330,7 +330,8 @@ class AndroidLocalBridgeServer private constructor() {
             runBlocking {
                 val mcpEndpoint = McpToolRegistry.serverForPath(path)
                 when {
-                    kirinoProfile != null -> handleMcpHttp(null, method, body, out, headers["mcp-session-id"], kirinoProfile)
+                    kirinoProfile != null -> handleMcpHttp(null, method, body, out, headers["mcp-session-id"], kirinoProfile,
+                        orchestrationOnly = headers[KirinoMcpAccess.ORCHESTRATION_HEADER.lowercase()] == "1")
                     // Teams' member tools: /team (shared entry), /team/s/<token> (a member's own), /team/admin (debug builds)
                     mcpEndpoint == McpEndpoint.TEAM -> {
                         val (code, text) = ai.antigem.data.teams.mcp.TeamMcp.handleHttp(path, method, body)
@@ -392,14 +393,14 @@ class AndroidLocalBridgeServer private constructor() {
      */
     private suspend fun handleMcpHttp(
         endpoint: McpEndpoint?, method: String, body: String, out: OutputStream, session: String? = null,
-        kirinoProfile: KirinoMcpAccess.Profile? = null
+        kirinoProfile: KirinoMcpAccess.Profile? = null, orchestrationOnly: Boolean = false
     ) {
         if (method != "POST") {
             sendResponse(out, 405, "application/json", jsonRpcError(null, -32600, "Use POST for MCP requests").toString(), allow = "POST, OPTIONS")
             return
         }
         suspend fun dispatch(request: JSONObject): JSONObject =
-            if (kirinoProfile != null) handleKirinoMcp(request, kirinoProfile, session)
+            if (kirinoProfile != null) handleKirinoMcp(request, kirinoProfile, session, orchestrationOnly)
             else checkNotNull(endpoint).let { runMcpRequest(request, it) }
         val trimmed = body.trim()
         if (trimmed.startsWith("[")) {
@@ -466,12 +467,13 @@ class AndroidLocalBridgeServer private constructor() {
         )
     }
 
-    private suspend fun handleKirinoMcp(request: JSONObject, profile: KirinoMcpAccess.Profile, session: String?): JSONObject {
+    private suspend fun handleKirinoMcp(request: JSONObject, profile: KirinoMcpAccess.Profile, session: String?, orchestrationOnly: Boolean): JSONObject {
         val context = checkNotNull(appContext)
         val id = request.opt("id")
         fun response(result: JSONObject) = JSONObject().put("jsonrpc", "2.0").put("id", id ?: JSONObject.NULL).put("result", result)
         val method = request.optString("method")
-        val allowed = KirinoMcpAccess.allowed(context, profile)
+        val grants = KirinoMcpAccess.allowed(context, profile)
+        val allowed = if (orchestrationOnly) KirinoMcpAccess.orchestrationGrants(grants) else grants
         val compact = KirinoMcpAccess.isCompactMode(context, profile)
         // a compact meta-tool call answers as a normal tool result (text content), so every MCP client reads it;
         // isError is explicit in both directions so a success is never mistaken for an error and a failure is never hidden

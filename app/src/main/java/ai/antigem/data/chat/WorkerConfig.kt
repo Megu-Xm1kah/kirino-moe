@@ -55,7 +55,8 @@ internal data class WorkerConfig(
     val effort: String? = null,
     val display: String? = null,
     val mode: String? = null,
-    val target: String? = null
+    val target: String? = null,
+    val profile: String? = null
 ) {
     fun asDispatch(action: String) = JSONObject().apply {
         put("version", 1)
@@ -66,5 +67,6 @@ internal data class WorkerConfig(
         put("display", display?.takeUnless { it == model || it.isBlank() })
         put("mode", mode)
         put("target", target)
+        profile?.let { put("profile", it) }
     }
 }

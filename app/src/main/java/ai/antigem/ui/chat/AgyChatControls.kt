@@ -20,13 +20,12 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.MoreHoriz
+import ai.antigem.data.agent.agy.AgyProfile
+import ai.antigem.data.agent.agy.AgyProfiles
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
 import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
-import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -175,7 +174,13 @@ fun AgyControlsStrip(
     var levelSheet by remember { mutableStateOf(false) }
     var contextDialog by remember { mutableStateOf(false) }
     var browserDialog by remember { mutableStateOf(false) }
-    var showMore by remember { mutableStateOf(false) }
+    val profileChat by viewModel.currentConversation.collectAsState()
+    val running by viewModel.isCurrentChatActivelyRunning.collectAsState()
+    val revision by AgyProfiles.revision.collectAsState()
+    val chatId = profileChat?.takeIf { it.agent == AgentKind.AGY && !it.isCloud && !remote && !isCloud }?.id
+    val profile = remember(chatId, revision) { chatId?.let(AgyProfiles::of) ?: AgyProfile.FULL }
+    var profileSheet by remember(chatId) { mutableStateOf(false) }
+    var pickingDefault by remember(chatId) { mutableStateOf(false) }
 
     val model = models.firstOrNull { it.id == selectedId }
     val levels = remember(models, model?.groupKey) {
@@ -187,8 +192,6 @@ fun AgyControlsStrip(
     val maxTokens = model?.contextLimit?.takeIf { !remote && it > 0 } ?: usage?.max_context_tokens ?: 0
     // an agy older than AntiGem needs: asks to update it (Settings → Account & CLI), before the strip may leave early
     if (!studio) ai.antigem.ui.agents.AgyUpdateDialog(hubOnline) { viewModel.requestSettingsSection("AGY_CLI") }
-    // Browser chip: agy's own web page for local chats (a cloud chat runs in Google's cloud)
-    val browserChip = !isCloud
 
     Row(
         modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
@@ -227,15 +230,50 @@ fun AgyControlsStrip(
                 onClick = { levelSheet = true }
             )
         }
+        if (chatId != null) {
+            ControlChip(
+                text = profile.label,
+                icon = Icons.Outlined.Tune,
+                color = AgyAccent,
+                highlighted = true,
+                onClick = { pickingDefault = false; profileSheet = true }
+            )
+        }
         if (!contextFirst) usageChip()
         PromptsChip()
-        if (browserChip) Box {
-            ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
-            DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                DropdownMenuItem(
-                    text = { Text(L.chat.agyChatControls.browser) },
-                    onClick = { showMore = false; browserDialog = true }
+    }
+
+    if (profileSheet && chatId != null) {
+        val locked = running || profileChat?.isRunning == true
+        ClaudePickerSheet(
+            if (pickingDefault) "New AGY chats" else "AGY profile",
+            when {
+                pickingDefault -> "Applies to new phone chats and workers unless a profile is specified."
+                locked -> "Wait for this turn to finish before switching."
+                else -> "Experimental profiles apply to the next turn. Switching can reset cache reuse. Permissions stay separate."
+            },
+            { profileSheet = false }, agent = AgentKind.AGY
+        ) {
+            if (!pickingDefault) {
+                TextButton(onClick = { pickingDefault = true }) { Text("New chat default · " + AgyProfiles.default.label) }
+            }
+            if (!locked || pickingDefault) AgyProfile.entries.forEach { option ->
+                PickerOption(
+                    title = option.label,
+                    description = option.summary,
+                    color = AgyAccent,
+                    selected = option == (if (pickingDefault) AgyProfiles.default else profile),
+                    onClick = {
+                        if (pickingDefault) AgyProfiles.setDefault(option)
+                        else if (viewModel.currentConversation.value?.id == chatId && !viewModel.isCurrentChatActivelyRunning.value) {
+                            AgyProfiles.select(chatId, option)
+                        }
+                        profileSheet = false
+                    }
                 )
+            }
+            if (!pickingDefault) TextButton(onClick = { profileSheet = false; browserDialog = true }) {
+                Text(L.chat.agyChatControls.browser)
             }
         }
     }

@@ -15,6 +15,11 @@ internal object KirinoMcpAccess {
     /** What the aggregated endpoint calls itself to the agent; the config id stays [SERVER_NAME]. */
     const val MCP_NAME = "kirino_ultra_max"
     const val TOKEN_HEADER = "X-Kirino-Mcp-Key"
+    const val ORCHESTRATION_HEADER = "X-Kirino-Orchestrate"
+
+    fun orchestrationGrants(grants: Set<String>) = grants.filterTo(mutableSetOf()) {
+        it.startsWith("chat_mcp/") || it.startsWith("agents_mcp/")
+    }
 
     /** The servers of the featured Orchestrator template: chats, agents, automation and files working together. */
     val ORCHESTRATOR_SERVERS: Set<String> get() = McpToolRegistry.ORCHESTRATOR_SERVERS

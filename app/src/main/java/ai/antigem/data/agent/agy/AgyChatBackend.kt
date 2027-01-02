@@ -1412,6 +1412,7 @@ class AgyChatBackend(
             workspaceUri = if (cloudProject != null) "" else defaultWorkspaceUri,
             cloudProjectId = cloudProject
         )
+        if (!newConv.isCloud) AgyProfiles.select(newConv.id, AgyProfiles.default)
         _currentConversation.value = newConv
         resetEngineNow(newConv.id)
         if (rememberChoices) {
@@ -1534,6 +1535,7 @@ class AgyChatBackend(
             startNewChat()
             return
         }
+        if (projectId != null) AgyProfiles.forget(conv.id)
         _currentConversation.value = conv.copy(cloudProjectId = projectId, workspaceUri = if (projectId != null) "" else conv.workspaceUri)
     }
 
@@ -1920,6 +1922,7 @@ class AgyChatBackend(
             _conversations.value = _conversations.value.filter { it.id != id }
             knownDaemonCascadeIds.remove(id)
             chatModels.remove(id)
+            AgyProfiles.forget(id)
             val hubUrl = AuthPreferences.currentHubUrl
             agyHubClient.deleteCascadeTrajectory(id, hubUrl)
             if (_currentConversation.value?.id == id) {
@@ -1981,6 +1984,7 @@ class AgyChatBackend(
                 if (res.isSuccess) {
                     val newCascadeId = res.getOrThrow()
                     if (newCascadeId.isNotBlank()) {
+                        AgyProfiles.select(newCascadeId, AgyProfiles.of(id))
                         selectConversation(newCascadeId)
                     }
                 } else {
@@ -2681,6 +2685,7 @@ class AgyChatBackend(
                 sessionId = UUID.randomUUID().toString(),
                 workspaceUri = defaultWorkspaceUri
             )
+            AgyProfiles.select(newConv.id, AgyProfiles.default)
             _currentConversation.value = newConv
             // the deleted chat's turns (and its attachments' paths, gone with it) must not carry over into the new one
             resetEngineNow(newConv.id)
@@ -2804,6 +2809,7 @@ class AgyChatBackend(
 
         val convWorkspace = conv.workspaceUri
         val workspaceUri = ai.antigem.data.remote.HostFileUri.of(convWorkspace)
+        if (workspaceUri.isNotBlank()) AgyProfiles.workspace(conv.id, workspaceUri)
 
         val isKnownOnDaemon = knownDaemonCascadeIds.contains(conv.id) ||
                 (totalStepsCount > 0 && conv.title != "New Chat" && conv.title != "Antigravity Chat" && conv.title.isNotBlank())

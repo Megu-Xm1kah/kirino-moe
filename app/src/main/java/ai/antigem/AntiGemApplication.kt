@@ -128,6 +128,7 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
         // ("Start(69) or End(34) is out of range"). Off before any Compose code loads; plain select / copy stay.
         androidx.compose.foundation.ComposeFoundationFlags.isSmartSelectionEnabled = false
         super.onCreate()
+        ai.antigem.data.agent.agy.AgyProfiles.init(this)
         // a crash opens the crash screen (with the report) instead of the app just vanishing
         ai.antigem.crash.CrashHandler.install(this)
         // the crash screen's own process needs none of the startup below
