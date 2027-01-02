@@ -30,8 +30,9 @@ internal object AgyOrchestration {
     }
 
     suspend fun server(): McpServerSpec? {
+        val app = ai.antigem.data.agent.agy.AgyProfiles.context ?: return null
         val profile = KirinoMcpAccess.Profile.AGY
-        val grants = KirinoMcpAccess.allowed(ai.antigem.data.jarvis.JarvisController.app, profile)
+        val grants = KirinoMcpAccess.allowed(app, profile)
         if (!grants.containsAll(setOf("chat_mcp/chat_new", "chat_mcp/chat_prompt", "agents_mcp/agent_list"))) return null
         val result = AgyLanguageService.GetMcpServerStates().executeSafely(GetMcpServerStatesRequest())
         return result.getOrNull()?.states?.firstNotNullOfOrNull { state ->

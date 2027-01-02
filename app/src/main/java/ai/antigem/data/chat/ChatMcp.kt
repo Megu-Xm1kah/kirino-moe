@@ -1377,12 +1377,13 @@ object ChatMcp {
                 if (backend.planMode.value) "plan" else "default"
             else -> null
         }
+        val isCloudAgy = kind == AgentKind.AGY && vm.agyBackend.conversations.value.any { it.id == id && it.isCloud }
         return WorkerConfig(
             model = model?.takeIf { it.isNotBlank() },
             effort = effort?.takeIf { it.isNotBlank() } ?: effortFallback,
             display = agy?.displayName ?: backend?.availableModels?.value?.firstOrNull { it.id == model }?.displayName,
             mode = mode?.takeIf { it.isNotBlank() },
-            profile = if (kind == AgentKind.AGY && !vm.isBoxChatId(id, kind)) ai.antigem.data.agent.agy.AgyProfiles.of(id).key else null,
+            profile = if (kind == AgentKind.AGY && !isCloudAgy && !vm.isBoxChatId(id, kind)) ai.antigem.data.agent.agy.AgyProfiles.of(id).key else null,
             target = if (kind == AgentKind.DSH || vm.isBoxChatId(id, kind)) "cloud" else "phone"
         )
     }

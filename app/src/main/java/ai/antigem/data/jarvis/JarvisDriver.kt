@@ -293,8 +293,13 @@ object JarvisDriver {
                         "file://${resolved.absolutePath}"
                     }
                 }
+                val chosenProfile = agyProfile ?: ai.antigem.data.agent.agy.AgyProfiles.default
+                if (chosenProfile == ai.antigem.data.agent.agy.AgyProfile.ORCHESTRATE) {
+                    ai.antigem.data.remote.services.AgyOrchestration.server()
+                        ?: throw IllegalStateException("Orchestrate requires Kirino Ultra Max with ChatMCP and Agents MCP. Check AGY MCP settings and refresh.")
+                }
                 hub.startCascade(chatId, enum, ws).getOrThrow()
-                ai.antigem.data.agent.agy.AgyProfiles.select(chatId, agyProfile ?: ai.antigem.data.agent.agy.AgyProfiles.default)
+                ai.antigem.data.agent.agy.AgyProfiles.select(chatId, chosenProfile)
                 vm.agyBackend.rememberChatModel(chatId, chosen)
                 name?.let { vm.agyBackend.renameConversation(chatId, it) }
                 if (!prompt.isNullOrBlank()) hub.sendUserPrompt(chatId, identified(chatId, prompt), enum).getOrThrow()

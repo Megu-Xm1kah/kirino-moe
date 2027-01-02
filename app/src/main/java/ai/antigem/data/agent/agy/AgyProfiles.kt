@@ -10,6 +10,7 @@ import exa.language_server_pb.DefaultAgentConfig
 import exa.language_server_pb.PromptSection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 enum class AgyProfile(val label: String, val summary: String, val tools: List<String>) {
     FULL("Full", "Standard AGY with its usual tools, skills and enabled MCP servers.", emptyList()),
@@ -59,9 +60,12 @@ enum class AgyProfile(val label: String, val summary: String, val tools: List<St
 /** Unassigned conversations always retain the built-in agent, even after the default changes. */
 object AgyProfiles {
     private lateinit var prefs: SharedPreferences
+    private var appContext: Context? = null
+    internal val context: Context? get() = appContext
     private val changes = MutableStateFlow(0L)
     val revision = changes.asStateFlow()
     fun init(context: Context) {
+        appContext = context.applicationContext
         prefs = context.getSharedPreferences("agy_profiles", Context.MODE_PRIVATE)
     }
 
@@ -70,24 +74,28 @@ object AgyProfiles {
     val default get() = read("new")
     fun of(id: String) = read("chat:$id")
     fun setDefault(profile: AgyProfile) {
+        if (!::prefs.isInitialized) return
         prefs.edit().putString("new", profile.key).apply()
-        changes.value++
+        changes.update { it + 1 }
     }
 
     fun select(id: String, profile: AgyProfile) {
+        if (!::prefs.isInitialized) return
         val edit = prefs.edit()
         if (profile == AgyProfile.FULL) edit.remove("chat:$id") else edit.putString("chat:$id", profile.key)
         edit.apply()
-        changes.value++
+        changes.update { it + 1 }
     }
 
     fun workspace(id: String, uri: String) {
+        if (!::prefs.isInitialized) return
         prefs.edit().putString("root:$id", uri).apply()
     }
 
     fun forget(id: String) {
+        if (!::prefs.isInitialized) return
         prefs.edit().remove("chat:$id").remove("root:$id").apply()
-        changes.value++
+        changes.update { it + 1 }
     }
 
     fun spec(id: String, profile: AgyProfile = of(id), workspace: String = ""): CustomAgentSpec {

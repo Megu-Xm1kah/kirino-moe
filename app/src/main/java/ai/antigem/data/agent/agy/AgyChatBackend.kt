@@ -1535,7 +1535,7 @@ class AgyChatBackend(
             startNewChat()
             return
         }
-        if (projectId != null) AgyProfiles.forget(conv.id)
+        if (projectId != null) AgyProfiles.forget(conv.id) else AgyProfiles.select(conv.id, AgyProfiles.default)
         _currentConversation.value = conv.copy(cloudProjectId = projectId, workspaceUri = if (projectId != null) "" else conv.workspaceUri)
     }
 
@@ -2667,9 +2667,11 @@ class AgyChatBackend(
 
         val isFirstUserMsg = index == 0 || current.none { it.role == MessageRole.USER && it.id != targetMsg.id }
         if (isFirstUserMsg) {
+            val previousProfile = if (conv.isCloud) null else AgyProfiles.of(conv.id)
             // Optimistically clean up sidebar & switch to fresh new chat right away
             _conversations.value = _conversations.value.filter { it.id != conv.id }
             knownDaemonCascadeIds.remove(conv.id)
+            AgyProfiles.forget(conv.id)
             activeStreamConversationId = null
             val modelToUse = if (_selectedModelId.value.isNotBlank()) {
                 ai.antigem.data.remote.AgyHubClient.resolveModelEnum(_selectedModelId.value)
@@ -2685,7 +2687,7 @@ class AgyChatBackend(
                 sessionId = UUID.randomUUID().toString(),
                 workspaceUri = defaultWorkspaceUri
             )
-            AgyProfiles.select(newConv.id, AgyProfiles.default)
+            previousProfile?.let { AgyProfiles.select(newConv.id, it) }
             _currentConversation.value = newConv
             // the deleted chat's turns (and its attachments' paths, gone with it) must not carry over into the new one
             resetEngineNow(newConv.id)
@@ -2711,6 +2713,7 @@ class AgyChatBackend(
                     withContext(Dispatchers.Main) {
                         _conversations.value = _conversations.value.filter { it.id != conv.id }
                         knownDaemonCascadeIds.remove(conv.id)
+                        AgyProfiles.forget(conv.id)
                         if (_currentConversation.value?.id == conv.id) {
                             startNewChat()
                         }

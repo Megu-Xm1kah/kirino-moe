@@ -1,6 +1,7 @@
 package ai.antigem.data.remote
 
 import ai.antigem.data.agent.agy.AgyProfile
+import ai.antigem.data.agent.agy.AgyProfiles
 import ai.antigem.data.remote.services.AgyOrchestration
 import exa.language_server_pb.CustomAgentSpec
 import exa.language_server_pb.McpServerSpec
@@ -58,5 +59,16 @@ class AgyProfileTest {
         assertEquals(compact, selected.enabled_tools)
         val wanted = setOf("agents_mcp/agent_list", "chat_mcp/chat_new")
         assertEquals(wanted, KirinoMcpAccess.orchestrationGrants(wanted + setOf("mcp_mcp/mcp_toggle", "browser_mcp/browser_open_url")))
+    }
+
+    @Test fun uninitializedProfilesStoreIsSafeAndDefaultsToFull() {
+        assertEquals(AgyProfile.FULL, AgyProfiles.default)
+        assertEquals(AgyProfile.FULL, AgyProfiles.of("chat-1"))
+        AgyProfiles.setDefault(AgyProfile.CODE)
+        AgyProfiles.select("chat-1", AgyProfile.ORCHESTRATE)
+        AgyProfiles.workspace("chat-1", "file:///home/test")
+        AgyProfiles.forget("chat-1")
+        assertEquals(AgyProfile.FULL, AgyProfiles.default)
+        assertEquals(AgyProfile.FULL, AgyProfiles.of("chat-1"))
     }
 }
