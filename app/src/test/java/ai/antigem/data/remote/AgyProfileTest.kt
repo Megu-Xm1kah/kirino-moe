@@ -3,34 +3,67 @@ package ai.antigem.data.remote
 import ai.antigem.data.agent.agy.AgyProfile
 import ai.antigem.data.agent.agy.AgyProfiles
 import ai.antigem.data.remote.services.AgyOrchestration
-import exa.language_server_pb.CustomAgentSpec
+import exa.language_server_pb.AgentScriptItem
 import exa.language_server_pb.McpServerSpec
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class AgyProfileTest {
     private val kirino = McpServerSpec(server_name = "kirino", server_url = "http://127.0.0.1:9000/kirino/agy")
     private val workerTools = listOf("chat_new", "chat_prompt", "agent_list", "model_quota", "chat_status")
 
-    @Test fun fullKeepsBuiltinAndCustomProfilesRoundTrip() {
-        val full = AgyProfile.FULL.spec("")
+    @Test fun fullUsesBuiltinAndCustomProfilesMaterializeAgentMarkdown() {
+        val full = AgyProfiles.builtinSpec()
         assertTrue(full.builtin_agent?.default_agent?.is_interactive == true)
         assertNull(full.custom_agent)
-        val tools = mapOf(
-            AgyProfile.CHAT to emptyList(),
-            AgyProfile.READ to listOf("read_file"),
-            AgyProfile.CODE to listOf("read_file", "edit_file", "write_file", "run_command"),
-            AgyProfile.IMAGE to listOf("generate_image"),
-            AgyProfile.ORCHESTRATE to emptyList()
-        )
-        for ((profile, names) in tools) {
-            val wire = CustomAgentSpec.ADAPTER
-            val spec = wire.decode(wire.encode(profile.spec("file:///home/test%20folder")))
-            assertNull(spec.builtin_agent)
-            val config = requireNotNull(spec.custom_agent)
-            assertTrue(config.exclude_default_components)
-            assertEquals(names, config.tool_names)
-            if ("read_file" in names) assertTrue(config.system_prompt_sections.single().content.contains("/home/test folder"))
+        assertEquals("", AgyProfile.FULL.renderAgentMarkdown())
+
+        val tempHome = Files.createTempDirectory("agy-profile-test").toFile()
+        try {
+            AgyProfiles.homeDirOverride = tempHome
+            assertNull(AgyProfiles.agentScript("chat-full", AgyProfile.FULL))
+
+            val tools = mapOf(
+                AgyProfile.CHAT to emptyList(),
+                AgyProfile.READ to listOf("read_file"),
+                AgyProfile.CODE to listOf("read_file", "edit_file", "write_file", "run_command"),
+                AgyProfile.IMAGE to listOf("generate_image"),
+                AgyProfile.ORCHESTRATE to emptyList()
+            )
+            for ((profile, names) in tools) {
+                val orchSpec = if (profile == AgyProfile.ORCHESTRATE) {
+                    requireNotNull(AgyOrchestration.scoped(kirino, workerTools))
+                } else null
+                val script = requireNotNull(AgyProfiles.agentScript("chat-${profile.key}", profile, orchSpec))
+                val roundTripped = AgentScriptItem.ADAPTER.decode(AgentScriptItem.ADAPTER.encode(script))
+                assertEquals("kirino-${profile.key}", roundTripped.name)
+                assertNull(roundTripped.config)
+                val uri = requireNotNull(roundTripped.config_path?.config_path_uri)
+                assertTrue(uri.startsWith("file://"))
+                val file = File(HostFileUri.toPath(uri))
+                assertTrue(file.isFile)
+                val md = file.readText()
+                assertTrue(md.contains("mainAgent: true"))
+                assertTrue(md.contains("hidden: true"))
+                assertTrue(md.contains("excludeDefaultComponents: true"))
+                assertTrue(md.contains("inheritMcp: false"))
+                if (names.isEmpty()) {
+                    assertTrue(md.contains("tools: []"))
+                } else {
+                    names.forEach { assertTrue(md.contains("  - \"$it\"")) }
+                }
+                if (profile == AgyProfile.ORCHESTRATE) {
+                    assertTrue(md.contains("mcpServers:"))
+                    assertTrue(md.contains("serverUrl: \"http://127.0.0.1:9000/kirino/agy\""))
+                    assertTrue(md.contains("\"X-Kirino-Orchestrate\": \"1\""))
+                    assertTrue(md.contains("enabledTools:"))
+                }
+            }
+        } finally {
+            AgyProfiles.homeDirOverride = null
+            tempHome.deleteRecursively()
         }
     }
 

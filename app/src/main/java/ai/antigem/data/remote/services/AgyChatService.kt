@@ -105,9 +105,18 @@ class AgyChatService {
             ai.antigem.data.remote.HostFileUri.of(workspaceUri)
         } else ""
 
+        val profile = if (cloudProjectId != null) AgyProfile.FULL else AgyProfiles.of(cid)
+        val orchServer = if (profile == AgyProfile.ORCHESTRATE) {
+            AgyOrchestration.server() ?: return@withContext Result.failure(
+                IllegalStateException("Orchestrate requires Kirino Ultra Max with ChatMCP and Agents MCP. Check AGY MCP settings and refresh.")
+            )
+        } else null
+        val scriptItem = AgyProfiles.agentScript(cid, profile, orchServer)
+
         val req = StartCascadeRequest(
             cascade_id = cid,
             source = CortexTrajectorySource.CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT,
+            agent_script_item = scriptItem,
             requested_model = modelProto ?: Model.MODEL_UNSPECIFIED,
             workspace_uris = if (normalizedUri.isNotBlank()) listOf(normalizedUri) else emptyList(),
             override_workspace_uris = if (normalizedUri.isNotBlank()) listOf(normalizedUri) else emptyList(),
@@ -178,13 +187,8 @@ class AgyChatService {
         }
 
         val profile = if (cloud) AgyProfile.FULL else AgyProfiles.of(cascadeId)
-        val selected = AgyProfiles.spec(cascadeId, profile)
-        val agent = if (profile == AgyProfile.ORCHESTRATE) {
-            val server = AgyOrchestration.server() ?: return@withContext Result.failure(
-                IllegalStateException("Orchestrate requires Kirino Ultra Max with ChatMCP and Agents MCP. Check AGY MCP settings and refresh.")
-            )
-            selected.copy(mcp_servers = listOf(server))
-        } else selected
+        // AGY rejects inline CustomAgentConfig on SendUserCascadeMessage; non-Full profiles bind via agent_script_item on StartCascade.
+        val agentSpec = if (profile == AgyProfile.FULL) AgyProfiles.builtinSpec() else null
         val req = SendUserCascadeMessageRequest(
             cascade_id = cascadeId,
             // a bare command goes alone: any text after it is a message the agent answers once the command ran
@@ -208,7 +212,7 @@ class AgyChatService {
                 executor_config = CascadeExecutorConfig(use_core_direct = true),
                 conversation_history_config = ConversationHistoryConfig()
             ),
-            custom_agent_spec = agent,
+            custom_agent_spec = agentSpec,
             delivery_strategy = deliveryStrategy,
             tags = if (clientMessageId.isNullOrBlank()) emptyList() else listOf(clientMsgTag(clientMessageId)),
             client_message_id = clientMessageId.orEmpty()
@@ -228,6 +232,7 @@ class AgyChatService {
     ): Result<List<exa.language_server_pb.SlashCommandDefinition>> = withContext(Dispatchers.IO) {
         val modelProto = toModelProto(resolveModelEnum(modelEnum))
         val uri = workspaceUri.takeIf { it.isNotBlank() }?.let { ai.antigem.data.remote.HostFileUri.of(it) }
+        val profile = AgyProfiles.of(cascadeId)
         val req = exa.language_server_pb.GetSlashCommandsRequest(
             cascade_id = cascadeId,
             // without a chat the hub needs the model ("plan model not specified" otherwise)
@@ -235,8 +240,8 @@ class AgyChatService {
                 planner_config = CascadePlannerConfig(requested_model = modelProto?.let { ModelOrAlias(model = it) })
             ),
             workspace_uris = listOfNotNull(uri),
-            // the agent the app's messages run as, so the list matches what a sent command reaches
-            custom_agent_spec = AgyProfiles.spec(cascadeId, workspace = workspaceUri)
+            // the agent the app's messages run as; non-Full profiles resolve from the started cascade's agent_script_item
+            custom_agent_spec = if (profile == AgyProfile.FULL) AgyProfiles.builtinSpec() else null
         )
         AgyLanguageService.GetSlashCommands().executeSafely(req).map { it.commands }
     }

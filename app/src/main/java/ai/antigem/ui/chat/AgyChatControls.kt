@@ -175,6 +175,7 @@ fun AgyControlsStrip(
     var contextDialog by remember { mutableStateOf(false) }
     var browserDialog by remember { mutableStateOf(false) }
     val profileChat by viewModel.currentConversation.collectAsState()
+    val messages by viewModel.messages.collectAsState()
     val running by viewModel.isCurrentChatActivelyRunning.collectAsState()
     val revision by AgyProfiles.revision.collectAsState()
     val chatId = profileChat?.takeIf { it.agent == AgentKind.AGY && !it.isCloud && !remote && !isCloud }?.id
@@ -244,13 +245,15 @@ fun AgyControlsStrip(
     }
 
     if (profileSheet && chatId != null) {
-        val locked = running || profileChat?.isRunning == true
+        val started = messages.isNotEmpty()
+        val locked = started || running || profileChat?.isRunning == true
         ClaudePickerSheet(
             if (pickingDefault) "New AGY chats" else "AGY profile",
             when {
                 pickingDefault -> "Applies to new phone chats and workers unless a profile is specified."
+                started -> "Profile is bound when a chat starts. Start a new chat to use another profile."
                 locked -> "Wait for this turn to finish before switching."
-                else -> "Experimental profiles apply to the next turn. Switching can reset cache reuse. Permissions stay separate."
+                else -> "Applies when this chat starts. Permissions stay separate."
             },
             { profileSheet = false }, agent = AgentKind.AGY
         ) {
@@ -265,7 +268,7 @@ fun AgyControlsStrip(
                     selected = option == (if (pickingDefault) AgyProfiles.default else profile),
                     onClick = {
                         if (pickingDefault) AgyProfiles.setDefault(option)
-                        else if (viewModel.currentConversation.value?.id == chatId && !viewModel.isCurrentChatActivelyRunning.value) {
+                        else if (viewModel.currentConversation.value?.id == chatId && viewModel.messages.value.isEmpty() && !viewModel.isCurrentChatActivelyRunning.value) {
                             AgyProfiles.select(chatId, option)
                         }
                         profileSheet = false
