@@ -1200,6 +1200,9 @@ class AgyChatBackend(
                     if (request.cancelled) return@withLock
                     val ready = if (row.id.startsWith("draft-")) create(row.workspaceUri, model, PromptExpansion.cleanTitle(content).take(80), host) else row
                     request.id = ready.id
+                    if (row.id != ready.id) {
+                        ai.antigem.data.context.GlobalContext.rename(row.id, ready.id)
+                    }
                     check(host == AuthPreferences.currentBridgeHttpUrl) { "AGY host changed" }
                     if (currentConversation.value?.id == row.id) {
                         attached = ready.id

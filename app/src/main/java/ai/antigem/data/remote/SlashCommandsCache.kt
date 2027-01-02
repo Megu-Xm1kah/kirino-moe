@@ -69,8 +69,32 @@ object SlashCommandsCache {
         hubUrl: String = AuthPreferences.currentHubUrl,
         forceRefresh: Boolean = false
     ): List<SlashCommandItem> {
-        // Only the app handles /context. ACP does not expose Cascade command discovery.
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) return appItems
+        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
+            val ws = requestProvider?.invoke()?.workspaceUri
+            val localSkills = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ai.antigem.data.agent.agy.AgyLocalSkillsStore.discoverSkills(scope = "ALL", workspacePath = ws)
+            }
+            val items = buildList {
+                addAll(appItems)
+                val seen = mutableSetOf(APP_CONTEXT)
+                for (s in localSkills) {
+                    if (seen.add(s.name.lowercase())) {
+                        add(
+                            SlashCommandItem(
+                                name = s.name,
+                                command = "/${s.name}",
+                                description = s.description.trim().lines().firstOrNull { it.isNotBlank() }?.trim().orEmpty(),
+                                type = "skill",
+                                pluginName = s.pluginName,
+                                path = s.path
+                            )
+                        )
+                    }
+                }
+            }.sortedBy { it.name.lowercase() }
+            _commands.value = items
+            return items
+        }
         val request = requestProvider?.invoke()
         if (!forceRefresh && loaded && request == loadedFor) return _commands.value
         return mutex.withLock {

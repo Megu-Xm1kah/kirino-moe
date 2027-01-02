@@ -92,7 +92,21 @@ class AgyPluginsManager(
 
     fun loadAllSkills(scope: String = _skillsFilterScope.value) {
         if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _pluginActionErrorMessage.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Plugin and skill management")
+            backendScope.launch {
+                _isSkillsLoading.value = true
+                _pluginActionErrorMessage.value = null
+                try {
+                    val currentWs = ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path
+                        ?: _currentConversation.value?.workspaceUri
+                    _allSkills.value = withContext(Dispatchers.IO) {
+                        AgyLocalSkillsStore.discoverSkills(scope = scope, workspacePath = currentWs)
+                    }
+                } catch (e: Exception) {
+                    _pluginActionErrorMessage.value = e.message
+                } finally {
+                    _isSkillsLoading.value = false
+                }
+            }
             return
         }
         backendScope.launch {
@@ -131,7 +145,18 @@ class AgyPluginsManager(
 
     fun loadAllInstalledPlugins() {
         if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _pluginActionErrorMessage.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Plugin and skill management")
+            backendScope.launch {
+                _isInstalledPluginsLoading.value = true
+                try {
+                    _installedPlugins.value = withContext(Dispatchers.IO) {
+                        AgyLocalSkillsStore.discoverInstalledPlugins()
+                    }
+                } catch (e: Exception) {
+                    Log.e("ChatViewModel", "loadAllInstalledPlugins local error: ${e.message}", e)
+                } finally {
+                    _isInstalledPluginsLoading.value = false
+                }
+            }
             return
         }
         backendScope.launch {
@@ -153,7 +178,9 @@ class AgyPluginsManager(
 
     fun loadGooglePluginsCatalog() {
         if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _pluginActionErrorMessage.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Plugin and skill management")
+            // Do not set an error banner here: Skills & Installed Plugins load locally under ACP.
+            _googlePluginsCatalog.value = emptyList()
+            _isGooglePluginsLoading.value = false
             return
         }
         backendScope.launch {
@@ -205,7 +232,28 @@ class AgyPluginsManager(
 
     fun deleteInstalledPlugin(pluginId: String, pluginName: String = pluginId) {
         if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _pluginActionErrorMessage.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Plugin and skill management")
+            backendScope.launch {
+                _deletingPluginId.value = pluginId
+                _pluginActionErrorMessage.value = null
+                _pluginActionStatusMessage.value = null
+                try {
+                    val res = withContext(Dispatchers.IO) {
+                        AgyLocalSkillsStore.deleteInstalledPlugin(pluginId)
+                    }
+                    if (res.isSuccess) {
+                        _pluginActionStatusMessage.value = L.agent.agyPluginsManager.uninstalledPluginnameSuccessfully(pluginName)
+                        loadAllInstalledPlugins()
+                        loadAllSkills()
+                        ai.antigem.data.remote.SlashCommandsCache.refresh()
+                    } else {
+                        _pluginActionErrorMessage.value = res.exceptionOrNull()?.message ?: L.agent.agyPluginsManager.failedToDeletePluginname(pluginName)
+                    }
+                } catch (e: Exception) {
+                    _pluginActionErrorMessage.value = e.message
+                } finally {
+                    _deletingPluginId.value = null
+                }
+            }
             return
         }
         backendScope.launch {
