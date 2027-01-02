@@ -630,6 +630,7 @@ object ChatMcp {
                 vm.codexBackendFor(conv.id).interrupt(conv.id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
             else -> JarvisController.stopChat(conv.id)
         }
+        bumpTargetGeneration(conv.id)
         return json(row(vm, conv).apply {
             put("was_running", wasRunning)
             put("result", result)
@@ -853,6 +854,13 @@ object ChatMcp {
                 if (moved != key) {
                     callbackDelivered.remove(key, value)
                     callbackDelivered.merge(moved, value) { a, b -> if (a.second >= b.second) a else b }
+                }
+            }
+            targetGeneration.entries.toList().forEach { (chat, gen) ->
+                val moved = resolveIdLocked(chat)
+                if (moved != chat) {
+                    targetGeneration.remove(chat, gen)
+                    targetGeneration.merge(moved, gen) { a, b -> if (a >= b) a else b }
                 }
             }
         }
@@ -1484,6 +1492,9 @@ object ChatMcp {
         // the agent answers in that chat, whether or not the user is looking at it
         await(1_500) { JarvisDriver.isBusy(conv.id) }
         val dispatch = (config ?: WorkerConfig()).asDispatch("chat_prompt")
+        bumpTargetGeneration(conv.id)
+        clearLoopGuardForExplicitDispatch(conv.id, fromId)
+        if (replyTo != null && replyTo != fromId) clearLoopGuardForExplicitDispatch(conv.id, replyTo)
         if (replyTo != null) watchCallback(vm, conv.id, replyTo, WatchedDispatch(dispatch, checkNotNull(boundary)))
         return json(row(vm, conv).apply {
             put("dispatch", dispatch)
@@ -1627,6 +1638,9 @@ object ChatMcp {
             val dispatch = workerConfig(vm, chatId, agent, backend,
                 if (agent == AgentKind.AGY) vm.agyBackend.modelOfChat(chatId) else args.optString("model"),
                 effort).asDispatch("chat_new")
+            bumpTargetGeneration(chatId)
+            clearLoopGuardForExplicitDispatch(chatId, parentId)
+            if (replyTo != null && replyTo != parentId) clearLoopGuardForExplicitDispatch(chatId, replyTo)
             if (sendsText && replyTo != null) watchCallback(vm, chatId, replyTo, WatchedDispatch(dispatch, boundary))
             val listed = vm.listedConversations.value.firstOrNull { it.id == chatId }
             // the cached row keeps what was asked for (workspace, model), so chat_list shows it before the list syncs
@@ -2056,6 +2070,59 @@ object ChatMcp {
     private val watches = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val watchSeq = java.util.concurrent.atomic.AtomicLong()
 
+    /** Per-target generation bumped on every successful prompt, new chat start, or stop; obsoletes older watches. */
+    private val targetGeneration = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    internal fun bumpTargetGeneration(targetId: String): Long = synchronized(aliasLock) {
+        val canonical = resolveIdLocked(targetId)
+        val next = (targetGeneration[canonical] ?: 0L) + 1L
+        targetGeneration[canonical] = next
+        next
+    }
+
+    private fun currentTargetGenerationLocked(targetId: String): Long =
+        targetGeneration[resolveIdLocked(targetId)] ?: 0L
+
+    internal fun clearLoopGuardForExplicitDispatch(targetId: String, senderId: String?) {
+        if (senderId.isNullOrBlank()) return
+        synchronized(aliasLock) {
+            val liveTarget = resolveIdLocked(targetId)
+            val liveSender = resolveIdLocked(senderId)
+            val woken = callbackWoken[liveTarget]
+            if (woken != null && resolveIdLocked(woken.first) == liveSender) {
+                callbackWoken.remove(liveTarget, woken)
+            }
+        }
+    }
+
+    internal fun callbackIdentity(
+        phase: String,
+        target: String,
+        state: String,
+        waitingApproval: Int,
+        waitingQuestion: Int,
+        waiting: String,
+        reply: String,
+        messageCount: Int,
+        lastAssistantId: String,
+        promptSeq: String = "",
+        doneSeq: String = ""
+    ): String = buildString {
+        append(phase)
+        append('|').append(target)
+        append('|').append(state)
+        append('|').append(waitingApproval)
+        append('|').append(waitingQuestion)
+        append('|').append(waiting)
+        append('|').append(reply)
+        append('|').append(messageCount)
+        append('|').append(lastAssistantId)
+        if (promptSeq.isNotEmpty() || doneSeq.isNotEmpty()) {
+            append('|').append(promptSeq)
+            append('|').append(doneSeq)
+        }
+    }
+
     /** The chat a callback last prompted, and when: a callback is not answered by a callback back into it too soon. */
     private val callbackWoken = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
 
@@ -2097,10 +2164,11 @@ object ChatMcp {
     private fun watchCallback(vm: ChatViewModel, target: String, replyTo: String, dispatch: WatchedDispatch) {
         val token = watchSeq.incrementAndGet()
         // registration, ownership and the guard all use the canonical key under one lock: a remap cannot split them
-        synchronized(aliasLock) {
+        val gen = synchronized(aliasLock) {
             val key = pairKeyLocked(target, replyTo)
             // reserved now and atomically (merge keeps the max): concurrent watches never overwrite a newer token
             watches.merge(key, token) { a, b -> if (a >= b) a else b }
+            currentTargetGenerationLocked(target)
         }
         // old entries are only a short-lived guard: let them go under the alias lock, like their migration
         val now = System.currentTimeMillis()
@@ -2113,11 +2181,11 @@ object ChatMcp {
             val guard = synchronized(aliasLock) {
                 // a remap may have moved the pair since registration: take the guard of where it is now
                 val key = pairKeyLocked(target, replyTo)
-                if (watches[key] != token) return@launch
+                if (watches[key] != token || currentTargetGenerationLocked(target) != gen) return@launch
                 keepGuard(key)
             }
             try {
-                watchLoop(vm, target, replyTo, token, guard, dispatch)
+                watchLoop(vm, target, replyTo, token, gen, guard, dispatch)
             } finally {
                 // the pair key may have moved with a remap: the token identifies this watch, not the key
                 synchronized(aliasLock) {
@@ -2129,19 +2197,20 @@ object ChatMcp {
     }
 
     private suspend fun watchLoop(
-        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, token: Long, guard: CallbackGuard, dispatch: WatchedDispatch
+        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, token: Long, gen: Long, guard: CallbackGuard, dispatch: WatchedDispatch
     ) {
         val start = System.currentTimeMillis()
         var sawTurn = false
+        var waitingReported = false
         // when a seen turn stopped running: a step boundary dips to idle, only a held idle is the end
         var notRunningSince: Long? = null
         while (true) {
             // the chat may be remapped mid-watch: resolve and check ownership under the same lock as the migration
-            val (target, replyTo, key) = synchronized(aliasLock) {
+            val (target, replyTo, _) = synchronized(aliasLock) {
                 val t = resolveIdLocked(rawTarget)
                 val r = resolveIdLocked(rawReplyTo)
                 val k = "$t->$r"
-                if (watches[k] != token) return
+                if (watches[k] != token || currentTargetGenerationLocked(rawTarget) != gen) return
                 Triple(t, r, k)
             }
             val state = stateOf(vm, target)
@@ -2152,27 +2221,48 @@ object ChatMcp {
                     guard.lock.withLock {
                         synchronized(aliasLock) {
                             val nowKey = pairKeyLocked(rawTarget, rawReplyTo)
-                            if (watches[nowKey] == token) callbackDelivered.remove(nowKey)
+                            if (watches[nowKey] == token && currentTargetGenerationLocked(rawTarget) == gen) {
+                                callbackDelivered.remove(nowKey)
+                            }
                         }
                     }
                 }
                 sawTurn = true
-            }
-            if (name == "running") {
+                // both running and waiting are active: waiting must not start settle grace or kill the watch
                 notRunningSince = null
+                if (name == "running") {
+                    waitingReported = false
+                } else if (!waitingReported) {
+                    waitingReported = true
+                    deliverCallback(vm, target, replyTo, timedOut = false, token, gen, guard, dispatch, waitingNotice = true)
+                }
             } else if (sawTurn && notRunningSince == null) {
                 notRunningSince = System.currentTimeMillis()
             }
             val elapsed = System.currentTimeMillis() - start
-            // a turn seen working, then not running for the whole grace: its end. A turn that ended before a poll: the grace below.
+            // a turn seen working, then not running for the whole grace: its end.
             val settledFor = notRunningSince?.let { System.currentTimeMillis() - it }
-            if (settledFor != null && settledFor >= CALLBACK_GRACE_MS) { deliverCallback(vm, target, replyTo, timedOut = false, token, guard, dispatch); return }
-            if (!sawTurn && elapsed >= CALLBACK_GRACE_MS) {
-                // a chat the list does not know yet may still be starting: give its first turn a minute
-                val listed = vm.allConversations.value.any { it.id == target }
-                if (listed || elapsed >= CALLBACK_START_MS) { deliverCallback(vm, target, replyTo, timedOut = false, token, guard, dispatch); return }
+            if (settledFor != null && settledFor >= CALLBACK_GRACE_MS) {
+                deliverCallback(vm, target, replyTo, timedOut = false, token, gen, guard, dispatch)
+                return
             }
-            if (elapsed >= CALLBACK_TIMEOUT_MS) { deliverCallback(vm, target, replyTo, timedOut = true, token, guard, dispatch); return }
+            // fast-finished turn before first poll: settle only once the dispatched turn's assistant reply is observed
+            if (!sawTurn && elapsed >= CALLBACK_GRACE_MS) {
+                val conv = vm.allConversations.value.firstOrNull { it.id == target } ?: created[target]
+                val agent = conv?.agent ?: JarvisDriver.agentOf(target)
+                val history = liveMessages(vm, target)?.takeUnless { agent == AgentKind.AGY }?.takeIf { it.isNotEmpty() }
+                    ?: runCatching { if (conv != null) chatMessagesFor(vm, conv) else JarvisController.readChat(target) }
+                        .getOrDefault(emptyList())
+                val turnMessages = dispatch.boundary.execution(history.filter { resolveId(it.conversationId) == target })
+                if (turnMessages.any { it.role == MessageRole.ASSISTANT }) {
+                    deliverCallback(vm, target, replyTo, timedOut = false, token, gen, guard, dispatch)
+                    return
+                }
+            }
+            if (elapsed >= CALLBACK_TIMEOUT_MS) {
+                deliverCallback(vm, target, replyTo, timedOut = true, token, gen, guard, dispatch)
+                return
+            }
             delay(CALLBACK_POLL_MS)
         }
     }
@@ -2183,11 +2273,12 @@ object ChatMcp {
 
     /** Sends one compact callback prompt into [replyTo], unless that would answer a callback with a callback. */
     private suspend fun deliverCallback(
-        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard, dispatch: WatchedDispatch
+        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, timedOut: Boolean, token: Long, gen: Long,
+        guard: CallbackGuard, dispatch: WatchedDispatch, waitingNotice: Boolean = false
     ) {
         val deliveryId = Any()
         try {
-            attemptDelivery(vm, rawTarget, rawReplyTo, timedOut, token, guard, dispatch, deliveryId)
+            attemptDelivery(vm, rawTarget, rawReplyTo, timedOut, token, gen, guard, dispatch, deliveryId, waitingNotice)
         } finally {
             pending.update { it - deliveryId }
         }
@@ -2195,53 +2286,52 @@ object ChatMcp {
 
     private suspend fun attemptDelivery(
         vm: ChatViewModel, rawTarget: String, rawReplyTo: String, timedOut: Boolean,
-        token: Long, guard: CallbackGuard, dispatch: WatchedDispatch, deliveryId: Any
+        token: Long, gen: Long, guard: CallbackGuard, dispatch: WatchedDispatch, deliveryId: Any,
+        waitingNotice: Boolean = false
     ) {
-        var retries = 0
-        var waitedForIdle = false
-        while (retries++ < 8) {
+        val deliveryDeadline = System.currentTimeMillis() + CALLBACK_TIMEOUT_MS
+        var retryBackoffMs = 2_000L
+        while (System.currentTimeMillis() < deliveryDeadline) {
             // resolve the pair and its guard together: a remap cannot split them
             val start = synchronized(aliasLock) {
                 val target = resolveIdLocked(rawTarget)
                 val replyTo = resolveIdLocked(rawReplyTo)
                 val key = "$target->$replyTo"
-                if (watches[key] != token) return
+                if (watches[key] != token || currentTargetGenerationLocked(rawTarget) != gen) return
                 Delivery(target, replyTo, callbackGuards[key] ?: guard)
             }
-            val prompt = callbackPrompt(vm, start.target, start.replyTo, timedOut, dispatch)
+            val prompt = callbackPrompt(vm, start.target, start.replyTo, timedOut, dispatch, waitingNotice)
             // take the canonical guard first, then validate the pair and check delivery rules in one aliasLock section
             val outcome = start.guard.lock.withLock {
-                deliverCallbackLocked(rawTarget, rawReplyTo, start, token, prompt)
+                deliverCallbackLocked(rawTarget, rawReplyTo, start, token, gen, prompt)
             }
             when (outcome) {
                 DeliveryOutcome.SENT -> return
                 // the pair moved while the prompt was generated or the guard was awaited: regenerate for the new one
                 DeliveryOutcome.MOVED -> continue
                 DeliveryOutcome.STOP -> return
-                DeliveryOutcome.BUSY -> pending.update {
-                    it + (deliveryId to PendingCallback(start.replyTo, prompt.title))
+                DeliveryOutcome.BUSY -> {
+                    pending.update { it + (deliveryId to PendingCallback(start.replyTo, prompt.title)) }
+                    // replyTo may be mid-turn with no queue: wait for it to go idle (no lock held), re-resolving every poll
+                    while (System.currentTimeMillis() < deliveryDeadline) {
+                        val replyTo = synchronized(aliasLock) {
+                            val target = resolveIdLocked(rawTarget)
+                            val reply = resolveIdLocked(rawReplyTo)
+                            if (watches["$target->$reply"] != token || currentTargetGenerationLocked(rawTarget) != gen) return
+                            reply
+                        }
+                        if (!JarvisDriver.isBusy(replyTo)) break
+                        delay(2_000)
+                    }
+                    delay(retryBackoffMs.coerceAtMost(10_000L))
+                    retryBackoffMs = (retryBackoffMs * 2).coerceAtMost(10_000L)
+                }
+                DeliveryOutcome.RETRY -> {
+                    pending.update { it + (deliveryId to PendingCallback(start.replyTo, prompt.title)) }
+                    delay(retryBackoffMs)
+                    retryBackoffMs = (retryBackoffMs * 2).coerceAtMost(15_000L)
                 }
             }
-            if (waitedForIdle) return
-            waitedForIdle = true
-            // replyTo may be mid-turn with no queue: wait for it to go idle (no lock held), re-resolving every poll
-            val deadline = System.currentTimeMillis() + 60_000
-            while (System.currentTimeMillis() < deadline) {
-                val replyTo = synchronized(aliasLock) {
-                    val target = resolveIdLocked(rawTarget)
-                    val reply = resolveIdLocked(rawReplyTo)
-                    if (watches["$target->$reply"] != token) return
-                    reply
-                }
-                if (!JarvisDriver.isBusy(replyTo)) break
-                delay(2_000)
-            }
-            // still busy (or no longer ours): no second send
-            if (synchronized(aliasLock) {
-                    val target = resolveIdLocked(rawTarget)
-                    val reply = resolveIdLocked(rawReplyTo)
-                    watches["$target->$reply"] != token || JarvisDriver.isBusy(reply)
-                }) return
         }
     }
 
@@ -2259,7 +2349,10 @@ object ChatMcp {
         return match?.displayName?.takeIf { it.isNotBlank() } ?: trimmed
     }
 
-    private suspend fun callbackPrompt(vm: ChatViewModel, rawTarget: String, replyTo: String, timedOut: Boolean, dispatch: WatchedDispatch): CallbackPrompt {
+    private suspend fun callbackPrompt(
+        vm: ChatViewModel, rawTarget: String, replyTo: String, timedOut: Boolean, dispatch: WatchedDispatch,
+        waitingNotice: Boolean = false
+    ): CallbackPrompt {
         val target = resolveId(rawTarget)
         val state = stateOf(vm, target)
         val conv = vm.allConversations.value.firstOrNull { it.id == target } ?: created[target]
@@ -2276,22 +2369,33 @@ object ChatMcp {
         val rawModel = replyMessage?.tokenUsage?.model?.takeIf { it.isNotBlank() } ?: replyMessage?.modelId
         val model = rawModel?.let { resolveCallbackModel(vm, agent, it) }
         val waiting = waitingJson(vm, target)
-        // the same settle/waiting state is not reported twice: status, waits, reply and the turn that produced them
-        val identity = buildString {
-            append(if (timedOut) "timeout" else "settled")
-            append('|').append(state.optString("state"))
-            append('|').append(state.optInt("waiting_approval"))
-            append('|').append(state.optInt("waiting_question"))
-            append('|').append(waiting)
-            append('|').append(reply)
-            append('|').append(dispatch.metadata.optString("event"))
-            append('|').append(messages.size)
-            append('|').append(lastAssistant?.id.orEmpty())
+        val phase = when {
+            timedOut -> "timeout"
+            waitingNotice -> "waiting"
+            else -> "settled"
         }
+        // the same settle/waiting state is not reported twice: status, waits, reply and the turn that produced them
+        val identity = callbackIdentity(
+            phase = phase,
+            target = target,
+            state = state.optString("state"),
+            waitingApproval = state.optInt("waiting_approval"),
+            waitingQuestion = state.optInt("waiting_question"),
+            waiting = waiting.toString(),
+            reply = reply,
+            messageCount = messages.size,
+            lastAssistantId = lastAssistant?.id.orEmpty(),
+            promptSeq = dispatch.metadata.optString("prompt_seq"),
+            doneSeq = dispatch.metadata.optString("done_seq")
+        )
         val text = buildString {
             append(senderTag(agent, target))
             append(" [callback] ")
-            append(if (timedOut) "still busy after ${callbackCap()}: " else "settled: ")
+            append(when {
+                timedOut -> "still busy after ${callbackCap()}: "
+                waitingNotice -> "waiting for input: "
+                else -> "settled: "
+            })
             append(title)
             append("\nchat: ").append(target)
             append("\nstatus: ").append(state.optString("state"))
@@ -2412,11 +2516,11 @@ object ChatMcp {
         return s.substring(start)
     }
 
-    private enum class DeliveryOutcome { SENT, MOVED, STOP, BUSY }
+    private enum class DeliveryOutcome { SENT, MOVED, STOP, BUSY, RETRY }
 
     /** One send under the pair's lock; validates pair/guard and delivery rules in a single [aliasLock] section. */
     private suspend fun deliverCallbackLocked(
-        rawTarget: String, rawReplyTo: String, expected: Delivery, token: Long, prompt: CallbackPrompt
+        rawTarget: String, rawReplyTo: String, expected: Delivery, token: Long, gen: Long, prompt: CallbackPrompt
     ): DeliveryOutcome {
         val now = System.currentTimeMillis()
         // pair/guard validation, delivery lookup, pruning and the loop check are one critical section with migration
@@ -2426,8 +2530,10 @@ object ChatMcp {
             val liveReplyTo = resolveIdLocked(rawReplyTo)
             val key = "$liveTarget->$liveReplyTo"
             val canonicalGuard = callbackGuards[key]
-            // a newer watch for the same pair replaced this one: it reports, not both
-            if (watches[key] != token) return@synchronized DeliveryOutcome.STOP
+            // a newer watch for the same pair or a newer prompt/stop on the target obsoleted this watch
+            if (watches[key] != token || currentTargetGenerationLocked(rawTarget) != gen) {
+                return@synchronized DeliveryOutcome.STOP
+            }
             // the pair or its canonical guard moved while prompt was built or lock was awaited: regenerate prompt
             if (liveTarget != expected.target || liveReplyTo != expected.replyTo ||
                 (canonicalGuard != null && canonicalGuard !== expected.guard)
@@ -2449,7 +2555,22 @@ object ChatMcp {
             null
         }
         if (preflight != null) return preflight
-        if (!JarvisDriver.send(sendTo!!, prompt.text).isSuccess) return DeliveryOutcome.BUSY
+        val valid: () -> Boolean = {
+            synchronized(aliasLock) {
+                val liveTarget = resolveIdLocked(rawTarget)
+                val liveReplyTo = resolveIdLocked(rawReplyTo)
+                val key = "$liveTarget->$liveReplyTo"
+                watches[key] == token && currentTargetGenerationLocked(rawTarget) == gen
+            }
+        }
+        val sent = JarvisDriver.send(sendTo!!, prompt.text, attachments = emptyList(), callbackValid = valid)
+        val failure = sent.exceptionOrNull()
+        if (failure != null) {
+            if (!valid()) return DeliveryOutcome.STOP
+            val agyBusy = failure is IllegalStateException && JarvisDriver.agentOf(sendTo!!) == AgentKind.AGY &&
+                (failure.receiverBusy(sendTo!!) || failure.message == "AGY is busy. Wait for the turn to finish.")
+            return if (failure is JarvisDriver.ReceiverBusy || agyBusy) DeliveryOutcome.BUSY else DeliveryOutcome.RETRY
+        }
         synchronized(aliasLock) {
             val liveTarget = resolveIdLocked(rawTarget)
             val liveReplyTo = resolveIdLocked(rawReplyTo)
