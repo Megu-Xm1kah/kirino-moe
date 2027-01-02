@@ -228,3 +228,95 @@ func TestOpenCodeDBPathAndXDG(t *testing.T) {
 		t.Fatalf("XDG mcpTools = %+v", got)
 	}
 }
+
+func TestFilterOpenCodeToolsByPermissions(t *testing.T) {
+	tools := []openCodeMcpTool{
+		{Name: "fetch_content"},
+		{Name: "search"},
+		{Name: "run_agent"},
+	}
+	rules := []openCodePermissionRule{
+		{Action: "tinyfish_*", Resource: "*", Effect: "deny"},
+		{Action: "tinyfish_search", Resource: "*", Effect: "allow"},
+		{Action: "tinyfish_fetch_content", Resource: "*", Effect: "allow"},
+	}
+	got := filterOpenCodeToolsByPermissions("tinyfish", tools, rules)
+	if len(got) != 2 || got[0].Name != "fetch_content" || got[1].Name != "search" {
+		t.Fatalf("filtered tinyfish tools = %+v", got)
+	}
+}
+
+func TestOpenCodeActionNormalizationAndWildcard(t *testing.T) {
+	if got := normalizeOpenCodeMcpSegment("context 7") + "_" + normalizeOpenCodeMcpSegment("resolve.library/id"); got != "context_7_resolve_library_id" {
+		t.Fatalf("normalized action = %q", got)
+	}
+	if !wildcardMatch("mcp-atlassian_*", normalizeOpenCodeMcpSegment("mcp-atlassian")+"_"+normalizeOpenCodeMcpSegment("get_issue")) {
+		t.Fatalf("hyphenated wildcard did not match")
+	}
+	if !wildcardMatch("srv_foo?bar", "srv_fooxbar") || wildcardMatch("srv_foo?bar", "srv_foobar") {
+		t.Fatalf("? wildcard matching failed")
+	}
+}
+
+func TestOpenCodeOfflineFallbackJSONCAndMergeOrder(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
+	home := t.TempDir()
+	m := NewManager(home, home, "")
+	jsoncPath := filepath.Join(home, ".config", "opencode", "opencode.jsonc")
+	if err := os.MkdirAll(filepath.Dir(jsoncPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	srv := json.RawMessage(`{"type":"remote","url":"https://example.com/mcp"}`)
+	jsonc := `{
+		// user comment
+		"mcp": {
+			"servers": {
+				"tinyfish": ` + string(srv) + `,
+			},
+		},
+		"permissions": [
+			{"action": "tinyfish_*", "resource": "*", "effect": "deny"},
+			{"action": "tinyfish_search", "resource": "*", "effect": "allow"},
+		],
+	}`
+	if err := os.WriteFile(jsoncPath, []byte(jsonc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(m.configPath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `{"permissions":[{"action":"tinyfish_search","resource":"*","effect":"deny"},{"action":"tinyfish_fetch_content","resource":"*","effect":"allow"}]}`
+	if err := os.WriteFile(m.configPath(), []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := openCodeMcpToolsKey(srv)
+	createOpenCodeToolsDB(t, home, key, `{"tools":[{"name":"search"},{"name":"fetch_content"},{"name":"other"}]}`)
+
+	got := m.mcpTools()
+	if len(got["tinyfish"]) != 1 || got["tinyfish"][0].Name != "fetch_content" {
+		t.Fatalf("merged offline mcpTools = %+v", got)
+	}
+}
+
+func TestOpenCodeMcpToolsExcludesTurnedOffServers(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "")
+	home := t.TempDir()
+	m := NewManager(home, home, "")
+	srv := json.RawMessage(`{"type":"remote","url":"https://example.com/mcp"}`)
+	if err := os.MkdirAll(filepath.Dir(m.configPath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `{"mcp":{"servers":{"demo":` + string(srv) + `}}}`
+	if err := os.WriteFile(m.configPath(), []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.setTurnedOff(t.Context(), "mcp", "demo", true); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := openCodeMcpToolsKey(srv)
+	createOpenCodeToolsDB(t, home, key, `{"tools":[{"name":"ping"}]}`)
+
+	if got := m.mcpTools(); len(got) != 0 {
+		t.Fatalf("turnedOff server should be excluded, got %+v", got)
+	}
+}
