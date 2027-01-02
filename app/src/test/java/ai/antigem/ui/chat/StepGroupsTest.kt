@@ -183,7 +183,7 @@ class StepGroupsTest {
 
     @Test fun onlyProseBetweenGroupsJoinsTheRail() {
         val prose = MarkdownBlock.Paragraph("Checking the result")
-        val divider = MarkdownBlock.AgentError(title = "Note")
+        val divider = MarkdownBlock.HorizontalRule
         val input = listOf(row(0, prose), row(1), row(2, prose), row(3, divider), row(4, prose), row(5), row(6, prose))
         val feed = StepGroups.apply(input, true, 1, setOf("steps_${input[1].key}"), emptyList())
         assertEquals(listOf(null, false, false, false, false, null),

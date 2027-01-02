@@ -154,7 +154,7 @@ class AcpTranscriptTest {
         val transcript = AcpTranscript("chat-mcp")
         val page = decodeAcpPage(
             """{"success":true,"next":1,"reset":true,"events":[
-                {"seq":1,"update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","kind":"execute",
+                {"seq":1,"kind":"update","data":{"sessionUpdate":"tool_call_update","toolCallId":"t1","kind":"execute",
                  "title":"MCP Tool fetch_content","status":"completed",
                  "rawInput":{"url":"https://antigravity.google/terms"},
                  "rawOutput":"\"file:///tmp/mcp_tool_output.txt\"",
