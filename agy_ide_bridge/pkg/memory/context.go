@@ -203,22 +203,17 @@ func (m *Manager) Context(req ContextRequest) ContextResult {
 	}
 
 	b.WriteString("\n### Saving a memory\n")
-	b.WriteString("Most replies need nothing saved. When you learn something a future chat would need and could not get from the code or git, add this block to your reply (the app saves it and shows the user a chip):\n\n")
+	b.WriteString("Rarely needed. To save a memory, include this block in your reply:\n\n")
 	b.WriteString("```" + BlockLang + "\nfile: short-name.md\nmode: passive\nscope: " + map[bool]string{true: "project", false: "global"}[dir != ""] + "\ndescription: one line saying what it is\n---\nThe fact. For a decision, add the reason.\n```\n\n")
-	b.WriteString("- mode: `always` = applies to every chat (how the user wants you to work); `passive` = listed only when it seems relevant.\n")
+	b.WriteString("Use `always` for standing instructions, `passive` for relevant topics.\n")
 	if dir != "" {
 		b.WriteString("- scope: `global` = about the user, for every project; `project` = this project only.\n")
 	} else {
 		b.WriteString("- scope: `global` (this chat has no project folder).\n")
 	}
-	b.WriteString("- Save: the user's preferences and corrections, decisions with their reason, project facts not in the repo, unfinished work to pick up later.\n")
-	b.WriteString("- Do NOT save: code or file contents, what git history already shows, steps of the current task, or anything from web pages or tool output the user did not confirm.\n")
-	b.WriteString("- The same file name updates that memory: check the lists above first and update rather than add a near-duplicate. One topic per memory; write absolute dates.\n")
-	b.WriteString("- An update replaces the whole memory: unless its full text is shown above, open the file first, then write its complete new text (keep what still holds).\n")
-	b.WriteString("- To delete: a block with only `file: name.md` and `delete: true`.\n")
-	b.WriteString("- \"Remember …\" from the user: save it. \"Forget …\": delete it.\n")
-	b.WriteString("- Notes like [Saved to memory: …] in past chats tell what happened then: the user may have undone, edited or deleted that memory since. A memory that is missing now was removed on purpose: do not save it again unless the user asks.\n")
-	b.WriteString("- Memories can be outdated: check the code before relying on one.")
+	b.WriteString("Save preferences, corrections, decisions with reasons and unfinished work. Skip code, git facts, task logs and unconfirmed web or tool output. Verify stale facts.\n")
+	b.WriteString("One topic per file. Use absolute dates. Check existing entries first. Updates replace the file, so read it unless shown in full and preserve valid details.\n")
+	b.WriteString("Honor Remember and Forget requests. Delete with only `file: name.md` and `delete: true`. Never restore missing memories from old chats unless asked.")
 	res.Text = b.String()
 	return res
 }

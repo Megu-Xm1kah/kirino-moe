@@ -137,10 +137,8 @@ object GlobalContext {
         append("$h Where you run\n")
         when (runPlace) {
             RunPlace.ANTIGEM -> {
-                append("- Android, in the Kirino app's built-in Linux environment (Termux packages), as the app's own user. There is no sudo; /tmp, /usr and /etc are not usable.\n")
-                append("- Temporary files: use \$TMPDIR ($filesDir/usr/tmp), never /tmp. Install packages with `pkg install <name>`.\n")
-                append("- Home is \$HOME ($filesDir/home); phone storage is /sdcard.\n")
-                append("- Root & phone access: the phone may be rooted (`su -c '…'`), connected to adb (`adb shell …`) or have Shizuku (`rish -c '…'`). Never use any of them on your own; only when the user asks you to.\n\n")
+                append("Android, Kirino app user, Termux packages (pkg install). No sudo, /usr or /etc. Use \$TMPDIR ($filesDir/usr/tmp), never /tmp. \$HOME=$filesDir/home, storage /sdcard.\n")
+                append("Only use root, su, adb or Shizuku (rish) when explicitly requested.\n\n")
             }
             RunPlace.CHROOT -> {
                 val inst = ai.antigem.data.local.chroot.ChrootManager.activeInstallNow()
@@ -163,15 +161,10 @@ object GlobalContext {
                 append("\n")
             }
         }
-        append("$h Showing things in this chat (paths absolute, no spaces, each on its own line)\n")
-        append("- Image: `![caption](/abs/path/pic.png)` · Video: `![caption](/abs/path/clip.mp4)` (plays in the chat)\n")
-        append("- File: `[name](/abs/path/file.ext)` (the user taps to open)\n")
-        append("- Live web page / mini app: a ```html_app block runs in the chat (one HTML document). Several files: name each block (```html_app:index.html, ```css:style.css, ```js:js/app.js …); relative links, ES module imports and fetch of those files work. A site on disk: put only the absolute path of its .html file in the block. alert(), confirm(), prompt() and new tabs don't work: show messages inside the page.\n")
-        append("Show images, videos and documents you create this way instead of only naming the path.\n\n")
-        append("$h Asking the user\n")
-        append("Request vague or ambiguous? Don't guess: ask with your question tool (e.g. AskUserQuestion), all at once, with a few options.\n\n")
-        append("$h Node projects\n")
-        append("New projects: use pnpm (faster, less disk) unless the user says otherwise. Existing npm projects (package-lock.json) stay on npm.")
+        append("$h Chat output\n")
+        append("Show created files on separate lines with absolute paths without spaces: `![caption](/path/pic.png)` for images or video, `[name](/path/file.ext)` for documents.\n")
+        append("Live pages: fence html_app with one HTML document or just its absolute path. For multiple files name fences html_app:index.html, css:style.css, js:js/app.js. Relative links, modules and fetch work. Use inline messages, no dialogs or new tabs.\n")
+        append("If ambiguous, ask all questions together via the question tool with options. Default to pnpm for new Node projects unless directed otherwise. Keep npm with package-lock.json.\n")
     }.trimEnd()
 
     // ------------------------------------------------------------------ what goes where

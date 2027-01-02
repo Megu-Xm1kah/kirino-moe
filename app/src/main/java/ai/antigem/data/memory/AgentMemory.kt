@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.update
  *   history file.
  */
 object AgentMemory {
-    const val DEFAULT_LIST_LIMIT = 10
+    const val DEFAULT_LIST_LIMIT = 5
     const val MAX_LIST_LIMIT = 30
     private const val MAX_RESEND = 600
 
