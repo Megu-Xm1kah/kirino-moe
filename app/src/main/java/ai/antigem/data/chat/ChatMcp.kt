@@ -2322,6 +2322,9 @@ object ChatMcp {
                             .append(" ").append(request.title.ifBlank { request.tool }.take(200))
                         if (reply.isNotBlank()) append("\nlatest reply: ").append(replyPreview(reply))
                         append("\nDetails: chat_status with id ").append(target)
+                        if (reply.length > CALLBACK_REPLY_CHARS) {
+                            append("; chat_messages with id ").append(target).append(" for the full reply")
+                        }
                         append("; continue: chat_prompt with id ").append(target).append(".")
                     }
                     currentCoroutineContext().ensureActive()

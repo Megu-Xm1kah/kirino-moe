@@ -70,6 +70,7 @@ private const val DETAILS_PREFIX = "Details: chat_status with id "
 private const val DETAILS_CONTINUE = "; continue: chat_prompt with id "
 private const val REPLY_PREFIX = "latest reply: "
 private const val WORKER_PREFIX = "worker: "
+private val OMISSION_MARKER = Regex("\n\\[… \\d+ chars omitted; call chat_messages for the full reply …]\n")
 
 private fun JsonObject.workerField(key: String): String? =
     (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
@@ -177,7 +178,7 @@ internal fun parseAgentPrompt(content: String, strictCallback: Boolean = false):
         latestReply = latestReply,
         waiting = waiting,
         callbackChatId = if (strictCallback) chatId else null,
-        replyTruncated = truncated,
+        replyTruncated = truncated || (strictCallback && OMISSION_MARKER.containsMatchIn(latestReply)),
         errorKind = errorKind,
         workerModel = worker?.workerField("model"),
         configuredEffort = worker?.workerField("configured_effort"),
