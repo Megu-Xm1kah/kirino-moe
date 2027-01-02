@@ -35,10 +35,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
@@ -49,8 +46,6 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
-import ai.antigem.ui.drawer.FocusMenu as DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -243,7 +238,6 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
     val mode by backend.permissionMode.collectAsState()
     val notice by backend.notice.collectAsState()
     val plan by backend.planMode.collectAsState()
-    val lastPlan by backend.lastPlan.collectAsState()
     val running by backend.isStreaming.collectAsState()
     val currentChat by backend.currentConversation.collectAsState()
     val selectedModel by backend.selectedModelId.collectAsState()
@@ -258,11 +252,8 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
     val canChangeHistory = !running && messages.isNotEmpty()
     var effortSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
-    var reviewSheet by remember { mutableStateOf(false) }
     var contextDialog by remember(currentChat?.id) { mutableStateOf(false) }
     var confirmCompact by remember(currentChat?.id) { mutableStateOf(false) }
-    var limitsDialog by remember { mutableStateOf(false) }
-    var showMore by remember(currentChat?.id) { mutableStateOf(false) }
     // 4dp like the Claude and Antigravity rows: the input area keeps its height when switching agents
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
         notice?.let {
@@ -286,20 +277,6 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (contextFirst) usageChip()
-            if (plan && lastPlan != null && !running) ControlChip(
-                text = L.codex.chatUi.implementPlan,
-                icon = Icons.Outlined.PlayArrow,
-                color = windowColors.success,
-                highlighted = true,
-                onClick = { backend.implementPlan() }
-            )
-            ControlChip(
-                text = if (plan) L.codex.chatUi.planMode else L.codex.chatUi.plan,
-                icon = Icons.Outlined.Lightbulb,
-                color = windowColors.accentTeal,
-                highlighted = plan,
-                onClick = { backend.setPlanMode(!plan) }
-            )
             ControlChip(
                 text = codexModeLabel(mode),
                 icon = codexModeIcon(mode),
@@ -315,38 +292,7 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                 onClick = { effortSheet = true }
             )
             if (!contextFirst) usageChip()
-            ControlChip(
-                text = L.codex.chatUi.limits,
-                icon = Icons.Outlined.Info,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                onClick = { limitsDialog = true }
-            )
-            if (!running) ControlChip(
-                text = L.codex.chatUi.review,
-                icon = Icons.Outlined.Search,
-                color = CodexAccent,
-                highlighted = false,
-                onClick = { reviewSheet = true }
-            )
             ai.antigem.ui.chat.PromptsChip()
-            Box {
-                ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
-                DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                    DropdownMenuItem(
-                        text = { Text(L.drawer.chatHistoryDrawer.forkConversation) },
-                        enabled = canChangeHistory,
-                        onClick = {
-                            showMore = false
-                            currentChat?.id?.let(backend::forkConversation)
-                        }
-                    )
-                    if (!showContext) DropdownMenuItem(
-                        text = { Text(L.chat.agyChatControls.compactNow) },
-                        enabled = canChangeHistory,
-                        onClick = { showMore = false; confirmCompact = true }
-                    )
-                }
-            }
         }
     }
     if (contextDialog) CodexContextDialog(
@@ -369,8 +315,6 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
         },
         dismissButton = { TextButton(onClick = { confirmCompact = false }) { Text(L.common.cancel) } }
     )
-    if (limitsDialog) CodexChatLimitsDialog(backend) { limitsDialog = false }
-    if (reviewSheet) CodexReviewDialog(backend, onClose = { reviewSheet = false })
     if (effortSheet) {
         ai.antigem.ui.claude.ClaudePickerSheet(L.common.reasoning, L.codex.chatUi.howLongCodexThinksBeforeAnswering, { effortSheet = false }, agent = AgentKind.CODEX) {
             efforts.forEach { e ->
@@ -395,6 +339,9 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
     CodexProviderSwitchDialog(backend)
     if (modeSheet) {
         ai.antigem.ui.claude.ClaudePickerSheet(L.common.approvals, L.codex.chatUi.whatCodexAsksBeforeDoing, { modeSheet = false }, agent = AgentKind.CODEX) {
+            if (plan) TextButton(onClick = { backend.setPlanMode(false); modeSheet = false }) {
+                Text("Exit plan mode")
+            }
             CodexPreferences.MODES.forEach { m ->
                 ai.antigem.ui.claude.PickerOption(
                     title = codexModeLabel(m),
