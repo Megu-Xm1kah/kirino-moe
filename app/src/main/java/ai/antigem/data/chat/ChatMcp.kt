@@ -2569,11 +2569,11 @@ object ChatMcp {
             }
         }
         if (!valid()) return DeliveryOutcome.STOP
-        val sent = JarvisDriver.send(sendTo!!, prompt.text, attachments = emptyList())
+        val sent = JarvisDriver.send(sendTo!!, prompt.text, attachments = emptyList(), callbackValid = valid)
         val failure = sent.exceptionOrNull()
         if (failure != null) {
             if (!valid()) return DeliveryOutcome.STOP
-            val busy = JarvisDriver.isBusy(sendTo!!) ||
+            val busy = failure is JarvisDriver.ReceiverBusy || JarvisDriver.isBusy(sendTo!!) ||
                 (failure.message?.contains("busy", ignoreCase = true) == true)
             return if (busy) DeliveryOutcome.BUSY else DeliveryOutcome.RETRY
         }

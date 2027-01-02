@@ -56,6 +56,8 @@ object JarvisDriver {
         else -> JarvisController.agentOfChat(id)
     }
 
+    internal class ReceiverBusy : IllegalStateException("Callback receiver is busy")
+
     private fun onScreen(id: String) = vm.currentConversation.value?.id == id
 
     /** The chat is working on a turn right now. */
@@ -176,6 +178,7 @@ object JarvisDriver {
         id: String,
         text: String,
         attachments: List<ChatAttachment>? = null,
+        callbackValid: (() -> Boolean)? = null,
         beforeSend: (suspend (AgentChatBackend) -> Unit)? = null
     ): Result<Unit> = runCatching {
         val agent = agentOf(id)
@@ -184,7 +187,13 @@ object JarvisDriver {
         val screenFree = onScreen(id) && vm.currentConversation.value?.agent == agent &&
             (explicit || vm.attachments.value.isEmpty())
         // the same delivery for every backend: an explicit send brings its own list, the old one takes the input box's
+        fun checkCallback() {
+            if (callbackValid == null) return
+            check(callbackValid())
+            if (isBusy(id)) throw ReceiverBusy()
+        }
         val deliver: (AgentChatBackend) -> Unit = { b ->
+            checkCallback()
             val prompt = if (b is OpenCodeChatBackend && b.agent.value == "notools") text else identified(id, text)
             if (explicit) {
                 // a refused send is a failure, never a silent success: chat_prompt must not report sent: true
@@ -230,6 +239,7 @@ object JarvisDriver {
                 deliver(b)
             }
             AgentKind.AGY -> if (screenFree) deliver(vm.agyBackend) else {
+                checkCallback()
                 val enum = AgyHubClient.resolveModelEnum(vm.agyBackend.modelOfChat(id))
                 val prompt = identified(id, text)
                 if (explicit) hub.sendUserPrompt(id, prompt, enum, media = vm.agyBackend.mediaFor(atts)).getOrThrow()
