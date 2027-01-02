@@ -1,17 +1,13 @@
 package ai.antigem.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.SouthWest
-import androidx.compose.runtime.key
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +29,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +37,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,11 +49,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -63,11 +63,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.QueuedMessage
 import ai.antigem.i18n.L
-import ai.antigem.data.chat.ChatMcp
-import androidx.compose.ui.graphics.luminance
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.antigem.theme.LocalWindowColors
-// Only genuine callback envelopes belong on the callback tab.
+import ai.antigem.theme.LocalWorkspacePaused
+import ai.antigem.ui.chat.LocalStudioReadOnly
+import ai.antigem.ui.drawer.panelOptions
 
 internal fun queuedCallback(msg: QueuedMessage): AgentPromptView? {
     if (msg.attachmentCount != 0) return null
@@ -86,6 +85,7 @@ private val WHITESPACE_RUN = Regex("\\s+")
 
 private fun formatQueuedDisplay(msg: QueuedMessage): QueuedDisplay {
     val callback = queuedCallback(msg)
+        ?: if (msg.attachmentCount == 0) parseAgentPrompt(msg.text)?.takeIf { it.isCallback } else null
     if (callback != null) {
         val rawModel = callback.workerModel?.takeIf { !it.startsWith("MODEL_", ignoreCase = true) }
         val formatted = rawModel?.let { formatCallbackModel(it, callback.configuredEffort) }
@@ -128,103 +128,201 @@ private fun formatQueuedDisplay(msg: QueuedMessage): QueuedDisplay {
     )
 }
 
-internal data class QueueSelection(
-    val receiver: String,
-    val showCallbacks: Boolean = false,
-    val expanded: Boolean = false
-) {
-    fun reconcile(target: String, aliases: Map<String, String>, messages: Int, callbacks: Int): QueueSelection {
-        // ChatMcp compresses alias chains. Re-resolve the previous ID after promotion too.
-        val sameChat = (aliases[receiver] ?: receiver) == target
-        return QueueSelection(
-            receiver = target,
-            showCallbacks = callbacks > 0 && (messages == 0 || (sameChat && showCallbacks)),
-            expanded = sameChat && expanded && (messages > 0 || callbacks > 0)
-        )
-    }
-}
-
+/**
+ * Compact collapsible dock for messages sent while the agent is working, waiting to be delivered
+ * (above the input box). Offers "Send now" (interrupts current work) and "Delete" when allowed.
+ */
 @Composable
 fun QueuedMessagesCard(
-    receiver: String,
     messages: List<QueuedMessage>,
     onSendNow: (String) -> Unit,
     onDelete: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val aliases by ChatMcp.workerAliases.collectAsStateWithLifecycle()
-    val target = aliases[receiver] ?: receiver
-    val pending = if (receiver.isBlank() || receiver == "new") emptyList() else {
-        val all by ChatMcp.pendingCallbacks.collectAsStateWithLifecycle()
-        all.values.filter { (aliases[it.receiver] ?: it.receiver) == target }
-    }
-    if (messages.isEmpty() && pending.isEmpty()) return
-
-    val (callbacks, regular) = remember(messages) {
-        messages.map { it to formatQueuedDisplay(it) }.partition { it.second.isCallback }
-    }
-    val callbackCount = callbacks.size + pending.size
-    var previous by remember { mutableStateOf(QueueSelection(target)) }
-    val selection = previous.reconcile(target, aliases, regular.size, callbackCount)
-    if (selection != previous) SideEffect { previous = selection }
-    val showCallbacks = selection.showCallbacks
-    val expanded = selection.expanded
-    val talkBack = rememberTalkBackOn()
+    val talkBackOn = rememberTalkBackOn()
     val colors = MaterialTheme.colorScheme
-    val dark = colors.surface.luminance() < .5f
-    val violet = if (dark) Color(0xFFC4ACFF) else Color(0xFF6336AB)
-    val cyan = if (dark) Color(0xFF49DDF5) else Color(0xFF006577)
-    val action = if (expanded) L.common.collapse else L.common.expand
-    val state = if (expanded) L.components.a11y.expanded else L.components.a11y.collapsed
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = colors.onSurface.copy(alpha = .04f).compositeOver(colors.background),
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .55f))
+    val windowColors = LocalWindowColors.current
+    val motionEnabled = !panelOptions().eco &&
+        !rememberReducedMotion() &&
+        !LocalWorkspacePaused.current &&
+        !LocalStudioReadOnly.current
+
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(messages.isEmpty()) {
+        if (messages.isEmpty()) expanded = false
+    }
+
+    val displays = remember(messages) { messages.map { it to formatQueuedDisplay(it) } }
+    var renderedDisplays by remember { mutableStateOf(displays) }
+    SideEffect {
+        if (displays.isNotEmpty()) renderedDisplays = displays
+    }
+    val visibleDisplays = if (displays.isNotEmpty()) displays else renderedDisplays
+    val safeSendNow: (String) -> Unit = { id -> if (messages.any { it.id == id }) onSendNow(id) }
+    val safeDelete: (String) -> Unit = { id -> if (messages.any { it.id == id }) onDelete(id) }
+    val enterTransition = if (motionEnabled) fadeIn() + expandVertically() else EnterTransition.None
+    val exitTransition = if (motionEnabled) fadeOut() + shrinkVertically() else ExitTransition.None
+    val chevronRotation = if (motionEnabled) {
+        animateFloatAsState(
+            targetValue = if (expanded) 180f else 0f,
+            label = "queuedDockChevron"
+        ).value
+    } else if (expanded) {
+        180f
+    } else {
+        0f
+    }
+
+    val dockSurface = colors.onSurface.copy(alpha = 0.04f).compositeOver(colors.background)
+    val dockBorder = colors.outlineVariant.copy(alpha = 0.55f)
+
+    AnimatedVisibility(
+        visible = messages.isNotEmpty(),
+        enter = enterTransition,
+        exit = exitTransition,
+        modifier = modifier
     ) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).selectableGroup()) {
-                    QueueTab(Modifier.weight(1f), L.components.queuedMessagesCard.messages,
-                        regular.size, Icons.Rounded.Forum, violet, expanded && !showCallbacks) {
-                        previous = selection.copy(showCallbacks = false, expanded = true)
-                    }
-                    QueueTab(Modifier.weight(1f), L.components.queuedMessagesCard.callbacks,
-                        callbackCount, Icons.Rounded.SouthWest, cyan, expanded && showCallbacks) {
-                        previous = selection.copy(showCallbacks = true, expanded = true)
-                    }
-                }
-                Box(
-                    Modifier.a11yMinTouchTarget(talkBack).size(40.dp)
-                        .clickable(role = Role.Button) { previous = selection.copy(expanded = !expanded) }
-                        .semantics { stateDescription = state },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.KeyboardArrowDown, action,
-                        Modifier.size(20.dp).graphicsLayer { rotationZ = if (expanded) 0f else 180f })
-                }
-            }
-            if (expanded) key(showCallbacks) {
-                val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                val compact = keyboard || LocalConfiguration.current.screenHeightDp < 500
-                val rows = if (showCallbacks) callbacks else regular
-                Column(Modifier.fillMaxWidth().heightIn(max = if (compact) 76.dp else 148.dp)
-                    .verticalScroll(rememberScrollState())) {
-                    rows.forEachIndexed { index, (msg, display) ->
-                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = .45f))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (!showCallbacks) Text((index + 1).toString(),
-                                Modifier.padding(start = 12.dp), color = violet, fontSize = 12.sp)
-                            QueuedRow(msg, display, if (compact) 1 else 2, talkBack, onSendNow, onDelete)
+        if (visibleDisplays.isEmpty()) return@AnimatedVisibility
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = dockSurface,
+            border = BorderStroke(0.75.dp, dockBorder)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (visibleDisplays.size == 1 && !expanded) {
+                    val (firstMsg, firstDisplay) = visibleDisplays.first()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 36.dp)
+                            .padding(start = 10.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 30.dp)
+                                .a11yMinTouchTarget(talkBackOn)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = L.common.expand
+                                ) { expanded = true }
+                                .semantics {
+                                    heading()
+                                    liveRegion = LiveRegionMode.Polite
+                                    stateDescription = L.components.a11y.collapsed
+                                }
+                                .padding(end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = L.components.queuedMessagesCard.n1QueuedMessage,
+                                tint = windowColors.textSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            QueuedPreviewLabel(
+                                display = firstDisplay,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
+                        QueuedItemActions(
+                            msg = firstMsg,
+                            label = firstDisplay.singleLine,
+                            talkBackOn = talkBackOn,
+                            onSendNow = safeSendNow,
+                            onDelete = safeDelete
+                        )
                     }
-                    if (showCallbacks && pending.isNotEmpty()) {
-                        HorizontalDivider(color = cyan.copy(alpha = .25f))
-                        Text(L.components.queuedMessagesCard.callbacksPending(pending.size),
-                            Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = cyan, fontSize = 12.sp)
-                        pending.forEach { row ->
-                            Text(row.title, Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 36.dp)
+                            .a11yMinTouchTarget(talkBackOn)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = if (expanded) L.common.collapse else L.common.expand
+                            ) { expanded = !expanded }
+                            .semantics {
+                                stateDescription = if (expanded) {
+                                    L.components.a11y.expanded
+                                } else {
+                                    L.components.a11y.collapsed
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = windowColors.textSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        QueuedCountPill(count = visibleDisplays.size)
+                        if (!expanded) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "·",
+                                fontSize = 12.sp,
+                                color = windowColors.textSecondary
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            QueuedPreviewLabel(
+                                display = visibleDisplays.first().second,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = windowColors.textSecondary,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer { rotationZ = chevronRotation }
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = enterTransition,
+                    exit = exitTransition
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = colors.outlineVariant.copy(alpha = 0.45f)
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 148.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 2.dp)
+                        ) {
+                            val itemMaxLines = if (visibleDisplays.size == 1) 3 else 1
+                            visibleDisplays.forEach { (msg, display) ->
+                                QueuedRow(
+                                    msg = msg,
+                                    display = display,
+                                    maxLines = itemMaxLines,
+                                    talkBackOn = talkBackOn,
+                                    onSendNow = safeSendNow,
+                                    onDelete = safeDelete
+                                )
+                            }
                         }
                     }
                 }
@@ -234,30 +332,30 @@ fun QueuedMessagesCard(
 }
 
 @Composable
-private fun QueueTab(
-    modifier: Modifier,
-    label: String,
-    count: Int,
-    icon: ImageVector,
-    accent: Color,
-    selected: Boolean,
-    onSelect: () -> Unit
-) {
-    val enabled = count > 0
-    Column(modifier.alpha(if (enabled) 1f else .45f)
-        .selectable(selected, enabled = enabled, role = Role.Tab, onClick = onSelect)
-        .a11yMinTouchTarget(rememberTalkBackOn()),
-        verticalArrangement = Arrangement.Center
+private fun QueuedCountPill(count: Int) {
+    val colors = MaterialTheme.colorScheme
+    val countLabel = if (count == 1) {
+        L.components.queuedMessagesCard.n1QueuedMessage
+    } else {
+        L.components.queuedMessagesCard.messagescountQueuedMessages(count)
+    }
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = colors.onSurface.copy(alpha = 0.08f)
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
-            Icon(icon, null, Modifier.size(16.dp), tint = accent)
-            Text(label, Modifier.weight(1f, fill = false), fontSize = 12.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(count.toString(), color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.fillMaxWidth().height(2.dp).background(if (selected) accent else Color.Transparent))
+        Text(
+            text = countLabel,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.onSurface,
+            maxLines = 1,
+            modifier = Modifier
+                .padding(horizontal = 6.dp, vertical = 1.dp)
+                .semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                }
+        )
     }
 }
 

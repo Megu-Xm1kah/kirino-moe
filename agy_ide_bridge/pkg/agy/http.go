@@ -12,6 +12,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -24,18 +25,14 @@ import (
 const opTimeout = 2 * time.Minute
 
 // maxBodyBytes caps a /api/agy request body.
-const maxBodyBytes = 24 << 20
+const maxBodyBytes = 1 << 20
 
 // ServeHTTP serves /api/agy and /api/agy/*.
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/agy")
 	switch {
-	case path == "/cli" || strings.HasPrefix(path, "/cli/"):
-		m.cli(w, r, path)
 	case path == "/status" && r.Method == http.MethodGet:
 		m.handleStatus(w)
-	case path == "/permissions" && r.Method == http.MethodPost:
-		m.handlePermissions(w, r)
 	case path == "/start" && r.Method == http.MethodPost:
 		ctx, cancel := context.WithTimeout(r.Context(), opTimeout)
 		defer cancel()
@@ -71,45 +68,23 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) handleStatus(w http.ResponseWriter) {
-	var digest string
-	bin, verifyErr := m.resolveBinary(&digest)
-	installed := verifyErr == nil
-	problem := ""
-	if verifyErr != nil {
-		problem = verifyErr.Error()
-	}
+	installed := m.Installed()
 	version := ""
 	if installed {
-		version = m.versionFor(bin, digest)
+		version = m.Version()
 	}
 	m.mu.Lock()
-	running := m.starting == nil && m.proc != nil && m.proc.alive()
+	running := m.proc != nil && m.proc.alive()
 	stopped := m.stopped
 	m.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"success":   true,
-		"installed": installed, "verified": installed, "error": problem,
-		"running":         running,
-		"stopped":         stopped,
-		"skipPermissions": m.SkipPermissions(),
-		"version":         version,
-		"logs":            m.recentLogs(20),
+		"installed": installed,
+		"running":   running,
+		"stopped":   stopped,
+		"version":   version,
+		"logs":      m.recentLogs(20),
 	})
-}
-
-func (m *Manager) handlePermissions(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		SkipPermissions *bool `json:"skipPermissions"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	if body.SkipPermissions == nil {
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": "skipPermissions is required"})
-		return
-	}
-	m.SetSkipPermissions(*body.SkipPermissions)
-	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "skipPermissions": m.SkipPermissions()})
 }
 
 // usageTimeout bounds one usage fetch: two short CLI calls.
@@ -144,11 +119,6 @@ type usageResponse struct {
 func (m *Manager) handleUsage(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), usageTimeout)
 	defer cancel()
-	if r.URL.Query().Get("force") == "true" {
-		m.usageMu.Lock()
-		m.usageAt = time.Time{}
-		m.usageMu.Unlock()
-	}
 	writeJSON(w, http.StatusOK, m.Usage(ctx))
 }
 
@@ -246,12 +216,16 @@ func parseUsageJSON(data []byte) (string, []usageGroup) {
 // runAgyCLI runs one agy CLI command, bounded by ctx; a variable so tests can
 // fake the CLI.
 var runAgyCLI = func(ctx context.Context, bin string, args ...string) (string, error) {
-	cmd := CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	procgroup.HideConsole(cmd)
-
-	var out strings.Builder
+	cmd.Stdin = nil
+	var out, errOut strings.Builder
 	cmd.Stdout = &out
+	cmd.Stderr = &errOut
 	if err := cmd.Run(); err != nil {
+		if line := cliProblemLine(out.String() + "\n" + errOut.String()); line != "" {
+			return "", fmt.Errorf("%s", line)
+		}
 		return "", fmt.Errorf("agy %s: %w", strings.Join(args, " "), err)
 	}
 	return out.String(), nil
@@ -397,8 +371,7 @@ func (m *Manager) handleSession(w http.ResponseWriter, r *http.Request, rest str
 			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
 			return
 		}
-		modes, mode := m.SessionModes(id)
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "status": st, "permissions": m.PendingPermissions(id), "modes": modes, "mode": mode})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "status": st, "permissions": m.PendingPermissions(id)})
 	case action == "fork" && r.Method == http.MethodPost:
 		fork, err := m.Fork(ctx, id)
 		if err != nil {
@@ -406,30 +379,19 @@ func (m *Manager) handleSession(w http.ResponseWriter, r *http.Request, rest str
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"success": true, "id": fork})
-	case action == "events" && r.Method == "GET":
-		m.eventsHTTP(ctx, w, r, id)
-	case action == "turns" && r.Method == "GET":
-		m.turnsHTTP(w, r, id)
-	case (action == "prompt" || action == "steer" || action == "turns/prompt") && r.Method == "POST":
-		var body promptBody
+	case action == "prompt" && r.Method == http.MethodPost:
+		var body struct {
+			Text string `json:"text"`
+		}
 		if !readJSON(w, r, &body) {
 			return
 		}
-		blocks, err := body.blocks()
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": err.Error()})
+		if strings.TrimSpace(body.Text) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "text is required"})
 			return
 		}
-		var receipt *turnReceipt
-		if action == "turns/prompt" {
-			receipt = &turnReceipt{ID: id, Scope: body.Scope, Ticket: body.Ticket}
-		}
-		if err := m.submitPrompt(ctx, id, body.Text, blocks, action == "steer", receipt); err != nil {
+		if err := m.Prompt(ctx, id, body.Text); err != nil {
 			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
-			return
-		}
-		if receipt != nil {
-			writeJSON(w, 200, map[string]any{"success": true, "turn": receipt})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
@@ -461,19 +423,6 @@ func (m *Manager) handleSession(w http.ResponseWriter, r *http.Request, rest str
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "result": res})
-	case action == "mode" && r.Method == http.MethodPost:
-		var body struct {
-			ModeID string `json:"modeId"`
-		}
-		if !readJSON(w, r, &body) {
-			return
-		}
-		mode, err := m.SetMode(ctx, id, body.ModeID)
-		if err != nil {
-			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "mode": mode})
 	case action == "permission" && r.Method == http.MethodPost:
 		var body struct {
 			Key      string `json:"key"`

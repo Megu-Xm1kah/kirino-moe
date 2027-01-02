@@ -32,7 +32,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
-import ai.antigem.data.agent.agy.quotaSummary
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,15 +45,8 @@ import ai.antigem.i18n.L
 
 data class PendingToolApproval(
     val toolCall: ai.antigem.domain.model.ToolCall,
-    val messageId: String,
-    val acp: ai.antigem.data.agent.agy.AgyRemotePermission? = null,
-    val boxScope: ai.antigem.data.agent.CloudBoxScope? = null,
-    val phoneGeneration: Long? = null
-) {
-    internal fun matchesAgy(id: String, remote: Boolean): Boolean =
-        acp != null && acp.key.isNotBlank() && acp.key == toolCall.id && id.isNotBlank() &&
-            acp.session_id == id && remote == (boxScope != null)
-}
+    val messageId: String
+)
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -73,16 +65,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         authPrefs = authPrefs,
         store = store,
         isNetworkConnectedProvider = { isNetworkConnected() },
-        onHubOnline = {},
+        onHubOnline = { loadMcpServers() },
         // long tool outputs as previews (read whole when a card is opened), as for the other agents below
         toolPreviews = true
     )
     /** MCP servers and agent plugins (their managers, state and actions). */
-    private val agyHubClient = AgyHubClient()
-    private val pluginsFacade = ai.antigem.ui.chat.state.PluginsFacade(viewModelScope, agyHubClient, store)
+    private val pluginsFacade = ai.antigem.ui.chat.state.PluginsFacade(viewModelScope, agyBackend.agyHubClient, store)
     /** Antigravity's security and project settings. */
-    private val securityFacade = ai.antigem.ui.chat.state.SecurityFacade(viewModelScope, agyHubClient, authPrefs, store)
-    private val agyBridgeService get() = ai.antigem.data.remote.AgyBridgeService.instance
+    private val securityFacade = ai.antigem.ui.chat.state.SecurityFacade(viewModelScope, agyBackend.agyHubClient, authPrefs, store)
+    private val agyHubClient get() = agyBackend.agyHubClient
+    private val agyBridgeService get() = agyBackend.agyBridgeService
 
     // ==================== AGENT ROUTING (Antigravity / Claude Code) ====================
 
@@ -255,18 +247,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     remoteCodexBackend, localBackend, dshBackend
                 ).flatMapTo(HashSet()) { backend -> backend.conversations.value.map { it.id } }
             },
-            boxIds = { remoteAgyBackend.boxChatIds.value },
-            pin = { chat, boxKey ->
+            pin = { chat ->
                 when (chat.agent) {
                     AgentKind.OPENCODE -> dshPrefs.addBoxOpenCodeId(chat.id)
                     AgentKind.CODEX -> dshPrefs.addBoxCodexId(chat.id)
-                    AgentKind.AGY -> remoteAgyBackend.pinBoxChat(chat.id, boxKey)
+                    AgentKind.AGY -> remoteAgyBackend.pinBoxChat(chat.id)
                     else -> {}
                 }
             },
             unpin = { id ->
                 dshPrefs.removeBoxOpenCodeId(id)
                 dshPrefs.removeBoxCodexId(id)
+                remoteAgyBackend.unpinBoxChat(id)
             }
         )
     }
@@ -280,8 +272,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** True when [conv] is a Box (remote host) chat. */
     fun isBoxConversation(conv: Conversation): Boolean = isBoxChatId(conv.id, conv.agent)
-
-    internal val agyWorkers by lazy { ai.antigem.data.agent.agy.AgyWorkers(this, viewModelScope) }
 
     /** A just-started chat nothing was sent in yet (its id is still the fresh one). */
     private fun isFreshChat(conv: Conversation?): Boolean =
@@ -522,10 +512,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (AgentKind.OPENCODE in agents) openCodeBackend.start() else { openCodeBackend.stop(); remoteOpenCodeBackend.stop() }
         if (AgentKind.CODEX in agents) codexBackend.start() else { codexBackend.stop(); remoteCodexBackend.stop() }
-        if (AgentKind.AGY in agents) agyBackend.start() else {
-            agyBackend.stop()
-            remoteAgyBackend.stop()
-        }
+        if (AgentKind.AGY !in agents) remoteAgyBackend.stop()
         if (AgentKind.LOCAL in agents) localBackend.start() else localBackend.stop()
         if (AgentKind.DSH in agents) dshBackend.start() else dshBackend.stop()
         val cur = store.currentConversation.value
@@ -697,22 +684,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val systemConnectionState = agyBackend.systemConnectionState
     val hubStatus = agyBackend.hubStatus
     val trajectoryEngine = agyBackend.trajectoryEngine
-    val speechManager = codexVoice
+    val speechManager = agyBackend.speechManager
     val hasReceivedInitialSync = agyBackend.hasReceivedInitialSync
     val isConversationsLoading = agyBackend.isConversationsLoading
     val pendingApprovals: StateFlow<List<PendingToolApproval>> =
-        combine(routedAgyPendingApprovals, store.currentConversation, activeRemoteTarget) { pending, chat, remote ->
-            if (chat?.agent != AgentKind.AGY || chat.readOnly) emptyList()
-            else pending.filter { it.matchesAgy(chat.id, remote) }
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    fun replyAgyOnce(request: PendingToolApproval, allow: Boolean) {
-        val chat = store.currentConversation.value ?: return
-        if (chat.agent != AgentKind.AGY || chat.readOnly || !request.matchesAgy(chat.id, activeRemoteTarget.value)) return
-        if (request.boxScope == null) agyBackend.replyOnce(request, allow)
-        else remoteAgyBackend.replyOnce(request, allow)
-    }
-
+        combine(routedAgyPendingApprovals, activeAgent) { pending, agent ->
+            // only Antigravity's own pending calls belong to an Antigravity chat; the other harnesses
+            // surface their permissions in their own panels (DeepSeek through their messages)
+            if (agent == AgentKind.AGY) pending else emptyList()
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, routedAgyPendingApprovals.value)
     val isStreaming = byAgent(routedAgyStreaming, claudeBackend.isStreaming, routedOpenCodeStreaming, routedCodexStreaming, localBackend.isStreaming, dshBackend.isStreaming)
     val availableModels = byAgent(routedAgyAvailableModels, claudeBackend.availableModels, routedOpenCodeAvailableModels, routedCodexAvailableModels, localBackend.availableModels, dshBackend.availableModels)
     val enabledModelIds = agyBackend.enabledModelIds
@@ -721,7 +701,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val agentModelId = byAgent(routedAgySelectedModelId, claudeBackend.selectedModelId, routedOpenCodeSelectedModelId, routedCodexSelectedModelId, localBackend.selectedModelId, dshBackend.selectedModelId)
     /** The active agent's chosen model; the open chat's own model when its backend lost the choice (after a restore). */
     val selectedModelId: StateFlow<String> = combine(agentModelId, store.currentConversation) { id, conv ->
-        if (conv?.agent == AgentKind.AGY) id else id.ifBlank { conv?.modelId.orEmpty() }
+        id.ifBlank { conv?.modelId.orEmpty() }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, agentModelId.value)
     val preferredModelName = agyBackend.preferredModelName
     /**
@@ -782,16 +762,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val codexQuotas = codexQuotasOf(codexBackend)
     private val remoteCodexQuotas = codexQuotasOf(remoteCodexBackend)
     private val routedCodexQuotas = routedFlow(codexQuotas, remoteCodexQuotas)
-    internal val boxAgyQuotas = combine(
-        remoteAgyBackend.availableModels, remoteAgyBackend.usage, remoteAgyBackend.contextAccount,
-        ai.antigem.domain.model.ModelGroupPrefs.overrides(ai.antigem.domain.model.QuotaAgent.AGY),
-        ai.antigem.domain.model.ModelGroupPrefs.pillWindow(ai.antigem.domain.model.QuotaAgent.AGY)
-    ) { models, usage, owner, overrides, pill ->
-        if (owner == null || usage == null || owner.first != remoteAgyBackend.modelOwner().first ||
-            !ai.antigem.data.agent.agy.agyUsageMatches(owner.second, usage.account)) emptyList()
-        else ai.antigem.data.agent.agy.agyModelQuotas(models, usage.quotaSummary(), overrides, pill)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val quotas = byAgent(routedFlow(agyBackend.quotas, boxAgyQuotas), claudeQuotas, routedOpenCodeQuotas, routedCodexQuotas, noQuotas, noQuotas)
+    val quotas = byAgent(agyBackend.quotas, claudeQuotas, routedOpenCodeQuotas, routedCodexQuotas, noQuotas, noQuotas)
     val quotaSummary = agyBackend.quotaSummary
     /** The open chat's agent is loading it (its own flag; the screen reads [isLoadingConversation], made with the messages). */
     private val agentLoading = byAgent(routedAgyLoading, claudeBackend.isLoadingConversation, routedOpenCodeLoading, routedCodexLoading, localBackend.isLoadingConversation, dshBackend.isLoadingConversation)
@@ -806,6 +777,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val isAuthBusy = agyBackend.isAuthBusy
     val authFeedbackMessage = agyBackend.authFeedbackMessage
     val pendingLoginUrl = agyBackend.pendingLoginUrl
+    fun clearPendingLoginUrl() = agyBackend.clearPendingLoginUrl()
+    val agyLoginIssue = agyBackend.agyLoginIssue
+    fun clearAgyLoginIssue() = agyBackend.clearAgyLoginIssue()
     fun onDrawerOpened() = agyBackend.onDrawerOpened()
     fun cancelAgyLogin() = agyBackend.cancelAgyLogin()
     fun checkAgyAuthStatus(userInitiated: Boolean = false) = agyBackend.checkAgyAuthStatus(userInitiated)
@@ -1197,7 +1171,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         else agyBackend.startPersistentStream(conversationId)
     }
     fun deleteConversation(id: String) {
-        if (!remoteAgyBackend.isBoxChat(id) && agyBackend.isSavedHistory(id)) return
         when (agentOf(id)) {
             AgentKind.CLAUDE -> claudeBackend.deleteConversation(id)
             // the Box pin is dropped by the remote backend only after the remote delete succeeds
@@ -1840,7 +1813,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             listedConversations.collect { listed ->
                 // Claude lists a temporary local row for an empty chat: only a session on disk evicts its draft
                 val confirmed = listed.filter(::isConfirmedListed)
-                confirmed.forEach { if (it.agent == AgentKind.AGY) agyWorkers.recover(it.id) }
                 ai.antigem.data.chat.PendingChatDrafts.prune(confirmed.mapTo(HashSet()) { it.id })
             }
         }
@@ -1963,7 +1935,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val artifacts: StateFlow<List<ArtifactSnapshot>> = combine(
         agyBackend.artifacts, activeAgent, messages
     ) { agyArtifacts, agent, msgs ->
-        if (agent == AgentKind.AGY && agyArtifacts.isNotEmpty()) agyArtifacts else artifactsOf(msgs)
+        if (agent == AgentKind.AGY) agyArtifacts else artifactsOf(msgs)
     }.flowOn(Dispatchers.IO)
         // every streamed token re-emits the messages: the drawer is the only reader, so it must not rescan
         // attachments while it is closed
@@ -2557,6 +2529,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (job != null) job.invokeOnCompletion { delete() } else delete()
             return
         }
+        if (target.path.isNotBlank() && !target.path.startsWith("content://") && !target.path.startsWith("/data/")) {
+            viewModelScope.launch(Dispatchers.IO) {
+                agyHubClient.deleteMediaArtifact(target.path)
+            }
+        }
     }
 
     private val _isDevModeEnabled = MutableStateFlow(false)
@@ -2714,6 +2691,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setThemeMode(mode: String) = appearanceFacade.setThemeMode(mode)
+
+    /** Remote hub sign-in: hands the pasted localhost redirect address to the server (see AgyBridgeService.forwardLoginCallback). */
+    fun forwardLoginCallback(url: String, onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val result = ai.antigem.data.remote.AgyBridgeService.instance.forwardLoginCallback(url)
+            if (result.isSuccess) agyBackend.onLoginCallbackForwarded()
+            onResult(result)
+        }
+    }
 
     fun saveServerUrls(hubUrl: String, bridgeUrl: String) {
         viewModelScope.launch {
@@ -2901,7 +2887,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        if (AgentKind.AGY in enabledAgents.value) agyBackend.start()
+        agyBackend.start()
         if (isClaudeEnabled) claudeBackend.start()
         if (isOpenCodeEnabled) openCodeBackend.start()
         if (isCodexEnabled) codexBackend.start()
@@ -2994,6 +2980,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
+            authPrefs.userEmail.collect { _userEmail.value = it }
+        }
+
+        viewModelScope.launch {
             authPrefs.projectId.collect { it?.let { p -> _projectId.value = p } }
         }
 
@@ -3065,6 +3055,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logout() {
         logoutFromAgyHub()
+        viewModelScope.launch {
+            authPrefs.clearAuth()
+        }
+        _userEmail.value = null
+        _projectId.value = "rising-fact-p41fc"
+        _tier.value = "pro"
+        agyBackend.resetQuotaState()
     }
 
 

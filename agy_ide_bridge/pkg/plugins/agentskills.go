@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gemini-server/pkg/agy"
 	"io"
 	"net/http"
 	"os"
@@ -204,8 +203,7 @@ func (a *AgentSkills) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 		defer cancel()
-		cmd := agy.CommandContext(ctx, a.agyBin(), args...)
-
+		cmd := exec.CommandContext(ctx, a.agyBin(), args...)
 		cmd.Dir = a.home
 		out, err := cmd.Output()
 		output := strings.TrimSpace(string(out))
@@ -764,9 +762,9 @@ func (a *AgentSkills) setAgyPluginEnabled(name string, enabled bool) (string, er
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		cmd := agy.CommandContext(ctx, bin, "plugin", verb, name)
+		cmd := exec.CommandContext(ctx, bin, "plugin", verb, name)
 		cmd.Dir = a.home
-
+		cmd.Env = os.Environ()
 		out, err := cmd.CombinedOutput()
 		text := strings.TrimSpace(string(out))
 		if err != nil {
@@ -1484,9 +1482,9 @@ func (a *AgentSkills) installAgyPlugin(source string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	cmd := agy.CommandContext(ctx, bin, "plugin", "install", folder)
+	cmd := exec.CommandContext(ctx, bin, "plugin", "install", folder)
 	cmd.Dir = a.home
-
+	cmd.Env = os.Environ()
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
 	if err != nil {

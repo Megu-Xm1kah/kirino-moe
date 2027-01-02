@@ -119,9 +119,21 @@ fun ThinkingAccordion(
                     hasUserManuallyToggled = true
                     isExpanded = !isExpanded
                 }
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                // the row says Expanded / Collapsed
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .size(15.dp)
+                    .rotate(rotation)
+            )
+
+            Spacer(modifier = Modifier.width(4.dp))
+
             Box(
                 modifier = Modifier
                     .size(20.dp)
@@ -147,51 +159,39 @@ fun ThinkingAccordion(
             if (isStreaming) {
                 Text(
                     text = L.components.thinkingAccordion.thinking,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = windowColors.primary,
-                    modifier = Modifier.weight(1f)
+                    color = windowColors.primary
                 )
-            } else if (!isExpanded && previewText.isNotBlank()) {
-                Text(
-                    text = previewText,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (durationMs != null && durationMs > 0) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = formatDuration(durationMs),
-                        fontSize = 10.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    )
-                }
             } else {
                 val title = if (durationMs != null && durationMs > 0) L.components.thinkingAccordion.thoughtForFormatduration(formatDuration(durationMs)) else L.components.thinkingAccordion.thinkingProcess
                 Text(
                     text = title,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                    modifier = Modifier.weight(1f)
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
                 )
+
+                if (!isExpanded && previewText.isNotBlank()) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "·",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                        // a separator, not read
+                        modifier = Modifier.clearAndSetSemantics { }
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = previewText,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
             }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                // the row says Expanded / Collapsed
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .size(16.dp)
-                    .rotate(rotation)
-            )
         }
 
         // Clean borderless expandable content with subtle left accent line

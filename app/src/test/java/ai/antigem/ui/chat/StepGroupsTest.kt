@@ -155,14 +155,14 @@ class StepGroupsTest {
         assertEquals(input.map { it.key }, open.drop(1).map { it.key })
     }
 
-    @Test fun noticesFoldIntoOneRunAndPreserveExpandedOrder() {
+    @Test fun noticesPreserveOneRunAndExpandedOrder() {
         val first = (0..32).map { row(it, MarkdownBlock.AgentTool(ToolCall(command = "a"))) }
         val last = (35..100).map { row(it, MarkdownBlock.AgentTool(ToolCall(command = "b"))).copy(messageId = "b") }
         val input = first + row(33, notice) + row(34, named) + last
         val closed = StepGroups.apply(input, true, 99, emptySet(), emptyList())
         val group = closed.filterIsInstance<StepGroup>().single()
-        assertEquals(101, summarize(group.steps).tools)
-        assertEquals(emptyList<ChatFeedItem>(), closed.drop(1))
+        assertEquals(99, summarize(group.steps).tools)
+        assertEquals(input.slice(33..34), closed.drop(1))
         val open = StepGroups.apply(input, true, 99, setOf(group.key), emptyList())
         assertEquals(input.map { it.key }, open.drop(1).map { it.key })
     }
@@ -183,8 +183,7 @@ class StepGroupsTest {
 
     @Test fun onlyProseBetweenGroupsJoinsTheRail() {
         val prose = MarkdownBlock.Paragraph("Checking the result")
-        val divider = MarkdownBlock.HorizontalRule
-        val input = listOf(row(0, prose), row(1), row(2, prose), row(3, divider), row(4, prose), row(5), row(6, prose))
+        val input = listOf(row(0, prose), row(1), row(2, prose), row(3, notice), row(4, prose), row(5), row(6, prose))
         val feed = StepGroups.apply(input, true, 1, setOf("steps_${input[1].key}"), emptyList())
         assertEquals(listOf(null, false, false, false, false, null),
             feed.filterIsInstance<AssistantBlock>().map { it.timelineEnd })
@@ -222,8 +221,7 @@ class StepGroupsTest {
                 id = "callback", conversationId = "timeline", role = MessageRole.USER,
                 content = if (valid) body else body.replace("chat: $id", "chat: other123")
             )
-            val note = MarkdownBlock.Paragraph("Note")
-            val input = listOf(row(0), row(1, note), ChatFeedItem.User(message), row(2, note), row(3))
+            val input = listOf(row(0), row(1, notice), ChatFeedItem.User(message), row(2, named), row(3))
             val feed = StepGroups.apply(input, true, 1, setOf("steps_${row(0).key}"), listOf(message))
             val callback = feed.filterIsInstance<ChatFeedItem.User>().single()
             assertEquals(valid, callback.connectedAbove)
@@ -248,7 +246,7 @@ class StepGroupsTest {
 
     @Test fun disabledAndBelowThresholdRowsStayUntouched() {
         assertEquals(rows, StepGroups.apply(rows, false, 1, emptySet(), emptyList()))
-        assertEquals(rows, StepGroups.apply(rows, true, 6, emptySet(), emptyList()))
+        assertEquals(rows, StepGroups.apply(rows, true, 3, emptySet(), emptyList()))
     }
 
     @Test fun standaloneGrepNoMatchDoesNotCountAsFailedInSummaryOrLabel() {

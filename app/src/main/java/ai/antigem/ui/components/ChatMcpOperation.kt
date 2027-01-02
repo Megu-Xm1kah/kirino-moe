@@ -51,15 +51,8 @@ internal fun chatMcpAction(call: ToolCall): ChatMcpAction? {
         name.startsWith("mcp__kirino__") -> name.removePrefix("mcp__kirino__")
         name.startsWith("mcp_kirino_") -> name.removePrefix("mcp_kirino_")
         name.startsWith("kirino_") -> name.removePrefix("kirino_")
-        name.equals("execute", ignoreCase = true) -> {
-            val calls = extractExecuteToolCalls(call.command, call.output)
-            val single = calls.singleOrNull() ?: return null
-            if (single.startsWith("kirino.")) single.removePrefix("kirino.")
-            else if (single.startsWith("kirino_")) single.removePrefix("kirino_")
-            else return null
-        }
         call.toolType == ToolType.MCP && name in setOf("call_mcp_tool", "mcp_tool", "mcp") -> {
-            val header = call.command.take(96).substringBefore('(').substringBefore('\n')
+            val header = call.command.take(96).substringBefore('(')
             when {
                 header.startsWith("kirino / ") -> header.removePrefix("kirino / ")
                 header.startsWith("kirino · ") -> header.removePrefix("kirino · ")

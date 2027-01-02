@@ -758,7 +758,7 @@ fun BrowserScreen(
                                 val wv = sessionManager.ensureWebViewAttached(container.context, tab, isDarkTheme)
                                 // Reading Compose state here schedules another update for a
                                 // replacement container when the capture releases the view.
-                                if (tab.captureOwnsView) return@AndroidView
+                                if (tab.captureOwnsView && !tabOnScreen) return@AndroidView
                                 if (wv.parent != container) {
                                     (wv.parent as? ViewGroup)?.removeView(wv)
                                     container.removeAllViews()

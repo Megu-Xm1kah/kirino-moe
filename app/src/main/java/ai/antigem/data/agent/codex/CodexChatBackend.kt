@@ -31,7 +31,6 @@ import ai.antigem.data.preferences.contextRevision
 import ai.antigem.data.preferences.contextTarget
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
-import ai.antigem.domain.model.McpToolInfo
 import ai.antigem.domain.model.ModelFamily
 import ai.antigem.domain.model.QueuedMessage
 import ai.antigem.domain.model.ToolCall
@@ -1991,27 +1990,7 @@ class CodexChatBackend(
     // ------------------------------------------------------------------ MCP servers (Codex's config.toml)
 
     /** One MCP server of Codex's config, with its live state (null until a chat connected it). */
-    data class McpServer(
-        val name: String,
-        val config: JsonObject,
-        val status: String?,
-        val error: String?,
-        val tools: List<McpToolInfo> = emptyList()
-    ) {
-        val toolCount: Int get() = tools.size
-    }
-
-    private fun codexMcpTools(o: JsonObject?): List<McpToolInfo> {
-        val map = o ?: return emptyList()
-        return map.entries.mapNotNull { (key, value) ->
-            val tool = value.obj() ?: return@mapNotNull null
-            val name = tool.str("name")?.trim()?.takeIf { it.isNotEmpty() }
-                ?: key.trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            val schemaElement = tool["inputSchema"]
-            val schema = if (schemaElement == null || schemaElement is JsonNull) "{}" else schemaElement.toString()
-            McpToolInfo(name = name, description = tool.str("description").orEmpty(), inputSchema = schema)
-        }.sortedBy { it.name }.distinctBy { it.name }
-    }
+    data class McpServer(val name: String, val config: JsonObject, val status: String?, val error: String?, val toolCount: Int)
 
     /** The MCP servers in Codex's config (`mcp_servers`), with their state. */
     suspend fun mcpList(): Result<List<McpServer>> = runCatching {
@@ -2029,7 +2008,7 @@ class CodexChatBackend(
                 status = if (config.bool("enabled") == false) "disabled"
                     else st.str("runtimeStatus") ?: if (st != null && st.str("toolsError") == null) "connected" else if (st?.str("toolsError") != null) "failed" else null,
                 error = st.str("toolsError"),
-                tools = codexMcpTools(st?.o("tools"))
+                toolCount = st.o("tools")?.size ?: 0
             )
         }
     }

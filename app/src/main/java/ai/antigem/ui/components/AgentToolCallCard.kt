@@ -130,7 +130,7 @@ fun AgentToolCallCard(
     val project = LocalChatWorkspace.current
     val metadata = rememberToolRow(toolCall, project)
     var selectedDiff by remember(toolCall) { mutableStateOf<ToolFileDiff?>(null) }
-    val flat = LocalFlatToolRow.current && toolCall.linkedConversationId == null &&
+    val flat = LocalFlatToolRow.current && toolCall.linkedConversationId == null && !isSystemNotice &&
         metadata.outcome != ToolRowOutcome.WAITING
     val shownPath = remember(toolCall.filePath, project) {
         toolCall.filePath?.takeIf { isViewFile || isEditFile || isListDir || isGrep || isFind }?.let { splitPath(shortPath(it, project)) }
@@ -197,16 +197,12 @@ fun AgentToolCallCard(
     val chatDetail = when {
         toolCall.isChangeSummary() -> toolCall.filePath.orEmpty()
         isBash && !isPendingApproval -> remember(toolCall.command) { shellCardLabel(toolCall.command) }
-        chatAction != null -> {
-            if (isPendingApproval || isTerminated || isRejected || isFailed) chatLabel.orEmpty()
-            else {
-                val result = remember(toolCall.output, toolCall.status, toolCall.exitCode) { chatMcpResult(toolCall) }
-                val detail = chatMcpDetail(chatAction, result)
-                if (detail.isNotEmpty()) "${chatLabel.orEmpty()} · $detail" else chatLabel.orEmpty().ifEmpty { "Kirino" }
-            }
+        chatAction == null -> toolCall.command
+        isPendingApproval || isTerminated || isRejected || isFailed -> chatLabel.orEmpty()
+        else -> {
+            val result = remember(toolCall.output, toolCall.status, toolCall.exitCode) { chatMcpResult(toolCall) }
+            chatMcpDetail(chatAction, result).ifEmpty { "Kirino" }
         }
-        isMcp && !isPendingApproval -> remember(toolCall.name, toolCall.command, toolCall.output) { mcpCardLabel(toolCall) }
-        else -> toolCall.command
     }
     val actionPrefix = toolCallActionPrefix(
         toolCall = toolCall,
@@ -278,51 +274,49 @@ fun AgentToolCallCard(
                 else -> Icons.Default.Terminal
             }
 
-            // Tool / State Icon (20dp slot aligned with ThinkingAccordion)
-            Box(modifier = Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                if (isPendingApproval) {
-                    Icon(
-                        imageVector = Icons.Default.HourglassEmpty,
-                        contentDescription = L.components.agentToolCallCard.pendingApproval,
-                        tint = windowColors.warning,
-                        modifier = Modifier.size(14.dp)
-                    )
-                } else if (isRunning) {
-                    Icon(
-                        imageVector = toolIcon,
-                        contentDescription = L.common.running,
-                        tint = windowColors.primary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                } else if (isSuccess || noMatches) {
-                    Icon(
-                        imageVector = toolIcon,
-                        contentDescription = null,
-                        tint = if (noMatches) MaterialTheme.colorScheme.onSurfaceVariant else windowColors.success,
-                        modifier = Modifier.size(14.dp)
-                    )
-                } else if (isTerminated) {
-                    Icon(
-                        imageVector = Icons.Default.Cancel,
-                        contentDescription = L.components.agentToolCallCard.terminated,
-                        tint = windowColors.danger,
-                        modifier = Modifier.size(14.dp)
-                    )
-                } else if (isRejected) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = L.components.agentToolCallCard.rejected2,
-                        tint = Color.Gray,
-                        modifier = Modifier.size(14.dp)
-                    )
-                } else if (isFailed) {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = L.common.failed,
-                        tint = Color.Red,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
+            // Tool / State Icon
+            if (isPendingApproval) {
+                Icon(
+                    imageVector = Icons.Default.HourglassEmpty,
+                    contentDescription = L.components.agentToolCallCard.pendingApproval,
+                    tint = windowColors.warning,
+                    modifier = Modifier.size(14.dp)
+                )
+            } else if (isRunning) {
+                Icon(
+                    imageVector = toolIcon,
+                    contentDescription = L.common.running,
+                    tint = windowColors.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+            } else if (isSuccess || noMatches) {
+                Icon(
+                    imageVector = toolIcon,
+                    contentDescription = null,
+                    tint = if (noMatches) MaterialTheme.colorScheme.onSurfaceVariant else windowColors.success,
+                    modifier = Modifier.size(14.dp)
+                )
+            } else if (isTerminated) {
+                Icon(
+                    imageVector = Icons.Default.Cancel,
+                    contentDescription = L.components.agentToolCallCard.terminated,
+                    tint = windowColors.danger,
+                    modifier = Modifier.size(14.dp)
+                )
+            } else if (isRejected) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = L.components.agentToolCallCard.rejected2,
+                    tint = Color.Gray,
+                    modifier = Modifier.size(14.dp)
+                )
+            } else if (isFailed) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = L.common.failed,
+                    tint = Color.Red,
+                    modifier = Modifier.size(14.dp)
+                )
             }
 
             Spacer(modifier = Modifier.width(6.dp))
@@ -337,10 +331,10 @@ fun AgentToolCallCard(
             val rich = stats != null || range != null || isFailed || isPendingApproval || noMatches
             val (primary, secondary) = toolHeaderLines(target, actionPrefix, actionColor, rich, stats, range)
             val compact = flat && metadata.outcome == ToolRowOutcome.SUCCESS && target.isNotBlank() &&
-                (isBash || isMcp || isSystemNotice || chatAction != null || isEditFile || isViewFile || isListDir) && range == null
+                (isBash || isEditFile || isViewFile || isListDir) && range == null
             if (compact) {
                 Text(target, Modifier.weight(1f).semantics { contentDescription = "$actionPrefix $target" },
-                    fontSize = 12.sp, fontFamily = if (chatAction != null || isSystemNotice) FontFamily.Default else FontFamily.Monospace,
+                    fontSize = 12.sp, fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (stats != null) Text(stats, Modifier.padding(start = 6.dp), fontSize = 11.sp, maxLines = 1)
             } else Column(Modifier.weight(1f)) {
@@ -720,14 +714,8 @@ fun AgentToolCallCard(
                             }
                         }
 
-                        // a file card or offloaded MCP output: straight to the file
-                        val offloadedPath = remember(toolCall.output, isMcp, isImageOutput) {
-                            if (isMcp && !isImageOutput) {
-                                val trimmed = toolCall.output.trim().removeSurrounding("\"")
-                                if (trimmed.startsWith("file://") && '\n' !in trimmed) trimmed.removePrefix("file://") else null
-                            } else null
-                        }
-                        val openPath = toolCall.filePath?.takeIf { it.isNotBlank() && (isViewFile || isEditFile) } ?: offloadedPath
+                        // a file card: straight to the file
+                        val openPath = toolCall.filePath?.takeIf { it.isNotBlank() && (isViewFile || isEditFile) }
                         if (openPath != null) {
                             val fileLinks = LocalFileLinkHandler.current
                             IconButton(
@@ -784,36 +772,10 @@ fun AgentToolCallCard(
                     }
 
                     // the text under the pictures: none when it only says a picture was read; a web page without its
-                    // blank space; an offloaded local MCP output file gets a lazy 4 KB preview when expanded.
-                    val offloadedFilePath = remember(toolCall.output, isMcp, isImageOutput) {
-                        if (isMcp && !isImageOutput) {
-                            val trimmed = toolCall.output.trim().removeSurrounding("\"")
-                            if (trimmed.startsWith("file://") && '\n' !in trimmed) trimmed.removePrefix("file://") else null
-                        } else null
-                    }
-                    val offloadedPreview by produceState<String?>(null, offloadedFilePath, isExpanded) {
-                        value = if (isExpanded && offloadedFilePath != null) {
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                runCatching {
-                                    val f = java.io.File(offloadedFilePath)
-                                    if (!f.isFile || !f.canRead()) null
-                                    else {
-                                        val buf = ByteArray(4096)
-                                        val n = f.inputStream().use { it.read(buf) }
-                                        if (n <= 0) null
-                                        else {
-                                            val text = String(buf, 0, n, Charsets.UTF_8)
-                                            if (f.length() > n) "$text\n… (${f.length() / 1024} KB saved to ${f.name})" else text
-                                        }
-                                    }
-                                }.getOrNull()
-                            }
-                        } else null
-                    }
-                    val shownText = remember(toolCall.output, shownImages, isReader, offloadedPreview) {
+                    // blank space. Made here, in the opened card only: a closed card scrolled past does no work on it
+                    val shownText = remember(toolCall.output, shownImages, isReader) {
                         when {
                             shownImages.isNotEmpty() && isImageFiller(toolCall.output) -> ""
-                            !offloadedPreview.isNullOrBlank() -> offloadedPreview!!
                             isReader -> tidyPageText(toolCall.output)
                             else -> toolCall.output
                         }

@@ -37,11 +37,6 @@ fun RawPayloadDialog(
     val windowColors = LocalWindowColors.current
     var wrapLines by remember { mutableStateOf(true) }
 
-    val isAcp = remember(payloadJson) {
-        payloadJson.trimStart().startsWith("[") && runCatching {
-            JSONArray(payloadJson).optJSONObject(0)?.has("sessionUpdate") == true
-        }.getOrDefault(false)
-    }
     val prettyJson = remember(payloadJson) {
         try {
             val trimmed = payloadJson.trim()
@@ -93,7 +88,7 @@ fun RawPayloadDialog(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (isAcp) L.components.rawPayload.rawAcpEvents else L.components.rawPayload.rawRequestPayload,
+                            text = L.components.rawPayload.rawRequestPayload,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
@@ -125,7 +120,7 @@ fun RawPayloadDialog(
 
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = if (isAcp) L.components.rawPayload.acpEventsDescription else L.components.rawPayload.formattedJsonPayloadTransmittedToGoogle,
+                    text = L.components.rawPayload.formattedJsonPayloadTransmittedToGoogle,
                     fontSize = 11.5.sp,
                     color = Color.White.copy(alpha = 0.6f)
                 )

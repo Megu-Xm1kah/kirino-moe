@@ -251,7 +251,7 @@ fun MessageBubble(
                                 add(CustomAccessibilityAction(L.components.messageBubble.retryPrompt) { onRetry(message); true })
                                 val payload = message.rawContent ?: message.rawPayload
                                 if (!payload.isNullOrBlank()) {
-                                    add(CustomAccessibilityAction(if (message.id.startsWith("agy-")) L.components.rawPayload.rawAcpEvents else L.components.messageBubble.viewRawRequestPayload) { onViewRawPayload?.invoke(payload); true })
+                                    add(CustomAccessibilityAction(L.components.messageBubble.viewRawRequestPayload) { onViewRawPayload?.invoke(payload); true })
                                 }
                             }
                         }
@@ -356,7 +356,7 @@ fun MessageBubble(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.DataObject,
-                                    contentDescription = if (message.id.startsWith("agy-")) L.components.rawPayload.rawAcpEvents else L.components.messageBubble.viewRawRequestPayload,
+                                    contentDescription = L.components.messageBubble.viewRawRequestPayload,
                                     tint = windowColors.accentTeal,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -455,7 +455,7 @@ fun MessageBubble(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.DataObject,
-                                            contentDescription = if (message.id.startsWith("agy-")) L.components.rawPayload.rawAcpEvents else L.components.messageBubble.viewRawRequestPayload,
+                                            contentDescription = L.components.messageBubble.viewRawRequestPayload,
                                             tint = windowColors.accentTeal,
                                             modifier = Modifier.size(16.dp)
                                         )
@@ -567,7 +567,7 @@ fun UserMessageBubble(
                         }
                         val payload = message.rawContent ?: message.rawPayload
                         if (isDevModeEnabled && !payload.isNullOrBlank()) {
-                            add(CustomAccessibilityAction(if (message.id.startsWith("agy-")) L.components.rawPayload.rawAcpEvents else L.components.messageBubble.viewRawRequestPayload) { onViewRawPayload?.invoke(payload); true })
+                            add(CustomAccessibilityAction(L.components.messageBubble.viewRawRequestPayload) { onViewRawPayload?.invoke(payload); true })
                         }
                     }
                 }
@@ -885,7 +885,7 @@ fun UserMessageBubble(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DataObject,
-                            contentDescription = if (message.id.startsWith("agy-")) L.components.rawPayload.rawAcpEvents else L.components.messageBubble.viewRawRequestPayload,
+                            contentDescription = L.components.messageBubble.viewRawRequestPayload,
                             tint = windowColors.accentTeal,
                             modifier = Modifier.size(16.dp)
                         )
@@ -947,13 +947,6 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
             verticalAlignment = Alignment.Top
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ai.antigem.ui.chat.WorkerTimelineBadge(true, surface)
-                match?.turn?.durationMs?.takeIf { it > 0 }?.let {
-                    Text(formatDuration(it), style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                        color = colors.onSurfaceVariant.readableAccentOn(surface))
-                }
-              }
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 view.agent?.let {
                     AgentMark(it, modifier = Modifier.semantics { contentDescription = view.agentName }, size = 12.dp)
@@ -962,6 +955,10 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
                     view.title.ifBlank { view.agentName }, Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium, color = colors.onSurface.readableAccentOn(surface), maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
+                match?.turn?.durationMs?.takeIf { it > 0 }?.let {
+                    Text(formatDuration(it), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                        color = colors.onSurfaceVariant.readableAccentOn(surface))
+                }
               }
               val config = view.dispatch?.config ?: ai.antigem.data.chat.WorkerConfig(
                   model = view.workerModel ?: match?.model
@@ -970,19 +967,13 @@ private fun CallbackPromptCard(view: AgentPromptView, receiver: String, modifier
                   verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ai.antigem.ui.chat.WorkerIdentity(config, view.title, surface, compact = true)
               }
-              // Keep the preview within the delivered excerpt, even when Details resolved a longer reply.
-              if (interactive && outcome == CallbackState.DONE && match != null && view.waiting.isBlank()) {
-                  remember(view.latestReply) { workerCallbackPreview(view.latestReply) }?.let { preview ->
-                      Text(preview, style = MaterialTheme.typography.bodySmall,
-                          color = colors.onSurface.readableAccentOn(surface), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                  }
-              }
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FlowRow(
                     Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    ai.antigem.ui.chat.WorkerTimelineBadge(true, surface)
                     match?.turn?.let { turn ->
                         val style = MaterialTheme.typography.labelSmall.copy(
                             color = colors.onSurfaceVariant.readableAccentOn(surface))
@@ -1156,7 +1147,7 @@ fun AssistantMessageFooter(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.DataObject,
-                        contentDescription = if (message.id.startsWith("agy-")) L.components.rawPayload.rawAcpEvents else L.components.messageBubble.viewRawRequestPayload,
+                        contentDescription = L.components.messageBubble.viewRawRequestPayload,
                         tint = windowColors.accentTeal,
                         modifier = Modifier.size(16.dp)
                     )
@@ -1283,7 +1274,6 @@ fun TokenUsageTelemetryPill(
     val cachePct = if (usage.cachedTokens > 0 && totalInput > 0L) {
         ((usage.cachedTokens.toDouble() / totalInput.toDouble()) * 100.0).toInt().coerceIn(0, 100)
     } else 0
-    val cacheSuffix = if (usage.isAcpTurn) "" else " ($cachePct%)"
 
     val inputColor = Color(0xFF48D9F5)
     val outputColor = Color(0xFF60DDB1)
@@ -1311,7 +1301,7 @@ fun TokenUsageTelemetryPill(
                 .clearAndSetSemantics {
                     contentDescription = buildList {
                         add(L.components.a11y.tokenUsage(usage.promptTokens, usage.outputTokens))
-                        if (usage.cachedTokens > 0) add("${L.components.tokenUsageDetails.cacheRead} ${usage.cachedTokens}" + cacheSuffix)
+                        if (usage.cachedTokens > 0) add("${L.components.tokenUsageDetails.cacheRead} ${usage.cachedTokens} ($cachePct%)")
                         if (usage.durationMs > 0) add("${L.components.tokenUsageDetails.time} ${formatDuration(usage.durationMs)}")
                         usage.model?.takeIf { it.isNotBlank() }?.let { add("${L.components.tokenUsageDetails.model} ${shortModelName(it)}") }
                         if (usage.isEstimated) add(L.components.tokenUsageDetails.tokenCountsAreEstimates)
@@ -1323,7 +1313,7 @@ fun TokenUsageTelemetryPill(
             TelemetryMetric(Icons.Outlined.ArrowDownward, formatCompactTokens(usage.promptTokens), inputOnSurface)
             TelemetryMetric(Icons.Outlined.ArrowUpward, formatCompactTokens(usage.outputTokens), outputOnSurface)
             if (usage.cachedTokens > 0) {
-                TelemetryMetric(Icons.Outlined.Bolt, "${formatCompactTokens(usage.cachedTokens)}" + cacheSuffix, cacheOnSurface)
+                TelemetryMetric(Icons.Outlined.Bolt, "${formatCompactTokens(usage.cachedTokens)} ($cachePct%)", cacheOnSurface)
             }
             if (usage.durationMs > 0) {
                 TelemetryMetric(Icons.Outlined.Schedule, formatDuration(usage.durationMs), durationColor)

@@ -752,7 +752,6 @@ fun ChatInputBar(
                 .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
             QueuedMessagesCard(
-                receiver = cascadeId,
                 messages = queuedMessages,
                 onSendNow = onSendQueuedNow,
                 onDelete = onDeleteQueued,

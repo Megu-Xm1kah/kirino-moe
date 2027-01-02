@@ -172,10 +172,7 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
     val checking by BridgeInfo.checking.collectAsState()
     val remote = AuthPreferences.currentRemoteMode
     val subtle = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-    val running = job?.running == true
-    LaunchedEffect(Unit) {
-        if (BridgeInfo.agyCli.value == null) BridgeInfo.refreshAgyCli()
-    }
+    LaunchedEffect(Unit) { BridgeInfo.refreshAgyCli() }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -185,20 +182,20 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(L.agents.bridgeUi.antigravityCliAgy, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f).semantics { heading() })
-                if (checking && !running) CircularProgressIndicator(Modifier.size(18.dp).semantics { contentDescription = L.common.checking }, strokeWidth = 2.dp)
-                else IconButton(onClick = { BridgeInfo.refreshAgyCli() }, enabled = !running) { Icon(Icons.Outlined.Refresh, L.common.refresh) }
+                if (checking) CircularProgressIndicator(Modifier.size(18.dp).semantics { contentDescription = L.common.checking }, strokeWidth = 2.dp)
+                else IconButton(onClick = { BridgeInfo.refreshAgyCli() }) { Icon(Icons.Outlined.Refresh, L.common.refresh) }
             }
+            val running = job?.running == true
             when {
                 error != null -> Text(error!!, fontSize = 12.sp, color = Color.Red, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 cli == null -> Text(L.common.checking, fontSize = 12.5.sp, color = subtle)
                 cli!!.installed -> {
                     Text(cli!!.version.ifBlank { L.agents.bridgeUi.installedVersionUnknown }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text(L.agents.bridgeUi.verifiedExecutable, fontSize = 11.sp, color = subtle)
                     Text(cli!!.path, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = subtle)
                 }
                 else -> {
                     Text(
-                        "No verified AGY installation on ${if (remote) "the server" else "this device"}.",
+                        "agy is not installed on ${if (remote) "the server" else "this device"}.",
                         fontSize = 12.5.sp, color = windowColors.warning
                     )
                     if (cli!!.path.isNotBlank()) Text(cli!!.path, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = subtle)
@@ -207,9 +204,7 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
             if (cli?.installed == false && error == null) {
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { BridgeInfo.installAgy() }, enabled = !running) {
-                        Text(if (running && job?.kind == "install") L.common.installing else L.agents.bridgeUi.installAgy)
-                    }
+                    Button(onClick = { BridgeInfo.installAgy() }, enabled = !running) { Text(L.agents.bridgeUi.installAgy) }
                     if (running) {
                         Spacer(Modifier.width(10.dp))
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -218,36 +213,46 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
             }
             if (cli?.installed == true) {
                 val context = LocalContext.current
+                val updatedTo by BridgeInfo.agyUpdatedTo.collectAsState()
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = { BridgeInfo.updateAgy(context) }, enabled = !running) {
-                        Text(if (running && job?.kind == "update") L.common.updating else L.common.checkForUpdates)
+                        Text(if (running && job?.kind == "update") L.common.checking else L.common.checkForUpdates)
                     }
                     if (running) {
                         Spacer(Modifier.width(10.dp))
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     }
                 }
+                // a newer agy was installed: the server was restarted so the hub runs it
+                updatedTo?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(L.agents.bridgeUi.updatedToAgyValueTheServer(it), fontSize = 12.sp, color = windowColors.success)
+                }
             }
             job?.let { j ->
                 Spacer(Modifier.height(8.dp))
-                val status = when {
-                    j.running -> if (j.kind == "update") L.common.updating else L.common.installing
-                    j.exitCode != 0 -> L.agents.bridgeUi.finishedExitExitcode(j.exitCode)
-                    j.message == "up_to_date" -> L.agents.bridgeUi.upToDate
-                    j.message == "updated" -> L.agents.bridgeUi.updated
-                    else -> L.agents.bridgeUi.finishedExitExitcode(j.exitCode)
-                }
                 Text(
-                    status,
+                    "${j.kind}: " + if (j.running) L.agents.bridgeUi.running else L.agents.bridgeUi.finishedExitExitcode(j.exitCode),
                     fontSize = 12.sp,
                     color = if (!j.running && j.exitCode != 0) Color.Red else subtle,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
+                Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        j.log.lines().takeLast(30).joinToString("\n"),
+                        fontFamily = FontFamily.Monospace, fontSize = 10.5.sp,
+                        modifier = Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState()).padding(8.dp)
+                    )
+                }
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "The bridge verifies Google's release and installs it separately. Existing executables stay untouched.",
+                // x86_64 build on this device: the bridge installs agy's Linux build behind a launcher (hub/agy_linux_build.go)
+                if (!remote && ai.antigem.BuildConfig.TARGET_ABI == "x86_64")
+                    L.agents.bridgeUi.googleHasNoAndroidBuildOf
+                else
+                    L.agents.bridgeUi.installedWithGooglesOfficialInstaller((if (remote) L.agents.bridgeUi.theServer else L.agents.bridgeUi.thisDevice)),
                 fontSize = 11.sp, color = subtle
             )
         }
@@ -264,10 +269,6 @@ fun AgyAccountCard(
     auth: ai.antigem.data.remote.AgyHubClient.AgyAuthInfo,
     onSignOut: () -> Unit,
     onCancelSignIn: () -> Unit,
-    usage: ai.antigem.domain.model.QuotaSummaryResponse?,
-    onRefreshUsage: () -> Unit,
-    authBusy: Boolean,
-    onSignIn: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val cli by BridgeInfo.agyCli.collectAsState()
@@ -275,7 +276,7 @@ fun AgyAccountCard(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
-        modifier = modifier.searchableSetting(SettingsSection.AGY_CLI, L.common.account, keywords = "google sign in out login antigravity quota usage").fillMaxWidth()
+        modifier = modifier.searchableSetting(SettingsSection.AGY_CLI, L.common.account, keywords = "google sign in out login antigravity").fillMaxWidth()
     ) {
         Column(Modifier.padding(14.dp)) {
             Text(L.common.account, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.semantics { heading() })
@@ -283,8 +284,7 @@ fun AgyAccountCard(
             when {
                 entry == null -> Text(L.common.checking, fontSize = 12.5.sp, color = subtle)
                 cli?.installed == false -> Text(L.agents.bridgeUi.installAgyAboveThenSignIn, fontSize = 12.5.sp, color = subtle)
-                authBusy && auth.isLoggedIn -> Text(L.common.checking, fontSize = 12.5.sp, color = subtle)
-                auth.isLoggedIn -> Row(verticalAlignment = Alignment.CenterVertically) {
+                entry.isReady -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(auth.displayName.ifBlank { auth.email.ifBlank { L.common.signedIn } }, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                         listOf(auth.email.takeIf { it != auth.displayName }.orEmpty(), auth.userTier.ifBlank { auth.planName })
@@ -292,19 +292,15 @@ fun AgyAccountCard(
                             ?.let { Text(it, fontSize = 12.sp, color = subtle) }
                     }
                     Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        onClick = onRefreshUsage,
-                        modifier = Modifier.searchableSetting(SettingsSection.AGY_CLI, L.common.refresh, keywords = "quota usage")
-                    ) { Icon(Icons.Outlined.Refresh, L.common.refresh) }
                     // asks first: this button takes the place of Check the moment the sign-in lands, so a repeated tap hit it
                     var confirmSignOut by remember { mutableStateOf(false) }
                     OutlinedButton(onClick = { confirmSignOut = true }) { Text(L.common.signOut, color = MaterialTheme.colorScheme.error) }
                     if (confirmSignOut) ConfirmSignOutDialog(AgentKind.AGY.label(), auth.email, onConfirm = onSignOut, onDismiss = { confirmSignOut = false })
                 }
-                !authBusy && auth.status == ai.antigem.data.remote.AgyHubClient.AgyAuthStatus.UNAUTHENTICATED -> {
+                entry.isSignedOut -> {
                     Text(L.agents.bridgeUi.signInWithGoogleToChat, fontSize = 12.5.sp, color = subtle)
                     Spacer(Modifier.height(8.dp))
-                    Button(onClick = onSignIn) { Text(L.agents.bridgeUi.signInWithGoogle) }
+                    Button(onClick = { entry.action?.onClick?.invoke() }) { Text(L.agents.bridgeUi.signInWithGoogle) }
                 }
                 // signing in: Check (the browser sign-in finished) or Cancel
                 entry.pending && entry.action != null -> {
@@ -324,15 +320,6 @@ fun AgyAccountCard(
                     Text(entry.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = entry.color, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     entry.detail?.let { Text(it, fontSize = 12.sp, color = subtle, maxLines = 4) }
                     Text(L.agents.bridgeUi.signInIsAvailableOnceAntigravity, fontSize = 11.5.sp, color = subtle, modifier = Modifier.padding(top = 4.dp))
-                }
-            }
-            if (auth.isLoggedIn) {
-                usage?.groups?.forEach { group ->
-                    Text(group.groupName, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    listOfNotNull(group.fiveHour, group.weekly).forEach { window ->
-                        val remaining = L.codex.chatUi.percentRemaining((window.remainingFraction * 100).toInt())
-                        Text("${window.displayName} · $remaining", fontSize = 12.sp, color = subtle)
-                    }
                 }
             }
         }

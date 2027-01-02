@@ -18,6 +18,7 @@ import ai.antigem.data.box.BoxRegistry
 import ai.antigem.data.local.LocalServerManager
 import ai.antigem.data.local.LocalServerStatus
 import ai.antigem.data.preferences.AuthPreferences
+import ai.antigem.data.remote.AgyBridgeService
 import ai.antigem.data.remote.BridgeInfo
 import ai.antigem.data.remote.SystemConnectionState
 import ai.antigem.domain.model.AgentKind
@@ -183,7 +184,7 @@ fun rememberAgentStatusSnapshot(
     val localAgyPreferredName = vm?.let { it.agyBackend.preferredModelName.collectAsState().value }.orEmpty()
     val localAgyOnline = vm?.let { it.agyBackend.isServerOnline.collectAsState().value == true } ?: false
     val localAgySystemState = vm?.let { it.agyBackend.systemConnectionState.collectAsState().value }
-    val localAgyHubOnline = localAgyOnline && localAgySystemState?.isAuth == true
+    val localAgyHubOnline = localAgyOnline || localAgySystemState?.isHubOnline == true
     val localAgyRunningChats = vm?.let {
         it.agyBackend.conversations.collectAsState().value.count { c -> c.isRunning }
     } ?: 0
@@ -228,7 +229,7 @@ fun rememberAgentStatusSnapshot(
                     runningChats = localAgyRunningChats
                 )
                 rewirePhone(reconciled) {
-                    if (localAgySystemState is SystemConnectionState.Connected) {
+                    if (AgyBridgeService.instance.systemConnectionState.value is SystemConnectionState.Connected) {
                         BridgeInfo.controlHub("restart")
                     } else {
                         onRestartServer?.invoke() ?: LocalServerManager.restartServer(context)

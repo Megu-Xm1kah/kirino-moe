@@ -129,7 +129,7 @@ object StepGroups {
             is MarkdownBlock.AgentTool -> {
                 val t = block.toolCall
                 t.status != "PENDING_APPROVAL" && t.status != "AWAITING_CHOICE" &&
-                    t.toolType != ToolType.ASK_CHOICE && !block.isImageBoundary()
+                    t.toolType != ToolType.ASK_CHOICE && !block.isNotice() && !block.isImageBoundary()
             }
             else -> false
         }

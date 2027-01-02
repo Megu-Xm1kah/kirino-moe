@@ -112,7 +112,6 @@ private val SEARCH_VALUE_FLAGS = setOf(
 private val FIND_PATTERN_FLAGS = setOf("-name", "-iname", "-path", "-ipath", "-regex", "-iregex")
 private val LS_VALUE_FLAGS = setOf("-I", "--ignore", "--hide", "--color", "--format", "--sort", "--time", "--time-style", "-T", "-w", "--width")
 private val DIVIDER_ECHO = Regex("""^[-=*#~\s]+.*$""")
-private val LABEL_ECHO = Regex("""^[A-Z0-9_]{2,20}[:=].*$""")
 private val STATUS_ECHO = Regex("""^(?i)(ok|done|pass(ed)?|fail(ed)?|exit(?:[\s:=_-].*)?|status(?:[\s:=_-].*)?)$""")
 private val REDIR_TOKEN = Regex("""^(?:\d*(?:>>?|<<?-?|<>|>&[\d-]+|<&[\d-]+)|&>>?).*$""")
 private val STANDALONE_REDIR = Regex("""^(?:\d*(?:>>?|<<?-?|<>)|&>>?)$""")
@@ -125,93 +124,6 @@ private data class ShellToken(val text: String, val quoted: Boolean)
 
 /** Header only. Never use this abbreviated text for approval, copying or execution. */
 internal fun shellCardLabel(command: String): String = shellCardLabelInternal(command, depth = 0)
-
-private val EXECUTE_TOOL_CALL = Regex("""\btools\.([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_-]+)\s*\(""")
-private val INNER_CALL_LINE = Regex("""^↳\s+([a-zA-Z0-9_.:/-]+)""")
-private val MCP_ARG_HINT = Regex(""""(?:url|query|path|file_path|filePath|title|name|id|chat_id|command)"\s*:\s*"([^"\n]{1,80})"""")
-
-/** Ordered distinct tool names invoked inside an OpenCode `execute` code-mode block. */
-internal fun extractExecuteToolCalls(code: String, output: String): List<String> {
-    val found = LinkedHashSet<String>()
-    for (line in output.lineSequence().take(40)) {
-        val m = INNER_CALL_LINE.find(line.trim()) ?: continue
-        val raw = m.groupValues[1].trim()
-        if (raw.isNotEmpty() && raw != "?") found += raw
-    }
-    if (found.isEmpty()) {
-        for (m in EXECUTE_TOOL_CALL.findAll(code)) {
-            found += "${m.groupValues[1]}.${m.groupValues[2]}"
-        }
-    }
-    return found.toList()
-}
-
-private fun compactMcpTarget(raw: String): String {
-    val trimmed = raw.trim()
-    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-        return extractSafeHostname(trimmed) ?: trimmed.take(32)
-    }
-    return if (trimmed.length > 36) trimmed.take(35) + "…" else trimmed
-}
-
-private fun shortMcpMethod(raw: String): String {
-    val clean = raw.removePrefix("mcp__").removePrefix("mcp_")
-        .replace("__", " · ")
-    val method = when {
-        '.' in clean -> clean.substringAfterLast('.')
-        " · " in clean -> clean.substringAfterLast(" · ")
-        clean.startsWith("kirino_") -> clean.removePrefix("kirino_")
-        else -> clean
-    }
-    return method.trim().ifBlank { raw }
-}
-
-/** Header-only concise label for MCP and OpenCode code-mode (`execute`) tool calls. */
-internal fun mcpCardLabel(call: ToolCall): String {
-    if (call.name.equals("execute", ignoreCase = true)) {
-        val invoked = extractExecuteToolCalls(call.command, call.output)
-        return when {
-            invoked.size == 1 -> {
-                val single = invoked[0]
-                if ('.' in single) {
-                    val server = single.substringBefore('.')
-                    val method = single.substringAfter('.')
-                    "$server · $method"
-                } else {
-                    shortMcpMethod(single)
-                }
-            }
-            invoked.size == 2 -> invoked.joinToString(", ") { shortMcpMethod(it) }
-            invoked.size > 2 -> "${shortMcpMethod(invoked[0])}, ${shortMcpMethod(invoked[1])} +${invoked.size - 2}"
-            else -> {
-                val firstMeaningful = call.command.lineSequence()
-                    .map { it.trim() }
-                    .firstOrNull { it.isNotEmpty() && !it.startsWith("//") && !it.startsWith("const ") && !it.startsWith("let ") }
-                firstMeaningful?.take(SHELL_LABEL_MAX_CHARS) ?: "JS script"
-            }
-        }
-    }
-
-    val rawCmd = call.command.trim()
-    val firstLine = rawCmd.lineSequence().firstOrNull()?.trim().orEmpty()
-        .removePrefix("MCP Tool ").removePrefix("mcp tool ").trim()
-    val baseName = when {
-        call.name.isNotBlank() && call.name !in setOf("call_mcp_tool", "mcp_tool", "mcp", "execute", "tool") ->
-            call.name.removePrefix("mcp__").replace("__", " · ")
-        firstLine.isNotBlank() -> firstLine.substringBefore('(').trim()
-        else -> "MCP"
-    }
-    val argHint = MCP_ARG_HINT.find(rawCmd)?.groupValues?.getOrNull(1)?.let(::compactMcpTarget)
-        ?: if (firstLine.isNotBlank() && !firstLine.equals(baseName, ignoreCase = true) &&
-            !firstLine.equals(call.name, ignoreCase = true) &&
-            !firstLine.startsWith("{") && !firstLine.startsWith("[")) {
-            compactMcpTarget(firstLine.substringAfter('(', "").removeSuffix(")").ifBlank { firstLine })
-        } else null
-    val combined = if (!argHint.isNullOrBlank() && !baseName.contains(argHint, ignoreCase = true)) {
-        "$baseName · $argHint"
-    } else baseName
-    return truncateShellLabel(combined, SHELL_LABEL_MAX_CHARS)
-}
 
 /** A single literal command's arguments, or null for a compound shell invocation. */
 internal fun singleShellWords(command: String): List<String>? {
@@ -660,7 +572,7 @@ private fun isBoilerplateCommand(cmd: String, args: List<ShellToken>): Boolean {
     if (cmd == "echo") {
         val msg = args.dropWhile { !it.quoted && it.text in setOf("-n", "-e", "-E") }
             .joinToString(" ") { it.text }.trim()
-        if (msg.isEmpty() || DIVIDER_ECHO.matches(msg) || LABEL_ECHO.matches(msg) || STATUS_ECHO.matches(msg)) return true
+        if (msg.isEmpty() || DIVIDER_ECHO.matches(msg) || STATUS_ECHO.matches(msg)) return true
     }
     return false
 }

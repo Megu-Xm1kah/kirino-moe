@@ -13,7 +13,7 @@ class BrowserMcpUpgradesTest {
         assertEquals(0f, captureOffset(2300, true), 0f)
         val manager = source("ui/browser/BrowserSessionManager")
         assertTrue(manager.contains("canvas.scale(scale, scale)\n                wv.drawCapture(canvas)"))
-        assertTrue(manager.contains("wv.drawCapture(Canvas(frame), fullPage)"))
+        assertTrue(manager.contains("wv.drawCapture(canvas, fullPage)"))
         assertTrue(manager.contains("captureOffset(scrollX, fullPage), captureOffset(scrollY, fullPage)"))
     }
 
@@ -58,23 +58,10 @@ class BrowserMcpUpgradesTest {
         rejected(0.0, 0.1, 8000)
     }
 
-    @Test fun delayedScreenshotRejectsNavigationReplacementAndRestrictedUrls() {
-        assertTrue(screenshotEligible(7L, 7L, true, false))
-        assertFalse(screenshotEligible(7L, 8L, true, false))
-        assertFalse(screenshotEligible(7L, 7L, false, false))
-        assertFalse(screenshotEligible(7L, 7L, true, true))
-    }
-
-    @Test fun incompleteFullPageFailsBeforeEncoding() {
-        requireCompleteScreenshot(false)
-        val failure = runCatching { requireCompleteScreenshot(true) }.exceptionOrNull()
-        assertTrue(failure is IllegalStateException)
-    }
-
     @Test fun bothCdpFallbacksRespectDocumentCaptureAndBoundScaling() {
-        assertTrue(source("ui/browser/mcp/CdpBridge").contains("CdpTabs.draw(request, params)"))
+        assertTrue(source("ui/browser/mcp/CdpBridge").contains("CdpTabs.draw(tab, params)"))
         val mux = source("ui/browser/mcp/CdpBrowserMux")
-        assertTrue(mux.contains("captureScreenshot(tab.id, fullPage, 100, allowed = request::current)"))
+        assertTrue(mux.contains("captureScreenshot(tab.id, fullPage, 100)"))
         assertTrue(mux.contains("if (fullPage) 0.0 else metrics.getDouble(2)"))
         assertTrue(mux.contains("require(w.toLong() * h <= 16_000_000)"))
     }

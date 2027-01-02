@@ -10,12 +10,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Delete
@@ -33,10 +30,8 @@ import androidx.compose.material.icons.outlined.Terminal
 import ai.antigem.ui.drawer.FocusAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -49,7 +44,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -73,7 +67,6 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.McpHeaderContent
-import ai.antigem.ui.settings.McpToolsAccordion
 import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.search.searchableSetting
 import androidx.compose.ui.semantics.semantics
@@ -279,34 +272,14 @@ fun CodexMcpPage(backend: CodexChatBackend) {
         }
 
         Column {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Configured Servers (${servers.size})",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)
-                )
-                if (servers.isNotEmpty()) {
-                    val totalTools = servers.sumOf { it.tools.size }
-                    Text(
-                        text = L.settings.dialog.totaltoolsToolsAvailable(totalTools),
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    )
-                }
-            }
+            Text(L.codex.mcp.serversCount(servers.size), fontWeight = FontWeight.Bold, fontSize = 14.sp)
             error?.let { Text(it, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
             if (servers.isEmpty() && error == null) {
                 Text(L.codex.mcp.noneYetAddOneFromThe, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.padding(top = 4.dp))
             }
             servers.forEach { srv ->
                 val (label, color) = when (srv.status) {
-                    "connected" -> L.common.ready to windowColors.success
+                    "connected" -> (if (srv.toolCount > 0) L.codex.mcp.connectedToolcountTools(srv.toolCount) else L.codex.mcp.connected) to CodexAccent
                     "failed" -> L.common.failed to MaterialTheme.colorScheme.error
                     "disabled" -> L.common.disabled to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                     "authenticationRequired" -> L.common.needsSignIn to windowColors.warning
@@ -315,28 +288,19 @@ fun CodexMcpPage(backend: CodexChatBackend) {
                     else -> srv.status to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 }
                 val c = srv.config
-                val isRemote = c.str("url") != null
-                val cmdText = if (isRemote) {
-                    c.str("url").orEmpty()
-                } else {
-                    (listOfNotNull(c.str("command")) + c.a("args").orEmpty().map { (it as? JsonPrimitive)?.content.orEmpty() })
-                        .joinToString(" ").trim()
-                }
-                val headers = c.o("http_headers")
+                val where = c.str("url") ?: listOfNotNull(c.str("command"))
+                    .plus(c.a("args").orEmpty().map { (it as? JsonPrimitive)?.content.orEmpty() }).joinToString(" ").ifBlank { null }
                 ai.antigem.ui.settings.McpServerRow(
                     name = srv.name,
                     accent = CodexAccent,
-                    badges = listOfNotNull(
-                        if (isRemote) "HTTP" else "STDIO",
-                        if (srv.tools.isNotEmpty()) L.settings.dialog.discoveredTools(srv.tools.size) else null
-                    ),
+                    detail = where.orEmpty(),
+                    badges = listOf(if (c.str("url") != null) "HTTP" else "STDIO"),
                     status = label,
                     statusColor = color,
                     error = srv.error,
                     busy = toggling == srv.name,
                     checked = srv.status != "disabled",
                     togglesEnabled = toggling == null,
-                    onRefresh = if (!loading) { { scope.launch { reload() } } } else null,
                     onToggle = { on ->
                         toggling = srv.name
                         scope.launch {
@@ -366,54 +330,6 @@ fun CodexMcpPage(backend: CodexChatBackend) {
                                 .onSuccess { AppToastHelper.showToast("${srv.name} removed", ChatToastType.SUCCESS) }
                                 .onFailure { AppToastHelper.showToast(L.codex.mcp.couldNotRemoveMessage(it.message), ChatToastType.ERROR) }
                             reload()
-                        }
-                    },
-                    details = {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (cmdText.isNotBlank()) {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                                ) {
-                                    Text(
-                                        text = if (isRemote) "URL: $cmdText" else "> $cmdText",
-                                        fontSize = 11.5.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                            if (isRemote && !headers.isNullOrEmpty()) {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = windowColors.info.copy(alpha = 0.08f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Key,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(12.dp),
-                                            tint = windowColors.info
-                                        )
-                                        Text(
-                                            text = L.settings.dialog.headersValue(headers.keys.joinToString(", ")),
-                                            fontSize = 11.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = windowColors.info
-                                        )
-                                    }
-                                }
-                            }
-                            if (srv.tools.isNotEmpty()) McpToolsAccordion(srv.tools)
                         }
                     }
                 )

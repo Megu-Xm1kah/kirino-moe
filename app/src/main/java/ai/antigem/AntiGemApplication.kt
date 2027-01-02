@@ -144,6 +144,8 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
         ai.antigem.data.preferences.AuthPreferences(this)
         // whether replies show their cost (Settings → Appearance), from the prefs file just read
         ai.antigem.data.preferences.ReplyCostSetting.init(this)
+        // how the app talks to the Antigravity hub: gRPC, or its WebSocket once gRPC is gone (saved mode, default AUTO)
+        ai.antigem.data.remote.core.hubws.HubTransport.init(this)
         // where chat pictures that arrive as data are kept as files (its trim runs in the background)
         ai.antigem.data.media.InlineMediaStore.init(this)
         // the chosen light / dark themes and the custom ones, before the first screen draws

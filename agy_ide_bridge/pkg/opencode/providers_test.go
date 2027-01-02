@@ -350,22 +350,3 @@ func TestCrewAgentsAndServerGoIntoTheConfig(t *testing.T) {
 		t.Fatalf("after removal: %s", data)
 	}
 }
-
-func TestOrphanCrewDoesNotInjectServersOrDeny(t *testing.T) {
-	home := t.TempDir()
-	m := NewManager(home, home, "")
-	res := doJSON(t, m, http.MethodPost, "/api/opencode/crew", `{
-		"agents": {},
-		"servers": {"antigem_team": {"type": "remote", "url": "http://127.0.0.1:1/team"}},
-		"deny": ["antigem_team_*"]}`)
-	if res["success"] != true {
-		t.Fatalf("crew: %v", res)
-	}
-	data, err := os.ReadFile(m.configPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(data), "antigem_team") || strings.Contains(string(data), `"permissions"`) {
-		t.Fatalf("orphan crew injected server or deny rules: %s", data)
-	}
-}

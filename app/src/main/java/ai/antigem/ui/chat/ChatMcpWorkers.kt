@@ -5,13 +5,12 @@ import ai.antigem.domain.model.AgentKind
 import ai.antigem.ui.components.label
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
-import ai.antigem.data.attention.AttentionHub
-import ai.antigem.domain.model.ToolCall
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import ai.antigem.i18n.L
 import ai.antigem.theme.LocalWindowColors
@@ -111,27 +110,19 @@ internal fun WorkerMark(session: WorkerSession, worker: Conversation, diameter: 
     })
 }
 
-internal val summonViolet = Color(0xFF9044FF)
-private val callbackCyan = Color(0xFF00CBEF)
+internal val summonBlue = Color(0xFF548BC4)
+private val callbackPurple = Color(0xFF9774BE)
 
 @Composable
-internal fun WorkerTimelineBadge(callback: Boolean, surface: Color, followUp: Boolean = false) {
-    val accent = if (callback) callbackCyan else summonViolet
+internal fun WorkerTimelineBadge(callback: Boolean, surface: Color) {
+    val accent = if (callback) callbackPurple else summonBlue
     val fill = accent.copy(alpha = 0.16f).compositeOver(surface)
-    val ink = accent.readableAccentOn(fill)
-    Row(
-        Modifier.background(fill, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Icon(if (callback) Icons.AutoMirrored.Filled.KeyboardReturn else Icons.AutoMirrored.Filled.CallSplit,
-            null, Modifier.size(16.dp), tint = ink)
-        Text(when {
-            callback -> L.components.messageBubble.callback
-            followUp -> L.components.chatMcp.chatPrompt
-            else -> L.components.messageBubble.summon
-        }, style = MaterialTheme.typography.labelMedium, color = ink)
-    }
+    Text(
+        if (callback) L.components.messageBubble.callback else L.components.messageBubble.summon,
+        Modifier.background(fill, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+        style = MaterialTheme.typography.labelSmall,
+        color = accent.readableAccentOn(fill)
+    )
 }
 
 // Callback cards already expose Details on the whole row.
@@ -158,29 +149,14 @@ internal val LocalWorkerAliases = compositionLocalOf<Map<String, String>> { empt
 internal fun Map<String, String>.workerId(id: String): String = this[id] ?: id
 private val LocalWorkerDispatches = compositionLocalOf<Map<String, List<WorkerDispatch>>> { emptyMap() }
 
-private fun ToolCall.nativeAction(): String? {
-    if (linkedConversationId.isNullOrBlank() || status !in listOf("SUCCESS", "RUNNING")) return null
-    return when (name.lowercase()) {
-        "spawnagent", "spawn_agent", "agent", "task", "subagent" -> "chat_new"
-        "followup_task", "sendinput", "send_input" -> "chat_prompt"
-        else -> null
+internal fun dispatchTargets(steps: List<ChatFeedItem.AssistantBlock>, aliases: Map<String, String> = emptyMap()): Set<String> =
+    steps.mapNotNullTo(mutableSetOf()) { step ->
+        val call = (step.block as? MarkdownBlock.AgentTool)?.toolCall ?: return@mapNotNullTo null
+        when (chatMcpOperation(call)) {
+            "chat_new", "chat_prompt" -> chatMcpTargetId(call)?.let(aliases::workerId)
+            else -> null
+        }
     }
-}
-
-internal fun dispatchActions(steps: List<ChatFeedItem.AssistantBlock>, aliases: Map<String, String>) =
-    steps.mapNotNull { step ->
-        val call = (step.block as? MarkdownBlock.AgentTool)?.toolCall ?: return@mapNotNull null
-        val native = call.nativeAction()
-        val action = native ?: chatMcpOperation(call)
-        if (action != "chat_new" && action != "chat_prompt") return@mapNotNull null
-        val id = if (native != null) call.linkedConversationId else chatMcpTargetId(call)
-        id?.let { aliases.workerId(it) to action }
-    }.distinct().groupBy({ it.first }, { it.second })
-
-internal fun dispatchTargets(steps: List<ChatFeedItem.AssistantBlock>, aliases: Map<String, String> = emptyMap()) =
-    dispatchActions(steps, aliases).keys
-
-private val LocalDispatchActions = compositionLocalOf<Map<String, List<String>>> { emptyMap() }
 
 internal fun workerDispatchGroups(steps: List<ChatFeedItem.AssistantBlock>, aliases: Map<String, String>) =
     steps.mapNotNull { step ->
@@ -190,19 +166,40 @@ internal fun workerDispatchGroups(steps: List<ChatFeedItem.AssistantBlock>, alia
 @Composable
 internal fun DispatchTimeline(group: ChatFeedItem.StepGroup, content: @Composable () -> Unit) {
     val aliases = LocalWorkerAliases.current
-    val actions = remember(group.steps, aliases) { dispatchActions(group.steps, aliases) }
+    val targets = remember(group.steps, aliases) { dispatchTargets(group.steps, aliases) }
     val events = remember(group.steps, aliases) { workerDispatchGroups(group.steps, aliases) }
-    CompositionLocalProvider(LocalDispatchTargets provides actions.keys, LocalDispatchActions provides actions, LocalWorkerDispatches provides events, content = content)
+    CompositionLocalProvider(LocalDispatchTargets provides targets, LocalWorkerDispatches provides events, content = content)
+}
+
+// Local CallMerge equivalent. Both lower branches point into the same upward arrow.
+private val callMerge by lazy {
+    ImageVector.Builder("CallMerge", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(7f, 8f)
+            lineTo(12f, 3f)
+            lineTo(17f, 8f)
+            lineTo(13f, 8f)
+            lineTo(13f, 11.6f)
+            lineTo(20.4f, 19f)
+            lineTo(19f, 20.4f)
+            lineTo(12f, 13.4f)
+            lineTo(5f, 20.4f)
+            lineTo(3.6f, 19f)
+            lineTo(11f, 11.6f)
+            lineTo(11f, 8f)
+            close()
+        }
+    }.build()
 }
 
 @Composable
 internal fun Modifier.workerTimelineNode(agent: AgentKind, callback: ChatFeedItem.User? = null): Modifier {
     val incoming = callback != null
-    val icon = rememberVectorPainter(if (incoming) Icons.AutoMirrored.Filled.KeyboardReturn else Icons.AutoMirrored.Filled.CallSplit)
+    val icon = rememberVectorPainter(if (incoming) callMerge else Icons.AutoMirrored.Filled.CallSplit)
     val surface = MaterialTheme.colorScheme.background
-    val tint = (if (incoming) callbackCyan else summonViolet).readableAccentOn(surface)
+    val tint = (if (incoming) callbackPurple else summonBlue).readableAccentOn(surface)
     val description = if (incoming) L.components.messageBubble.callbackAgent(agent.label())
-        else agent.label()
+        else "${L.components.chatMcp.chatPrompt} · ${agent.label()}"
     val node = semantics { contentDescription = description }.drawBehind {
         val direction = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) 1f else -1f
         // Dispatch content is already inset by the group's 30 dp branch.
@@ -229,11 +226,7 @@ internal fun distinctWorkerIds(targets: Sequence<String?>): List<String> =
 internal fun chatMcpWorkerIds(steps: List<ChatFeedItem.AssistantBlock>, aliases: Map<String, String> = emptyMap()): List<String> =
     distinctWorkerIds(steps.asSequence().map { step ->
         val call = (step.block as? MarkdownBlock.AgentTool)?.toolCall ?: return@map null
-        when {
-            call.nativeAction() != null -> call.linkedConversationId?.let(aliases::workerId)
-            chatMcpOperation(call) != null -> chatMcpTargetId(call)?.let(aliases::workerId)
-            else -> null
-        }
+        if (chatMcpOperation(call) != null) chatMcpTargetId(call)?.let(aliases::workerId) else null
     })
 
 @Composable
@@ -247,9 +240,6 @@ private fun WorkerStatus(session: WorkerSession, worker: Conversation, turn: Wor
     Text(label, style = MaterialTheme.typography.labelMedium,
         color = color.readableAccentOn(MaterialTheme.colorScheme.surface))
 }
-
-internal fun showWorkerProgress(expanded: Boolean, completed: Int, running: Int, waiting: Int): Boolean =
-    expanded && (completed > 0 || running > 0 || waiting > 0)
 
 private const val MAX_EXPANDED_WORKER_GROUPS = 256
 private val expandedWorkerGroupsLock = Any()
@@ -277,8 +267,6 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
     val guideRail = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
     val targets = LocalDispatchTargets.current
     val events = LocalWorkerDispatches.current
-    val actions = LocalDispatchActions.current
-    val commonAction = workers.map { actions[it.id]?.singleOrNull() }.distinct().singleOrNull()
     val dispatch = workers.firstOrNull { it.id in targets }
     Column(if (dispatch != null) Modifier.workerTimelineNode(dispatch.agent) else Modifier) {
         if (workers.size > 1) {
@@ -291,9 +279,6 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                     .fillMaxWidth()
                     .a11yMinTouchTarget(talkBack)
                     .heightIn(min = 40.dp)
-                    .semantics {
-                        stateDescription = if (expanded) L.components.a11y.expanded else L.components.a11y.collapsed
-                    }
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button) {
                         val next = !expanded
@@ -310,7 +295,6 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (commonAction != null) WorkerTimelineBadge(false, background, commonAction == "chat_prompt")
                     Text(
                         "${workers.size} ${L.chat.experimentalWorkers.lowercase()}",
                         Modifier.weight(1f),
@@ -327,23 +311,13 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                         modifier = Modifier.size(16.dp)
                     )
                 }
-                val completed = workers.count {
-                    session.activity[it.id]?.state == AttentionHub.DONE &&
-                        !session.busy(it) && !session.waitingFor(it, snapshots[it.id])
-                }
-                if (showWorkerProgress(expanded, completed, running, waiting)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LinearProgressIndicator(progress = { completed.toFloat() / workers.size },
-                            modifier = Modifier.weight(1f), color = summonViolet.readableAccentOn(background))
-                        Text("${L.components.markdown.completed} $completed/${workers.size}", style = countStyle)
-                    }
-                }
                 if (!expanded) {
                     FlowRow(
                         Modifier.fillMaxWidth().padding(top = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        if (workers.all { it.id in targets }) WorkerTimelineBadge(false, background)
                         Row(
                             Modifier.widthIn(max = 148.dp).horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -400,7 +374,7 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                         val barWidthDp = 2.5.dp
                         val tint = fill.copy(alpha = if (isRunning || isWaiting) 0.13f else 0.09f)
                         val surface = tint.compositeOver(background)
-                        Column(
+                        Box(
                             Modifier
                                 .fillMaxWidth()
                                 .a11yMinTouchTarget(talkBack)
@@ -419,21 +393,13 @@ internal fun ChatMcpWorkers(key: String, session: WorkerSession, workers: List<C
                                 .clickable(role = Role.Button) { open(session.parentId, worker) }
                                 .padding(horizontal = 12.dp, vertical = 9.dp)
                         ) {
-                            if (!nested || commonAction == null) {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    actions[worker.id].orEmpty().forEach { action ->
-                                        WorkerTimelineBadge(false, surface, action == "chat_prompt")
-                                    }
-                                }
-                                if (worker.id in targets) Spacer(Modifier.height(6.dp))
-                            }
                             WorkerActivityRow(
                                 session = session,
                                 worker = worker,
                                 inline = true,
                                 cardSurface = surface,
                                 turn = snapshots[worker.id],
-                                summoned = false,
+                                summoned = worker.id in targets,
                                 configurations = events[worker.id].orEmpty().map { it.config },
                                 trailing = {
                                     WorkerDetailsPill(surface) { peek = worker.id }

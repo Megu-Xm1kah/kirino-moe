@@ -53,8 +53,6 @@ class AgyPluginsManager(
     private val _isSkillsLoading = MutableStateFlow(false)
     val isSkillsLoading: StateFlow<Boolean> = _isSkillsLoading.asStateFlow()
 
-    private var skillsLoadJob: Job? = null
-
     private val _skillsFilterScope = MutableStateFlow("GLOBAL") // "GLOBAL", "WORKSPACE", "ALL"
     val skillsFilterScope: StateFlow<String> = _skillsFilterScope.asStateFlow()
 
@@ -93,38 +91,6 @@ class AgyPluginsManager(
     }
 
     fun loadAllSkills(scope: String = _skillsFilterScope.value) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            skillsLoadJob?.cancel()
-            _pluginActionErrorMessage.value = null
-            if (!AgyLocalSkillsStore.isLocalHostAvailable()) {
-                skillsLoadJob = null
-                _allSkills.value = emptyList()
-                _isSkillsLoading.value = false
-                return
-            }
-            val job = backendScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                _isSkillsLoading.value = true
-                try {
-                    val currentWs = ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path
-                        ?: _currentConversation.value?.workspaceUri
-                    val discovered = withContext(Dispatchers.IO) {
-                        AgyLocalSkillsStore.discoverSkills(scope = scope, workspacePath = currentWs)
-                    }
-                    if (isActive && scope == _skillsFilterScope.value) {
-                        _allSkills.value = discovered
-                    }
-                } catch (e: Exception) {
-                    if (isActive) _pluginActionErrorMessage.value = e.message
-                } finally {
-                    if (skillsLoadJob === currentCoroutineContext()[Job]) {
-                        _isSkillsLoading.value = false
-                    }
-                }
-            }
-            skillsLoadJob = job
-            job.start()
-            return
-        }
         backendScope.launch {
             _isSkillsLoading.value = true
             try {
@@ -160,23 +126,6 @@ class AgyPluginsManager(
     }
 
     fun loadAllInstalledPlugins() {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            backendScope.launch {
-                _isInstalledPluginsLoading.value = true
-                try {
-                    _installedPlugins.value = if (AgyLocalSkillsStore.isLocalHostAvailable()) {
-                        withContext(Dispatchers.IO) {
-                            AgyLocalSkillsStore.discoverInstalledPlugins()
-                        }
-                    } else emptyList()
-                } catch (e: Exception) {
-                    Log.e("ChatViewModel", "loadAllInstalledPlugins local error: ${e.message}", e)
-                } finally {
-                    _isInstalledPluginsLoading.value = false
-                }
-            }
-            return
-        }
         backendScope.launch {
             _isInstalledPluginsLoading.value = true
             try {
@@ -195,12 +144,6 @@ class AgyPluginsManager(
     }
 
     fun loadGooglePluginsCatalog() {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            // Do not set an error banner here: Skills & Installed Plugins load locally under ACP.
-            _googlePluginsCatalog.value = emptyList()
-            _isGooglePluginsLoading.value = false
-            return
-        }
         backendScope.launch {
             _isGooglePluginsLoading.value = true
             try {
@@ -219,10 +162,6 @@ class AgyPluginsManager(
     }
 
     fun installGooglePlugin(pluginId: String, pluginName: String = pluginId) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _pluginActionErrorMessage.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Plugin and skill management")
-            return
-        }
         backendScope.launch {
             _installingGooglePluginId.value = pluginId
             _pluginActionErrorMessage.value = null
@@ -249,36 +188,6 @@ class AgyPluginsManager(
     }
 
     fun deleteInstalledPlugin(pluginId: String, pluginName: String = pluginId) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            if (!AgyLocalSkillsStore.isLocalHostAvailable()) {
-                _pluginActionErrorMessage.value = "Local plugin removal is only available on the phone host."
-                return
-            }
-            backendScope.launch {
-                _deletingPluginId.value = pluginId
-                _pluginActionErrorMessage.value = null
-                _pluginActionStatusMessage.value = null
-                try {
-                    val res = withContext(Dispatchers.IO) {
-                        AgyLocalSkillsStore.deleteInstalledPlugin(pluginId)
-                    }
-                    if (res.isSuccess) {
-                        _pluginActionStatusMessage.value = L.agent.agyPluginsManager.uninstalledPluginnameSuccessfully(pluginName)
-                        loadAllInstalledPlugins()
-                        loadAllSkills()
-                        loadMcpServers()
-                        ai.antigem.data.remote.SlashCommandsCache.refresh()
-                    } else {
-                        _pluginActionErrorMessage.value = res.exceptionOrNull()?.message ?: L.agent.agyPluginsManager.failedToDeletePluginname(pluginName)
-                    }
-                } catch (e: Exception) {
-                    _pluginActionErrorMessage.value = e.message
-                } finally {
-                    _deletingPluginId.value = null
-                }
-            }
-            return
-        }
         backendScope.launch {
             _deletingPluginId.value = pluginId
             _pluginActionErrorMessage.value = null

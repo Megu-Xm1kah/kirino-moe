@@ -106,6 +106,7 @@ import ai.antigem.data.agents.HarnessUpdateManager
 import ai.antigem.data.agent.dsh.CloudCooldownTracker
 import ai.antigem.data.local.LocalServerManager
 import ai.antigem.data.local.LocalServerStatus
+import ai.antigem.data.remote.AgyBridgeService
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.BridgeInfo
 import ai.antigem.data.remote.SystemConnectionState
@@ -2142,8 +2143,14 @@ private fun startLocalHarnessDirect(viewModel: ChatViewModel, agent: AgentKind) 
 private suspend fun unlatchLocalHarness(viewModel: ChatViewModel, agent: AgentKind) {
     when (agent) {
         AgentKind.AGY -> {
-            // The authenticated ACP endpoint is idempotent, including on a fresh bridge.
-            viewModel.agyBackend.startServer()
+            // hubStatus is cached and can lag a fresh bridge: wait until the bridge connection itself
+            // is up, then decide from the freshest hub state (this path only runs on an explicit start,
+            // so a hub that is not online yet gets the start too)
+            withTimeoutOrNull(15_000L) {
+                AgyBridgeService.instance.systemConnectionState.first { it is SystemConnectionState.Connected }
+            }
+            val hub = viewModel.hubStatus.value
+            if (hub.stoppedByUser || hub.status != "online") BridgeInfo.controlHub("start")
         }
         AgentKind.CLAUDE -> if ((freshClaudeStoppedByUser() ?: viewModel.claudeAccount.status.value?.stopped_by_user) == true) {
             viewModel.claudeAccount.startServer()

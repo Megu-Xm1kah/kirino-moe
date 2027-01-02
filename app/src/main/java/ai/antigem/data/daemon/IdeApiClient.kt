@@ -818,7 +818,15 @@ object IdeApiClient {
         } catch (e: Exception) {
             Log.w(TAG, "getMcpConfig via /api/mcp/config failed: ${e.message}")
         }
-        // Only the bridge knows which AGY configuration belongs to this host.
+        // Fallback to relative file read via IDE daemon
+        try {
+            val content = readFile("~/.gemini/config/mcp_config.json")
+            if (!content.isNullOrBlank()) return@withContext content
+            val legacyContent = readFile("~/.gemini/antigravity/mcp_config.json")
+            if (!legacyContent.isNullOrBlank()) return@withContext legacyContent
+        } catch (e: Exception) {
+            Log.w(TAG, "getMcpConfig file fallback failed: ${e.message}")
+        }
         null
     }
 
@@ -837,43 +845,14 @@ object IdeApiClient {
         } catch (e: Exception) {
             Log.w(TAG, "saveMcpConfig via /api/mcp/config failed: ${e.message}")
         }
-        // Never mirror a failed write into a legacy profile.
-        false
-    }
-
-    /** `GET /api/mcp/agy-tools`: enabled tools per AGY MCP server (empty on older bridges). */
-    suspend fun getAgyMcpTools(): Map<String, List<ai.antigem.domain.model.McpToolInfo>> = withContext(Dispatchers.IO) {
+        // Fallback to relative file save via IDE daemon
         try {
-            val req = Request.Builder().url("$baseUrl/api/mcp/agy-tools").get().build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyMap()
-                val body = resp.body?.string() ?: return@withContext emptyMap()
-                val obj = runCatching { JSONObject(body) }.getOrNull() ?: return@withContext emptyMap()
-                if (!obj.optBoolean("success", false)) return@withContext emptyMap()
-                val toolsObj = obj.optJSONObject("tools") ?: return@withContext emptyMap()
-                val result = linkedMapOf<String, List<ai.antigem.domain.model.McpToolInfo>>()
-                val keys = toolsObj.keys()
-                while (keys.hasNext()) {
-                    val server = keys.next()
-                    val arr = toolsObj.optJSONArray(server) ?: continue
-                    val tools = mutableListOf<ai.antigem.domain.model.McpToolInfo>()
-                    for (i in 0 until arr.length()) {
-                        val t = arr.optJSONObject(i) ?: continue
-                        val name = t.optString("name").trim()
-                        if (name.isEmpty()) continue
-                        tools.add(ai.antigem.domain.model.McpToolInfo(
-                            name = name,
-                            description = t.optString("description"),
-                            inputSchema = t.optString("inputSchema")
-                        ))
-                    }
-                    result[server] = tools
-                }
-                return@withContext result
-            }
+            val savedPrimary = saveFile("~/.gemini/config/mcp_config.json", content)
+            val savedLegacy = saveFile("~/.gemini/antigravity/mcp_config.json", content)
+            return@withContext savedPrimary || savedLegacy
         } catch (e: Exception) {
-            Log.w(TAG, "getAgyMcpTools via /api/mcp/agy-tools failed: ${e.message}")
+            Log.w(TAG, "saveMcpConfig file fallback failed: ${e.message}")
         }
-        emptyMap()
+        false
     }
 }

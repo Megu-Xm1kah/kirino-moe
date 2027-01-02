@@ -27,6 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gemini-server/pkg/logpipe"
 	"gemini-server/pkg/procgroup"
 )
 
@@ -37,7 +38,7 @@ const (
 	startTimeout = 90 * time.Second
 	// defaultIdleTimeout stops the process after it has been idle this long.
 	defaultIdleTimeout = 30 * time.Minute
-	// maxLogLines is how many lifecycle lines the status keeps.
+	// maxLogLines is how many stderr lines the status keeps.
 	maxLogLines = 200
 	// terminateGrace is how long a stopped process gets to exit before SIGTERM,
 	// and again before SIGKILL.
@@ -85,8 +86,6 @@ type process struct {
 	// dead: a write stalled, so the stream may hold half a JSON line and the
 	// process must not be reused.
 	dead atomic.Bool
-	// skipPermissions is the flag value this process was started with.
-	skipPermissions bool
 
 	ctx    context.Context // ends when the process is stopped
 	cancel context.CancelFunc
@@ -137,51 +136,31 @@ func (p *process) loadedIDs() []string {
 // Manager owns the agy process, its ACP sessions and the bridge's agy state.
 // It is safe for concurrent use.
 type Manager struct {
-	// Readers cover prompt admission until session.busy takes over.
-	accountGate sync.RWMutex
-	cliMu       sync.Mutex
-	job         cliJob
-	cancelLogin context.CancelFunc
-	loginInput  io.WriteCloser
-	// loginSubmitting guards one in-flight code write (guarded by cliMu).
-	loginSubmitting bool
-	HomeDir         string
-	WorkspaceDir    string
+	HomeDir      string
+	WorkspaceDir string
 	// BinPath is the --agy-bin flag: an existing agy executable instead of
 	// auto-discovery (PATH, then ~/.local/bin/agy).
 	BinPath string
 	// Nonempty Args override the default ACP arguments.
 	// Tests run a fake ACP server through it.
-	// DisableProcessPerSession omits --process-per-session so one agy acp
-	// process serves every session.
 	Args                     []string
 	DisableProcessPerSession bool
-	// last CLI status snapshot (guarded by cliMu)
-	cliKnown     bool
-	cliInstalled bool
-	cliPath      string
-	cliVersion   string
 	// IdleTimeout stops the process after it has been idle this long; <= 0
 	// keeps it until Stop.
 	IdleTimeout time.Duration
 
-	mu        sync.Mutex
-	proc      *process
-	gen       int64
-	starting  *startAttempt
-	stopping  chan struct{} // non-nil while a retired process is still exiting
-	versionMu sync.Mutex
-	logs      []string
-	version   cachedVersion
-	stopped   bool // the user stopped it: nothing starts it again until Start
-	// skipPermissions appends --dangerously-skip-permissions to acpArgs.
-	skipPermissions bool // guarded by mu
+	mu       sync.Mutex
+	proc     *process
+	gen      int64
+	starting chan struct{} // closed when the current start attempt is over
+	startErr error
+	logs     []string
+	version  cachedVersion
+	stopped  bool // the user stopped it: nothing starts it again until Start
 	// the model catalog the last session answer carried (for /api/agy/models)
-	models        []modelInfo
-	currentModel  string
-	modelsAt      int64 // unix milliseconds when the memory catalog was verified
-	modelsCacheMu sync.Mutex
-	modelsMu      sync.Mutex // one catalog fetch at a time (it may create a session)
+	models       []modelInfo
+	currentModel string
+	modelsMu     sync.Mutex // one catalog fetch at a time (it may create a session)
 	// the last successful CLI usage answer, reused for usageTTL
 	usageMu sync.Mutex
 	usage   usageResponse
@@ -196,32 +175,9 @@ type Manager struct {
 	closeOnce  sync.Once
 }
 
-type startAttempt struct {
-	done    chan struct{}
-	proc    *process
-	err     error
-	stopped bool // protected by Manager.mu
-	stale   bool // protected by Manager.mu: skipPermissions changed during startup
-}
-
-func (a *startAttempt) wait(ctx context.Context) (*process, error) {
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-a.done:
-		if a.err != nil {
-			return nil, a.err
-		}
-		if !a.proc.alive() {
-			return nil, errors.New("agy exited during startup")
-		}
-		return a.proc, nil
-	}
-}
-
 type cachedVersion struct {
-	path, digest string
-	version      string
+	mod     time.Time
+	version string
 }
 
 // NewManager returns the agy manager of one bridge. homeDir locates agy when
@@ -244,7 +200,7 @@ func NewManager(homeDir, workspaceDir, binPath string) *Manager {
 
 // binary is the agy executable: the configured one, else agy on PATH, else
 // ~/.local/bin/agy.
-func (m *Manager) discover() (string, error) {
+func (m *Manager) binary() (string, error) {
 	if m.BinPath != "" {
 		if fi, err := os.Stat(m.BinPath); err == nil && !fi.IsDir() {
 			return m.BinPath, nil
@@ -280,26 +236,23 @@ func (m *Manager) Installed() bool {
 
 // Version is `agy --version`, cached while the executable is unchanged.
 func (m *Manager) Version() string {
-	var digest string
-	bin, err := m.resolveBinary(&digest)
+	bin, err := m.binary()
 	if err != nil {
 		return ""
 	}
-	return m.versionFor(bin, digest)
-}
-
-func (m *Manager) versionFor(bin, digest string) string {
-	m.versionMu.Lock()
-	defer m.versionMu.Unlock()
+	fi, err := os.Stat(bin)
+	if err != nil {
+		return ""
+	}
+	m.mu.Lock()
 	c := m.version
-	if c.version != "" && c.path == bin && c.digest == digest {
+	m.mu.Unlock()
+	if c.version != "" && c.mod.Equal(fi.ModTime()) {
 		return c.version
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := CommandContext(ctx, bin, "--version")
-
-	out, err := cmd.Output()
+	out, err := exec.CommandContext(ctx, bin, "--version").Output()
 	if err != nil {
 		return ""
 	}
@@ -307,7 +260,9 @@ func (m *Manager) versionFor(bin, digest string) string {
 	if i := strings.IndexByte(v, '\n'); i >= 0 {
 		v = strings.TrimSpace(v[:i])
 	}
-	m.version = cachedVersion{path: bin, digest: digest, version: v}
+	m.mu.Lock()
+	m.version = cachedVersion{mod: fi.ModTime(), version: v}
+	m.mu.Unlock()
 	return v
 }
 
@@ -324,51 +279,6 @@ func (m *Manager) liveProc() *process {
 
 // Running reports whether agy is up and initialized.
 func (m *Manager) Running() bool { return m.liveProc() != nil }
-
-// SkipPermissions reports whether agy starts with --dangerously-skip-permissions.
-func (m *Manager) SkipPermissions() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.skipPermissions
-}
-
-// SetSkipPermissions updates the process-wide auto-approve setting under the
-// process lifecycle lock. A running agy is removed from service and stopped
-// (without the user-stop latch); an in-flight start is marked stale so it
-// cannot publish a process with the old argv. A fresh process started after
-// the swap is never stopped here.
-func (m *Manager) SetSkipPermissions(enabled bool) {
-	m.mu.Lock()
-	if m.skipPermissions == enabled {
-		m.mu.Unlock()
-		return
-	}
-	m.skipPermissions = enabled
-	if a := m.starting; a != nil {
-		a.stale = true
-	}
-	p := m.proc
-	var marker chan struct{}
-	if p != nil {
-		m.proc = nil
-		if m.stopping == nil {
-			marker = make(chan struct{})
-			m.stopping = marker
-		}
-	}
-	m.mu.Unlock()
-	if p != nil && p.alive() {
-		m.stopProcess(p)
-	}
-	if marker != nil {
-		m.mu.Lock()
-		if m.stopping == marker {
-			m.stopping = nil
-		}
-		m.mu.Unlock()
-		close(marker)
-	}
-}
 
 func (m *Manager) touch() { m.lastUse.Store(time.Now().UnixNano()) }
 
@@ -394,76 +304,61 @@ func (m *Manager) recentLogs(n int) []string {
 // Ensure starts agy when it is not running and waits until it has answered
 // initialize. Concurrent callers share one start.
 func (m *Manager) Ensure(ctx context.Context) (*process, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	m.mu.Lock()
+	stopped := m.stopped
+	m.mu.Unlock()
+	if stopped {
+		return nil, errors.New("agy is stopped: start it first")
 	}
 	m.reaperOnce.Do(func() { go m.reaper() })
 	m.touch()
-	m.mu.Lock()
 	for {
-		if m.stopped {
-			m.mu.Unlock()
-			return nil, errors.New("agy is stopped: start it first")
-		}
-		if wait := m.stopping; wait != nil {
+		m.mu.Lock()
+		if m.starting != nil {
+			wait := m.starting
 			m.mu.Unlock()
 			select {
 			case <-wait:
-				m.mu.Lock()
-				continue
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
+			m.mu.Lock()
+			err, p := m.startErr, m.proc
+			m.mu.Unlock()
+			if p != nil && p.alive() {
+				return p, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			continue
 		}
-		break
-	}
-	if a := m.starting; a != nil {
+		if m.proc != nil && m.proc.alive() {
+			p := m.proc
+			m.mu.Unlock()
+			return p, nil
+		}
+		done := make(chan struct{})
+		m.starting = done
 		m.mu.Unlock()
-		return a.wait(ctx)
-	}
-	if m.proc != nil && m.proc.alive() {
-		p := m.proc
+
+		p, err := m.start()
+
+		m.mu.Lock()
+		m.startErr = err
+		m.starting = nil
 		m.mu.Unlock()
+		close(done)
+		if err != nil {
+			return nil, err
+		}
+		m.addLog("ready")
 		return p, nil
 	}
-	// Background catalog and session reads can also start ACP. Never
-	// wait for accountGate under mu: account retirement needs mu.
-	if !m.accountGate.TryRLock() {
-		m.mu.Unlock()
-		return nil, errors.New("agy: account change in progress")
-	}
-	a := &startAttempt{done: make(chan struct{})}
-	m.starting = a
-	m.mu.Unlock()
-
-	// Each caller can leave independently. The shared start owns the account
-	// read lock until initialization has settled.
-	go func() {
-		p, err := m.start(a)
-		m.mu.Lock()
-		if a.stopped && err == nil {
-			err = errors.New("agy stopped during startup")
-		}
-		if a.stale && err == nil {
-			err = errors.New("agy: skip-permissions changed during startup")
-		}
-		a.proc, a.err = p, err
-		m.starting = nil
-		m.accountGate.RUnlock()
-		close(a.done)
-		m.mu.Unlock()
-		if err == nil {
-			m.addLog("ready")
-		}
-	}()
-	return a.wait(ctx)
 }
 
 // Start clears a user stop and makes sure agy runs.
 func (m *Manager) Start(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	m.mu.Lock()
 	m.stopped = false
 	m.mu.Unlock()
@@ -479,15 +374,12 @@ func (m *Manager) StopProcessFlag() {
 	m.mu.Unlock()
 }
 
-func (m *Manager) start(a *startAttempt) (*process, error) {
+func (m *Manager) start() (*process, error) {
 	bin, err := m.binary()
 	if err != nil {
 		return nil, err
 	}
-	m.mu.Lock()
-	skipPermissions := m.skipPermissions
-	m.mu.Unlock()
-	cmd := CommandContext(context.Background(), bin, m.acpArgsFor(skipPermissions)...)
+	cmd := exec.Command(bin, m.acpArgs()...)
 	dir := m.WorkspaceDir
 	if fi, err := os.Stat(dir); dir == "" || err != nil || !fi.IsDir() {
 		dir = m.HomeDir
@@ -495,7 +387,7 @@ func (m *Manager) start(a *startAttempt) (*process, error) {
 	cmd.Dir = dir
 	procgroup.Setup(cmd)
 	procgroup.HideConsole(cmd)
-
+	cmd.Env = os.Environ()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -508,36 +400,30 @@ func (m *Manager) start(a *startAttempt) (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	m.mu.Lock()
-	stale := a.stopped || m.stopped || a.stale || m.skipPermissions != skipPermissions
-	stoppedOnly := !a.stale && m.skipPermissions == skipPermissions
-	if stale {
-		m.mu.Unlock()
-		stdin.Close()
-		stdout.Close()
-		stderr.Close()
-		if stoppedOnly {
-			return nil, errors.New("agy stopped during startup")
-		}
-		return nil, errors.New("agy: skip-permissions changed during startup")
-	}
 	if err := cmd.Start(); err != nil {
-		m.mu.Unlock()
 		return nil, fmt.Errorf("starting agy: %w", err)
 	}
 
 	pctx, pcancel := context.WithCancel(context.Background())
+	m.mu.Lock()
 	m.gen++
 	p := &process{
 		gen: m.gen, cmd: cmd, stdin: stdin, exited: make(chan struct{}),
 		ctx: pctx, cancel: pcancel, calls: map[int64]chan rpcResult{},
-		loaded: map[string]bool{}, started: time.Now(), skipPermissions: skipPermissions,
+		loaded: map[string]bool{}, started: time.Now(),
 	}
 	m.proc = p
 	m.mu.Unlock()
 	m.addLog(fmt.Sprintf("starting agy acp (pid %d)", cmd.Process.Pid))
 
-	go func() { _, _ = io.Copy(io.Discard, stderr) }()
+	go func() {
+		sc := logpipe.NewScanner(stderr)
+		for sc.Scan() {
+			if t := strings.TrimSpace(sc.Text()); t != "" {
+				m.addLog(t)
+			}
+		}
+	}()
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
@@ -651,9 +537,6 @@ func (m *Manager) cancelBusy(p *process, wait time.Duration) {
 // Stop ends agy and everything it started. Running turns end with it.
 func (m *Manager) Stop() {
 	m.mu.Lock()
-	if m.starting != nil {
-		m.starting.stopped = true
-	}
 	p := m.proc
 	m.mu.Unlock()
 	m.stopProcess(p)
@@ -870,7 +753,7 @@ func (m *Manager) handleLine(p *process, line []byte) {
 	}
 	var msg wireMessage
 	if err := json.Unmarshal(line, &msg); err != nil {
-		m.addLog("ignored non-JSON ACP output")
+		m.addLog("non-JSON output: " + truncate(string(line), 300))
 		return
 	}
 	hasID := len(msg.ID) > 0 && string(msg.ID) != "null"
@@ -929,8 +812,7 @@ func (m *Manager) onServerRequest(p *process, msg wireMessage) {
 	_ = json.Unmarshal(msg.Params, &prm)
 	s := m.sessionFor(prm.SessionID)
 	perm := &Permission{
-		Key:       fmt.Sprintf("%d:%s", p.gen, rawIDString(msg.ID)),
-		Request:   append(json.RawMessage(nil), msg.Params...),
+		Key:       rawIDString(msg.ID),
 		SessionID: prm.SessionID,
 		Tool:      prm.ToolCall.Name,
 		Title:     prm.ToolCall.Title,
@@ -951,8 +833,14 @@ func (m *Manager) onServerRequest(p *process, msg wireMessage) {
 func (m *Manager) onNotification(p *process, msg wireMessage) {
 	m.touch()
 	if msg.Method == "session/update" {
-		m.handleSessionUpdateFrom(p.gen, msg.Params)
+		m.handleSessionUpdate(msg.Params)
 	}
 }
 
 // truncate cuts s to n bytes, marking the cut.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}

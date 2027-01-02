@@ -20,10 +20,6 @@ class ChatMcpCardTest {
         }
         assertEquals("chat_new", chatMcpOperation(call.copy(name = "call_mcp_tool", command = "kirino / chat_new")))
         assertEquals("model_quota", chatMcpOperation(call.copy(name = "kirino_model_quota")))
-        assertEquals(
-            "chat_messages",
-            chatMcpOperation(call.copy(name = "execute", command = """const r = await tools.kirino.chat_messages({ id: "abc" });"""))
-        )
         for (name in listOf("chat_prompt", "mcp__other__chat_prompt", "kirino_chat_prompt_extra", "other_kirino_chat_prompt")) {
             assertNull(chatMcpOperation(call.copy(name = name)))
         }

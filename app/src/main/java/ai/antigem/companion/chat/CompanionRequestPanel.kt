@@ -1,7 +1,5 @@
 package ai.antigem.companion.chat
 
-import kotlinx.coroutines.launch
-
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -382,23 +380,20 @@ private fun CompanionApprovalCard(
     var failed by remember(requests, request) { mutableStateOf(false) }
     val canAct = enabled && !submitting
 
-    val decisionScope = androidx.compose.runtime.rememberCoroutineScope()
     fun dispatch(allow: Boolean) {
         if (!canAct || (allow && !spec.allowAllowed)) return
         submitting = true
         failed = false
-        decisionScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            val accepted = try {
-                requests.awaitDecision(request, allow)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                false
-            }
-            if (!accepted) {
-                submitting = false
-                failed = true
-            }
+        val accepted = try {
+            requests.decide(request, allow)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+        if (!accepted) {
+            submitting = false
+            failed = true
         }
     }
 

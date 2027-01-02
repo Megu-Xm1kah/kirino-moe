@@ -105,6 +105,7 @@ sealed class AgyStreamEvent {
         val seq: Long? = null
     ) : AgyStreamEvent()
 
+    data class LoginUrl(val url: String) : AgyStreamEvent()
     data class HubStatusEvent(val hubStatus: AgyHubStatus) : AgyStreamEvent()
     data class Error(val message: String) : AgyStreamEvent()
 }
@@ -188,6 +189,17 @@ class AgyBridgeService(
 
     private val _hubStatus = MutableStateFlow(AgyHubStatus())
     val hubStatus: StateFlow<AgyHubStatus> = _hubStatus.asStateFlow()
+
+    private val _loginUrlEvents = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 5)
+    val loginUrlEvents: SharedFlow<String> = _loginUrlEvents.asSharedFlow()
+
+    private val _agyAccountEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    /** The agy account changed (the bridge's watcher saw it, or the app switched it): re-check sign-in, quotas, models. */
+    val agyAccountEvents: SharedFlow<Unit> = _agyAccountEvents.asSharedFlow()
+
+    fun notifyAgyAccountChanged() {
+        _agyAccountEvents.tryEmit(Unit)
+    }
 
     /**
      * Suspends until the IDE Bridge (:1234) is connected and online, or returns false on timeout.
@@ -365,6 +377,35 @@ class AgyBridgeService(
             }
         }
 
+    suspend fun fetchQuotas(
+        httpBaseUrl: String = AuthPreferences.currentBridgeHttpUrl,
+        force: Boolean = false
+    ): Result<ai.antigem.domain.model.QuotaSummaryResponse> = withContext(Dispatchers.IO) {
+        try {
+            if (!awaitBridgeReady()) {
+                return@withContext Result.failure(Exception("IDE Bridge is offline"))
+            }
+            val url = if (force) "$httpBaseUrl/api/quotas?force=true" else "$httpBaseUrl/api/quotas"
+            val request = Request.Builder()
+                .url(url)
+                .get()
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(Exception("HTTP ${response.code}"))
+                }
+                val body = response.body?.string() ?: "{}"
+                val json = JSONObject(body)
+                val summary = parseQuotaSummary(json)
+                Result.success(summary)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "fetchQuotas failed: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
     fun parseQuotaSummary(json: JSONObject): ai.antigem.domain.model.QuotaSummaryResponse {
         val groupsArr = json.optJSONArray("groups") ?: JSONArray()
         val groupsList = mutableListOf<ai.antigem.domain.model.ModelQuotaGroup>()
@@ -512,6 +553,13 @@ class AgyBridgeService(
                     val root = JSONObject(text)
                     when (root.optString("type")) {
                         "attention" -> ai.antigem.data.attention.AttentionHub.onBridgeMessage(root)
+                        "auth_login_url" -> {
+                            val url = root.optString("url")
+                            if (url.isNotBlank()) {
+                                _loginUrlEvents.tryEmit(url)
+                            }
+                        }
+                        "agy_account_changed" -> notifyAgyAccountChanged()
                         "hub_status" -> {
                             val st = root.optString("status", "idle")
                             val p = root.optString("port").takeIf { it.isNotBlank() }
@@ -686,6 +734,33 @@ class AgyBridgeService(
             }
         } catch (e: Exception) {
             Log.e(TAG, "restoreConversationArchive failed: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Finishes the Google sign-in of a hub on a server: the browser ended on http://localhost:<port>/... (the phone, not
+     * the server), the user pastes that address and the bridge replays it on the server's own loopback.
+     */
+    suspend fun forwardLoginCallback(
+        callbackUrl: String,
+        httpBaseUrl: String = AuthPreferences.currentBridgeHttpUrl
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().put("url", callbackUrl.trim()).toString()
+            val request = Request.Builder()
+                .url("${httpBaseUrl.trimEnd('/')}/api/auth/forward-callback")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().use { response ->
+                val obj = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrNull()
+                if (obj?.optBoolean("success", false) == true) {
+                    Result.success(obj.optString("message", "Sign-in forwarded"))
+                } else {
+                    Result.failure(Exception(obj?.optString("error")?.takeIf { it.isNotBlank() } ?: "HTTP ${response.code}"))
+                }
+            }
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -1128,6 +1203,14 @@ class AgyBridgeService(
                             }
                         }
 
+                        "auth_login_url" -> {
+                            val url = root.optString("url")
+                            if (url.isNotBlank()) {
+                                _loginUrlEvents.tryEmit(url)
+                                trySend(AgyStreamEvent.LoginUrl(url))
+                            }
+                        }
+
                         "stream_snapshot" -> {
                             val convId = root.optString("conversationId")
                             val isRunning = root.optBoolean("isRunning", false)
@@ -1324,6 +1407,14 @@ class AgyBridgeService(
                                     activeTools = tools
                                 )
                             )
+                        }
+
+                        "auth_login_url" -> {
+                            val url = root.optString("url")
+                            if (url.isNotBlank()) {
+                                _loginUrlEvents.tryEmit(url)
+                                trySend(AgyStreamEvent.LoginUrl(url))
+                            }
                         }
 
                         "session_attached" -> {

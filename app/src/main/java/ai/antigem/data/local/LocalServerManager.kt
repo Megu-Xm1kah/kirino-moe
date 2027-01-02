@@ -27,20 +27,6 @@ sealed class LocalServerStatus {
     data class Error(val message: String) : LocalServerStatus()
 }
 
-internal suspend fun awaitLocalBridge(
-    probe: () -> Boolean,
-    pause: suspend (Long) -> Unit = { delay(it) },
-): Boolean {
-    var backoff = 100L
-    repeat(32) { attempt ->
-        currentCoroutineContext().ensureActive()
-        if (probe()) return true
-        if (attempt < 31) pause(backoff)
-        backoff = (backoff * 2).coerceAtMost(1000L)
-    }
-    return false
-}
-
 object LocalServerManager {
 
     private const val TAG = "LocalServerManager"
@@ -276,9 +262,8 @@ object LocalServerManager {
         } else {
             authPrefs.getAgyBridgeBinaryPathSync().trim().ifBlank { AuthPreferences.DEFAULT_BRIDGE_BINARY_PATH }
         }
-        // Leave discovery to the bridge unless an external binary was explicitly selected.
-        val agyCmd = (if (isChroot) authPrefs.getChrootAgyBinSync() else authPrefs.getAgyBinaryPathSync())
-            .trim().takeUnless { it == AuthPreferences.DEFAULT_AGY_BINARY_PATH }.orEmpty()
+        val agyCmd = if (isChroot) authPrefs.getChrootAgyBinSync().trim().ifBlank { ai.antigem.data.remote.RemoteServerManager.DEFAULT_AGY_BIN }
+            else authPrefs.getAgyBinaryPathSync().trim().ifBlank { AuthPreferences.DEFAULT_AGY_BINARY_PATH }
 
         val token = authPrefs.getSecurityTokenSync()
         val bridgePort = try {
@@ -286,10 +271,15 @@ object LocalServerManager {
         } catch (_: Exception) {
             ai.antigem.BuildConfig.BRIDGE_PORT
         }
+        val hubPort = try {
+            java.net.URI(AuthPreferences.currentHubUrl).port.takeIf { it > 0 } ?: ai.antigem.BuildConfig.HUB_PORT
+        } catch (_: Exception) {
+            ai.antigem.BuildConfig.HUB_PORT
+        }
         val tzOffset = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000
 
         val binParam = if (agyCmd.isNotBlank()) {
-            " --agy-bin \"$agyCmd\""
+            " --bin \"$agyCmd\""
         } else {
             ""
         }
@@ -324,13 +314,13 @@ object LocalServerManager {
             ""
         }
 
-        // The ACP bridge has no hub switch. Keep the other harness flags. On an automatic
+        // agents switched off in the app never run (no AGY hub / no Claude Code endpoints); on an automatic
         // launch the harnesses not selected for auto-start stay out too, on a manual start they run
         val agentFlags = ai.antigem.data.agent.AgentPreferences.bridgeFlags(context, forAutoStart)
 
         // --no-proxy-headers: on the phone every app reaches the bridge on loopback, so X-Forwarded-For can't be trusted
         // (it would let them get around the failure limit); an older bridge ignores the flag
-        return "$bridgeCmd --token $token -p $bridgePort --tz-offset $tzOffset --no-proxy-headers$binParam$claudeBinParam$openCodeBinParam$codexBinParam$agentFlags"
+        return "$bridgeCmd -f --token $token -p $bridgePort --hub-port $hubPort --tz-offset $tzOffset --no-proxy-headers$binParam$claudeBinParam$openCodeBinParam$codexBinParam$agentFlags"
     }
 
     /**
@@ -447,7 +437,6 @@ object LocalServerManager {
         if (hasServerScript(context)) {
             hasInitialAutoStarted = true
         }
-        if (!forceRestart && _status.value is LocalServerStatus.Starting && activeJob?.isActive == true) return
         activeJob?.cancel()
         activeJob = managerScope.launch {
             startServerInternal(context, forceRestart, forAutoStart)
@@ -499,7 +488,7 @@ object LocalServerManager {
             existingSession.write("\u0003")
             delay(150)
             existingSession.write("cd \$HOME && $command\n")
-            publishWhenHealthy(existingSession)
+            _status.value = LocalServerStatus.Running()
             return
         }
 
@@ -521,6 +510,8 @@ object LocalServerManager {
         }
 
         _serverSession.value = session
+        _status.value = LocalServerStatus.Running()
+
         exitObserverJob?.cancel()
         exitObserverJob = managerScope.launch {
             session.isExited.collect { isExited ->
@@ -529,21 +520,6 @@ object LocalServerManager {
                 }
             }
         }
-        publishWhenHealthy(session)
-    }
-
-    private suspend fun publishWhenHealthy(session: LocalPtySession) {
-        val host = AuthPreferences.currentBridgeHttpUrl
-        val url = host.trimEnd('/') + "/api/health"
-        fun current() = _serverSession.value === session && !session.isExited.value &&
-            !AuthPreferences.currentRemoteMode && AuthPreferences.currentBridgeHttpUrl == host &&
-            _status.value is LocalServerStatus.Starting
-        val up = withContext(Dispatchers.IO) {
-            awaitLocalBridge(probe = { !current() || bridgeHealthy(url) })
-        }
-        currentCoroutineContext().ensureActive()
-        if (current()) _status.compareAndSet(LocalServerStatus.Starting,
-            if (up) LocalServerStatus.Running() else LocalServerStatus.Error("Local bridge did not become ready"))
     }
 
     /** In the Ubuntu chroot the bridge runs detached; the server session only follows its log. */
@@ -611,18 +587,7 @@ object LocalServerManager {
             )
         }
         _serverSession.value = session
-        val healthy = withContext(Dispatchers.IO) {
-            awaitLocalBridge(probe = {
-                AuthPreferences.currentRemoteMode || _serverSession.value !== session ||
-                    AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/health" != healthUrl ||
-                    bridgeHealthy(healthUrl)
-            })
-        }
-        if (AuthPreferences.currentRemoteMode ||
-            AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/health" != healthUrl ||
-            _serverSession.value !== session) return
-        _status.compareAndSet(LocalServerStatus.Starting,
-            if (healthy) LocalServerStatus.Running() else LocalServerStatus.Error("Local bridge did not become ready"))
+        _status.value = LocalServerStatus.Running()
         // the status follows the bridge (closing the log view does not stop it)
         exitObserverJob?.cancel()
         exitObserverJob = managerScope.launch {
@@ -773,7 +738,7 @@ object LocalServerManager {
         // 3. Send pkill to terminate any child tree processes (agy daemon, child node processes)
         if (session != null && !session.isExited.value) {
             try {
-                session.write("pkill -f gemini-server; pkill -f '[s]erver (-f|--token) '; pkill -f 'agy '\n")
+                session.write("pkill -f gemini-server; pkill -f 'server -f'; pkill -f 'agy '\n")
             } catch (_: Exception) {
             }
         }

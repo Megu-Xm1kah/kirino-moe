@@ -169,17 +169,6 @@ class BrowserTabSession(
         if (playback.shouldPause) view.onPause() else view.onResume()
     }
 
-    /** Runs the page during a capture even when the app's lifecycle paused it; [endCapturePlayback] restores the pause. */
-    internal fun beginCapturePlayback() {
-        playback.capturing = true
-        applyPlayback()
-    }
-
-    internal fun endCapturePlayback() {
-        playback.capturing = false
-        applyPlayback()
-    }
-
     internal fun requestPause(paused: Boolean) {
         playback.paused = paused
         applyPlayback()
@@ -1761,12 +1750,7 @@ class BrowserSessionManager private constructor() {
     /**
      * Executes arbitrary JavaScript on the target tab's WebView and returns the raw string result.
      */
-    suspend fun evaluateJs(tabId: String?, script: String): Result<String> = evaluateJs(tabId, script) { true }
-
-    internal suspend fun evaluateJs(
-        tabId: String?, script: String, allowed: () -> Boolean
-    ): Result<String> = withContext(Dispatchers.Main) {
-        check(allowed()) { "Screenshot target changed or is restricted" }
+    suspend fun evaluateJs(tabId: String?, script: String): Result<String> = withContext(Dispatchers.Main) {
         val tab = getTab(tabId) ?: return@withContext Result.failure(Exception("Tab not found"))
         val wv = tab.webView ?: return@withContext Result.failure(Exception("WebView not initialized for tab"))
 
@@ -1788,8 +1772,6 @@ class BrowserSessionManager private constructor() {
                     }
                 }
             }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -1805,95 +1787,73 @@ class BrowserSessionManager private constructor() {
         fullPage: Boolean = false,
         quality: Int = 80,
         alternate: (suspend () -> Bitmap?)? = null,
-        allowed: () -> Boolean = { true },
         onTruncated: (() -> Unit)? = null
-    ): Result<Bitmap> {
-        var owned: Bitmap? = null
-        try {
-            val bitmap = withContext(Dispatchers.Main) {
-                val tab = getTab(tabId) ?: error("Tab not found")
-                val wv = tab.webView ?: error("WebView not initialized")
+    ): Result<Bitmap> = withContext(Dispatchers.Main) {
+        val tab = getTab(tabId) ?: return@withContext Result.failure(Exception("Tab not found"))
+        val wv = tab.webView ?: return@withContext Result.failure(Exception("WebView not initialized"))
 
-                val width = wv.width.takeIf { it > 0 } ?: 1080
-                val height = wv.height.takeIf { it > 0 } ?: 1920
-                require(width.toLong() * height <= 16_000_000)
-                val generation = tab.navGeneration.get()
-                fun current() = getTab(tab.id) === tab && tab.webView === wv &&
-                    tab.navGeneration.get() == generation && allowed() &&
-                    !BrowserIdentity.isGoogleSignInUrl(tab.url) && !BrowserIdentity.isGoogleSignInUrl(wv.url)
-                val scrollX = wv.scrollX
-                val scrollY = wv.scrollY
-                fun validate() {
-                    check(current() && wv.width == width && wv.height == height &&
-                        wv.scrollX == scrollX && wv.scrollY == scrollY) { "Tab changed during capture" }
-                }
-                suspend fun blank(frame: Bitmap): Boolean {
-                    val solid = withContext(Dispatchers.Default) { frame.looksBlank() }
+        try {
+            val width = if (wv.width > 0) wv.width else 1080
+            val height = if (wv.height > 0) wv.height else 1920
+
+            if (wv.width == 0 || wv.height == 0) {
+                wv.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+                )
+                wv.layout(0, 0, width, height)
+            }
+
+            val generation = tab.navGeneration.get()
+            fun validate() {
+                check(getTab(tab.id) === tab && tab.webView === wv && tab.navGeneration.get() == generation &&
+                    wv.width == width && wv.height == height) { "Tab changed during capture" }
+            }
+            require(width.toLong() * height <= 16_000_000)
+            val bitmap = captureMutex.withLock {
+                validate()
+                tab.withCaptureHost(wv) {
                     validate()
-                    return solid
-                }
-                captureMutex.withLock {
-                    check(current()) { "Tab changed during capture" }
-                    if (wv.width == 0 || wv.height == 0) {
-                        wv.measure(
-                            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-                        )
-                        wv.layout(0, 0, width, height)
-                    }
-                    validate()
-                    captureWithRecovery(::current) { retry ->
-                        validate()
-                        tab.withCaptureHost(wv, retry) { ready, copyViewport ->
-                            validate()
-                            val pixels = (wv.contentHeight * wv.scale).toInt().coerceAtLeast(height)
-                            val rows = if (fullPage) minOf(pixels, 8000, 16_000_000 / width) else height
-                            owned?.recycle()
-                            val frame = Bitmap.createBitmap(width, rows, Bitmap.Config.ARGB_8888)
-                            owned = frame
-                            suspend fun validPixels(): Boolean {
-                                if (!blank(frame)) return true
-                                val evidence = withTimeoutOrNull(350L) {
-                                    evaluateJs(tab.id, solidBackgroundScript(fullPage), ::current).getOrNull()
-                                }
-                                validate()
-                                return matchesSolidBackground(frame.getPixel(0, 0), evidence)
-                            }
-                            val accepted = freshCapture(ready, fullPage, draw = {
-                                wv.drawCapture(Canvas(frame), fullPage)
-                                validPixels()
-                            }, copyViewport = {
-                                copyViewport(frame) && validPixels()
-                            })
-                            if (!accepted) {
-                                frame.recycle()
-                                owned = null
-                                wv.invalidate()
-                                validate()
-                                val fallback = if (retry && ready) alternate?.invoke() else null
-                                owned = fallback
-                                validate()
-                                if (fallback == null || blank(fallback)) {
-                                    throw CaptureUnavailable("The WebView did not draw the page (blank frame). Bring Kirino to the front and try again.")
-                                }
-                                fallback
-                            } else {
-                                if (fullPage && pixels > rows) onTruncated?.invoke()
-                                frame
-                            }
+                    val pixels = (wv.contentHeight * wv.scale).toInt().coerceAtLeast(height)
+                    val rows = if (fullPage) minOf(pixels, 8000, 16_000_000 / width) else height
+                    fun draw(): Bitmap {
+                        val bmp = Bitmap.createBitmap(width, rows, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(bmp)
+                        try {
+                            wv.drawCapture(canvas, fullPage)
+                        } catch (failure: Throwable) {
+                            bmp.recycle()
+                            throw failure
                         }
+                        return bmp
                     }
+                    var frame = draw()
+                    if (frame.looksBlank() && !tab.isOnScreen) {
+                        frame.recycle()
+                        wv.invalidate()
+                        kotlinx.coroutines.delay(80)
+                        validate()
+                        val retry = alternate?.invoke()
+                        try {
+                            validate()
+                            if (retry != null && !retry.looksBlank()) return@withCaptureHost retry
+                        } catch (failure: Throwable) {
+                            retry?.recycle()
+                            throw failure
+                        }
+                        retry?.recycle()
+                        frame = draw()
+                    }
+                    if (fullPage && pixels > rows) onTruncated?.invoke()
+                    frame
                 }
             }
-            owned = null
-            return Result.success(bitmap)
+            Result.success(bitmap)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Screenshot capture failed", e)
-            return Result.failure(e)
-        } finally {
-            owned?.recycle()
+            Result.failure(e)
         }
     }
 

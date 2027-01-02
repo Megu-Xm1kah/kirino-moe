@@ -268,16 +268,6 @@ internal object ChatTails {
         synchronized(memory) { memory.clear() }
     }
 
-    /** Returns cached tail messages (in-memory or on disk) for [chatId] without mutating UI state. Call off main thread. */
-    internal fun cachedMessages(agent: AgentKind, chatId: String): List<ChatMessage> {
-        synchronized(memory) { memory[chatId]?.messages }?.let { return it }
-        val root = dir ?: return emptyList()
-        val file = fileOf(root, agent, chatId)
-        if (!file.isFile) return emptyList()
-        val tail = runCatching { json.decodeFromString(DiskTail.serializer(), file.readText()) }.getOrNull()
-        return if (tail != null && tail.chatId == chatId) tail.messages else emptyList()
-    }
-
     /** Chat [chatId] was deleted: its tail goes, in memory and on disk. */
     fun forget(chatId: String) {
         synchronized(memory) { memory.remove(chatId) }

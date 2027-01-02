@@ -43,7 +43,6 @@ object GlobalContext {
 
     private var sp: SharedPreferences? = null
     private var filesDir: String = "/data/data/${BuildConfig.APPLICATION_ID}/files"
-    internal val appFilesDir: String get() = filesDir
 
     private val _builtInEnabled = MutableStateFlow(true)
     val builtInEnabled: StateFlow<Boolean> = _builtInEnabled.asStateFlow()
@@ -251,21 +250,6 @@ object GlobalContext {
         persistSent()
     }
 
-    /** Move a chat's sent fingerprint when a draft chat ID is promoted to its real session ID. */
-    fun rename(oldId: String?, newId: String?) {
-        if (oldId.isNullOrBlank() || newId.isNullOrBlank() || oldId == newId) return
-        val moved = synchronized(sent) {
-            val fp = sent.remove(oldId) ?: return@synchronized false
-            sent.remove(newId)
-            sent[newId] = fp
-            while (sent.size > MAX_REMEMBERED_CHATS) sent.remove(sent.keys.first())
-            true
-        }
-        if (moved) persistSent()
-    }
-
-    internal fun sentFingerprint(chatId: String): String? = synchronized(sent) { sent[chatId] }
-
     /** The chat's first prompt was undone: it starts over, so its next message carries the context as a first message. */
     fun restart(chatId: String?) {
         if (chatId.isNullOrBlank()) return
@@ -280,10 +264,9 @@ object GlobalContext {
     }
 
     private fun persistSent() {
-        val p = sp ?: return
         val o = JSONObject()
         synchronized(sent) { sent.forEach { (k, v) -> o.put(k, v) } }
-        p.edit().putString("sent", o.toString()).apply()
+        sp?.edit()?.putString("sent", o.toString())?.apply()
     }
 
     // ------------------------------------------------------------------ Jarvis

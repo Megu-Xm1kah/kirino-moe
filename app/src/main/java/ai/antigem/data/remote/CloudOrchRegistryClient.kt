@@ -3,6 +3,7 @@ package ai.antigem.data.remote
 import ai.antigem.data.agent.CloudHttpPool
 import ai.antigem.data.agent.dsh.CloudCooldownTracker
 import ai.antigem.data.agent.dsh.DshJson
+import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.agent.dsh.dshApplyAuth
 import ai.antigem.data.agent.dsh.dshRemoteBaseUrl
 import ai.antigem.data.agent.dsh.dshRemoteUrl
@@ -85,19 +86,6 @@ data class CloudOrchSnapshot(
 @Serializable
 private data class AckRequest(val ids: List<String>)
 
-/** Captured from one Box record. Keep endpoint details out of generated toString output. */
-class RegistryTarget(
-    internal val url: String,
-    internal val token: String,
-    machine: String,
-    private val boxId: String = ""
-) {
-    val key = CloudCooldownTracker.qualifiedKey(machine, CloudCooldownTracker.hostKeyFor(url))
-
-    internal fun matches(other: RegistryTarget): Boolean =
-        key == other.key && boxId == other.boxId && url == other.url && token == other.token
-}
-
 /**
  * The app side of the daemon's cloud-orchestration registry (docs/ORCH-CONTRACT.md §5, lane E): reads
  * `GET /api/cloud-orch/snapshot` over the remote bridge URL/token and the HTTP pool of
@@ -109,7 +97,7 @@ class RegistryTarget(
  * URL/token can change under a long-lived client).
  */
 class CloudOrchRegistryClient(
-    private val remote: () -> RegistryTarget,
+    private val remote: () -> Pair<String, String> = { DshPreferences.remoteSnapshot() },
     /** Ids of merged rows deleted in the app, kept out while the daemon still lists them; the caller persists it. */
     private val forgotten: MutableSet<String> = HashSet()
 ) {
@@ -141,9 +129,10 @@ class CloudOrchRegistryClient(
     private var ownedHost = ""
 
     /** The daemon's snapshot, or null when it is not configured/reachable (logged, never thrown). */
-    suspend fun snapshot(target: RegistryTarget = remote()): CloudOrchSnapshot? = withContext(Dispatchers.IO) {
-        val url = target.url
-        val token = target.token
+    suspend fun snapshot(
+        url: String = remote().first,
+        token: String = remote().second
+    ): CloudOrchSnapshot? = withContext(Dispatchers.IO) {
         val base = dshRemoteBaseUrl(url) ?: return@withContext null
         if (token.isBlank()) return@withContext null
         try {
@@ -172,9 +161,7 @@ class CloudOrchRegistryClient(
     suspend fun ack(ids: List<String>): Boolean {
         val clean = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (clean.isEmpty()) return true
-        val target = remote()
-        val url = target.url
-        val token = target.token
+        val (url, token) = remote()
         val base = dshRemoteBaseUrl(url) ?: return false
         if (token.isBlank()) return false
         return withContext(Dispatchers.IO) {
@@ -198,7 +185,7 @@ class CloudOrchRegistryClient(
      * [existing] with the daemon registry merged in, idempotently by chat id.
      *
      * Ownership is by id: rows this merge created are tracked and refreshed on every pull, removed when
-     * their record leaves the snapshot, and dropped wholesale when [target] changes Box. User-editable fields
+     * their record leaves the snapshot, and dropped wholesale when [host] changes. User-editable fields
      * (title, model, agent, parent) keep whatever changed since the last daemon row; every other field
      * follows the daemon. A row this merge does not own is never overwritten (at most its missing parent
      * link is filled), and a row another backend lists ([isOwnedElsewhere]) is never shadowed.
@@ -211,12 +198,10 @@ class CloudOrchRegistryClient(
         existing: List<Conversation>,
         registry: List<RegistryChat>,
         isOwnedElsewhere: (String) -> Boolean = { false },
-        target: RegistryTarget = remote(),
+        host: String = CloudCooldownTracker.hostKeyFor(remote().first),
         pin: (Conversation) -> Unit = {},
         unpin: (String) -> Unit = {}
     ): List<Conversation> {
-        if (!isCurrent(target)) return existing
-        val host = target.key
         val before = owned.keys.toSet()
         var base = existing
         if (host != ownedHost) {
@@ -253,18 +238,16 @@ class CloudOrchRegistryClient(
             .sortedByDescending { it.createdAt }
     }
 
-    internal fun isCurrent(target: RegistryTarget) = target.matches(remote())
-
-    internal suspend fun pullOnce(
-        target: RegistryTarget = remote(),
-        fetch: suspend (RegistryTarget) -> CloudOrchSnapshot? = ::snapshot,
-        mergeRegistry: (List<RegistryChat>, RegistryTarget) -> Unit
+    /** One pull with the URL/token read once by the caller: the snapshot is merged under the same host. */
+    suspend fun pullOnce(
+        url: String = remote().first,
+        token: String = remote().second,
+        mergeRegistry: (List<RegistryChat>, String) -> Unit
     ) {
-        if (!isCurrent(target)) return
-        val snap = fetch(target) ?: return
-        if (!isCurrent(target)) return
+        val host = CloudCooldownTracker.hostKeyFor(url)
+        val snap = snapshot(url, token) ?: return
         storeInbox(snap.inbox)
-        if (isCurrent(target)) mergeRegistry(snap.registry, target)
+        mergeRegistry(snap.registry, host)
     }
 
     /** Whether the bridge host changed since the owned rows were merged (the next merge drops them). */
@@ -280,17 +263,18 @@ class CloudOrchRegistryClient(
         scope: CoroutineScope,
         autoConnect: () -> Boolean = { true },
         intervalMs: Long = DEFAULT_INTERVAL_MS,
-        mergeRegistry: (List<RegistryChat>, RegistryTarget) -> Unit
+        mergeRegistry: (List<RegistryChat>, String) -> Unit
     ): Job = scope.launch {
         while (currentCoroutineContext().isActive) {
             // one reading per tick: a box switch mid-pull cannot misattribute the snapshot
-            val target = remote()
+            val (url, token) = remote()
+            val host = CloudCooldownTracker.hostKeyFor(url)
             try {
                 // a switched box drops the old rows even with auto-connect off or nothing to pull from the new one
-                if (hostChanged(target.key) && isCurrent(target)) mergeRegistry(emptyList(), target)
+                if (hostChanged(host)) mergeRegistry(emptyList(), host)
                 // auto-connect off: never dial the host behind the user's back (as DshChatBackend's loops)
-                if (autoConnect() && target.token.isNotBlank() && dshRemoteBaseUrl(target.url) != null) {
-                    pullOnce(target, mergeRegistry = mergeRegistry)
+                if (autoConnect() && token.isNotBlank() && dshRemoteBaseUrl(url) != null) {
+                    pullOnce(url, token, mergeRegistry)
                 }
             } catch (e: CancellationException) {
                 throw e

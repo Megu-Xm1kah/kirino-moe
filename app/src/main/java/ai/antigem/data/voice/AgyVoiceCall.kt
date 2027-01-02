@@ -162,11 +162,6 @@ object AgyVoiceCall {
      * with (a `Model` number); it runs after the call screen is up. A call already running is just brought back.
      */
     fun start(context: Context, title: String, prepare: suspend () -> Pair<String, Int>) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _state.value = State(phase = Phase.FAILED, title = title, problem = Problem.OTHER,
-                error = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Voice calls"))
-            return
-        }
         val cur = _state.value
         if (cur.inCall || cur.phase == Phase.ENDING) {
             _state.update { it.copy(minimized = false) }

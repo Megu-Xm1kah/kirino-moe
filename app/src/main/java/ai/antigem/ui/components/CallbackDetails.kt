@@ -24,9 +24,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal fun workerCallbackPreview(reply: String): String? =
-    callbackReplyPreview(reply).trim().take(240).takeIf { it.isNotEmpty() }
-
 internal data class CallbackMatch(val reply: String, val model: String?, val turn: WorkerTurn? = null)
 
 /** Bind metadata to the same unique turn as the text, even for an uncut legacy callback. */

@@ -56,10 +56,6 @@ object AgyVoicePreview {
 
     /** Plays [voice] (the next of its samples each time). */
     fun play(context: Context, voice: String) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            android.widget.Toast.makeText(context, ai.antigem.data.agent.agy.AgyHubFeatures.reason("Voice previews"), android.widget.Toast.LENGTH_LONG).show()
-            return
-        }
         val app = context.applicationContext
         stop()
         val turn = nextSample.getOrPut(voice) { (0..2).random() }

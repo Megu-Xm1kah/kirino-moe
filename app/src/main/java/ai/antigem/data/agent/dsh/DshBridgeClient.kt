@@ -83,17 +83,14 @@ object CloudCooldownTracker {
         if (machine.isNotEmpty() && host.isNotEmpty()) {
             machinesByHost.computeIfAbsent(host) { java.util.concurrent.CopyOnWriteArraySet<String>() }.add(machine)
         }
-        val key = qualifiedKey(machine, host)
+        val key = when {
+            machine.isEmpty() -> host
+            host.isEmpty() -> machine
+            else -> "$machine@$host"
+        }
         // an ambiguous bare-host deadline belongs to no single box: never assign it to one
         if (machinesByHost[host].orEmpty().size == 1) migrateDeadline(host, key)
         return key
-    }
-
-    /** Format an already captured identity without observing or changing the active cooldown scope. */
-    internal fun qualifiedKey(machine: String, host: String): String = when {
-        machine.isBlank() -> host
-        host.isEmpty() -> machine.trim()
-        else -> "${machine.trim()}@$host"
     }
 
     /**

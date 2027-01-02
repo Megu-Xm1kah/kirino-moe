@@ -23,7 +23,6 @@ class AgyMcpService {
     suspend fun getMcpServerStates(hubUrl: String = AuthPreferences.currentHubUrl): Result<List<McpServerState>> = withContext(Dispatchers.IO) {
         val req = GetMcpServerStatesRequest()
         AgyLanguageService.GetMcpServerStates().executeSafely(req).map { res ->
-            val bridgeTools = ai.antigem.data.daemon.IdeApiClient.getAgyMcpTools()
             res.states.map { state ->
                 val spec = state.spec
                 val name = spec?.server_name?.takeIf { it.isNotBlank() } ?: "mcp_server"
@@ -48,10 +47,6 @@ class AgyMcpService {
                         description = t.description,
                         inputSchema = t.json_schema_string
                     )
-                }.ifEmpty {
-                    bridgeTools[name]
-                        ?: bridgeTools.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
-                        ?: emptyList()
                 }
 
                 McpServerState(

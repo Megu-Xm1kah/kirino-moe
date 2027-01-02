@@ -17,12 +17,12 @@ class TabPlaybackTest {
         }
     }
 
-    @Test fun stopDuringCaptureIsAppliedOnRelease() {
+    @Test fun stopOverridesCaptureAndNewRequests() {
         val state = TabPlayback()
         state.capturing = true
         state.stopped = true
         state.paused = false
-        assertFalse(state.shouldPause)
+        assertTrue(state.shouldPause)
         state.capturing = false
         assertTrue(state.shouldPause)
     }

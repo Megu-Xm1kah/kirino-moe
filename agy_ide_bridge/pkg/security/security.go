@@ -2,8 +2,8 @@ package security
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"math/big"
@@ -101,6 +101,255 @@ func MaskSecret(s string) string {
 	return s[:4] + "…"
 }
 
+// PatchAgyHeader rotates the CSRF header in the target binary in-place to the 20-byte framed header.
+func PatchAgyHeader(binaryPath string, token string) (string, time.Duration, error) {
+	t0 := time.Now()
+	if binaryPath == "" {
+		return "", 0, errors.New("empty binary path")
+	}
+
+	// Resolve symlinks if binary is a symlink
+	realPath, err := filepath.EvalSymlinks(binaryPath)
+	if err == nil {
+		binaryPath = realPath
+	}
+
+	fi, err := os.Stat(binaryPath)
+	if err != nil {
+		return "", 0, fmt.Errorf("binary not found: %w", err)
+	}
+	fileSize := int(fi.Size())
+	if fileSize < HeaderLen {
+		return "", 0, errors.New("binary file too small")
+	}
+
+	newHeaderStr := BuildFramedHeader(token)
+	newHeader := []byte(newHeaderStr)
+
+	// Already patched for this token: nothing to write. Checked read-only first because Linux refuses to open a file
+	// for writing while a process runs it ("text file busy"): an agy hub still exiting after a restart, or agy open in
+	// a terminal, made the hub fail to start although the file needed no change.
+	if alreadyPatched(binaryPath, fileSize, newHeader) {
+		return newHeaderStr, time.Since(t0), nil
+	}
+
+	file, err := openForPatch(binaryPath)
+	if err != nil {
+		return "", 0, fmt.Errorf("failed to open binary for writing: %w", err)
+	}
+	defer file.Close()
+
+	// Memory-mapped in-place scan and replace
+	data, mmapErr := mapFile(file, fileSize, true)
+	if mmapErr == nil {
+		defer unmapFile(data)
+		if _, found := setAllHeaders(data, newHeader); !found {
+			return "", 0, errors.New("cannot locate CSRF header anchor in AGY binary")
+		}
+		return newHeaderStr, time.Since(t0), nil
+	}
+
+	// Fallback without mmap
+	buf, err := os.ReadFile(binaryPath)
+	if err != nil {
+		return "", 0, fmt.Errorf("failed to read binary: %w", err)
+	}
+	changed, found := setAllHeaders(buf, newHeader)
+	if !found {
+		return "", 0, errors.New("cannot locate CSRF header anchor in AGY binary")
+	}
+	if changed > 0 {
+		if err := os.WriteFile(binaryPath, buf, fi.Mode().Perm()); err != nil {
+			return "", 0, fmt.Errorf("failed to write patched binary: %w", err)
+		}
+	}
+
+	return newHeaderStr, time.Since(t0), nil
+}
+
+// setAllHeaders writes newHeader over every CSRF header name in data, in place: agy's standard one and every framed
+// one (this token's or another's). Every copy, not only those equal to the first one found: a file can hold a mix (a
+// bridge killed while it rewrote the copies), and one copy left standard made the hub accept agy's standard header and
+// reject the app ("missing CSRF token"). Reports how many copies it changed and whether data holds a header at all.
+func setAllHeaders(data, newHeader []byte) (changed int, found bool) {
+	suffix := []byte(Suffix)
+	for _, anchor := range [][]byte{[]byte(DefaultHeader), []byte(Prefix)} {
+		for pos := 0; ; {
+			idx := bytes.Index(data[pos:], anchor)
+			if idx == -1 {
+				break
+			}
+			at := pos + idx
+			if at+HeaderLen > len(data) {
+				break
+			}
+			h := data[at : at+HeaderLen]
+			if !bytes.Equal(h[HeaderLen-len(Suffix):], suffix) && !bytes.Equal(h, []byte(DefaultHeader)) {
+				pos = at + 1
+				continue
+			}
+			found = true
+			if !bytes.Equal(h, newHeader) {
+				copy(h, newHeader)
+				changed++
+			}
+			pos = at + HeaderLen
+		}
+	}
+	return changed, found
+}
+
+// alreadyPatched reports whether the file at path (size bytes) holds newHeader and neither agy's standard header nor
+// another token's framed one, reading it only.
+func alreadyPatched(path string, size int, newHeader []byte) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := mapFile(f, size, false)
+	if err != nil {
+		return false
+	}
+	defer unmapFile(data)
+	if bytes.Contains(data, []byte(DefaultHeader)) {
+		return false
+	}
+	prefixBytes, suffixBytes := []byte(Prefix), []byte(Suffix)
+	found := false
+	for pos := 0; ; {
+		idx := bytes.Index(data[pos:], prefixBytes)
+		if idx == -1 {
+			break
+		}
+		at := pos + idx
+		if at+HeaderLen <= len(data) && bytes.Equal(data[at+HeaderLen-len(Suffix):at+HeaderLen], suffixBytes) {
+			if !bytes.Equal(data[at:at+HeaderLen], newHeader) {
+				return false
+			}
+			found = true
+		}
+		pos = at + 1
+	}
+	return found
+}
+
+// patchBusyWait: how long a write to agy waits while it is busy (an agy being stopped can take a few seconds to exit).
+const patchBusyWait = 5 * time.Second
+
+// openForPatch opens the file for writing; while Linux refuses because a process runs it, it tries again for a moment.
+func openForPatch(path string) (*os.File, error) {
+	deadline := time.Now().Add(patchBusyWait)
+	for {
+		f, err := os.OpenFile(path, os.O_RDWR, 0755)
+		if err == nil || !isTextBusy(err) || time.Now().After(deadline) {
+			return f, err
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// UnpatchAgyHeader restores any framed 20-byte security header back to the standard DefaultHeader (x-codeium-csrf-token).
+func UnpatchAgyHeader(binaryPath string) (string, time.Duration, error) {
+	t0 := time.Now()
+	if binaryPath == "" {
+		return "", 0, errors.New("empty binary path")
+	}
+
+	// Resolve symlinks if binary is a symlink
+	realPath, err := filepath.EvalSymlinks(binaryPath)
+	if err == nil {
+		binaryPath = realPath
+	}
+
+	fi, err := os.Stat(binaryPath)
+	if err != nil {
+		return "", 0, fmt.Errorf("binary not found: %w", err)
+	}
+	fileSize := int(fi.Size())
+	if fileSize < HeaderLen {
+		return "", 0, errors.New("binary file too small")
+	}
+
+	defaultHeaderBytes := []byte(DefaultHeader)
+	prefixBytes := []byte(Prefix)
+	suffixBytes := []byte(Suffix)
+
+	file, err := os.OpenFile(binaryPath, os.O_RDWR, 0755)
+	if err != nil {
+		return "", 0, fmt.Errorf("failed to open binary for writing: %w", err)
+	}
+	defer file.Close()
+
+	// Memory-mapped in-place scan and replace
+	data, mmapErr := mapFile(file, fileSize, true)
+	if mmapErr == nil {
+		defer unmapFile(data)
+
+		replacedCount := 0
+		pos := 0
+		for {
+			idx := bytes.Index(data[pos:], prefixBytes)
+			if idx == -1 {
+				break
+			}
+			absIdx := pos + idx
+			if absIdx+HeaderLen <= len(data) && bytes.Equal(data[absIdx+16:absIdx+20], suffixBytes) {
+				copy(data[absIdx:absIdx+HeaderLen], defaultHeaderBytes)
+				replacedCount++
+				pos = absIdx + HeaderLen
+			} else {
+				pos = absIdx + 1
+			}
+		}
+
+		if replacedCount == 0 {
+			if bytes.Contains(data, defaultHeaderBytes) {
+				return DefaultHeader, time.Since(t0), nil
+			}
+			return "", 0, errors.New("neither patched framed header nor default header found in binary")
+		}
+
+		return DefaultHeader, time.Since(t0), nil
+	}
+
+	// Fallback without mmap
+	buf, err := os.ReadFile(binaryPath)
+	if err != nil {
+		return "", 0, fmt.Errorf("failed to read binary: %w", err)
+	}
+
+	replacedCount := 0
+	pos := 0
+	for {
+		idx := bytes.Index(buf[pos:], prefixBytes)
+		if idx == -1 {
+			break
+		}
+		absIdx := pos + idx
+		if absIdx+HeaderLen <= len(buf) && bytes.Equal(buf[absIdx+16:absIdx+20], suffixBytes) {
+			copy(buf[absIdx:absIdx+HeaderLen], defaultHeaderBytes)
+			replacedCount++
+			pos = absIdx + HeaderLen
+		} else {
+			pos = absIdx + 1
+		}
+	}
+
+	if replacedCount == 0 {
+		if bytes.Contains(buf, defaultHeaderBytes) {
+			return DefaultHeader, time.Since(t0), nil
+		}
+		return "", 0, errors.New("neither patched framed header nor default header found in binary")
+	}
+
+	if err := os.WriteFile(binaryPath, buf, fi.Mode().Perm()); err != nil {
+		return "", 0, fmt.Errorf("failed to write unpatched binary: %w", err)
+	}
+
+	return DefaultHeader, time.Since(t0), nil
+}
+
 // AuthMiddleware enforces the 20-byte framed token header on API endpoints.
 func AuthMiddleware(token string, next http.Handler) http.Handler {
 	expectedHeaderName := http.CanonicalHeaderKey(BuildFramedHeader(token))
@@ -115,13 +364,6 @@ func AuthMiddleware(token string, next http.Handler) http.Handler {
 			return
 		}
 
-		// Match the cloud AGY bearer contract without changing other harnesses.
-		if token != "" && (path == "/api/agy" || strings.HasPrefix(path, "/api/agy/")) {
-			if auth, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && subtle.ConstantTimeCompare([]byte(auth), []byte(token)) == 1 {
-				next.ServeHTTP(w, r)
-				return
-			}
-		}
 		// 1. Check framed header presence (canonical or raw)
 		if r.Header.Get(expectedHeaderName) != "" || r.Header.Get(rawHeaderName) != "" {
 			next.ServeHTTP(w, r)

@@ -16,6 +16,7 @@ type Config struct {
 	WorkspaceDir    string
 	AppDataDir      string
 	BrainDir        string
+	TokenFile       string
 	ProjectsBaseDir string
 }
 
@@ -63,6 +64,7 @@ func LoadConfig() *Config {
 
 	appData := filepath.Join(home, ".gemini", "antigravity-cli")
 	brain := filepath.Join(appData, "brain")
+	tokenFile := filepath.Join(appData, "antigravity-oauth-token")
 	projectsBase := filepath.Join(home, "projects")
 	if fi, err := os.Stat(projectsBase); err != nil || !fi.IsDir() {
 		if fi2, err2 := os.Stat(workspace); err2 == nil && fi2.IsDir() {
@@ -77,6 +79,7 @@ func LoadConfig() *Config {
 		WorkspaceDir:    workspace,
 		AppDataDir:      appData,
 		BrainDir:        brain,
+		TokenFile:       tokenFile,
 		ProjectsBaseDir: projectsBase,
 	}
 }

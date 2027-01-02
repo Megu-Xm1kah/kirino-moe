@@ -5,7 +5,6 @@ import ai.antigem.domain.model.Conversation
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.domain.model.ToolType
 import ai.antigem.ui.components.MarkdownBlock
-import ai.antigem.ui.components.workerCallbackPreview
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -38,39 +37,6 @@ class ChatMcpWorkersTest {
         }
         assertEquals(setOf("worker123"), dispatchTargets(listOf(step("new"), step("prompt"))))
         assertTrue(dispatchTargets(listOf(step("status"), step("prompt", "FAILED"))).isEmpty())
-    }
-
-    @Test fun nativeDispatchRequiresExplicitLinkAndRecognizedAction() {
-        fun step(name: String, link: String? = "child", status: String = "SUCCESS") =
-            ChatFeedItem.AssistantBlock("reply", 0, MarkdownBlock.AgentTool(
-                ToolCall(command = "", name = name, toolType = ToolType.UNKNOWN,
-                    linkedConversationId = link, status = status)
-            ), true, true)
-        val aliases = mapOf("child" to "canonical")
-        val calls = listOf(step("spawnAgent", status = "RUNNING"), step("sendInput"))
-        assertEquals(listOf("canonical"), chatMcpWorkerIds(calls, aliases))
-        assertEquals(listOf("chat_new", "chat_prompt"), dispatchActions(calls, aliases)["canonical"])
-        val native = listOf(step("subagent"))
-        assertEquals(listOf("canonical"), chatMcpWorkerIds(native, aliases))
-        assertEquals(listOf("chat_new"), dispatchActions(native, aliases)["canonical"])
-        val ignored = listOf(step("subagent", null), step("subagent", status = "FAILED"), step("wait"), step("spawn_agent", null), step("Agent", status = "FAILED"))
-        assertTrue(chatMcpWorkerIds(ignored).isEmpty())
-        assertTrue(dispatchTargets(ignored).isEmpty())
-    }
-
-    @Test fun progressRequiresExpandedGroupWithEvidenceOfActivity() {
-        assertFalse(showWorkerProgress(false, 1, 1, 0))
-        assertFalse(showWorkerProgress(true, 0, 0, 0))
-        assertTrue(showWorkerProgress(true, 1, 0, 0))
-        assertTrue(showWorkerProgress(true, 0, 1, 0))
-        assertTrue(showWorkerProgress(true, 0, 0, 1))
-    }
-
-    @Test fun callbackPreviewOmitsEmptyRowsAndUsesDeliveredSummary() {
-        assertNull(workerCallbackPreview(""))
-        assertNull(workerCallbackPreview("  \n\t"))
-        assertEquals("All green", workerCallbackPreview("~~~\noutput\n~~~\nAll green"))
-        assertEquals(240, workerCallbackPreview("x".repeat(300))?.length)
     }
 
     @Test fun repeatedAndUnknownTargetsOnlyShowCurrentChildrenInCallOrder() {

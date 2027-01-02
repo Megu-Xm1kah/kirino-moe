@@ -33,6 +33,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
@@ -212,34 +213,6 @@ internal fun captureSpan(start: Double, extent: Double, ratio: Double, limit: In
     return first until end
 }
 
-internal fun screenshotEligible(
-    expected: Long, actual: Long, sameTarget: Boolean, restricted: Boolean
-) = expected == actual && sameTarget && !restricted
-
-internal fun requireCompleteScreenshot(truncated: Boolean) {
-    check(!truncated) { "Full-page screenshot exceeds the capture limit. Request a viewport screenshot." }
-}
-
-/** Snapshot synchronously, before dispatching work to a connection coroutine. */
-internal class ScreenshotRequest(val tab: BrowserTabSession) {
-    private val generation = tab.navGeneration.get()
-    private val view = tab.webView
-    private val url = tab.url
-    private val restricted = BrowserIdentity.isGoogleSignInUrl(url)
-
-    fun bound() = screenshotEligible(generation, tab.navGeneration.get(),
-        view != null && tab.webView === view && tab.url == url,
-        restricted || BrowserIdentity.isGoogleSignInUrl(tab.url))
-
-    // WebView.url may already reflect a redirect before the tab model does.
-    fun current() = bound() && BrowserSessionManager.instance.getTab(tab.id) === tab &&
-        !BrowserIdentity.isGoogleSignInUrl(view?.url)
-
-    suspend fun validate() = withContext(Dispatchers.Main.immediate) {
-        check(current()) { "Screenshot target changed or is restricted" }
-    }
-}
-
 internal object CdpTabs {
     private val manager get() = BrowserSessionManager.instance
 
@@ -307,31 +280,18 @@ internal object CdpTabs {
      * What Page.captureScreenshot returns, drawn by the WebView itself: DevTools only draws a tab that is on screen.
      * Clip coordinates are document CSS pixels, even for a scrolled viewport.
      */
-    suspend fun draw(request: ScreenshotRequest, params: JSONObject): String {
-        request.validate()
-        val tab = request.tab
+    suspend fun draw(tab: BrowserTabSession, params: JSONObject): String {
         val clip = params.optJSONObject("clip")
         val fullPage = params.optBoolean("captureBeyondViewport", false)
-        suspend fun readMetrics(): JSONArray? = withContext(Dispatchers.Main.immediate) {
-            request.validate()
-            if (clip == null) return@withContext null
-            val raw = manager.evaluateJs(tab.id,
-                "JSON.stringify(window.visualViewport ? [visualViewport.width,visualViewport.pageLeft,visualViewport.pageTop,visualViewport.height] : [innerWidth,scrollX,scrollY,innerHeight])",
-                request::current
-            ).getOrThrow()
-            JSONArray(if (raw.startsWith("\"")) JSONArray("[$raw]").getString(0) else raw)
-        }
-        val metrics = readMetrics()
-        var truncated = false
-        val bitmap = manager.captureScreenshot(tab.id, fullPage, 100, allowed = request::current) {
-            truncated = true
-        }.getOrThrow()
-        var shot = bitmap
-        try {
-            requireCompleteScreenshot(truncated)
-            check(metrics?.toString() == readMetrics()?.toString()) { "Viewport changed during screenshot" }
-            return withContext(Dispatchers.Default) {
-                request.validate()
+        val generation = tab.navGeneration.get()
+        val metrics = if (clip == null) null else manager.evaluateJs(tab.id,
+            "JSON.stringify(window.visualViewport ? [visualViewport.width,visualViewport.pageLeft,visualViewport.pageTop] : [innerWidth,scrollX,scrollY])"
+        ).getOrThrow().let { raw -> JSONArray(if (raw.startsWith("\"")) JSONArray("[$raw]").getString(0) else raw) }
+        val bitmap = manager.captureScreenshot(tab.id, fullPage, 100).getOrThrow()
+        return withContext(Dispatchers.Default) {
+            var shot = bitmap
+            try {
+                check(tab.navGeneration.get() == generation) { "Navigation during screenshot" }
                 if (clip != null && metrics != null) {
                     val ratio = bitmap.width / metrics.getDouble(0)
                     val x = clip.getDouble("x") - (if (fullPage) 0.0 else metrics.getDouble(1))
@@ -357,10 +317,10 @@ internal object CdpTabs {
                     else -> shot.compress(Bitmap.CompressFormat.PNG, 100, out)
                 }
                 Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            } finally {
+                if (shot !== bitmap) shot.recycle()
+                bitmap.recycle()
             }
-        } finally {
-            if (shot !== bitmap) shot.recycle()
-            bitmap.recycle()
         }
     }
 }
@@ -377,7 +337,8 @@ internal object CdpTabs {
  *   closeTarget and activateTarget are done here; browser contexts are refused (WebView has one profile).
  * - Messages for a page session go to that tab's own page socket (sessionId removed) and its answers and events come
  *   back with it. Sessions a page opens itself (workers) keep their ids and are routed to the same socket.
- * - Page.captureScreenshot uses the same validated drawing path for visible and hidden tabs.
+ * - Page.captureScreenshot of a tab that is not on screen (or that DevTools does not answer in time) is drawn by the
+ *   WebView itself.
  * - Browser.getVersion is answered here; the Storage quota query, SystemInfo.* and a few Browser.* commands go to
  *   the WebView's browser socket, which is never asked for targets (cookie Storage calls are refused: the jar is
  *   every account's, not only the browser's tabs).
@@ -396,6 +357,7 @@ internal class CdpBrowserMux(
         private const val TAG = "CdpBrowserMux"
         const val DEFAULT_CONTEXT = "ANTIGEM-DEFAULT-CONTEXT"
         private const val MAX_MESSAGE = 256L shl 20
+        private const val SCREENSHOT_WAIT_MS = 5_000L
         private const val WATCH_MS = 500L
         private const val NO_CONTEXTS = "Kirino's browser has one profile, so separate browser contexts (incognito) are not " +
             "available. Use the default context: browser.contexts()[0] in Playwright, the browser itself in Puppeteer."
@@ -426,6 +388,7 @@ internal class CdpBrowserMux(
         private fun urlOf(tab: BrowserTabSession) = tab.url.ifBlank { "about:blank" }
 
         private val SESSION_SUFFIX = Regex(",\"sessionId\":\"([0-9A-Za-z_-]{6,80})\"\\}$")
+        private val ID_PREFIX = Regex("^\\{\"id\":(\\d+)")
     }
 
     private class Target(val tab: BrowserTabSession, val pageId: String, val tabTargetId: String) {
@@ -440,8 +403,10 @@ internal class CdpBrowserMux(
         @Volatile var child: String? = null
     }
 
-    private class PageSession(id: String, target: Target, parent: String?, val socket: UpstreamSocket) :
-        Session(id, target, parent)
+    private class PageSession(id: String, target: Target, parent: String?, val socket: UpstreamSocket) : Session(id, target, parent) {
+        /** Screenshot requests waiting for DevTools: 0 waiting, 1 answered by DevTools, 2 answered with the WebView's drawing. */
+        val pending = ConcurrentHashMap<Int, AtomicInteger>()
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val ops = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -559,6 +524,12 @@ internal class CdpBrowserMux(
                 }
             }
         }
+        if (child == null && session.pending.isNotEmpty()) {
+            val id = ID_PREFIX.find(head)?.groupValues?.get(1)?.toIntOrNull()
+            val wait = id?.let { session.pending.remove(it) }
+            // The WebView's drawing already answered this screenshot: drop DevTools' late answer
+            if (wait != null && !wait.compareAndSet(0, 1)) return
+        }
         try {
             if (child != null || data.isEmpty() || data.last() != '}'.code.toByte()) {
                 write(0x1, data)
@@ -612,10 +583,17 @@ internal class CdpBrowserMux(
         val requestId = (id as? Number)?.toInt()
         if (method == "Page.captureScreenshot" && requestId != null) {
             val params = msg.optJSONObject("params") ?: JSONObject()
-            val request = ScreenshotRequest(s.target.tab)
             onActivity(L.browser.cdp.screenshotOfValue(s.target.url.ifBlank { s.target.title }))
-            scope.launch { answerWithDrawing(s, requestId, params, request) }
-            return
+            if (!s.target.tab.isOnScreen) {
+                scope.launch { answerWithDrawing(s, requestId, params) }
+                return
+            }
+            val wait = AtomicInteger(0)
+            s.pending[requestId] = wait
+            scope.launch {
+                delay(SCREENSHOT_WAIT_MS)
+                if (wait.compareAndSet(0, 2)) answerWithDrawing(s, requestId, params)
+            }
         }
         try {
             s.socket.send(msg.toString().toByteArray(Charsets.UTF_8))
@@ -624,23 +602,15 @@ internal class CdpBrowserMux(
         }
     }
 
-    private suspend fun answerWithDrawing(s: PageSession, id: Int, params: JSONObject, request: ScreenshotRequest) {
-        try {
-            val data = CdpTabs.draw(request, params)
-            val bytes = JSONObject().put("id", id).put("result", JSONObject().put("data", data))
-                .put("sessionId", s.id).toString().toByteArray(Charsets.UTF_8)
-            request.validate()
-            synchronized(writeLock) {
-                check(!closed && sessions[s.id] === s && request.bound()) { "Screenshot target changed" }
-                write(0x1, bytes)
-            }
+    private suspend fun answerWithDrawing(s: PageSession, id: Int, params: JSONObject) {
+        val response = try {
+            JSONObject().put("id", id).put("result", JSONObject().put("data", CdpTabs.draw(s.target.tab, params)))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: IOException) {
-            shutdown()
         } catch (e: Exception) {
-            replyError(id, -32000, "Could not draw the tab: ${e.message}", s.id)
+            JSONObject().put("id", id).put("error", JSONObject().put("code", -32000).put("message", "Could not draw the tab: ${e.message}"))
         }
+        send(response.put("sessionId", s.id))
     }
 
     private suspend fun tabCommand(s: TabSession, msg: JSONObject, id: Any?, method: String) {

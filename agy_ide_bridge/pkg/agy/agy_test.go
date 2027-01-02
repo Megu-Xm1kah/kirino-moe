@@ -23,12 +23,6 @@ func newTestManager(t *testing.T) (*Manager, string) {
 	logPath := filepath.Join(t.TempDir(), "fake.log")
 	t.Setenv("AGY_FAKE_LOG", logPath)
 	m := NewManager(t.TempDir(), t.TempDir(), os.Args[0])
-	var errDigest error
-	pin, errDigest := fileDigest(os.Args[0])
-	t.Setenv("AGY_SHA512", pin)
-	if errDigest != nil {
-		t.Fatal(errDigest)
-	}
 	m.Args = []string{"-test.run=TestFakeACP"}
 	m.IdleTimeout = 0
 	t.Cleanup(m.StopAll)
@@ -259,7 +253,7 @@ func logCount(t *testing.T, path, method string) int {
 	return n
 }
 
-func TestModelsLoadsTheNewestSession(t *testing.T) {
+func TestModelsResumesTheNewestSession(t *testing.T) {
 	m, logPath := newTestManager(t)
 	models, current, err := m.Models(context.Background())
 	if err != nil {
@@ -272,8 +266,8 @@ func TestModelsLoadsTheNewestSession(t *testing.T) {
 	if _, _, err := m.Models(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if n := logCount(t, logPath, "session/load"); n != 1 {
-		t.Fatalf("loaded %d times, want once:\n%s", n, readLog(t, logPath))
+	if n := logCount(t, logPath, "session/resume"); n != 1 {
+		t.Fatalf("resumed %d times, want once:\n%s", n, readLog(t, logPath))
 	}
 	if n := logCount(t, logPath, "session/new"); n != 0 {
 		t.Fatalf("created %d sessions, want none:\n%s", n, readLog(t, logPath))
@@ -668,174 +662,6 @@ func TestHTTPModelsReportsAnError(t *testing.T) {
 	}
 	if msg, _ := out["error"].(string); !strings.Contains(msg, "no models available") {
 		t.Fatalf("error = %q, want the no-models reason", msg)
-	}
-}
-
-func TestSkipPermissionsArgv(t *testing.T) {
-	var m Manager
-	if m.SkipPermissions() {
-		t.Fatal("skipPermissions must default to false")
-	}
-	if got := strings.Join(m.acpArgs(), " "); got != "acp --process-per-session" {
-		t.Fatal(got)
-	}
-	m.DisableProcessPerSession = true
-	if got := strings.Join(m.acpArgs(), " "); got != "acp" {
-		t.Fatal(got)
-	}
-	m.DisableProcessPerSession = false
-	m.SetSkipPermissions(true)
-	if !m.SkipPermissions() {
-		t.Fatal("skipPermissions was not enabled")
-	}
-	if got := strings.Join(m.acpArgs(), " "); got != "acp --process-per-session --dangerously-skip-permissions" {
-		t.Fatal(got)
-	}
-	m.SetSkipPermissions(false)
-	if got := strings.Join(m.acpArgs(), " "); got != "acp --process-per-session" {
-		t.Fatal(got)
-	}
-}
-
-func TestHTTPPermissionsRestartsProcess(t *testing.T) {
-	m, _ := newTestManager(t)
-	ctx := context.Background()
-	sess, err := m.New(ctx, cloudmcp.NewParams{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	proc := m.liveProc()
-	if proc == nil {
-		t.Fatal("agy is not running after New")
-	}
-	gen := proc.gen
-	getJSON := func(path string) map[string]interface{} {
-		t.Helper()
-		w := httptest.NewRecorder()
-		m.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
-		var out map[string]interface{}
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-			t.Fatalf("GET %s is not JSON: %v", path, err)
-		}
-		return out
-	}
-	postJSON := func(path, body string) map[string]interface{} {
-		t.Helper()
-		w := httptest.NewRecorder()
-		m.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(body)))
-		var out map[string]interface{}
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-			t.Fatalf("POST %s is not JSON: %v", path, err)
-		}
-		return out
-	}
-	if st := getJSON("/api/agy/status"); st["skipPermissions"] != false {
-		t.Fatalf("GET /api/agy/status = %v, want skipPermissions false", st)
-	}
-	if out := postJSON("/api/agy/permissions", `{"skipPermissions":true}`); out["success"] != true || out["skipPermissions"] != true {
-		t.Fatalf("POST /api/agy/permissions = %v", out)
-	}
-	st := getJSON("/api/agy/status")
-	if st["skipPermissions"] != true || st["running"] != false || st["stopped"] != false {
-		t.Fatalf("status after changing permissions = %v, want stopped process without the user-stop latch", st)
-	}
-	if _, err := m.List(ctx); err != nil {
-		t.Fatal(err)
-	}
-	proc2 := m.liveProc()
-	if proc2 == nil || proc2.gen == gen {
-		t.Fatalf("next call did not start a new agy process: old gen %d, new proc %+v", gen, proc2)
-	}
-	if err := m.Prompt(ctx, sess.ID, "after restart"); err != nil {
-		t.Fatal(err)
-	}
-	waitStatus(t, m, sess.ID, "idle")
-	if out := postJSON("/api/agy/permissions", `{"skipPermissions":false}`); out["success"] != true || out["skipPermissions"] != false {
-		t.Fatalf("POST /api/agy/permissions false = %v", out)
-	}
-}
-
-func TestSessionModesAndSetMode(t *testing.T) {
-	m, logPath := newTestManager(t)
-	ctx := context.Background()
-	sess, err := m.New(ctx, cloudmcp.NewParams{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	getSession := func() ([]modeInfo, string) {
-		t.Helper()
-		w := httptest.NewRecorder()
-		m.ServeHTTP(w, httptest.NewRequest("GET", "/api/agy/sessions/"+sess.ID, nil))
-		var out struct {
-			Success bool       `json:"success"`
-			Modes   []modeInfo `json:"modes"`
-			Mode    string     `json:"mode"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-			t.Fatalf("GET session is not JSON: %v", err)
-		}
-		if !out.Success {
-			t.Fatalf("GET session = %s", w.Body.String())
-		}
-		return out.Modes, out.Mode
-	}
-	modes, mode := getSession()
-	if len(modes) != 2 || modes[0].ID != "default" || modes[0].Name != "Default" ||
-		modes[1].ID != "plan" || modes[1].Name != "Plan" || mode != "default" {
-		t.Fatalf("GET session modes = %+v mode %q", modes, mode)
-	}
-	postMode := func(modeID string) map[string]interface{} {
-		t.Helper()
-		w := httptest.NewRecorder()
-		m.ServeHTTP(w, httptest.NewRequest("POST", "/api/agy/sessions/"+sess.ID+"/mode",
-			strings.NewReader(`{"modeId":"`+modeID+`"}`)))
-		var out map[string]interface{}
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-			t.Fatalf("POST mode is not JSON: %v", err)
-		}
-		return out
-	}
-	if out := postMode("plan"); out["success"] != true || out["mode"] != "plan" {
-		t.Fatalf("POST mode plan = %v", out)
-	}
-	log := readLog(t, logPath)
-	for _, want := range []string{"session/set_mode", `"modeId":"plan"`, `"sessionId":"` + sess.ID + `"`} {
-		if !strings.Contains(log, want) {
-			t.Errorf("the ACP log does not contain %q:\n%s", want, log)
-		}
-	}
-	if _, mode := getSession(); mode != "plan" {
-		t.Fatalf("stored mode = %q, want plan", mode)
-	}
-	before := logCount(t, logPath, "session/set_mode")
-	if out := postMode("bogus"); out["success"] != false || !strings.Contains(out["error"].(string), "unknown mode") {
-		t.Fatalf("POST unknown mode = %v, want rejection", out)
-	}
-	if after := logCount(t, logPath, "session/set_mode"); after != before {
-		t.Fatalf("unknown mode reached agy: set_mode calls %d -> %d", before, after)
-	}
-}
-
-func TestSessionModesMissingTolerated(t *testing.T) {
-	t.Setenv("AGY_FAKE_NO_MODES", "1")
-	m, _ := newTestManager(t)
-	ctx := context.Background()
-	sess, err := m.New(ctx, cloudmcp.NewParams{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := httptest.NewRecorder()
-	m.ServeHTTP(w, httptest.NewRequest("GET", "/api/agy/sessions/"+sess.ID, nil))
-	body := w.Body.String()
-	if !strings.Contains(body, `"modes":[]`) || !strings.Contains(body, `"mode":""`) {
-		t.Fatalf("GET session without advertised modes = %s, want empty modes and mode", body)
-	}
-	// With no advertised list, the bridge leaves validation to agy.
-	w = httptest.NewRecorder()
-	m.ServeHTTP(w, httptest.NewRequest("POST", "/api/agy/sessions/"+sess.ID+"/mode",
-		strings.NewReader(`{"modeId":"plan"}`)))
-	if !strings.Contains(w.Body.String(), `"success":true`) || !strings.Contains(w.Body.String(), `"mode":"plan"`) {
-		t.Fatalf("POST mode without advertised modes = %s", w.Body.String())
 	}
 }
 

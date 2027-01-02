@@ -102,8 +102,6 @@ if [ "$INCLUDE_SECRETS" != 1 ]; then
         # logins and keys
         "*/.ssh/*"
         "usr/etc/ssh/ssh_host_*"
-        "*/.gemini/antigem-accounts"
-        "*/.gemini/antigem-accounts/*"
         "home/.gemini/jetski-standalone-oauth-token*"
         "home/.gemini/*oauth*"
         "home/.gemini/*token*"

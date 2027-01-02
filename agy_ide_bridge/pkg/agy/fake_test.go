@@ -33,12 +33,11 @@ type fakeACP struct {
 	logTo  string
 	writeM sync.Mutex
 
-	mu          sync.Mutex
-	seq         int
-	cancels     map[string]chan struct{}
-	perms       map[string]chan string
-	sessions    map[string]bool
-	partialSent bool
+	mu       sync.Mutex
+	seq      int
+	cancels  map[string]chan struct{}
+	perms    map[string]chan string
+	sessions map[string]bool
 }
 
 func fakeACPMain(in io.Reader, out io.Writer) {
@@ -56,15 +55,6 @@ func fakeACPMain(in io.Reader, out io.Writer) {
 			s.handle(line)
 		}
 		if err != nil {
-			if gate := os.Getenv("AGY_FAKE_EXIT_GATE"); gate != "" {
-				deadline := time.Now().Add(5 * time.Second)
-				for time.Now().Before(deadline) {
-					if _, err := os.Stat(gate); err == nil {
-						break
-					}
-					time.Sleep(time.Millisecond)
-				}
-			}
 			return
 		}
 	}
@@ -114,16 +104,6 @@ func fakeModels() map[string]interface{} {
 	}
 }
 
-func fakeModes() map[string]interface{} {
-	return map[string]interface{}{
-		"currentModeId": "default",
-		"availableModes": []map[string]string{
-			{"id": "default", "name": "Default"},
-			{"id": "plan", "name": "Plan"},
-		},
-	}
-}
-
 func fakeConfigOptions() []map[string]interface{} {
 	return []map[string]interface{}{
 		{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fake-model",
@@ -139,9 +119,6 @@ func fakeSessionResult(sid string) map[string]interface{} {
 	res := map[string]interface{}{"sessionId": sid, "configOptions": fakeConfigOptions()}
 	if os.Getenv("AGY_FAKE_NO_MODEL_STATE") != "1" {
 		res["models"] = fakeModels()
-	}
-	if os.Getenv("AGY_FAKE_NO_MODES") != "1" {
-		res["modes"] = fakeModes()
 	}
 	return res
 }
@@ -185,15 +162,6 @@ func (s *fakeACP) handle(line []byte) {
 	s.log("%s %s", msg.Method, string(msg.Params))
 	switch msg.Method {
 	case "initialize":
-		if gate := os.Getenv("AGY_FAKE_INIT_GATE"); gate != "" {
-			deadline := time.Now().Add(10 * time.Second)
-			for time.Now().Before(deadline) {
-				if _, err := os.Stat(gate); err == nil {
-					break
-				}
-				time.Sleep(time.Millisecond)
-			}
-		}
 		s.reply(id, map[string]interface{}{
 			"protocolVersion": 1,
 			"agentCapabilities": map[string]interface{}{
@@ -239,34 +207,13 @@ func (s *fakeACP) handle(line []byte) {
 		_ = json.Unmarshal(msg.Params, &p)
 		s.reply(id, fakeSessionResult(p.SessionID))
 	case "session/load":
-		if os.Getenv("AGY_FAKE_AUTH_ERR") == "1" {
-			s.replyErr(id, -32000, "Authentication required")
-			return
-		}
 		var p struct {
 			SessionID string `json:"sessionId"`
 		}
 		_ = json.Unmarshal(msg.Params, &p)
-		if p.SessionID == "cancel-once" && !s.partialSent {
-			s.partialSent = true
-			s.reply(id, fakeSessionResult(p.SessionID))
-			s.update(p.SessionID, map[string]interface{}{"sessionUpdate": "user_message_chunk",
-				"content": map[string]string{"type": "text", "text": "interrupted"}})
-			return
-		}
-		if p.SessionID == "partial-once" && !s.partialSent {
-			s.partialSent = true
-			s.update(p.SessionID, map[string]interface{}{"sessionUpdate": "user_message_chunk",
-				"content": map[string]string{"type": "text", "text": "abandoned"}})
-			s.replyErr(id, -32001, "partial replay")
-			return
-		}
 		s.reply(id, fakeSessionResult(p.SessionID))
 		go func() {
 			time.Sleep(30 * time.Millisecond)
-			if os.Getenv("AGY_FAKE_LOAD_MODE_UPDATE") == "1" {
-				s.update(p.SessionID, map[string]interface{}{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
-			}
 			s.update(p.SessionID, map[string]interface{}{"sessionUpdate": "user_message_chunk",
 				"content": map[string]string{"type": "text", "text": "hello from history"}})
 			s.update(p.SessionID, map[string]interface{}{"sessionUpdate": "agent_message_chunk",
@@ -320,35 +267,9 @@ func (s *fakeACP) handle(line []byte) {
 		_ = json.Unmarshal(msg.Params, &p)
 		s.reply(id, map[string]interface{}{})
 		s.update("", map[string]interface{}{"sessionUpdate": "config_option_update", "configOptions": fakeConfigOptions()})
-	case "session/set_mode":
-		var p struct {
-			SessionID string `json:"sessionId"`
-			ModeID    string `json:"modeId"`
-		}
-		_ = json.Unmarshal(msg.Params, &p)
-		if os.Getenv("AGY_FAKE_SLOW_SET_MODE") == "1" {
-			time.Sleep(50 * time.Millisecond)
-		}
-		if reject := os.Getenv("AGY_FAKE_REJECT_MODE"); reject != "" && p.ModeID == reject {
-			s.replyErr(id, -32000, "mode rejected")
-			return
-		}
-		s.reply(id, map[string]interface{}{})
 	case "session/set_config_option":
-		var choice struct{ ConfigID, Value string }
-		_ = json.Unmarshal(msg.Params, &choice)
-		options := fakeConfigOptions()
-		for _, o := range options {
-			if o["id"] == choice.ConfigID {
-				o["currentValue"] = choice.Value
-			}
-		}
-		s.reply(id, map[string]interface{}{"configOptions": options})
+		s.reply(id, map[string]interface{}{"configOptions": fakeConfigOptions()})
 	case "session/close":
-		if os.Getenv("AGY_FAKE_CLOSE_MISSING") == "1" {
-			s.replyErr(id, -32000, "Session not found")
-			return
-		}
 		s.reply(id, map[string]interface{}{})
 	default:
 		if hasID {
@@ -358,11 +279,6 @@ func (s *fakeACP) handle(line []byte) {
 }
 
 func (s *fakeACP) runTurn(id, sid, text string, cancel chan struct{}) {
-	if strings.Contains(text, "mode-update") {
-		s.update(sid, map[string]interface{}{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
-		s.reply(id, map[string]string{"stopReason": "end_turn"})
-		return
-	}
 	if strings.Contains(text, "perm") {
 		s.update(sid, map[string]interface{}{"sessionUpdate": "agent_message_chunk",
 			"content": map[string]string{"type": "text", "text": "checking permission"}})

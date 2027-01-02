@@ -61,10 +61,6 @@ class AgySecuritySettingsManager(
     val isProjectsLoading: StateFlow<Boolean> = _isProjectsLoading.asStateFlow()
 
     fun loadSecurityAndProjectSettings() {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _globalSettingsError.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Hub security and project presets")
-            return
-        }
         backendScope.launch {
             _isGlobalSettingsLoading.value = true
             _isProjectsLoading.value = true
@@ -91,10 +87,6 @@ class AgySecuritySettingsManager(
     }
 
     fun addGlobalPermissionGrant(action: String, pattern: String, decision: String) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _globalSettingsError.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Hub security and project presets")
-            return
-        }
         backendScope.launch {
             val hubUrl = AuthPreferences.currentHubUrl
             val cur = _globalSecuritySettings.value ?: ai.antigem.data.remote.AgyHubClient.GlobalUserSettings()
@@ -135,10 +127,6 @@ class AgySecuritySettingsManager(
     }
 
     fun removeGlobalPermissionGrant(rawRule: String) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _globalSettingsError.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Hub security and project presets")
-            return
-        }
         backendScope.launch {
             val hubUrl = AuthPreferences.currentHubUrl
             val cur = _globalSecuritySettings.value ?: return@launch
@@ -167,10 +155,6 @@ class AgySecuritySettingsManager(
     }
 
     fun changeGlobalPermissionGrantDecision(rawRule: String, newDecision: String) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _globalSettingsError.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Hub security and project presets")
-            return
-        }
         backendScope.launch {
             val hubUrl = AuthPreferences.currentHubUrl
             val cur = _globalSecuritySettings.value ?: return@launch
@@ -205,10 +189,6 @@ class AgySecuritySettingsManager(
     }
 
     fun updateGlobalArtifactReviewMode(mode: String) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _globalSettingsError.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Hub security and project presets")
-            return
-        }
         backendScope.launch {
             val hubUrl = AuthPreferences.currentHubUrl
             val cur = _globalSecuritySettings.value ?: ai.antigem.data.remote.AgyHubClient.GlobalUserSettings()
@@ -224,10 +204,6 @@ class AgySecuritySettingsManager(
         autoExec: String,
         fileAccess: String
     ) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _globalSettingsError.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Hub security and project presets")
-            return
-        }
         backendScope.launch {
             val hubUrl = AuthPreferences.currentHubUrl
             val cur = _globalSecuritySettings.value ?: ai.antigem.data.remote.AgyHubClient.GlobalUserSettings()
@@ -245,10 +221,6 @@ class AgySecuritySettingsManager(
     }
 
     fun updateGlobalCustomTerminalPolicy(policy: String) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _globalSettingsError.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Hub security and project presets")
-            return
-        }
         backendScope.launch {
             val hubUrl = AuthPreferences.currentHubUrl
             val cur = _globalSecuritySettings.value ?: ai.antigem.data.remote.AgyHubClient.GlobalUserSettings()
@@ -262,10 +234,6 @@ class AgySecuritySettingsManager(
     }
 
     fun updateGlobalCustomFileAccessPolicy(policy: String) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _globalSettingsError.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Hub security and project presets")
-            return
-        }
         backendScope.launch {
             val hubUrl = AuthPreferences.currentHubUrl
             val cur = _globalSecuritySettings.value ?: ai.antigem.data.remote.AgyHubClient.GlobalUserSettings()
@@ -278,10 +246,6 @@ class AgySecuritySettingsManager(
     }
 
     fun updateGlobalTerminalSandbox(enabled: Boolean) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _globalSettingsError.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Hub security and project presets")
-            return
-        }
         backendScope.launch {
             val hubUrl = AuthPreferences.currentHubUrl
             val cur = _globalSecuritySettings.value ?: ai.antigem.data.remote.AgyHubClient.GlobalUserSettings()
@@ -295,10 +259,6 @@ class AgySecuritySettingsManager(
     }
 
     fun setProjectInheritGlobal(project: ai.antigem.data.remote.AgyHubClient.ProjectItem) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _globalSettingsError.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Hub security and project presets")
-            return
-        }
         backendScope.launch {
             val hubUrl = AuthPreferences.currentHubUrl
             val res = agyHubClient.updateProjectSettings(
@@ -322,10 +282,6 @@ class AgySecuritySettingsManager(
         fileAccess: String,
         artifactReview: String? = null
     ) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) {
-            _globalSettingsError.value = ai.antigem.data.agent.agy.AgyHubFeatures.reason("Hub security and project presets")
-            return
-        }
         backendScope.launch {
             val hubUrl = AuthPreferences.currentHubUrl
             val res = agyHubClient.updateProjectSettings(

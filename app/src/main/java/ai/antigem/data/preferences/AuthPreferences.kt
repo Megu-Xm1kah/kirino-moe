@@ -141,7 +141,6 @@ class AuthPreferences(private val context: Context) {
         val SECURITY_TOKEN = stringPreferencesKey("security_token")
         val AGY_BRIDGE_BINARY_PATH = stringPreferencesKey("agy_bridge_binary_path")
         val AGY_BINARY_PATH = stringPreferencesKey("agy_binary_path")
-        val AGY_SKIP_PERMISSIONS = androidx.datastore.preferences.core.booleanPreferencesKey("agy_skip_permissions")
         val CLAUDE_BINARY_PATH = stringPreferencesKey("claude_binary_path")
         val TERMINAL_LAUNCHER_STYLE = stringPreferencesKey("terminal_launcher_style") // "ANTITERM" or "TERMUX"
         val IS_TERMINAL_LAUNCHER_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_terminal_launcher_enabled")
@@ -196,14 +195,6 @@ class AuthPreferences(private val context: Context) {
          */
         @Volatile
         var pcOverride: PcOverride? = null
-            set(value) {
-                if (field?.pcId != value?.pcId || field?.bridgeUrl != value?.bridgeUrl) bridgeGeneration.incrementAndGet()
-                field = value
-            }
-
-        // A queued turn must notice even an away-and-back switch between polls.
-        private val bridgeGeneration = java.util.concurrent.atomic.AtomicLong()
-        internal val bridgeHostGeneration get() = bridgeGeneration.get()
 
         @Volatile
         private var storedSecurityToken: String = ""
@@ -277,10 +268,7 @@ class AuthPreferences(private val context: Context) {
 
         var currentBridgeHttpUrl: String
             get() = pcOverride?.bridgeUrl ?: storedBridgeHttpUrl
-            set(value) {
-                if (pcOverride == null && storedBridgeHttpUrl != value) bridgeGeneration.incrementAndGet()
-                storedBridgeHttpUrl = value
-            }
+            set(value) { storedBridgeHttpUrl = value }
 
         val currentBridgeWsUrl: String
             get() = toWsUrl(currentBridgeHttpUrl)
@@ -583,15 +571,6 @@ class AuthPreferences(private val context: Context) {
         } catch (_: Exception) {}
 
         return "DARK"
-    }
-
-    /** AGY starts with --dangerously-skip-permissions (process-wide auto-approve). Off by default. */
-    val agySkipPermissions: Flow<Boolean> = context.dataStore.data.map { it[AGY_SKIP_PERMISSIONS] ?: false }
-
-    suspend fun setAgySkipPermissions(enabled: Boolean) {
-        context.dataStore.edit { prefs ->
-            prefs[AGY_SKIP_PERMISSIONS] = enabled
-        }
     }
 
     val enabledModelIds: Flow<Set<String>?> = context.dataStore.data.map { it[ENABLED_MODELS] }

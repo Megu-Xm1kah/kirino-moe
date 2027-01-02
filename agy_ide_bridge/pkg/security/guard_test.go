@@ -46,25 +46,6 @@ func TestAuthMiddlewareIgnoresTokenInURL(t *testing.T) {
 	}
 }
 
-func TestAgyBearerScope(t *testing.T) {
-	const token = "abcdef123456"
-	h := AuthMiddleware(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
-	for _, tc := range []struct {
-		path, auth string
-		status     int
-	}{
-		{"/api/agy/sessions", "", 401}, {"/api/agy/status", "Bearer wrong", 401}, {"/api/agy/status", "Bearer " + token, 204}, {"/api/agy-other", "Bearer " + token, 401},
-	} {
-		r := httptest.NewRequest("GET", tc.path, nil)
-		r.RemoteAddr = "192.0.2.49:1234"
-		r.Header.Set("Authorization", tc.auth)
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != tc.status {
-			t.Fatalf("%s returned %d", tc.path, w.Code)
-		}
-	}
-}
 func TestAuthMiddlewareHealthNeverUpgrades(t *testing.T) {
 	token := "abcdef123456"
 	h := AuthMiddleware(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))

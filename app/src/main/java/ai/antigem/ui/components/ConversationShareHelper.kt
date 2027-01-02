@@ -13,6 +13,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.core.content.FileProvider
+import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.domain.chat.TrajectoryEngine
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
@@ -47,8 +48,9 @@ object ConversationShareHelper {
         context: Context,
         conversationId: String,
         title: String,
-        loadAgentMessages: suspend () -> List<ChatMessage>,
-        useBridgeArchive: Boolean,
+        /** Set for a Claude / OpenCode / Codex chat (loads from that agent); null for Antigravity (loads from the hub). */
+        loadAgentMessages: (suspend () -> List<ChatMessage>)? = null,
+        agyHubClient: AgyHubClient = AgyHubClient(),
         snackbarHostState: SnackbarHostState? = null
     ) = withContext(Dispatchers.IO) {
         var pending: File? = null
@@ -60,14 +62,31 @@ object ConversationShareHelper {
             cacheDir.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
             val staged = File.createTempFile("export-", ".part", cacheDir)
             pending = staged
-            val bridgeArchiveRes = if (useBridgeArchive) ai.antigem.data.remote.AgyBridgeService.instance
-                .downloadConversationArchive(conversationId, staged) else null
-            val fileName = if (bridgeArchiveRes?.isSuccess == true) {
+            val bridgeArchiveRes = ai.antigem.data.remote.AgyBridgeService.instance
+                .downloadConversationArchive(conversationId, staged)
+            val fileName = if (bridgeArchiveRes.isSuccess) {
                 File(bridgeArchiveRes.getOrThrow().filename).name.also {
                     require(it.isNotBlank() && it != "." && it != "..")
                 }
             } else {
-                val messages = loadAgentMessages()
+                // Fallback to client-side trajectory assembly if bridge server is unreachable
+                var rawSteps: List<Step>? = null
+                val messages: List<ChatMessage> = if (loadAgentMessages != null) {
+                    loadAgentMessages()
+                } else {
+                    val stepsRes = agyHubClient.getCascadeTrajectorySteps(conversationId)
+                    if (stepsRes.isSuccess) {
+                        val steps = stepsRes.getOrThrow()
+                        rawSteps = steps
+                        val engine = TrajectoryEngine()
+                        engine.ingestStepsDirect(steps, conversationId)
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            AppToastHelper.showToast(L.components.conversationShareHelper.failedToLoadConversationValue(stepsRes.exceptionOrNull()?.message), ChatToastType.ERROR)
+                        }
+                        return@withContext
+                    }
+                }
 
                 if (messages.isEmpty()) {
                     withContext(Dispatchers.Main) {
@@ -79,7 +98,7 @@ object ConversationShareHelper {
                 val sanitizedTitle = title.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(40).ifBlank { "conversation" }
                 val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                 val fn = "${sanitizedTitle}_${timeStamp}.antigem"
-                staged.bufferedWriter().use { generateAntigemJsonl(title, conversationId, null, messages, it) }
+                staged.bufferedWriter().use { generateAntigemJsonl(title, conversationId, rawSteps, messages, it) }
                 fn
             }
 

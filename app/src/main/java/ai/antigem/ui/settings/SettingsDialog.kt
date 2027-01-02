@@ -143,7 +143,7 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     BACKUPS({ L.settings.dialog.backupsRestore }, { L.settings.dialog.backUpTheLinuxEnvironmentAgent }),
     DATA_PROTECTION({ L.settings.dialog.dataLossProtection }, { L.settings.dialog.uninstallShieldAppInfoClearData }),
     PROJECT_CHECKPOINTS({ L.settings.dialog.projectCheckpoints }, { L.settings.dialog.goBackToBeforeAnyChat }),
-    COMMANDS({ L.settings.dialog.commandsPermissions }, { L.settings.dialog.acpPermissionsHint }),
+    COMMANDS({ L.settings.dialog.commandsPermissions }, { L.settings.dialog.autoRunPolicySandboxModeAnd }),
     ANTIGRAVITY({ L.common.antigravity }, { L.settings.dialog.accountCliMcpServersSkillsPlugins }),
     AGY_CLI({ L.common.accountCli }, { L.settings.dialog.googleSignInAgyVersionAnd }),
     AGY_CLOUD({ L.settings.dialog.cloudAgents }, { L.settings.dialog.antigravityChatsOnAGoogleCloud }),
@@ -571,7 +571,6 @@ internal fun SettingsDialog(
                         }
                     )
                     SettingsSection.MAIN -> MainSettingsMenu(
-                        agyStatus = deps.agyStatus,
                         themeMode = deps.themeMode,
                         isServerOnline = deps.isServerOnline,
                         isBridgeOnline = deps.isBridgeOnline,
@@ -761,21 +760,34 @@ internal fun SettingsDialog(
                         cardBorder = cardBorder
                     )
 
-                    SettingsSection.COMMANDS -> {
-                        val vm = ai.antigem.ui.chat.ChatViewModelHolder.get(
-                            LocalContext.current.applicationContext as android.app.Application
-                        )
-                        val agySkip by vm.agyBackend.skipPermissions.collectAsState()
-                        val agySupport by vm.agyBackend.skipPermissionsSupport.collectAsState()
-                        CommandsSubScreen(
-                            deps.agyPending,
-                            deps.onAgyReply,
-                            skipPermissions = agySkip,
-                            onSetSkipPermissions = vm.agyBackend::setSkipPermissions,
-                            skipPermissionsSupported = agySupport ==
-                                ai.antigem.data.agent.agy.AgySkipPermissionsSupport.SUPPORTED
-                        )
-                    }
+                    SettingsSection.COMMANDS -> CommandsSubScreen(
+                        commandAutoExecutionPolicy = deps.commandAutoExecutionPolicy,
+                        commandSandboxEnabled = deps.commandSandboxEnabled,
+                        requireApprovalForFileEdits = deps.requireApprovalForFileEdits,
+                        defaultApprovalScope = deps.defaultApprovalScope,
+                        globalSecuritySettings = deps.globalSecuritySettings,
+                        globalSettingsError = deps.globalSettingsError,
+                        isGlobalSettingsLoading = deps.isGlobalSettingsLoading,
+                        projectsList = deps.projectsList,
+                        isProjectsLoading = deps.isProjectsLoading,
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        onSetGlobalArtifactReviewMode = deps.onSetGlobalArtifactReviewMode,
+                        onSetGlobalSecurityPreset = deps.onSetGlobalSecurityPreset,
+                        onSetGlobalCustomTerminalPolicy = deps.onSetGlobalCustomTerminalPolicy,
+                        onSetGlobalCustomFileAccessPolicy = deps.onSetGlobalCustomFileAccessPolicy,
+                        onSetGlobalTerminalSandbox = deps.onSetGlobalTerminalSandbox,
+                        onSetProjectInheritGlobal = deps.onSetProjectInheritGlobal,
+                        onSetProjectPreset = deps.onSetProjectPreset,
+                        onRefreshSecurityAndProjects = deps.onRefreshSecurityAndProjects,
+                        onSetCommandAutoExecutionPolicy = deps.onSetCommandAutoExecutionPolicy,
+                        onSetCommandSandboxEnabled = deps.onSetCommandSandboxEnabled,
+                        onSetRequireApprovalForFileEdits = deps.onSetRequireApprovalForFileEdits,
+                        onSetDefaultApprovalScope = deps.onSetDefaultApprovalScope,
+                        onAddPermissionRule = deps.onAddPermissionRule,
+                        onRemovePermissionRule = deps.onRemovePermissionRule,
+                        onChangePermissionRuleDecision = deps.onChangePermissionRuleDecision
+                    )
 
                     SettingsSection.DIAGNOSTICS -> DiagnosticsSubScreen(
                         isFloatingDiagnosticsEnabled = deps.isFloatingDiagnosticsEnabled,
@@ -814,6 +826,7 @@ internal fun SettingsDialog(
                         mcpServers = deps.mcpServers,
                         allSkills = deps.allSkills,
                         installedPlugins = deps.installedPlugins,
+                        commandAutoExecutionPolicy = deps.commandAutoExecutionPolicy,
                         cardBg = cardBg,
                         onNavigate = { openSection(it) }
                     )
@@ -822,10 +835,10 @@ internal fun SettingsDialog(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ai.antigem.ui.agents.AgyCliCard()
-                        ai.antigem.ui.agents.AgyAccountCard(
-                            deps.agyStatus, deps.agyAuth, deps.onAgySignOut, deps.onAgyCancelSignIn,
-                            deps.agyUsage, deps.onRefreshAgyUsage, deps.agyAuthBusy, deps.onAgySignIn
-                        )
+                        ai.antigem.ui.agents.AgyAccountCard(deps.agyStatus, deps.agyAuth, deps.onAgySignOut, deps.onAgyCancelSignIn)
+                        ai.antigem.ui.agents.AgyAccountsCard(deps.agyStatus, deps.agyAuth)
+                        ai.antigem.ui.agents.AgyHubConnectionCard()
+                        ai.antigem.ui.agents.AgyBrowserAccessCard()
                         ai.antigem.ui.agents.AgyStorageCard()
                     }
                     SettingsSection.AGY_CLOUD -> Column(
@@ -1067,7 +1080,6 @@ internal fun SettingsDialog(
  */
 @Composable
 private fun MainSettingsMenu(
-    agyStatus: ai.antigem.ui.agents.AgentStatusEntry?,
     themeMode: String,
     isServerOnline: Boolean,
     isBridgeOnline: Boolean,
@@ -1112,11 +1124,17 @@ private fun MainSettingsMenu(
     val localServerStopped = !AuthPreferences.currentRemoteMode &&
         (localServerStatus is LocalServerStatus.Stopped || localStoppedByUser)
     val mutedStatusColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+    val agyConnection by ai.antigem.data.remote.AgyBridgeService.instance.systemConnectionState.collectAsState()
     val (agyValue, agyColor) = when {
         localServerStopped -> L.common.stopped to mutedStatusColor
         localServerStatus is LocalServerStatus.Starting -> L.common.starting to c.warning
-        agyStatus != null -> agyStatus.label to agyStatus.color
-        else -> L.settings.dialog.offline to mutedStatusColor
+        agyConnection.status == ai.antigem.data.remote.SystemStatus.READY -> L.common.ready to c.success
+        agyConnection.status == ai.antigem.data.remote.SystemStatus.UNAUTHENTICATED ->
+            L.common.signIn to agyConnection.status.dotColor
+        agyConnection.status == ai.antigem.data.remote.SystemStatus.OFFLINE ->
+            L.settings.dialog.offline to agyConnection.status.dotColor
+        agyConnection.status == ai.antigem.data.remote.SystemStatus.ERROR -> L.settings.dialog.offline to c.danger
+        else -> L.common.starting to agyConnection.status.dotColor
     }
     val openCodeRowValue = if (localServerStopped || openCodeStoppedByUser) L.common.stopped else openCodeState?.label
     val openCodeRowColor = if (localServerStopped || openCodeStoppedByUser) mutedStatusColor else
@@ -1988,6 +2006,7 @@ private fun AntigravitySettingsMenu(
     mcpServers: List<ai.antigem.domain.model.McpServerState>,
     allSkills: List<ai.antigem.data.remote.dto.SkillDefinitionDto>,
     installedPlugins: List<ai.antigem.data.remote.dto.InstalledPluginDto>,
+    commandAutoExecutionPolicy: String,
     cardBg: Color,
     onNavigate: (SettingsSection) -> Unit
 ) {
@@ -1997,6 +2016,11 @@ private fun AntigravitySettingsMenu(
         mcpServers.isEmpty() -> L.settings.dialog.none to null
         activeMcp > 0 -> L.settings.dialog.countActive(activeMcp) to c.success
         else -> L.settings.dialog.allOff to c.warning
+    }
+    val (policyValue, policyColor) = when {
+        commandAutoExecutionPolicy.contains("EAGER", ignoreCase = true) -> L.settings.dialog.autoRun to c.success
+        commandAutoExecutionPolicy.contains("AUTO", ignoreCase = true) -> L.settings.dialog.smartSafety to c.accentTeal
+        else -> L.common.askFirst to c.warning
     }
     // the CLI row shows the installed version (like Claude Code's Account & CLI row)
     val cli by ai.antigem.data.remote.BridgeInfo.agyCli.collectAsState()
@@ -2037,7 +2061,7 @@ private fun AntigravitySettingsMenu(
                     SettingsRowItem(Icons.Outlined.Hub, c.info, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) },
                     SettingsRowItem(Icons.Outlined.AutoAwesome, c.accentAlt, SettingsSection.SKILLS_PLUGINS.title,
                         L.settings.dialog.allskillscountSkills(allSkills.size, installedPlugins.size)) { onNavigate(SettingsSection.SKILLS_PLUGINS) },
-                    SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, "ACP", c.info) { onNavigate(SettingsSection.COMMANDS) }
+                    SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) }
                 )
             )
         )

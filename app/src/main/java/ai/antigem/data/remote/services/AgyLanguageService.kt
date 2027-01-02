@@ -24,7 +24,6 @@ import java.io.IOException
  * turned it on, the hub's WebSocket ([ai.antigem.data.remote.core.hubws.HubTransport]).
  */
 val AgyLanguageService: LanguageServerServiceClient by lazy {
-    check(ai.antigem.data.agent.agy.AgyHubFeatures.available) { "Cascade RPC is unavailable through ACP" }
     val hubUrl = AuthPreferences.currentHubUrl.ifBlank { AuthPreferences.DEFAULT_HUB_URL }
     val normalizedUrl = if (!hubUrl.startsWith("http://") && !hubUrl.startsWith("https://")) {
         "http://$hubUrl"

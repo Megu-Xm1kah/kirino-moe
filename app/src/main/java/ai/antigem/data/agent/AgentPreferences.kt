@@ -97,7 +97,7 @@ class AgentPreferences(context: Context) {
             val enabled = enabledSync(context)
             val effective = if (forAutoStart) enabled.intersect(autoStartHarnessesSync(context)) else enabled
             return buildString {
-                // AGY uses on-demand ACP sessions. Its backend applies auto-start preferences.
+                if (AgentKind.AGY !in effective) append(" --no-hub")
                 if (AgentKind.CLAUDE !in effective) append(" --no-claude")
                 if (AgentKind.OPENCODE !in effective) append(" --no-opencode")
                 if (AgentKind.CODEX !in effective) append(" --no-codex")

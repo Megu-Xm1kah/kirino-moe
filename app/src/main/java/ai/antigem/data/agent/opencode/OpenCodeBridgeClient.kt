@@ -14,7 +14,6 @@ import ai.antigem.data.agent.dsh.dshRemoteUrl
 import ai.antigem.data.agent.dsh.dshRouteParts
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyBridgeService
-import ai.antigem.domain.model.McpToolInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -27,7 +26,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -410,32 +408,7 @@ class OpenCodeBridgeClient(
     }
 
     /** One MCP server as Settings shows it. [saved]: added from the app (it can be removed there). */
-    data class McpServer(
-        val name: String,
-        val saved: Boolean,
-        val config: JsonObject?,
-        val status: String?,
-        val error: String?,
-        val tools: List<McpToolInfo> = emptyList()
-    )
-
-    private fun openCodeMcpTools(o: JsonObject?): Map<String, List<McpToolInfo>> {
-        val map = o ?: return emptyMap()
-        return map.entries.associate { (server, value) ->
-            val tools = (value as? JsonArray).orEmpty().mapNotNull { element ->
-                val tool = element.obj() ?: return@mapNotNull null
-                val name = tool.str("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                val schemaElement = tool["inputSchema"]
-                val schema = when (schemaElement) {
-                    null, is JsonNull -> "{}"
-                    is kotlinx.serialization.json.JsonPrimitive -> tool.str("inputSchema")?.takeIf { it.isNotBlank() } ?: "{}"
-                    else -> schemaElement.toString()
-                }
-                McpToolInfo(name = name, description = tool.str("description").orEmpty(), inputSchema = schema)
-            }.sortedBy { it.name }.distinctBy { it.name }
-            server to tools
-        }
-    }
+    data class McpServer(val name: String, val saved: Boolean, val config: JsonObject?, val status: String?, val error: String?)
 
     /** The servers the app added plus every server OpenCode reports (the user's own config included), with their status. */
     suspend fun mcpList(): Result<List<McpServer>> = runCatching {
@@ -445,12 +418,10 @@ class OpenCodeBridgeClient(
         val live = o.o("status").a("data").orEmpty().mapNotNull { it.obj() }.associateBy { it.str("name").orEmpty() }
         // turned off in the app: OpenCode leaves them out of its live list, the bridge names them
         val off = o.a("off").orEmpty().mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.toSet()
-        val toolsByServer = openCodeMcpTools(o.o("tools"))
         (saved.keys + live.keys + off).filter { it.isNotBlank() }.distinct().sorted().map { name ->
             val st = live[name]?.o("status")
-            val tools = toolsByServer[name].orEmpty()
-            if (name in off) McpServer(name, name in saved.keys, saved[name]?.obj(), "disabled", null, tools)
-            else McpServer(name, name in saved.keys, saved[name]?.obj(), st.str("status"), st.str("error"), tools)
+            if (name in off) McpServer(name, name in saved.keys, saved[name]?.obj(), "disabled", null)
+            else McpServer(name, name in saved.keys, saved[name]?.obj(), st.str("status"), st.str("error"))
         }
     }
 

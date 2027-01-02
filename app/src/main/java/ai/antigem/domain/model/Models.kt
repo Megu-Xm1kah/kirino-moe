@@ -97,9 +97,7 @@ data class TokenUsage(
     /** The permission mode the prompt was sent in (Claude: "auto", "acceptEdits", "plan"…). */
     val permissionMode: String? = null,
     /** What each API call of the reply used, in order, when the reply took more than one. */
-    val apiCalls: List<ApiCallUsage> = emptyList(),
-    /** ACP reports cache counts without specifying their overlap with input. */
-    val isAcpTurn: Boolean = false
+    val apiCalls: List<ApiCallUsage> = emptyList()
 )
 
 /** One API call of a reply: its tokens (input without the cache, output, cache read and written). */

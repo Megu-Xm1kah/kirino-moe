@@ -254,17 +254,6 @@ does), so nothing here moves what the user is looking at.
 | `chat_reject` | W | Reject the tool calls a chat waits on, all or one by name |
 | `chat_search` | R | Find chats by a word in their title or agent |
 
-For phone AGY, `chat_prompt` and `chat_new` with text and `reply_to` require bridge turn receipts.
-An immediate dispatch can notify the receiver once per new group of pending permission keys.
-Manual approval leaves the watch active. A successful `end_turn` sends one completion with the same
-`prompt_seq`, its `done_seq` and any reply from that interval. A queued dispatch
-(`queue_if_busy=true`, `queued=true`) reports only completion and includes `queue_id`.
-
-Watches run in memory for up to two hours. Cancellation, scope changes or an unverifiable receipt
-can prevent delivery. The app retries transient reads and waits for a busy receiver.
-It never repeats a send after an uncertain acknowledgement. Use `chat_status` and `chat_messages`
-to check a missing result.
-
 ### 5.10 Teams (`team_mcp`)
 
 The five member tools are one opt-in Ultra Max group (`team_info`, `team_message`, `team_task`, `team_later`,

@@ -174,12 +174,6 @@ class AgentPromptViewTest {
         assertNull(parseAgentPrompt(prompt.replace("latest reply:", "status: idle\nlatest reply:"), true))
         val full = prompt.replace("; chat_messages with id $id for the full reply", "")
         assertEquals(false, parseAgentPrompt(full, true)!!.replyTruncated)
-        val legacyTruncated = "[from agy chat $id] [callback] settled: Review\n" +
-            "chat: $id\nstatus: completed\nlatest reply: $preview\n" +
-            "Details: chat_status with id $id; continue: chat_prompt with id $id."
-        val legacyView = parseAgentPrompt(legacyTruncated, strictCallback = true)!!
-        assertTrue(legacyView.replyTruncated)
-        assertEquals(original, matchCallback(legacyView, sequenceOf(assistant(original)))?.reply)
         assertTrue(view.timedOut)
         assertEquals("start\n\n\nend", view.latestReply)
         assertNull(parseAgentPrompt(prompt.replace("chat: $id", "chat: other123"), true))

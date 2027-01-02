@@ -166,7 +166,7 @@ internal fun StepWorkers(group: ChatFeedItem.StepGroup, modifier: Modifier = Mod
             androidx.compose.foundation.layout.Column(modifier) {
                 val targets = LocalDispatchTargets.current
                 val dispatch = workers.any { it.id in targets }
-                val rail = if (dispatch) summonViolet.readableAccentOn(MaterialTheme.colorScheme.background)
+                val rail = if (dispatch) summonBlue.readableAccentOn(MaterialTheme.colorScheme.background)
                     else timelineAccent(stepState(group.steps.last().block))
                 androidx.compose.foundation.layout.Column(
                     Modifier.timelineBranch(rail.copy(alpha = 0.5f), above = true, below = group.connectedBelow,
@@ -236,11 +236,9 @@ private fun StepGroupRow(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, mo
         val reads = successes.count { it.type == ToolType.VIEW_FILE || it.type == ToolType.READ_URL }
         val searches = successes.count { it.type in setOf(ToolType.GREP_SEARCH, ToolType.FIND, ToolType.SEARCH_WEB) }
         val commands = successes.count { it.type == ToolType.BASH }
-        val mcps = successes.count { it.type == ToolType.MCP }
         if (reads > 0) add(plural(reads, labels.readCount, labels.reads))
         if (searches > 0) add(plural(searches, labels.searchCount, labels.searches))
         if (commands > 0) add(plural(commands, labels.command, labels.commands))
-        if (mcps > 0) add("$mcps MCP")
     }
     val detail = when {
         group.live -> liveText.orEmpty()

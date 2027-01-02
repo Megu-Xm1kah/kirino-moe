@@ -9,6 +9,7 @@ import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
 import ai.antigem.domain.model.McpServerState
+import ai.antigem.domain.model.QuotaSummaryResponse
 import ai.antigem.domain.model.ToolCall
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
@@ -48,6 +49,7 @@ class AgyHubClient {
     // ==================== CORE DELEGATES ====================
 
     private val csrfManager = AgyCsrfManager.instance
+    private val authService = AgyAuthService.instance
     private val conversationService = AgyConversationService.instance
     private val chatService = AgyChatService.instance
     private val modelService = AgyModelService.instance
@@ -100,6 +102,23 @@ class AgyHubClient {
         val grantedScopes: List<String> = emptyList(),
         val isOffline: Boolean = false
     )
+
+    suspend fun login(hubUrl: String = AuthPreferences.currentHubUrl): Result<exa.language_server_pb.AuthResult?> =
+        authService.login(hubUrl)
+
+    suspend fun authLogout(hubUrl: String = AuthPreferences.currentHubUrl): Result<Unit> =
+        authService.authLogout(hubUrl)
+
+    suspend fun getAuthStatus(hubUrl: String = AuthPreferences.currentHubUrl): Result<Boolean> =
+        authService.getAuthStatus(hubUrl)
+
+    suspend fun getLocalUserInfo(hubUrl: String = AuthPreferences.currentHubUrl): Result<Pair<String, String>> =
+        authService.getLocalUserInfo(hubUrl)
+
+    suspend fun fetchDetailedAuthInfo(
+        hubUrl: String = AuthPreferences.currentHubUrl
+    ): Result<AgyAuthInfo> =
+        authService.fetchDetailedAuthInfo(hubUrl)
 
     // ==================== CONVERSATION MANAGEMENT ====================
 
@@ -258,6 +277,12 @@ class AgyHubClient {
         hubUrl: String = AuthPreferences.currentHubUrl
     ): Result<List<AiModel>> =
         modelService.getAvailableModels(forceRefresh, hubUrl)
+
+    suspend fun retrieveUserQuotaSummary(
+        forceRefresh: Boolean = false,
+        hubUrl: String = AuthPreferences.currentHubUrl
+    ): Result<QuotaSummaryResponse> =
+        modelService.retrieveUserQuotaSummary(forceRefresh, hubUrl)
 
     // ==================== SETTINGS & PROJECTS ====================
 

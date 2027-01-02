@@ -64,7 +64,6 @@ object AgyVoiceChats {
 
     /** The voice calls of [conversationId] (oldest first; null on a hub without them, or when it can't be asked); updates [chats]. */
     suspend fun fetch(conversationId: String): List<VoiceChatRecord>? = withContext(Dispatchers.IO) {
-        if (!ai.antigem.data.agent.agy.AgyHubFeatures.available) return@withContext null
         if (conversationId.isBlank()) return@withContext null
         val base = AuthPreferences.currentHubUrl.trimEnd('/')
         val url = "$base/voice/chats".toHttpUrlOrNull()?.newBuilder()?.addQueryParameter("conversation_id", conversationId)?.build()

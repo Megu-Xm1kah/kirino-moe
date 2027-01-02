@@ -2,6 +2,8 @@ package ai.antigem.ui.chat
 
 import ai.antigem.data.attention.AttentionHub
 import ai.antigem.data.jarvis.JarvisDriver
+import ai.antigem.data.remote.AgyHubClient
+import ai.antigem.domain.chat.TrajectoryEngine
 import ai.antigem.domain.model.*
 import ai.antigem.i18n.L
 import ai.antigem.theme.LocalWindowColors
@@ -96,17 +98,49 @@ internal fun shouldFetchAgySteps(rawCount: Int, lastRawCount: Int?, hasCachedTur
     rawCount > 0 && (rawCount != lastRawCount || !hasCachedTurn)
 
 private fun agyTurns(request: WorkerRequest): Flow<WorkerTurn?> = flow {
-    val holders = listOfNotNull(ChatViewModelHolder.peek(), ChatViewModelHolder.peekFloating())
-    val vm = holders.firstOrNull { it.remoteAgyBackend.isBoxChat(request.id) } ?: holders.firstOrNull() ?: return@flow
+    val id = request.id
+    val remote = listOfNotNull(ChatViewModelHolder.peek(), ChatViewModelHolder.peekFloating())
+        .map { it.remoteAgyBackend }.firstOrNull { it.isBoxChat(id) }
+    if (remote != null) {
+        // A Box conversation must never be queried on the local hub.
+        emitAll(remote.messages.map { messages ->
+            if (messages.isEmpty() || messages.any { it.conversationId != id }) null
+            else workerTurn(id, messages, includeCompleted = !request.active)
+        }.flowOn(Dispatchers.Default))
+        return@flow
+    }
+    val hub = AgyHubClient()
+    var lastCount: Int? = null
+    var current: WorkerTurn? = null
     do {
-        val rows = try {
-            vm.agyWorkers.history(request.id)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
+        val count = if (request.active) withContext(Dispatchers.IO) {
+            try {
+                hub.getRawStepCount(id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                0
+            }
+        } else request.stepCount
+        if (!request.active || shouldFetchAgySteps(count, lastCount, current != null)) {
+            val steps = withContext(Dispatchers.IO) {
+                try {
+                    hub.getCascadeTrajectorySteps(id).getOrThrow()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (!steps.isNullOrEmpty()) {
+                current = withContext(Dispatchers.Default) {
+                    val loaded = TrajectoryEngine().ingestStepsDirect(steps, id, cascadeRunning = request.active)
+                    workerTurn(id, loaded, includeCompleted = true)
+                }
+                lastCount = count
+                emit(current)
+            }
         }
-        if (rows != null) emit(workerTurn(request.id, rows, includeCompleted = true))
         if (request.active) delay(AGY_POLL_INTERVAL_MS)
     } while (request.active)
 }

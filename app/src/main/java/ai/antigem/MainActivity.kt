@@ -642,7 +642,6 @@ class MainActivity : ComponentActivity() {
                                 val voiceCallPending by ai.antigem.data.voice.VoiceCallLauncher.pending.collectAsState()
                                 val chatPageInFront = currentViewMode == AppViewMode.CHAT || currentViewMode == AppViewMode.SETTINGS ||
                                     voiceCallNeedsChat || voiceCallPending != 0L
-                                if (!chatPageInFront) ai.antigem.ui.chat.AgyLoginDialog(chatViewModel)
                                 val chatPageState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                                 if (chatPageInFront) {
                                     chatPageState.SaveableStateProvider("chat") {

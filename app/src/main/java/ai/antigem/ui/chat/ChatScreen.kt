@@ -188,70 +188,6 @@ import ai.antigem.ui.components.a11yMinTouchTarget
 
 enum class ScrollDirection { UP, DOWN }
 
-@Composable
-internal fun AgyLoginDialog(viewModel: ChatViewModel) {
-    val pending by viewModel.pendingLoginUrl.collectAsStateWithLifecycle()
-    val target = pending ?: return
-    val context = LocalContext.current
-    var failed by remember(target) { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    var code by remember(target) { mutableStateOf("") }
-    var sending by remember(target) { mutableStateOf(false) }
-    var rejected by remember(target) { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = viewModel::cancelAgyLogin,
-        title = { Text(L.chat.screen.signInWithBrowser) },
-        text = {
-            Column {
-                Text(if (failed) "No browser could open Google sign-in." else L.chat.screen.antigravityRequiresGoogleAuthentication)
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it.take(2048); rejected = false },
-                    enabled = !sending,
-                    singleLine = true,
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
-                    ),
-                    label = { Text("Google authorization code") },
-                    isError = rejected
-                )
-                if (rejected) Text("Could not submit the code. Check it and try again.")
-            }
-        },
-        confirmButton = {
-            Column {
-                Button(enabled = !sending && code.isNotBlank(), onClick = {
-                    sending = true
-                    scope.launch {
-                        rejected = !viewModel.agyBackend.submitLoginCode(code)
-                        // Keep the entered code on failure so it can be retried
-                        // against the still-waiting sign-in.
-                        if (!rejected) code = ""
-                        sending = false
-                    }
-                }) { Text(L.chat.screen.finish) }
-                TextButton(onClick = {
-                    if (viewModel.pendingLoginUrl.value == target) {
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
-                                addCategory(Intent.CATEGORY_BROWSABLE)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            })
-                            failed = false
-                        } catch (_: Exception) {
-                            failed = true
-                        }
-                    }
-                }) { Text(L.chat.screen.openBrowser) }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = viewModel::cancelAgyLogin) { Text(L.common.cancel) }
-        }
-    )
-}
-
 /**
  * Keeps the end of the chat on screen while the agent works ([working]): the scroll is requested in the same
  * composition as the new rows, so it applies in the same layout pass and the end never drops below the screen while a
@@ -789,7 +725,8 @@ fun ChatScreen(
     var showOpenCodeContext by remember { mutableStateOf(false) }
     var openCodeSideQuestion by remember { mutableStateOf<String?>(null) }
     val bridgeStatusMessage by viewModel.bridgeStatusMessage.collectAsStateWithLifecycle()
-    val agyBanner by viewModel.agyBackend.banner.collectAsStateWithLifecycle()
+    val isServerOnline by viewModel.isServerOnline.collectAsStateWithLifecycle()
+    val isReconnecting by viewModel.isReconnecting.collectAsStateWithLifecycle()
     val isBridgeOnline by viewModel.isBridgeOnline.collectAsStateWithLifecycle()
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
     val conversationError by viewModel.conversationError.collectAsStateWithLifecycle()
@@ -832,10 +769,8 @@ fun ChatScreen(
     // a chat's actions (rename, archive, export…): the sidebar's long-press sheet and the header's ⋮ menu share them
     val chatDrawerActions = remember(viewModel) {
         ai.antigem.ui.drawer.ClaudeDrawerActions(
-            loadMessages = { conversation ->
-                val id = conversation.id
-                if (conversation.agent == ai.antigem.domain.model.AgentKind.AGY) viewModel.agyWorkers.history(id)
-                else if (viewModel.openCodeBackend.conversations.value.any { it.id == id } ||
+            loadMessages = { id ->
+                if (viewModel.openCodeBackend.conversations.value.any { it.id == id } ||
                     viewModel.remoteOpenCodeBackend.conversations.value.any { it.id == id }) viewModel.loadOpenCodeMessages(id)
                 else if (viewModel.codexBackend.conversations.value.any { it.id == id } ||
                     viewModel.remoteCodexBackend.conversations.value.any { it.id == id }) viewModel.loadCodexMessages(id)
@@ -850,6 +785,8 @@ fun ChatScreen(
     }
     var showNetworkInspectorDialog by remember { mutableStateOf(false) }
     val isTranscribingAudio by viewModel.isTranscribingAudio.collectAsStateWithLifecycle()
+    val pendingLoginUrl by viewModel.pendingLoginUrl.collectAsStateWithLifecycle()
+    val agyLoginIssue by viewModel.agyLoginIssue.collectAsStateWithLifecycle()
     val hubStatus by viewModel.hubStatus.collectAsStateWithLifecycle()
     val systemConnectionState by viewModel.systemConnectionState.collectAsStateWithLifecycle()
     val isNetworkConnected by viewModel.isNetworkConnectedState.collectAsStateWithLifecycle()
@@ -923,6 +860,12 @@ fun ChatScreen(
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(3500)
         isInitialGracePeriod = false
+    }
+
+    LaunchedEffect(showSettingsDialog) {
+        if (showSettingsDialog) {
+            viewModel.loadSecurityAndProjectSettings()
+        }
     }
 
     // a settings page another screen asked for
@@ -2271,10 +2214,11 @@ fun ChatScreen(
 
 
     var userSentMessageTrigger by remember { mutableStateOf(0) }
-    // Antigravity: "Compact now" (context dialog) sends /compact directly to the active ACP session
-    // without reading or clearing whatever text/attachments are in the chatbar.
-    val agyCompact: (() -> Unit)? = if (isAgyChat && !isActivelyRunning && currentConv != null && !isFreshNewChat) ({
-        if (agyOnBox) viewModel.remoteAgyBackend.compactNow() else viewModel.agyBackend.compactNow()
+    // Antigravity: "Compact now" (context dialog) sends /compact, when the hub has it and the chat is free
+    val agyCompact: (() -> Unit)? = if (isAgyChat && !isActivelyRunning && attachments.isEmpty() &&
+        allSlashCommands.any { it.type == "command" && it.name.equals(ai.antigem.data.remote.SlashCommandsCache.COMPACT, ignoreCase = true) }
+    ) ({
+        viewModel.sendMessage("/${ai.antigem.data.remote.SlashCommandsCache.COMPACT}")
         userSentMessageTrigger++
     }) else null
 
@@ -2442,14 +2386,8 @@ fun ChatScreen(
             },
             family = ai.antigem.domain.model.ModelFamily.OTHER
         )
-    } else if (isAgyChat) {
-        enabledModels.firstOrNull { it.id == selectedModelId } ?: AiModel(
-            id = selectedModelId, displayName = selectedModelId.ifBlank { L.chat.screen.chooseModel }
-        )
     } else AiModel.findInList(enabledModels, selectedModelId, preferredModelName)
-    val boxQuotas by viewModel.boxAgyQuotas.collectAsStateWithLifecycle()
-    val currentQuota = if (agyOnBox) boxQuotas.find { it.modelId == agyModelId }
-        else quotas.find { it.modelId == selectedModelId }
+    val currentQuota = quotas.find { it.modelId == selectedModelId }
 
     val activeChatProject by IdeDaemonManager.activeProject.collectAsStateWithLifecycle()
     val usedProjects by IdeDaemonManager.projects.collectAsStateWithLifecycle()
@@ -2694,7 +2632,166 @@ fun ChatScreen(
                 onBeforeSwitchConversation = { latestSaveCurrentScroll() },
             ) {
         ai.antigem.ui.agents.BridgeVersionDialog()
-        AgyLoginDialog(viewModel)
+        if (pendingLoginUrl != null) {
+            val targetUrl = pendingLoginUrl!!
+            val remoteSignIn = AuthPreferences.currentRemoteMode
+            var pastedCallback by remember(targetUrl) { mutableStateOf("") }
+            var callbackStatus by remember(targetUrl) { mutableStateOf<String?>(null) }
+            var callbackBusy by remember(targetUrl) { mutableStateOf(false) }
+            AlertDialog(
+                onDismissRequest = { viewModel.clearPendingLoginUrl() },
+                title = {
+                    Text(
+                        text = L.chat.screen.signInWithBrowser,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                },
+                text = {
+                    Column {
+                        Text(
+                            text = L.chat.screen.antigravityRequiresGoogleAuthentication,
+                            fontSize = 13.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        if (!remoteSignIn) {
+                            Text(
+                                text = L.chat.screen.doYouWantToOpenYour,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else {
+                            Text(
+                                text = L.chat.screen.n1OpenTheBrowserAndSign,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = pastedCallback,
+                                onValueChange = { pastedCallback = it; callbackStatus = null },
+                                label = { Text("Address starting with http://localhost") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            callbackStatus?.let {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = it,
+                                    fontSize = 12.sp,
+                                    color = if (it.startsWith("✓")) windowColors.success else Color.Red
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (remoteSignIn) {
+                            Button(
+                                onClick = {
+                                    callbackBusy = true
+                                    callbackStatus = L.chat.screen.sendingToTheServer
+                                    viewModel.forwardLoginCallback(pastedCallback) { result ->
+                                        callbackBusy = false
+                                        result.fold(
+                                            {
+                                                callbackStatus = L.chat.screen.sentFinishingSignIn
+                                                viewModel.clearPendingLoginUrl()
+                                            },
+                                            { callbackStatus = "✗ ${it.message}" }
+                                        )
+                                    }
+                                },
+                                enabled = pastedCallback.isNotBlank() && !callbackBusy,
+                                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
+                            ) {
+                                Text(L.chat.screen.finish, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                try {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(intent)
+                                } catch (e: Exception) {
+                                    android.util.Log.e("ChatScreen", "Failed to open browser: ${e.message}")
+                                }
+                                // a remote sign-in stays open for the paste step
+                                if (!remoteSignIn) viewModel.clearPendingLoginUrl()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
+                        ) {
+                            Text(L.chat.screen.openBrowser, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.clearPendingLoginUrl() }) {
+                        Text(L.common.cancel)
+                    }
+                }
+            )
+        }
+        agyLoginIssue?.let { issue ->
+            val verifyUrl = issue.verificationUrl
+            AlertDialog(
+                onDismissRequest = { viewModel.clearAgyLoginIssue() },
+                title = {
+                    Text(
+                        text = if (verifyUrl != null) L.chat.screen.accountVerificationRequired else L.chat.screen.cantSignInToAntigravity,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                },
+                text = {
+                    Text(
+                        text = issue.message,
+                        fontSize = 13.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                },
+                confirmButton = {
+                    if (verifyUrl != null) {
+                        Button(
+                            onClick = {
+                                try {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(verifyUrl)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(intent)
+                                } catch (e: Exception) {
+                                    android.util.Log.e("ChatScreen", "Failed to open browser: ${e.message}")
+                                }
+                                viewModel.clearAgyLoginIssue()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
+                        ) {
+                            Text(L.chat.screen.verifyAccount, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        Button(
+                            onClick = { viewModel.clearAgyLoginIssue() },
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
+                        ) {
+                            Text(L.common.ok, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                },
+                dismissButton = if (verifyUrl != null) {
+                    {
+                        TextButton(onClick = { viewModel.clearAgyLoginIssue() }) {
+                            Text(L.common.cancel)
+                        }
+                    }
+                } else null
+            )
+        }
         Scaffold(
             snackbarHost = {},
             topBar = {
@@ -3512,11 +3609,10 @@ fun ChatScreen(
 
                 // Disconnection / Reconnecting Inline Banner (Compact, non-intrusive with Reconnect action)
                 AnimatedVisibility(
-                    visible = isAgyChat && agyBanner.visible && messages.isNotEmpty() && !inputExpanded,
+                    visible = isAgyChat && (isServerOnline == false || isReconnecting) && messages.isNotEmpty() && !inputExpanded,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
-                    val isReconnecting = agyBanner.connecting
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3597,7 +3693,11 @@ fun ChatScreen(
                     } else if (isClaudeChat) {
                         ai.antigem.ui.claude.claudeApprovalItems(claudePending, viewModel.claudeBackend)
                     } else {
-                        ai.antigem.ui.agents.agyApprovalItems(pendingApprovals, viewModel::replyAgyOnce)
+                        ai.antigem.ui.agents.agyApprovalItems(
+                            pendingApprovals,
+                            onApprove = { toolCall, msgId, scope -> viewModel.approveAndExecuteTerminalTool(toolCall, msgId, scope) },
+                            onReject = { toolCall, msgId, reason -> viewModel.rejectTerminalTool(toolCall, msgId, reason) }
+                        )
                     }
                 }
                 // keep the last requests on screen while the panel animates away
@@ -3618,7 +3718,9 @@ fun ChatScreen(
                             { openCodePending.forEach { openCodeBackend.replyPermission(it.id, "once") } }
                         } else if (isClaudeChat) {
                             { claudePending.filter { it.toolName != "ExitPlanMode" }.forEach { viewModel.claudeBackend.approveToolAlways(it.toolUseId, -1) } }
-                        } else null,
+                        } else {
+                            { viewModel.approveAllPendingTools(pendingApprovals) }
+                        },
                         onDenyAll = if (dshOnScreen) {
                             { dshPendingNow.forEach { viewModel.dshBackend.deny(it.key) } }
                         } else if (isCodexChat) {
@@ -3627,7 +3729,9 @@ fun ChatScreen(
                             { openCodePending.forEach { openCodeBackend.replyPermission(it.id, "reject") } }
                         } else if (isClaudeChat) {
                             { claudePending.forEach { viewModel.claudeBackend.rejectToolById(it.toolUseId, null) } }
-                        } else null
+                        } else {
+                            { viewModel.rejectAllPendingTools(pendingApprovals) }
+                        }
                     )
                 }
 
@@ -4026,7 +4130,7 @@ fun ChatScreen(
     if (showAgyContext) {
         val window = rememberAgyContext(viewModel)
         val usage = window.live
-        val limit = currentModel.contextLimit.takeIf { !agyOnBox && it > 0 } ?: AGY_CONTEXT_WINDOW
+        val limit = if (agyOnBox) usage?.max_context_tokens ?: 0 else currentModel.contextLimit
         AgyContextDialog(usage, limit, agyCompact, window.restored) { showAgyContext = false }
     }
     if (showOpenCodeContext) {
@@ -5496,49 +5600,13 @@ private fun ChatTopBar(
                         }
                     )
                 }
-                if (nativeHeader) Box {
-                    WorkspaceLine(
-                        titleAgent, isCloudWorkspaceMode || isCloudChat || currentConv?.isCloud == true,
-                        displayedProjectName, isChatStarted, statusDescription,
-                        openStatus = if (showAgentStatus) openStatus else null,
-                        choose = { onShowProjectPickerDialogChange(true) },
-                        agents = headerAgents, pick = onPickAgent
-                    )
-                    ai.antigem.ui.agents.AgentStatusMenu(
-                        entries = agentEntries,
-                        expanded = statusMenuOpen,
-                        onDismiss = { onStatusMenuOpenChange(false) },
-                        onOpenServerLogs = { onShowLocalServerOutputDialogChange(true) },
-                        onRestartServer = { ai.antigem.data.local.LocalServerManager.restartServer(context) },
-                        onOpenCloudDesktop = {
-                            runCatching {
-                                context.startActivity(ai.antigem.ui.cloud.CloudDesktopActivity.intent(context))
-                            }
-                        },
-                        viewModel = viewModel
-                    )
-                    focusedStatusAgent?.let { focused ->
-                        val focusedEntry = agentEntries.firstOrNull { it.agent == focused }
-                        DropdownMenu(
-                            expanded = true,
-                            onDismissRequest = { onFocusedStatusAgentChange(null) },
-                            shape = RoundedCornerShape(16.dp),
-                            containerColor = MaterialTheme.colorScheme.surface
-                        ) {
-                            if (focusedEntry != null) {
-                                ai.antigem.ui.agents.AgentStatusRow(
-                                    entry = focusedEntry,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                    onActionDone = { onFocusedStatusAgentChange(null) },
-                                    onStopRequest = {
-                                        onFocusedStatusAgentChange(null)
-                                        onStatusMenuOpenChange(true)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
+                if (nativeHeader) WorkspaceLine(
+                    titleAgent, isCloudWorkspaceMode || isCloudChat || currentConv?.isCloud == true,
+                    displayedProjectName, isChatStarted, statusDescription,
+                    openStatus = if (showAgentStatus) openStatus else null,
+                    choose = { onShowProjectPickerDialogChange(true) },
+                    agents = headerAgents, pick = onPickAgent
+                )
                 }
                 val talkBackOn = LocalTalkBackOn.current
                 val actionSize = if (nativeHeader) 36.dp else 34.dp
@@ -5583,7 +5651,7 @@ private fun ChatTopBar(
                             }
                         }
                     }
-                    if (!nativeHeader) ai.antigem.ui.agents.AgentStatusMenu(
+                    ai.antigem.ui.agents.AgentStatusMenu(
                         entries = agentEntries,
                         expanded = statusMenuOpen,
                         onDismiss = { onStatusMenuOpenChange(false) },
@@ -5599,7 +5667,7 @@ private fun ChatTopBar(
                     )
                     // a harness tile names one agent: show that row, since the full menu has no
                     // focus parameter (its Phone | Cloud tab still follows the chat)
-                    if (!nativeHeader) focusedStatusAgent?.let { focused ->
+                    focusedStatusAgent?.let { focused ->
                         val focusedEntry = agentEntries.firstOrNull { it.agent == focused }
                         DropdownMenu(
                             expanded = true,
@@ -6064,9 +6132,7 @@ private fun WorkspaceLine(
     }
     WorkspaceRow { compact ->
         val innerSegment = if (compact) segment.widthIn(min = 36.dp) else segment
-        // Unified harness · target pill on both empty and active chats: no middle chevron,
-        // tapping anywhere opens the aligned AgentStatusMenu popup.
-        if (true || !switchable) {
+        if (!switchable) {
             Surface(
                 shape = pillShape,
                 color = pillBg,
@@ -6557,7 +6623,6 @@ private fun StudioChatPreview(vm: ChatViewModel, interactive: Boolean) {
                             quota = quotas.firstOrNull { it.modelId == modelId },
                             thinkingPreference = thinking, textFieldState = input, isStreaming = running,
                             isBackgroundActive = background, queuedMessages = queued,
-                            cascadeId = conversation?.id.orEmpty(),
                             isOnline = !agy || connection.canSend, isAuth = !agy || connection.isAuth,
                             composerLocked = locked, onToggleComposerLock = {},
                             onToggleSlashCommands = if (agent == AgentKind.CLAUDE || agent == AgentKind.LOCAL) null else ({}),

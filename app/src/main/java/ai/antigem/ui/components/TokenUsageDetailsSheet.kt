@@ -149,12 +149,12 @@ fun TokenUsageDetailsSheet(usage: TokenUsage, onViewPayload: (() -> Unit)?, onDi
                         // the thinking part of the output, when the agent counts it apart
                         if (usage.reasoningTokens > 0) add(Triple(Icons.Outlined.Psychology, L.components.tokenUsageDetails.reasoningTokens to grouped(usage.reasoningTokens), c.success))
                         if (usage.cachedTokens > 0) {
-                            add(Triple(Icons.Outlined.Bolt, L.components.tokenUsageDetails.cacheRead to if (usage.isAcpTurn) grouped(usage.cachedTokens) else L.components.tokenUsageDetails.groupedPctOfTheInput(grouped(usage.cachedTokens), cachePct), c.warning))
+                            add(Triple(Icons.Outlined.Bolt, L.components.tokenUsageDetails.cacheRead to L.components.tokenUsageDetails.groupedPctOfTheInput(grouped(usage.cachedTokens), cachePct), c.warning))
                         }
                         if (usage.cacheCreationTokens > 0) add(Triple(Icons.Outlined.Save, L.components.tokenUsageDetails.cacheWrite to grouped(usage.cacheCreationTokens), c.warning))
                         val total = usage.totalTokens.takeIf { it > 0 }
                             ?: (usage.promptTokens + usage.outputTokens + usage.cachedTokens + usage.cacheCreationTokens)
-                        if (!usage.isAcpTurn || usage.totalTokens > 0) add(Triple(Icons.Outlined.Functions, L.components.tokenUsageDetails.total to grouped(total), MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)))
+                        add(Triple(Icons.Outlined.Functions, L.components.tokenUsageDetails.total to grouped(total), MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)))
                         if (usage.durationMs > 0) add(Triple(Icons.Outlined.Schedule, L.components.tokenUsageDetails.time to durationText(usage.durationMs), MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)))
                         usage.costUsd?.takeIf { it > 0 }?.let { add(Triple(Icons.Outlined.AttachMoney, L.components.tokenUsageDetails.cost to formatCostFull(it), c.accentTeal)) }
                         // how the reply ended and was made (Claude history): plain rows, like Total and Time

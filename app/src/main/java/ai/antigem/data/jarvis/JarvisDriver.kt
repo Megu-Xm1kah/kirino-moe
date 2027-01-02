@@ -6,6 +6,7 @@ import ai.antigem.data.agent.claude.ClaudeBridgeClient
 import ai.antigem.data.agent.claude.ClaudeChatBackend
 import ai.antigem.data.agent.opencode.OpenCodeBridgeClient
 import ai.antigem.data.agent.opencode.OpenCodeChatBackend
+import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
@@ -43,6 +44,7 @@ object JarvisDriver {
     private val openCode = ConcurrentHashMap<String, OpenCodeChatBackend>()
     private val codex = ConcurrentHashMap<String, ai.antigem.data.agent.codex.CodexChatBackend>()
     private val dsh = ConcurrentHashMap<String, ai.antigem.data.agent.dsh.DshChatBackend>()
+    private val hub by lazy { AgyHubClient() }
     private val vm get() = JarvisController.vm
 
     fun agentOf(id: String): AgentKind = JarvisManagers.get(id)?.agent ?: when {
@@ -53,8 +55,6 @@ object JarvisDriver {
         claude.containsKey(id) -> AgentKind.CLAUDE
         else -> JarvisController.agentOfChat(id)
     }
-
-    internal class ReceiverBusy : IllegalStateException("Callback receiver is busy")
 
     private fun onScreen(id: String) = vm.currentConversation.value?.id == id
 
@@ -73,8 +73,10 @@ object JarvisDriver {
                 vm.openCodeBackendFor(id).conversations.value.any { it.id == id && it.isRunning }
             AgentKind.CODEX -> codex[id]?.isCurrentChatActivelyRunning?.value == true ||
                 vm.codexBackendFor(id).conversations.value.any { it.id == id && it.isRunning }
-            AgentKind.AGY -> vm.agyWorkers.cached(id)?.busy
-                ?: vm.allConversations.value.any { it.id == id && (it.isRunning || it.notFullyIdle) }
+            AgentKind.AGY -> {
+                val c = vm.agyBackend.conversations.value.find { it.id == id }
+                c != null && vm.systemConnectionState.value.isHubOnline && (c.isRunning || c.notFullyIdle)
+            }
         }
     }
 
@@ -158,7 +160,7 @@ object JarvisDriver {
 
 
     /** The prompt carries the chat's own id, hidden, so it can name itself as a parent in chat_new. */
-    internal fun identified(chatId: String, text: String): String =
+    private fun identified(chatId: String, text: String): String =
         ai.antigem.data.remote.PromptExpansion.chatIdentity(chatId)?.let { "$text\n\n$it" } ?: text
 
     /**
@@ -174,9 +176,6 @@ object JarvisDriver {
         id: String,
         text: String,
         attachments: List<ChatAttachment>? = null,
-        onAgyQueued: ((String) -> Unit)? = null,
-        queuedCallback: ai.antigem.data.agent.agy.AgyQueueCallback? = null,
-        callbackValid: (() -> Boolean)? = null,
         beforeSend: (suspend (AgentChatBackend) -> Unit)? = null
     ): Result<Unit> = runCatching {
         val agent = agentOf(id)
@@ -186,10 +185,6 @@ object JarvisDriver {
             (explicit || vm.attachments.value.isEmpty())
         // the same delivery for every backend: an explicit send brings its own list, the old one takes the input box's
         val deliver: (AgentChatBackend) -> Unit = { b ->
-            if (callbackValid != null) {
-                check(callbackValid())
-                if (isBusy(id)) throw ReceiverBusy()
-            }
             val prompt = if (b is OpenCodeChatBackend && b.agent.value == "notools") text else identified(id, text)
             if (explicit) {
                 // a refused send is a failure, never a silent success: chat_prompt must not report sent: true
@@ -234,8 +229,12 @@ object JarvisDriver {
                 beforeSend?.invoke(b)
                 deliver(b)
             }
-            AgentKind.AGY -> vm.agyWorkers.send(id, identified(id, text), atts, onAgyQueued, queuedCallback,
-                allowed = callbackValid ?: { true })
+            AgentKind.AGY -> if (screenFree) deliver(vm.agyBackend) else {
+                val enum = AgyHubClient.resolveModelEnum(vm.agyBackend.modelOfChat(id))
+                val prompt = identified(id, text)
+                if (explicit) hub.sendUserPrompt(id, prompt, enum, media = vm.agyBackend.mediaFor(atts)).getOrThrow()
+                else hub.sendUserPrompt(id, prompt, enum).getOrThrow()
+            }
             AgentKind.CODEX -> if (screenFree) {
                 beforeSend?.invoke(vm.codexBackendFor(id))
                 deliver(vm.codexBackendFor(id))
@@ -256,8 +255,7 @@ object JarvisDriver {
      * [title] names it before the first turn (so auto-titling keeps it), [mode] starts it in a chat mode (OpenCode
      * agent, Codex plan, Claude plan), and the backend is released after it has been idle for a while.
      */
-    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null, title: String? = null, mode: String? = null, remote: Boolean = false, parent: String = "",
-                       agyCallback: ((String) -> ai.antigem.data.agent.agy.AgyQueueCallback)? = null): String {
+    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null, title: String? = null, mode: String? = null, remote: Boolean = false): String {
         val level = effort?.trim()?.takeIf { it.isNotBlank() }
         val name = title?.trim()?.takeIf { it.isNotBlank() }
         val chatMode = mode?.trim()?.takeIf { it.isNotBlank() }
@@ -267,12 +265,15 @@ object JarvisDriver {
             AgentKind.LOCAL -> error("The on-device chat only runs while it is on screen.")
             AgentKind.AGY -> {
                 if (chatMode != null) error("Antigravity has no chat mode in Kirino.")
-                val base = model?.trim()?.takeIf { it.isNotEmpty() } ?: if (remote)
-                    vm.remoteAgyBackend.selectedModelId.value else vm.agyBackend.selectedModelId.value
+                val chatId = java.util.UUID.randomUUID().toString()
+                val base = model?.takeIf { it.isNotBlank() } ?: vm.agyBackend.selectedModelId.value
+                // Antigravity has one model per thinking level: the level picks the model
+                val chosen = level?.let { l -> vm.agyBackend.modelAtLevel(base, l).getOrElse { throw IllegalArgumentException(it.message) } } ?: base
+                val enum = AgyHubClient.resolveModelEnum(chosen)
                 val home = ai.antigem.data.local.LocalEnvironmentManager.getHomeDir(JarvisController.app).absolutePath
                 val rawWs = project?.trim()?.takeIf { it.isNotBlank() }
                     ?: ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path ?: home
-                val ws = if (remote) project.orEmpty() else when {
+                val ws = when {
                     rawWs.startsWith("file://") -> rawWs
                     rawWs.startsWith("/") -> "file://$rawWs"
                     rawWs.startsWith("~/") -> "file://${home.trimEnd('/')}/${rawWs.removePrefix("~/")}"
@@ -282,14 +283,13 @@ object JarvisDriver {
                         "file://${resolved.absolutePath}"
                     }
                 }
-                val chatId = vm.agyWorkers.create(remote, ai.antigem.data.remote.HostFileUri.toPath(ws),
-                    name.orEmpty(), base, level.orEmpty(), parent)
-                if (!prompt.isNullOrBlank()) {
-                    runCatching {
-                        vm.agyWorkers.send(chatId, identified(chatId, prompt), emptyList(),
-                            callback = agyCallback?.invoke(chatId))
-                    }
-                        .getOrElse { error("AGY created $chatId but the prompt failed: ${it.message}") }
+                hub.startCascade(chatId, enum, ws).getOrThrow()
+                vm.agyBackend.rememberChatModel(chatId, chosen)
+                name?.let { vm.agyBackend.renameConversation(chatId, it) }
+                if (!prompt.isNullOrBlank()) hub.sendUserPrompt(chatId, identified(chatId, prompt), enum).getOrThrow()
+                JarvisController.scopeForDrivers.launch {
+                    delay(2500)
+                    runCatching { vm.agyBackend.syncAgyConversations(force = true) }
                 }
                 chatId
             }
@@ -436,7 +436,9 @@ object JarvisDriver {
     private fun validateSetup(agent: AgentKind, model: String?, level: String?, mode: String?, remote: Boolean = false): String? {
         if (level != null) {
             when (agent) {
-                AgentKind.AGY -> Unit // ACP validates thought_level against this session's config options.
+                AgentKind.AGY -> vm.agyBackend.modelAtLevel(
+                    model?.takeIf { it.isNotBlank() } ?: vm.agyBackend.selectedModelId.value, level
+                ).exceptionOrNull()?.let { return it.message ?: "That thinking level does not exist." }
                 AgentKind.CLAUDE -> {
                     val m = model?.takeIf { it.isNotBlank() } ?: vm.claudeBackend.selectedModelId.value
                     val levels = vm.claudeBackend.modelInfos.value.find { it.value == m }?.supportedEffortLevels.orEmpty()
@@ -499,7 +501,7 @@ object JarvisDriver {
             }
             AgentKind.OPENCODE -> (openCode[id] ?: vm.openCodeBackendFor(id)).interrupt(id)
             AgentKind.CODEX -> (codex[id] ?: vm.codexBackendFor(id)).interrupt(id)
-            AgentKind.AGY -> vm.agyWorkers.cancel(id)
+            AgentKind.AGY -> hub.cancelCascadeInvocation(id)
         }
     }
 

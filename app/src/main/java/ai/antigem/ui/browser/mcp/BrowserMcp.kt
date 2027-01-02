@@ -559,11 +559,7 @@ object BrowserMcp {
         ?: context.assets.open("browser-mcp/page-agent.js").bufferedReader().use { it.readText() }.also { agentSource = it }
 
     /** Calls window.__antigemAgent.[fn] in the page (injecting the helper when missing) and returns its JSON result. */
-    private suspend fun agent(
-        context: Context, tab: BrowserTabSession, fn: String, vararg args: Any?,
-        frame: Frame? = null, screenshot: ScreenshotRequest? = null
-    ): JSONObject {
-        fun allowed() = screenshot?.current() != false
+    private suspend fun agent(context: Context, tab: BrowserTabSession, fn: String, vararg args: Any?, frame: Frame? = null): JSONObject {
         // Guard JS fallback input in the same evaluation as the event, including helper retries.
         val guard = frame?.viewport?.let { v ->
             "var p=a.viewport();if(p.url!==${JSONObject.quote(v.url)}||p.w!==${v.width}||p.h!==${v.height}" +
@@ -575,7 +571,7 @@ object BrowserMcp {
         repeat(3) {
             if (frame != null && tab.navGeneration.get() != frame.viewport.generation)
                 throw FrameError("Navigation before input dispatch.")
-            val raw = pageWait(10_000) { manager.evaluateJs(tab.id, call, ::allowed) }
+            val raw = pageWait(10_000) { manager.evaluateJs(tab.id, call) }
                 ?: throw ToolError("The page did not answer within 10 s: it may be busy or still loading. Take a screenshot to see it.")
             val text = raw.getOrElse { throw ToolError("Could not run in the page: ${it.message}") }
             val json = runCatching { JSONObject(text) }.getOrNull()
@@ -583,7 +579,7 @@ object BrowserMcp {
             if (json?.optBoolean("__stale") == true) throw FrameError("Viewport changed before input dispatch.")
             if (json != null && !json.optBoolean("__missing")) return json
             // Missing (new page) or the page is between documents: (re)inject the helper and try again
-            pageWait(10_000) { manager.evaluateJs(tab.id, agentSource(context) + "\n;true", ::allowed) }
+            pageWait(10_000) { manager.evaluateJs(tab.id, agentSource(context) + "\n;true") }
             delay(100)
         }
         throw ToolError("Could not load the page helper: the page may be navigating, blocking scripts, or not an HTML page. Try again, or take a screenshot.")
@@ -1265,64 +1261,38 @@ object BrowserMcp {
         } finally { bitmap.recycle() }
     }
 
-    private class ViewportShift : Exception()
-
     private suspend fun captureRaw(context: Context, tab: BrowserTabSession, fullPage: Boolean = false): Raw {
         val generation = tab.navGeneration.get()
         val view = tab.webView
-        repeat(2) { attempt ->
-            if (manager.getTab(tab.id) !== tab || tab.webView !== view || tab.navGeneration.get() != generation)
-                throw ToolError("Tab changed during capture. Try again.")
-            try {
-                return captureAttempt(context, tab, fullPage)
-            } catch (_: ViewportShift) {
-                if (attempt == 0) delay(150)
-            }
-        }
-        throw ToolError("Viewport changed during capture. Try again.")
-    }
-
-    private suspend fun captureAttempt(context: Context, tab: BrowserTabSession, fullPage: Boolean): Raw {
-        val request = ScreenshotRequest(tab)
-        request.validate()
-        val generation = tab.navGeneration.get()
-        val view = tab.webView
-        val vp = agent(context, tab, "viewport", screenshot = request)
+        val vp = agent(context, tab, "viewport")
         val viewport = Viewport(generation, vp)
         val pw = vp.optDouble("pw", vp.optDouble("w", 1.0))
         val ph = vp.optDouble("ph", vp.optDouble("h", 1.0))
         var truncated = false
-        suspend fun surface(timeout: Long): Bitmap? {
-            var owned: Bitmap? = null
+        suspend fun surface(timeout: Long): Bitmap? = withTimeoutOrNull(timeout) {
             try {
-                return withTimeoutOrNull(timeout) {
-                    withContext(Dispatchers.Default) {
-                        if (fullPage && pw * min(ph, MAX_FULL_PAGE_CSS_PX) * viewport.density * viewport.density > 16_000_000)
-                            return@withContext null
-                        request.validate()
-                        val cdp = BrowserCdp.session(tab) ?: return@withContext null
-                        request.validate()
-                        val r = cdp.send("Page.captureScreenshot", JSONObject().put("format", "jpeg").put("quality", 90)
-                            .put("fromSurface", true).put("captureBeyondViewport", fullPage).apply {
-                                if (fullPage) put("clip", JSONObject().put("x", 0).put("y", 0)
-                                    .put("width", max(1.0, pw)).put("height", min(ph, MAX_FULL_PAGE_CSS_PX)).put("scale", 1))
-                            }, timeout)
-                        val data = r.getString("data")
-                        if (data.length > 24_000_000) return@withContext null
-                        val bytes = Base64.decode(data, Base64.DEFAULT)
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        if (bounds.outWidth <= 0 || bounds.outHeight !in 1..8000 ||
-                            bounds.outWidth.toLong() * bounds.outHeight > 16_000_000) return@withContext null
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { owned = it }?.takeUnless { it.looksBlank() }
-                    }
-                }?.also { owned = null }
+                if (fullPage && pw * min(ph, MAX_FULL_PAGE_CSS_PX) * viewport.density * viewport.density > 16_000_000)
+                    return@withTimeoutOrNull null
+                val cdp = BrowserCdp.session(tab) ?: return@withTimeoutOrNull null
+                withContext(Dispatchers.Default) {
+                    val r = cdp.send("Page.captureScreenshot", JSONObject().put("format", "jpeg").put("quality", 90)
+                        .put("fromSurface", true).put("captureBeyondViewport", fullPage).apply {
+                            if (fullPage) put("clip", JSONObject().put("x", 0).put("y", 0)
+                                .put("width", max(1.0, pw)).put("height", min(ph, MAX_FULL_PAGE_CSS_PX)).put("scale", 1))
+                        }, timeout)
+                    val data = r.getString("data")
+                    if (data.length > 24_000_000) return@withContext null
+                    val bytes = Base64.decode(data, Base64.DEFAULT)
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight !in 1..8000 ||
+                        bounds.outWidth.toLong() * bounds.outHeight > 16_000_000) return@withContext null
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                return null
-            } finally {
-                owned?.recycle()
+                null
             }
         }
         fun validate() {
@@ -1330,18 +1300,22 @@ object BrowserMcp {
                 throw ToolError("Tab changed during capture. Try again.")
         }
         validate()
-        val bitmap = manager.captureScreenshot(tab.id, fullPage, if (fullPage) 85 else 90,
-            allowed = request::current, alternate = {
-                surface(1800)?.also { truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX }
+        val direct = if (tab.isOnScreen) surface(6000) else null
+        val bitmap = if (direct != null && !direct.looksBlank()) {
+            truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX
+            direct
+        } else {
+            direct?.recycle()
+            manager.captureScreenshot(tab.id, fullPage, if (fullPage) 85 else 90, alternate = {
+                surface(1800)?.also { if (!it.looksBlank()) truncated = fullPage && ph > MAX_FULL_PAGE_CSS_PX }
             }) { truncated = true }.getOrElse { throw ToolError("Could not capture the page: ${it.message}") }
+        }
         try {
-            request.validate()
             validate()
-            val after = agent(context, tab, "viewport", screenshot = request)
-            request.validate()
+            val after = agent(context, tab, "viewport")
             validate()
             if (Viewport(generation, after) != viewport)
-                throw ViewportShift()
+                throw ToolError("Viewport changed during capture. Try again.")
             return Raw(bitmap, vp, truncated, viewport)
         } catch (e: Throwable) {
             bitmap.recycle()

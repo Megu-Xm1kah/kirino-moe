@@ -177,26 +177,6 @@ object AttentionHub {
 
     // ------------------------------------------------------------------ Antigravity (its own chat-list stream)
 
-    internal fun onAcpPermissions(id: String, requests: List<ai.antigem.data.agent.agy.AgyRemotePermission>) {
-        scope.launch {
-            val current = _chats.value[id]
-            if (current != null && current.agent != AgentKind.AGY) return@launch
-            if (requests.isEmpty()) {
-                if (current != null) _chats.value = _chats.value - id
-                return@launch
-            }
-            val now = System.currentTimeMillis()
-            val items = requests.map { request ->
-                val since = current?.waiting?.find { it.id == request.key }?.since ?: now
-                Item(request.key, APPROVAL, request.tool, request.title, "", emptyList(), since)
-            }
-            if (current?.waiting == items) return@launch
-            val state = ChatState(AgentKind.AGY, id, WORKING, null, items, current?.started ?: now,
-                0L, "", "", ++agySeq)
-            _chats.value = _chats.value + (id to state)
-        }
-    }
-
     private val agyEnd = HashMap<String, Job>()
     private var agySeq = 0L
 
@@ -270,7 +250,7 @@ object AttentionHub {
      * DeepSeek Harness plan review: approve, or deny = keep planning).
      */
     fun canAnswerOutside(c: ChatState, item: Item): Boolean = when (item.kind) {
-        APPROVAL -> c.agent != AgentKind.AGY
+        APPROVAL -> true
         QUESTION -> (c.agent == AgentKind.CLAUDE || c.agent == AgentKind.DSH) && item.options.isNotEmpty()
         PLAN -> c.agent == AgentKind.DSH
         else -> false
@@ -289,7 +269,15 @@ object AttentionHub {
         val c = _chats.value[chatId]
         val agent = c?.agent ?: agentHint ?: return gone
         val result = if (agent == AgentKind.AGY) {
-            Result.failure<Unit>(UnsupportedOperationException("Open the AGY chat to answer this ACP permission."))
+            val item = c?.waiting?.find { it.id == itemId } ?: return gone
+            if (item.kind != APPROVAL) return Result.failure(IllegalStateException("Open the chat to answer this question."))
+            val allow = action == "approve"
+            ai.antigem.data.remote.AgyHubClient().handleCascadeUserInteraction(
+                cascadeId = chatId, stepIndex = item.id.toIntOrNull() ?: return Result.failure(IllegalStateException("no step")),
+                trajectoryId = c?.trajectoryId.orEmpty(), allow = allow, scope = "PERMISSION_SCOPE_ONCE",
+                userDenyInstruction = if (allow) "" else (message ?: "The user rejected this."),
+                interactionType = if (item.tool == "mcp") "mcp" else "permission"
+            )
         } else withContext(Dispatchers.IO) {
             runCatching {
                 val body = JSONObject()
